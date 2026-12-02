@@ -1,0 +1,62 @@
+# Git and GitHub workflow
+
+## Branches
+
+| Branch      | Purpose                                                                                         |
+| ----------- | ----------------------------------------------------------------------------------------------- |
+| `main`      | Stable milestone releases promoted from this repository's `dev` through a reviewed pull request |
+| `dev`       | Integration branch for reviewed, CI-verified task pull requests                                 |
+| `feature/*` | New functionality, for example `feature/tm-002-api-contracts`                                   |
+| `fix/*`     | Bug fixes, for example `fix/recording-interruption`                                             |
+| `docs/*`    | Documentation changes, for example `docs/meeting-consent`                                       |
+| `chore/*`   | Tooling and repository maintenance, for example `chore/ci-cache`                                |
+
+Use lowercase, hyphen-separated names and include a task ID when available. Keep direct pushes to `main` and `dev` limited to the initial creation of confirmed missing branches during repository setup.
+
+## Develop and open a pull request
+
+1. Check `git status --short --branch` and run `git fetch --prune origin`. Preserve any teammate changes. If unrelated edits prevent a safe branch switch, use a separate Git worktree or coordinate with the owner of the changes.
+2. Create the task branch from the latest integration branch, for example `git switch -c feature/tm-002-api-contracts origin/dev`. Resume an existing task branch when one already exists.
+3. Implement the task, add or update relevant tests and docs, and record significant decisions. Run lint, formatting, type checking, tests, and the build as applicable.
+4. Review the diff and stage only task files. Check `git diff --cached --check` and `git diff --cached` for unrelated changes, generated files, and credentials before committing.
+5. Use Conventional Commits, such as `feat(api): define meeting contracts (TM-002)` or `docs(architecture): describe participant capture (TM-003)`. Keep independently reviewable changes in separate commits.
+6. Push with `git push -u origin <task-branch>`. Open or update the pull request targeting `dev`, using `gh pr create --base dev --head <task-branch>` for a new pull request. Include the task ID, changes, and exact verification results. Record the commit hash, pushed branch, and pull request URL.
+
+When checks fail, preserve the task work and report the failure. Report authentication, push, and pull request errors verbatim with any credentials redacted.
+
+## Handle conflicts and reviews
+
+From the task branch, fetch and merge the latest integration changes with `git fetch --prune origin` and `git merge origin/dev`. Resolve the conflicts in context. Stage the resolved files, run the checks again, and finish the merge with `git commit`. If the resolution is unclear, use `git merge --abort` and coordinate with the other contributor. Preserve published history and use a regular push.
+
+A maintainer can merge to `dev` after at least one teammate with write access approves, **TraceMate CI** passes, and all review conversations are resolved. For a milestone release, open a `dev` → `main` pull request in the same repository and apply the same review and check requirements. Use a merge commit for the promotion to preserve shared release ancestry. Merges are performed manually by an authorized maintainer.
+
+## First-time GitHub setup
+
+1. Authenticate with `gh auth login --hostname github.com --git-protocol https --web`, then verify with `gh auth status --hostname github.com`.
+2. Confirm the owner and look up the project with `gh repo view OWNER/TraceMate --json nameWithOwner,url,visibility,defaultBranchRef`. Prefer the existing TraceMate organization when accessible. If the owner is unclear or access is denied, confirm the intended repository with the project lead.
+3. Reuse the existing private repository. After confirming the owner and that the repository is absent, create it with the command below. Keep any existing repository's visibility and history intact. If its description needs updating, use `gh repo edit OWNER/TraceMate --description "Desktop meeting capture and review for student project teams"`.
+
+   ```sh
+   gh repo create OWNER/TraceMate --private --description "Desktop meeting capture and review for student project teams"
+   ```
+
+4. For HTTPS Git authentication, run `gh auth setup-git --hostname github.com`. If `origin` is absent, add the verified repository URL with `git remote add origin https://github.com/OWNER/TraceMate.git`. Check `git remote -v` and `git ls-remote origin` before pushing.
+5. For a confirmed empty remote, publish the local bootstrap branches with `git push --atomic -u origin main dev` and verify that `main` is the default branch. For a remote with existing history, fetch and compare its refs first. Preserve its branches and transplant local unpublished commits onto an appropriate branch from the existing integration history if necessary.
+6. Push the actual task branch and open the real pull request to `dev`. For the initial review, `feature/tm-001-foundation` holds the TM-001 foundation and TM-001B workflow commits. Verify the push with `git ls-remote --heads origin`, the pull request with `gh pr view`, and the CI run with `gh pr checks`.
+
+## Configure branch protection
+
+On GitHub, open **Settings → Branches → Add branch protection rule**. Create separate rules using the exact branch name `dev` or `main`. Review any existing rule before editing it.
+
+1. Turn on **Require a pull request before merging** and **Require approvals**, then select **1** approval.
+2. Turn on **Require conversation resolution before merging**.
+3. Turn on **Do not allow bypassing the above settings** to include administrators and roles with bypass permissions where supported. Keep **Allow force pushes**, **Allow deletions**, and pull request bypass lists disabled or empty.
+4. Verify that **TraceMate CI** has passed on a real pull request. Then turn on **Require status checks to pass before merging**, add **TraceMate CI**, and select **GitHub Actions** as the expected source when offered. The check aggregates the operating-system matrix. For pull requests targeting `main`, it also requires the head to be this repository's `dev`.
+5. Save the rules. Reopen both rules to confirm the options, or verify them with these commands from the repository.
+
+   ```sh
+   gh api repos/OWNER/TraceMate/branches/main/protection
+   gh api repos/OWNER/TraceMate/branches/dev/protection
+   ```
+
+If the private repository plan or your permissions block protections, follow the review policy manually while an authorized owner resolves access. Add `.github/CODEOWNERS` once the project lead supplies verified users or teams with write access. [GitHub private-repository plan requirements and settings](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/managing-a-branch-protection-rule)

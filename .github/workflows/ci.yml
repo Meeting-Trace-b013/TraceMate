@@ -2,26 +2,66 @@ name: CI
 
 on:
   pull_request:
+    branches: [dev, main]
+    types: [opened, reopened, synchronize, edited, ready_for_review]
   push:
+    branches: [main, dev, 'feature/**', 'fix/**', 'docs/**', 'chore/**']
 
 permissions:
   contents: read
 
 jobs:
   verify:
+    name: Verify (${{ matrix.os }})
     strategy:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v6
         with:
           node-version-file: .nvmrc
           cache: npm
-      - run: npm ci
-      - run: npm run lint
-      - run: npm run format:check
-      - run: npm run typecheck
-      - run: npm test
-      - run: npm run build
+      - name: Install locked dependencies
+        run: npm ci
+      - name: Lint
+        run: npm run lint
+      - name: Check formatting
+        run: npm run format:check
+      - name: Type-check
+        run: npm run typecheck
+      - name: Test
+        run: npm test
+      - name: Build
+        run: npm run build
+
+  required:
+    name: TraceMate CI
+    if: ${{ always() }}
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Check validation and release source
+        env:
+          VERIFY_RESULT: ${{ needs.verify.result }}
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_REF: ${{ github.head_ref }}
+          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          if [[ "$EVENT_NAME" == 'pull_request' && "$BASE_REF" == 'main' ]]; then
+            if [[ "$HEAD_REF" != 'dev' || "$HEAD_REPOSITORY" != "$REPOSITORY" ]]; then
+              echo 'Only the dev branch of this repository can be promoted to main.'
+              exit 1
+            fi
+          fi
+
+          if [[ "$VERIFY_RESULT" != 'success' ]]; then
+            echo "The validation matrix finished with result: $VERIFY_RESULT"
+            exit 1
+          fi

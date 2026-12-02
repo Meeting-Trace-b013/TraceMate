@@ -23,3 +23,13 @@ Each consenting participant's desktop captures its own microphone, tracks local 
 - Keep Electron context isolation and sandboxing enabled and renderer Node integration disabled. Route privileged operations through small, typed preload methods, validate IPC senders, and grant permissions only as required by an approved capability.
 - Add or update focused Vitest coverage for implemented behavior. Run relevant commands and verify visible changes through their normal entry points. The baseline checks are `npm run lint`, `npm run format:check`, `npm run typecheck`, `npm test`, and `npm run build`. Distinguish local success from checks that were unverified.
 - Record significant decisions and label unresolved options as proposed. Update documentation when commands or behavior change. Describe only implemented and verified capabilities as complete.
+
+## Git and GitHub Workflow — Mandatory
+
+Follow the [Git workflow](docs/development/GIT_WORKFLOW.md) for every implementation task.
+
+1. Inspect the branch, Git status, and existing local work. Fetch from `origin` when available. Continue on the appropriate task branch or create one from the latest `origin/dev`. Preserve unrelated teammate changes.
+2. Implement the requested scope, update relevant tests and documentation, and record significant decisions. Run the relevant validation commands. Report any failing or skipped checks and preserve work on the task branch if blocked.
+3. Review the diff and check staged changes for credentials, local environment files, generated output, and unrelated edits. Stage only task files and create descriptive Conventional Commits with the task ID where applicable.
+4. After validation passes, automatically push the task branch when authenticated and authorized, then create or update its pull request targeting `dev`. Leave protected-branch merges to maintainers and treat any explicitly requested manual merge as a separate operation. Never enable auto-merge, force-push, rewrite teammates' commits, or push directly to `main` or `dev` during normal development.
+5. Report the actual commit hashes, pushed branch, pull request URL, and check results. Include the actual reason for any failed or skipped Git or GitHub operation.

@@ -121,3 +121,7 @@ scripts/                     Reserved for repository automation
 | Compose reports a port conflict       | Choose available host ports using `POSTGRES_PORT` or `REDIS_PORT`.                                                 |
 
 See [development notes](docs/development/README.md) for workspace build order and local verification.
+
+## Contributing
+
+Use a task branch and open a reviewed pull request to `dev`. See [CONTRIBUTING.md](CONTRIBUTING.md) for local checks and [the Git workflow](docs/development/GIT_WORKFLOW.md) for branch conventions, release promotion, and repository setup.
