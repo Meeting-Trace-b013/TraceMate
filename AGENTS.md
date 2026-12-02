@@ -6,6 +6,12 @@ TraceMate helps student and project teams capture meetings and turn discussions 
 
 Each consenting participant's desktop captures its own microphone, tracks local recording state and interruptions, and uploads chunks to the central API. Asynchronous server processing aligns participant audio and builds a meeting timeline. A custom meeting bot is outside the approved architecture. Validate system-level and conferencing-platform mute detection independently before treating it as reliable.
 
+## System design and contracts
+
+Read the [demo story](docs/DEMO_STORY.md), [system architecture](docs/architecture/SYSTEM_ARCHITECTURE.md) and [decision register](docs/decisions/README.md) before changing capture, consent, processing or review. Follow accepted decisions and take proposed or deferred policies to the team before relying on them. The four project roles, six extraction types and their mappings still need definition.
+
+Check the [OpenAPI proposal](docs/api/openapi.yaml), [exported contracts](packages/contracts/src/index.ts) and [relational design](docs/architecture/DATABASE_DESIGN.md) together when changing a boundary. Use the [test strategy](docs/TEST_STRATEGY.md) for coverage, hardware verification and multilingual evaluation. Mark an operation implemented after its handler and behavior are verified.
+
 ## Stack and layout
 
 - `apps/desktop` uses Electron, React, strict TypeScript, Vite, and CSS. Keep main, preload, and renderer responsibilities separate.
