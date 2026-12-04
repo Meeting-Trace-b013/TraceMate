@@ -105,7 +105,7 @@ npm test
 npm run build
 ```
 
-Vitest covers API behavior, the desktop health client, and the OpenAPI contract. GitHub Actions runs the same checks and builds on Linux, macOS, and Windows. Build output goes to `apps/api/dist`, `apps/desktop/out`, and the two package `dist` directories.
+Vitest covers API behavior, the desktop health client, and the OpenAPI contract. GitHub Actions runs the same checks and builds on Linux, macOS, and Windows, plus a Linux smoke check for PostgreSQL and Redis. See the [test strategy](docs/TEST_STRATEGY.md) for test discovery and verification responsibilities. Build output goes to `apps/api/dist`, `apps/desktop/out`, and the two package `dist` directories.
 
 After building, run `npm run start:api` to launch the compiled API. In another terminal, run `npm run start:desktop` to build and preview the desktop app in production mode.
 

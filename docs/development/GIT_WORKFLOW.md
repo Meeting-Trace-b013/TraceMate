@@ -17,12 +17,13 @@ Use lowercase, hyphen-separated names and include a task ID when available. Keep
 
 1. Check `git status --short --branch` and run `git fetch --prune origin`. Preserve any teammate changes. If unrelated edits prevent a safe branch switch, use a separate Git worktree or coordinate with the owner of the changes.
 2. Create the task branch from the latest integration branch, for example `git switch -c feature/tm-002-api-contracts origin/dev`. Resume an existing task branch when one already exists.
-3. Implement the task, add or update relevant tests and docs, and record significant decisions. Run lint, formatting, type checking, tests, and the build as applicable.
+3. Implement the task and meet the [Definition of done](../../CONTRIBUTING.md#definition-of-done). Update the affected tests, CI, contracts and docs. Run the applicable checks and verify the acceptance criteria.
 4. Review the diff and stage only task files. Check `git diff --cached --check` and `git diff --cached` for unrelated changes, generated files, and credentials before committing.
 5. Use Conventional Commits, such as `feat(api): define meeting contracts (TM-002)` or `docs(architecture): describe participant capture (TM-003)`. Keep independently reviewable changes in separate commits.
 6. Push with `git push -u origin <task-branch>`. Open or update the pull request targeting `dev`, using `gh pr create --base dev --head <task-branch>` for a new pull request. Include the task ID, changes, and exact verification results. Record the commit hash, pushed branch, and pull request URL.
+7. Check GitHub Actions for the latest PR commit, for example with `gh pr checks --watch`. Inspect failed job steps and distinguish changes that need a fix from runner failures. Fix regressions on the same branch and validate the new commit. Rerun a transient failure on GitHub and confirm its result. Report local, CI and manual evidence separately.
 
-When checks fail, preserve the task work and report the failure. Report authentication, push, and pull request errors verbatim with any credentials redacted.
+If a check stays blocked, preserve work on the task branch and report the blocker and any unverified behavior. Report authentication, push, and pull request errors verbatim with any credentials redacted.
 
 ## Handle conflicts and reviews
 
@@ -54,7 +55,7 @@ When setting up protection, use a separate rule for each branch under **Settings
 1. Turn on **Require a pull request before merging** for both branches. For a new `main` rule, turn on **Require approvals** and select **1** approval. The documented `dev` policy requires passing checks and treats teammate approval as optional.
 2. Turn on **Require conversation resolution before merging**.
 3. Turn on **Do not allow bypassing the above settings** to include administrators and roles with bypass permissions where supported. Keep **Allow force pushes**, **Allow deletions**, and pull request bypass lists disabled or empty.
-4. Verify that **TraceMate CI** has passed on a real pull request. Then turn on **Require status checks to pass before merging**, add **TraceMate CI**, and select **GitHub Actions** as the expected source when offered. The check aggregates the operating-system matrix. For pull requests targeting `main`, it also requires the head to be this repository's `dev`.
+4. Verify that **TraceMate CI** has passed on a real pull request. Then turn on **Require status checks to pass before merging**, add **TraceMate CI**, and select **GitHub Actions** as the expected source when offered. The check aggregates the operating-system matrix and the PostgreSQL and Redis smoke check. For pull requests targeting `main`, it also requires the head to be this repository's `dev`.
 5. Save the rules. Reopen both rules to confirm the options, or verify them with these commands from the repository.
 
    ```sh
