@@ -5,7 +5,7 @@
 | Branch      | Purpose                                                                                         |
 | ----------- | ----------------------------------------------------------------------------------------------- |
 | `main`      | Stable milestone releases promoted from this repository's `dev` through a reviewed pull request |
-| `dev`       | Integration branch for reviewed, CI-verified task pull requests                                 |
+| `dev`       | Integration branch for task pull requests that pass required CI                                 |
 | `feature/*` | New functionality, for example `feature/tm-002-api-contracts`                                   |
 | `fix/*`     | Bug fixes, for example `fix/recording-interruption`                                             |
 | `docs/*`    | Documentation changes, for example `docs/meeting-consent`                                       |
@@ -28,7 +28,10 @@ When checks fail, preserve the task work and report the failure. Report authenti
 
 From the task branch, fetch and merge the latest integration changes with `git fetch --prune origin` and `git merge origin/dev`. Resolve the conflicts in context. Stage the resolved files, run the checks again, and finish the merge with `git commit`. If the resolution is unclear, use `git merge --abort` and coordinate with the other contributor. Preserve published history and use a regular push.
 
-A maintainer can merge to `dev` after at least one teammate with write access approves, **TraceMate CI** passes, and all review conversations are resolved. For a milestone release, open a `dev` → `main` pull request in the same repository and apply the same review and check requirements. Use a merge commit for the promotion to preserve shared release ancestry. Merges are performed manually by an authorized maintainer.
+Authorized maintainers merge pull requests manually. Resolve any open review conversations first and verify that **TraceMate CI** and any other required CI checks pass for the current changes. Preserve the source branch and its history. Never force-push or merge changes with failing checks.
+
+- **`dev`.** Teammate approval is encouraged and optional once required CI passes.
+- **`main`.** Open a milestone promotion pull request from this repository's `dev`. Require at least one teammate with write access to approve the current changes and require successful CI. Use a merge commit to preserve release ancestry.
 
 ## First-time GitHub setup
 
@@ -46,9 +49,9 @@ A maintainer can merge to `dev` after at least one teammate with write access ap
 
 ## Configure branch protection
 
-On GitHub, open **Settings → Branches → Add branch protection rule**. Create separate rules using the exact branch name `dev` or `main`. Review any existing rule before editing it.
+When setting up protection, use a separate rule for each branch under **Settings → Branches → Add branch protection rule**. Review existing protections and leave them in force.
 
-1. Turn on **Require a pull request before merging** and **Require approvals**, then select **1** approval.
+1. Turn on **Require a pull request before merging** for both branches. For a new `main` rule, turn on **Require approvals** and select **1** approval. The documented `dev` policy requires passing checks and treats teammate approval as optional.
 2. Turn on **Require conversation resolution before merging**.
 3. Turn on **Do not allow bypassing the above settings** to include administrators and roles with bypass permissions where supported. Keep **Allow force pushes**, **Allow deletions**, and pull request bypass lists disabled or empty.
 4. Verify that **TraceMate CI** has passed on a real pull request. Then turn on **Require status checks to pass before merging**, add **TraceMate CI**, and select **GitHub Actions** as the expected source when offered. The check aggregates the operating-system matrix. For pull requests targeting `main`, it also requires the head to be this repository's `dev`.

@@ -136,4 +136,4 @@ See [development notes](docs/development/README.md) for workspace build order an
 
 ## Contributing
 
-Use a task branch and open a reviewed pull request to `dev`. See [CONTRIBUTING.md](CONTRIBUTING.md) for local checks and [the Git workflow](docs/development/GIT_WORKFLOW.md) for branch conventions, release promotion, and repository setup.
+Use a task branch and open a pull request to `dev`. See [CONTRIBUTING.md](CONTRIBUTING.md) for local checks and [the Git workflow](docs/development/GIT_WORKFLOW.md) for branch conventions, release promotion, and repository setup.
