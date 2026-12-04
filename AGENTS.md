@@ -12,6 +12,10 @@ Read the [demo story](docs/DEMO_STORY.md), [system architecture](docs/architectu
 
 Check the [OpenAPI proposal](docs/api/openapi.yaml), [exported contracts](packages/contracts/src/index.ts) and [relational design](docs/architecture/DATABASE_DESIGN.md) together when changing a boundary. Use the [test strategy](docs/TEST_STRATEGY.md) for coverage, hardware verification and multilingual evaluation. Mark an operation implemented after its handler and behavior are verified.
 
+## Documentation impact on every task
+
+Check the [SRS](docs/requirements/SRS.md), [traceability matrix](docs/requirements/TRACEABILITY.md), [thesis](docs/thesis/README.md), architecture and ADRs for impact at intake and before opening the PR. Update affected documents, evidence links and the changelog together, or explain briefly in the PR why no update is needed. Follow the [documentation workflow](docs/DOCUMENTATION.md) for requirement IDs, approval status, verification evidence and versions.
+
 ## Stack and layout
 
 - `apps/desktop` uses Electron, React, strict TypeScript, Vite, and CSS. Keep main, preload, and renderer responsibilities separate.

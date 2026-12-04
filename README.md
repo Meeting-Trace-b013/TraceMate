@@ -25,6 +25,8 @@ TM-002 defines the target for the first two-laptop demo. Only the health operati
 | [OpenAPI v1](docs/api/openapi.yaml) and [shared TypeScript contracts](packages/contracts/src/system.ts)                     | Review endpoint authorization, wire fields, error handling and retry behavior.      |
 | [Test strategy](docs/TEST_STRATEGY.md)                                                                                      | Find the two-laptop protocol and bilingual speech and extraction evaluation.        |
 
+The [SRS](docs/requirements/SRS.md) and [traceability matrix](docs/requirements/TRACEABILITY.md) connect the demo to acceptance criteria and tests. The [graduation thesis](docs/thesis/README.md) contains the seven-chapter manuscript. See the [documentation workflow and versioning conventions](docs/DOCUMENTATION.md) for updates.
+
 ## Prerequisites
 
 - Git

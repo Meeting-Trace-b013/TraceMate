@@ -1,0 +1,7 @@
+# 4. System design
+
+The accepted recording topology places the capture boundary on each consenting participant’s desktop. The central system receives their audio and processes it asynchronously. Independent tracks preserve a source identity through upload. They also introduce a time-alignment problem because the devices have separate clocks and network delays. [Participant-side recording](../decisions/001-participant-recording.md)
+
+The proposed design retains a session anchor, per-chunk offsets and clock uncertainty. Two overlapping intervals can then coexist on a common timeline. Clock confidence and cross-microphone pickup affect how a reviewer should interpret a speaker label. The team still needs hardware evidence before selecting a synchronization tolerance. [Clock alignment](../decisions/010-clock-alignment.md) and [speaker overlap](../decisions/009-speaker-overlap.md)
+
+The proposed relational model connects each extracted item to evidence from its processing job. Approval can create a task in the same transaction as the review record. A unique source item and expected item revision protect against duplicate tasks when two reviewers act concurrently. The diagrams, transaction boundaries and alternatives are maintained in the [system architecture](../architecture/SYSTEM_ARCHITECTURE.md), [database design](../architecture/DATABASE_DESIGN.md) and [decision register](../decisions/README.md).

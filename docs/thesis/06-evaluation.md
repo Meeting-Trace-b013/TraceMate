@@ -1,0 +1,7 @@
+# 6. Evaluation
+
+The first evaluation should follow two consenting testers from join through review. Prepare a bilingual reference script in advance, mark overlaps and ambiguous fields, and withhold the reference from inference. Capture start/end cues on both devices. Separately repeat the run with a missed upload, device loss or withdrawal. Recording OS, device, model version and software revision makes each observation interpretable. [Two-laptop protocol](../TEST_STRATEGY.md#two-laptop-protocol)
+
+The analysis will distinguish lost input, recognition error and unsupported extraction. A missing input can explain a missing task even if the extractor behaved correctly on the available text. Inspect coverage first, then score the transcript against the labeled reference, then inspect evidence and item fields. Report sample counts alongside language-specific recognition errors, overlap attribution, inter-track skew and item precision and recall. Predeclare normalization and matching rules. [Speech and extraction evaluation](../TEST_STRATEGY.md#speech-and-extraction-evaluation)
+
+**Results pending.** There are no two-laptop measurements, model scores or reviewer study results for this baseline. Add dated run IDs, conditions, observations, failure cases and limitations after execution. The scripted sample and hardware configuration will bound any conclusions. Repository tests establish software behavior only within their tested scope. [Evidence matrix](../requirements/TRACEABILITY.md)
