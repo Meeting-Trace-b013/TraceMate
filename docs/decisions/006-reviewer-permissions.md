@@ -20,4 +20,4 @@ Explicit checks and history support accountability but need a maintained capabil
 
 ## Risks
 
-The four role names, grants, self-review rules and task-producing extraction types need team approval. A demo account acting as leader and reviewer requires both capabilities.
+The four role names, grants, self-review rules and task-producing extraction types need team approval. A demo account acting as leader and reviewer requires both capabilities and approval of that combination. A meeting leadership label alone grants no review authority in the proposal.

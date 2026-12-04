@@ -6,10 +6,10 @@ TM-001 provides the desktop shell, versioned API health check, shared TypeScript
 
 ## Architecture
 
-- **Desktop** uses Electron, React, TypeScript, and Vite. The renderer calls a narrow preload bridge. Electron's main process performs the health request.
-- **API** uses Fastify and TypeScript with structured logs and a versioned REST API. `GET /api/v1/health` reports API liveness. Compose checks PostgreSQL and Redis independently.
-- **Infrastructure** uses Docker Compose to run PostgreSQL locally with a persistent volume and Redis for future background processing.
-- **Shared packages** hold cross-application API contracts and reusable utilities. Future Python workers have dedicated directories under `services/`.
+- **Desktop** uses Electron, React, TypeScript, Vite and plain CSS. The implemented shell checks API health through a narrow preload bridge. Recording and meeting screens are planned.
+- **Main API** uses Node.js, Fastify and TypeScript. The implemented `GET /api/v1/health` reports API liveness.
+- **Infrastructure** runs PostgreSQL and Redis in local Docker Compose. App persistence and Redis job coordination are planned.
+- **AI processing** is planned in separate Python speech and extraction workers. The directories under `services/` are reserved for them.
 
 The approved recording design has each consenting participant's desktop capture and upload its own microphone audio. See the [architecture overview](docs/architecture/overview.md) and [design decision notes](docs/decisions/README.md).
 

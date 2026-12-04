@@ -6,6 +6,14 @@ TraceMate is an npm workspace monorepo with separate desktop and API application
 
 Fastify serves `GET /api/v1/health`, logs structured request and error information, and shuts down on SIGINT or SIGTERM. It can start independently of Docker. PostgreSQL and Redis run as separate Compose services with independent health checks.
 
+| Component          | Intended technology                             | Delivery on `dev`                                                                                                                                                                                                |
+| ------------------ | ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Desktop            | Electron, React, TypeScript, Vite and plain CSS | Implemented desktop shell and health panel. Capture and meeting screens are planned. Microphone access is currently denied by Electron's permission policy.                                                      |
+| Main API           | Node.js, Fastify and TypeScript                 | Implemented versioned health endpoint. The other operations are proposed. Python FastAPI is outside the main API stack.                                                                                          |
+| Relational storage | PostgreSQL                                      | Implemented local Compose service with a smoke check. API persistence and migrations are planned. The Node-side data access and migration tools are open. SQLAlchemy and Alembic are outside the main API stack. |
+| Job coordination   | Redis                                           | Implemented local Compose service with a smoke check. Job dispatch, retries and worker orchestration are proposed. Celery and a specific Redis queue library have no approved adoption.                          |
+| AI processing      | Separate Python speech and extraction workers   | Planned services. The directories exist. The models, decoder, inference interfaces and model quality remain unverified.                                                                                          |
+
 ```mermaid
 flowchart LR
   Renderer["React renderer"] --> Preload["Electron preload"]
@@ -23,6 +31,6 @@ After consent, each desktop client will record its participant's microphone and 
 
 The plan uses participant-side capture. Mute behavior varies by operating system and conferencing platform and requires separate feasibility testing. A custom meeting bot is outside the approved design.
 
-## Upcoming decisions
+## Design and verification
 
-Database migrations, audio chunk storage, worker coordination, and dependency readiness at the API boundary are open design topics. See the [decision notes](../decisions/README.md).
+This overview records the repository foundation and the stack confirmed in TM-001 and the reconciliation request. The system design describes planned responsibilities and proposed interfaces. Implementation status and verification evidence are tracked per requirement. [System design](SYSTEM_ARCHITECTURE.md), [decision register](../decisions/README.md) and [traceability matrix](../requirements/TRACEABILITY.md)
