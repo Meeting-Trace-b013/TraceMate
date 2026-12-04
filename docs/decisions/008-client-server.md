@@ -1,0 +1,23 @@
+# ADR 008 · Client–server communication
+
+**Status** Proposed
+
+## Problem
+
+The desktop needs authenticated writes, repeatable chunk delivery and visible processing progress across unstable connections.
+
+## Available options
+
+Use versioned REST and polling, add a persistent event channel, or upload directly to private binary storage.
+
+## Recommended solution
+
+Extend the existing Fastify v1 API with authenticated HTTPS JSON, binary PUT per session and sequence, and status polling. Main owns tokens and network operations. Use bounded typed Electron IPC, checksums, server receipts and idempotency keys for retryable creations.
+
+## Trade-offs
+
+Polling and API-mediated binary traffic are simple to operate for two laptops. Increased traffic or larger jobs may later justify direct storage upload or push updates.
+
+## Risks
+
+A client timeout can occur after commit. Replay identical writes, reject conflicting payloads, enforce access on retries and bound upload sizes. Authentication issuer, codec and limits await implementation decisions.

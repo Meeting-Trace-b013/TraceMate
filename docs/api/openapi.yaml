@@ -1,0 +1,2316 @@
+---
+openapi: 3.1.1
+info:
+  title: TraceMate API
+  version: 1.0.0-draft
+  description:
+    TM-002 proposed interface. Only GET /api/v1/health is implemented.
+    UUID identifiers are opaque. UTC timestamps end in Z. Capabilities describe proposed
+    authorization checks. Role and item type registries require approval. Proposed
+    errors include a stable code. The foundation error envelope uses only error and
+    message. Operations without requestBody take no body.
+servers:
+  - url: '/api/v1'
+security:
+  - bearerAuth: []
+paths:
+  '/health':
+    get:
+      operationId: getHealth
+      tags:
+        - Health
+      summary: Get health
+      description: Process liveness. Dependency readiness is separate.
+      x-tracemate-status: implemented
+      x-authorization: Public
+      security: []
+      responses:
+        '200':
+          description: Success.
+          content:
+            application/json:
+              schema:
+                '$ref': '#/components/schemas/HealthResponseV1'
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                enum:
+                  - no-store
+        '500':
+          description: Unexpected internal error.
+          content:
+            application/json:
+              schema:
+                '$ref': '#/components/schemas/FoundationError'
+  '/auth/sessions':
+    post:
+      operationId: signIn
+      tags:
+        - Authentication
+      summary: Sign in
+      description:
+        Start a proposed demo account session. Invalid credentials return
+        a generic 401. Each successful sign-in creates a new session.
+      x-tracemate-status: proposed
+      x-authorization: Public
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              '$ref': '#/components/schemas/SignInRequest'
+      responses:
+        '201':
+          description: Resource created.
+          content:
+            application/json:
+              schema:
+                '$ref': '#/components/schemas/AuthSession'
+        '400':
+          '$ref': '#/components/responses/BadRequest'
+        '401':
+          '$ref': '#/components/responses/Unauthenticated'
+        '429':
+          '$ref': '#/components/responses/RateLimited'
+        default:
+          '$ref': '#/components/responses/Unexpected'
+  '/auth/sessions/current':
+    delete:
+      operationId: signOut
+      tags:
+        - Authentication
+      summary: Sign out
+      description:
+        Revoke the presented session. A repeat using an already revoked
+        token returns 401 and leaves it revoked.
+      x-tracemate-status: proposed
+      x-authorization: Authenticated session owner
+      responses:
+        '204':
+          description: Session revoked.
+        '400':
+          '$ref': '#/components/responses/BadRequest'
+        '401':
+          '$ref': '#/components/responses/Unauthenticated'
+        '403':
+          '$ref': '#/components/responses/Forbidden'
+        default:
+          '$ref': '#/components/responses/Unexpected'
+  '/users/me':
+    get:
+      operationId: getCurrentUser
+      tags:
+        - Authentication
+      summary: Get current user
+      description: Return the actor identity bound to the access token.
+      x-tracemate-status: proposed
+      x-authorization: Authenticated user
+      responses:
+        '200':
+          description: Success.
+          content:
+            application/json:
+              schema:
+                '$ref': '#/components/schemas/User'
+        '400':
+          '$ref': '#/components/responses/BadRequest'
+        '401':
+          '$ref': '#/components/responses/Unauthenticated'
+        '403':
+          '$ref': '#/components/responses/Forbidden'
+        default:
+          '$ref': '#/components/responses/Unexpected'
+  '/time':
+    get:
+      operationId: sampleServerTime
+      tags:
+        - Recording
+      summary: Sample server time
+      description:
+        Return an uncached server wall-clock sample for clock uncertainty
+        estimation.
+      x-tracemate-status: proposed
+      x-authorization: Authenticated user
+      responses:
+        '200':
+          description: Success.
+          content:
+            application/json:
+              schema:
+                '$ref': '#/components/schemas/ServerTime'
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                enum:
+                  - no-store
+        '400':
+          '$ref': '#/components/responses/BadRequest'
+        '401':
+          '$ref': '#/components/responses/Unauthenticated'
+        '403':
+          '$ref': '#/components/responses/Forbidden'
+        default:
+          '$ref': '#/components/responses/Unexpected'
+  '/projects':
+    get:
+      operationId: listProjects
+      tags:
+        - Projects
+      summary: List projects
+      description: List projects visible to the actor.
+      x-tracemate-status: proposed
+      x-authorization: Authenticated user
+      parameters:
+        - '$ref': '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Success.
+          content:
+            application/json:
+              schema:
+                '$ref': '#/components/schemas/ProjectPage'
+        '400':
+          '$ref': '#/components/responses/BadRequest'
+        '401':
+          '$ref': '#/components/responses/Unauthenticated'
+        '403':
+          '$ref': '#/components/responses/Forbidden'
+        default:
+          '$ref': '#/components/responses/Unexpected'
+    post:
+      operationId: createProject
+      tags:
+        - Projects
+      summary: Create project
+      description:
+        Create a project and grant the creator management capabilities
+        atomically. The role key mapping remains open.
+      x-tracemate-status: proposed
+      x-authorization: Authenticated user with project creation permission
+      parameters:
+        - '$ref': '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              '$ref': '#/components/schemas/ProjectCreate'
+      responses:
+        '201':
+          description: Resource created or original response replayed.
+          content:
+            application/json:
+              schema:
+                '$ref': '#/components/schemas/Project'
+        '400':
+          '$ref': '#/components/responses/BadRequest'
+        '401':
+          '$ref': '#/components/responses/Unauthenticated'
+        '403':
+          '$ref': '#/components/responses/Forbidden'
+        '409':
+          '$ref': '#/components/responses/Conflict'
+        default:
+          '$ref': '#/components/responses/Unexpected'
+  '/projects/{projectId}':
+    parameters:
+      - name: projectId
+        in: path
+        required: true
+        schema:
+          '$ref': '#/components/schemas/EntityId'
+    get:
+      operationId: getProject
+      tags:
+        - Projects
+      summary: Get project
+      description: Read one visible project.
+      x-tracemate-status: proposed
+      x-authorization: Project member with read access
+      responses:
+        '200':
+          description: Success.
+          content:
+            application/json:
+              schema:
+                '$ref': '#/components/schemas/Project'
+        '400':
+          '$ref': '#/components/responses/BadRequest'
+        '401':
+          '$ref': '#/components/responses/Unauthenticated'
+        '403':
+          '$ref': '#/components/responses/Forbidden'
+        '404':
+          '$ref': '#/components/responses/NotFound'
+        default:
+          '$ref': '#/components/responses/Unexpected'
+  '/projects/{projectId}/members':
+    parameters:
+      - name: projectId
+        in: path
+        required: true
+        schema:
+          '$ref': '#/components/schemas/EntityId'
+    get:
+      operationId: listMembers
+      tags:
+        - Membership
+      summary: List members
+      description: List membership records.
+      x-tracemate-status: proposed
+      x-authorization: Project member with membership visibility
+      parameters:
+        - '$ref': '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Success.
+          content:
+            application/json:
+              schema:
+                '$ref': '#/components/schemas/ProjectMemberPage'
+        '400':
+          '$ref': '#/components/responses/BadRequest'
+        '401':
+          '$ref': '#/components/responses/Unauthenticated'
+        '403':
+          '$ref': '#/components/responses/Forbidden'
+        '404':
+          '$ref': '#/components/responses/NotFound'
+        default:
+          '$ref': '#/components/responses/Unexpected'
+  '/projects/{projectId}/members/{userId}':
+    parameters:
+      - name: projectId
+        in: path
+        required: true
+        schema:
+          '$ref': '#/components/schemas/EntityId'
+      - name: userId
+        in: path
+        required: true
+        schema:
+          '$ref': '#/components/schemas/EntityId'
+    put:
+      operationId: setMembership
+      tags:
+        - Membership
+      summary: Set membership
+      description:
+        Create or replace the authorized membership. Identical repeats
+        keep the same result and joinedAt. Refuse changes that violate the approved
+        permission model.
+      x-tracemate-status: proposed
+      x-authorization: Project membership manager
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              '$ref': '#/components/schemas/MemberUpsert'
+      responses:
+        '200':
+          description: Membership set.
+          content:
+            application/json:
+              schema:
+                '$ref': '#/components/schemas/ProjectMember'
+        '201':
+          description: Membership created.
+          content:
+            application/json:
+              schema:
+                '$ref': '#/components/schemas/ProjectMember'
+        '400':
+          '$ref': '#/components/responses/BadRequest'
+        '401':
+          '$ref': '#/components/responses/Unauthenticated'
+        '403':
+          '$ref': '#/components/responses/Forbidden'
+        '404':
+          '$ref': '#/components/responses/NotFound'
+        '409':
+          '$ref': '#/components/responses/Conflict'
+        '422':
+          '$ref': '#/components/responses/Unprocessable'
+        default:
+          '$ref': '#/components/responses/Unexpected'
+  '/projects/{projectId}/meetings':
+    parameters:
+      - name: projectId
+        in: path
+        required: true
+        schema:
+          '$ref': '#/components/schemas/EntityId'
+    get:
+      operationId: listMeetings
+      tags:
+        - Meetings
+      summary: List meetings
+      description: List visible meetings.
+      x-tracemate-status: proposed
+      x-authorization: Project member with meeting read access
+      parameters:
+        - '$ref': '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Success.
+          content:
+            application/json:
+              schema:
+                '$ref': '#/components/schemas/MeetingPage'
+        '400':
+          '$ref': '#/components/responses/BadRequest'
+        '401':
+          '$ref': '#/components/responses/Unauthenticated'
+        '403':
+          '$ref': '#/components/responses/Forbidden'
+        '404':
+          '$ref': '#/components/responses/NotFound'
+        default:
+          '$ref': '#/components/responses/Unexpected'
+    post:
+      operationId: createMeeting
+      tags:
+        - Meetings
+      summary: Create meeting
+      description: Schedule a draft meeting in the project.
+      x-tracemate-status: proposed
+      x-authorization: Project member with meeting management capability
+      parameters:
+        - '$ref': '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              '$ref': '#/components/schemas/MeetingCreate'
+      responses:
+        '201':
+          description: Resource created or original response replayed.
+          content:
+            application/json:
+              schema:
+                '$ref': '#/components/schemas/Meeting'
+        '400':
+          '$ref': '#/components/responses/BadRequest'
+        '401':
+          '$ref': '#/components/responses/Unauthenticated'
+        '403':
+          '$ref': '#/components/responses/Forbidden'
+        '404':
+          '$ref': '#/components/responses/NotFound'
+        '409':
+          '$ref': '#/components/responses/Conflict'
+        default:
+          '$ref': '#/components/responses/Unexpected'
+  '/meetings/{meetingId}':
+    parameters:
+      - name: meetingId
+        in: path
+        required: true
+        schema:
+          '$ref': '#/components/schemas/EntityId'
+    get:
+      operationId: getMeeting
+      tags:
+        - Meetings
+      summary: Get meeting
+      description: Read the current meeting state.
+      x-tracemate-status: proposed
+      x-authorization: Project member with meeting read access
+      responses:
+        '200':
+          description: Success.
+          content:
+            application/json:
+              schema:
+                '$ref': '#/components/schemas/Meeting'
+        '400':
+          '$ref': '#/components/responses/BadRequest'
+        '401':
+          '$ref': '#/components/responses/Unauthenticated'
+        '403':
+          '$ref': '#/components/responses/Forbidden'
+        '404':
+          '$ref': '#/components/responses/NotFound'
+        default:
+          '$ref': '#/components/responses/Unexpected'
+    patch:
+      operationId: transitionMeeting
+      tags:
+        - Meetings
+      summary: Transition meeting
+      description:
+        Move scheduled to in_progress or in_progress to ended. Repeating
+        the current target is a no-op. Record actual startedAt and endedAt on their
+        first respective transitions. startsAt is the scheduled time.
+      x-tracemate-status: proposed
+      x-authorization: Project member with meeting management capability
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              '$ref': '#/components/schemas/MeetingTransition'
+      responses:
+        '200':
+          description: Success.
+          content:
+            application/json:
+              schema:
+                '$ref': '#/components/schemas/Meeting'
+        '400':
+          '$ref': '#/components/responses/BadRequest'
+        '401':
+          '$ref': '#/components/responses/Unauthenticated'
+        '403':
+          '$ref': '#/components/responses/Forbidden'
+        '404':
+          '$ref': '#/components/responses/NotFound'
+        '409':
+          '$ref': '#/components/responses/Conflict'
+        default:
+          '$ref': '#/components/responses/Unexpected'
+  '/meetings/{meetingId}/participants/me':
+    parameters:
+      - name: meetingId
+        in: path
+        required: true
+        schema:
+          '$ref': '#/components/schemas/EntityId'
+    put:
+      operationId: joinMeeting
+      tags:
+        - Participation
+      summary: Join meeting
+      description:
+        Create or return the actor’s participant record while the meeting
+        accepts joins. Joining never grants consent.
+      x-tracemate-status: proposed
+      x-authorization: Project member permitted to join
+      responses:
+        '200':
+          description: Existing participant.
+          content:
+            application/json:
+              schema:
+                '$ref': '#/components/schemas/MeetingParticipant'
+        '201':
+          description: Participant joined.
+          content:
+            application/json:
+              schema:
+                '$ref': '#/components/schemas/MeetingParticipant'
+        '400':
+          '$ref': '#/components/responses/BadRequest'
+        '401':
+          '$ref': '#/components/responses/Unauthenticated'
+        '403':
+          '$ref': '#/components/responses/Forbidden'
+        '404':
+          '$ref': '#/components/responses/NotFound'
+        '409':
+          '$ref': '#/components/responses/Conflict'
+        default:
+          '$ref': '#/components/responses/Unexpected'
+  '/meetings/{meetingId}/participants':
+    parameters:
+      - name: meetingId
+        in: path
+        required: true
+        schema:
+          '$ref': '#/components/schemas/EntityId'
+    get:
+      operationId: listParticipants
+      tags:
+        - Participation
+      summary: List participants
+      description:
+        List participant state. Consent event history has more restrictive
+        access.
+      x-tracemate-status: proposed
+      x-authorization: Project member with attendance visibility
+      parameters:
+        - '$ref': '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Success.
+          content:
+            application/json:
+              schema:
+                '$ref': '#/components/schemas/MeetingParticipantPage'
+        '400':
+          '$ref': '#/components/responses/BadRequest'
+        '401':
+          '$ref': '#/components/responses/Unauthenticated'
+        '403':
+          '$ref': '#/components/responses/Forbidden'
+        '404':
+          '$ref': '#/components/responses/NotFound'
+        default:
+          '$ref': '#/components/responses/Unexpected'
+  '/meetings/{meetingId}/consent-notice':
+    parameters:
+      - name: meetingId
+        in: path
+        required: true
+        schema:
+          '$ref': '#/components/schemas/EntityId'
+    get:
+      operationId: getConsentNotice
+      tags:
+        - Consent
+      summary: Get consent notice
+      description:
+        Return the current recording and processing notice to display before
+        requesting consent.
+      x-tracemate-status: proposed
+      x-authorization: Project member permitted to join
+      responses:
+        '200':
+          description: Success.
+          content:
+            application/json:
+              schema:
+                '$ref': '#/components/schemas/ConsentNotice'
+        '400':
+          '$ref': '#/components/responses/BadRequest'
+        '401':
+          '$ref': '#/components/responses/Unauthenticated'
+        '403':
+          '$ref': '#/components/responses/Forbidden'
+        '404':
+          '$ref': '#/components/responses/NotFound'
+        default:
+          '$ref': '#/components/responses/Unexpected'
+  '/participants/{participantId}/consents':
+    parameters:
+      - name: participantId
+        in: path
+        required: true
+        schema:
+          '$ref': '#/components/schemas/EntityId'
+    post:
+      operationId: recordConsent
+      tags:
+        - Consent
+      summary: Record consent
+      description:
+        Append an explicit grant, decline or withdrawal against the notice
+        version. Stale notices conflict. Withdrawal blocks new capture and uploads
+        and quarantines affected sessions.
+      x-tracemate-status: proposed
+      x-authorization: Participant owner only
+      parameters:
+        - '$ref': '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              '$ref': '#/components/schemas/ConsentWrite'
+      responses:
+        '201':
+          description: Resource created or original response replayed.
+          content:
+            application/json:
+              schema:
+                '$ref': '#/components/schemas/ConsentRecord'
+        '400':
+          '$ref': '#/components/responses/BadRequest'
+        '401':
+          '$ref': '#/components/responses/Unauthenticated'
+        '403':
+          '$ref': '#/components/responses/Forbidden'
+        '404':
+          '$ref': '#/components/responses/NotFound'
+        '409':
+          '$ref': '#/components/responses/Conflict'
+        default:
+          '$ref': '#/components/responses/Unexpected'
+  '/participants/{participantId}/recording-sessions':
+    parameters:
+      - name: participantId
+        in: path
+        required: true
+        schema:
+          '$ref': '#/components/schemas/EntityId'
+    post:
+      operationId: openRecordingSession
+      tags:
+        - Recording
+      summary: Open recording session
+      description:
+        Open a track for an active meeting. Start time is the estimated
+        server UTC epoch of the first sample. Use one active session per participant.
+        Unsupported formats return 422.
+      x-tracemate-status: proposed
+      x-authorization: Participant owner with current matching consent
+      parameters:
+        - '$ref': '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              '$ref': '#/components/schemas/RecordingSessionCreate'
+      responses:
+        '201':
+          description: Resource created or original response replayed.
+          content:
+            application/json:
+              schema:
+                '$ref': '#/components/schemas/RecordingSession'
+        '400':
+          '$ref': '#/components/responses/BadRequest'
+        '401':
+          '$ref': '#/components/responses/Unauthenticated'
+        '403':
+          '$ref': '#/components/responses/Forbidden'
+        '404':
+          '$ref': '#/components/responses/NotFound'
+        '409':
+          '$ref': '#/components/responses/Conflict'
+        '422':
+          '$ref': '#/components/responses/Unprocessable'
+        default:
+          '$ref': '#/components/responses/Unexpected'
+  '/recording-sessions/{sessionId}':
+    parameters:
+      - name: sessionId
+        in: path
+        required: true
+        schema:
+          '$ref': '#/components/schemas/EntityId'
+    get:
+      operationId: getRecordingStatus
+      tags:
+        - Recording
+      summary: Get recording status
+      description:
+        Report finalized manifest coverage and inclusive missing sequence
+        ranges. Before finalization the expected count is null and missing ranges
+        and reported capture gaps are empty. No raw audio is exposed.
+      x-tracemate-status: proposed
+      x-authorization:
+        Participant owner or meeting manager with recording status
+        access
+      responses:
+        '200':
+          description: Success.
+          content:
+            application/json:
+              schema:
+                '$ref': '#/components/schemas/RecordingStatus'
+        '400':
+          '$ref': '#/components/responses/BadRequest'
+        '401':
+          '$ref': '#/components/responses/Unauthenticated'
+        '403':
+          '$ref': '#/components/responses/Forbidden'
+        '404':
+          '$ref': '#/components/responses/NotFound'
+        default:
+          '$ref': '#/components/responses/Unexpected'
+  '/recording-sessions/{sessionId}/chunks/{sequence}':
+    parameters:
+      - name: sessionId
+        in: path
+        required: true
+        schema:
+          '$ref': '#/components/schemas/EntityId'
+      - name: sequence
+        in: path
+        required: true
+        schema:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+    put:
+      operationId: uploadAudioChunk
+      tags:
+        - Audio
+      summary: Upload audio chunk
+      description:
+        Store one immutable zero-indexed chunk, even after finalization
+        if listed in the manifest and upload cutoff permits it. Same checksum, length
+        and timing returns the existing receipt. A change returns 409. Validate bytes
+        and timing, then acknowledge only after durable storage and metadata commit.
+      x-tracemate-status: proposed
+      x-authorization: Participant owner with current matching consent
+      responses:
+        '200':
+          description: Existing receipt.
+          content:
+            application/json:
+              schema:
+                '$ref': '#/components/schemas/AudioChunkMetadata'
+        '201':
+          description: Stored receipt.
+          content:
+            application/json:
+              schema:
+                '$ref': '#/components/schemas/AudioChunkMetadata'
+        '400':
+          '$ref': '#/components/responses/BadRequest'
+        '401':
+          '$ref': '#/components/responses/Unauthenticated'
+        '403':
+          '$ref': '#/components/responses/Forbidden'
+        '404':
+          '$ref': '#/components/responses/NotFound'
+        '409':
+          '$ref': '#/components/responses/Conflict'
+        '413':
+          '$ref': '#/components/responses/TooLarge'
+        '415':
+          '$ref': '#/components/responses/UnsupportedMediaType'
+        '422':
+          '$ref': '#/components/responses/Unprocessable'
+        '429':
+          '$ref': '#/components/responses/RateLimited'
+        '503':
+          '$ref': '#/components/responses/Unavailable'
+        default:
+          '$ref': '#/components/responses/Unexpected'
+      parameters:
+        - name: X-Chunk-SHA256
+          in: header
+          required: true
+          schema:
+            '$ref': '#/components/schemas/Sha256'
+          description: Lowercase hexadecimal SHA-256 of the request bytes.
+        - name: X-Chunk-Start-Ms
+          in: header
+          required: true
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 9007199254740991
+          description: Monotonic offset from session start in milliseconds.
+        - name: X-Chunk-Duration-Ms
+          in: header
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 9007199254740991
+          description: Duration in milliseconds.
+      requestBody:
+        required: true
+        description:
+          Send the bytes with Content-Type application/octet-stream. The
+          session mediaType identifies their audio encoding. The server validates
+          size and hashes the bytes.
+        content:
+          application/octet-stream: {}
+  '/recording-sessions/{sessionId}/finalization':
+    parameters:
+      - name: sessionId
+        in: path
+        required: true
+        schema:
+          '$ref': '#/components/schemas/EntityId'
+    put:
+      operationId: finalizeRecordingSession
+      tags:
+        - Recording
+      summary: Finalize recording session
+      description:
+        Freeze the expected chunk count. Valid sequence numbers run from
+        zero through count minus one. Identical repeats report current coverage. A
+        conflicting count or gap list returns 409. Each gap spans monotonic offsets
+        with end greater than start. A deliberate pause is expected. An unexpected
+        interruption counts as incomplete coverage. Finalization ends capture and
+        may precede upload completion.
+      x-tracemate-status: proposed
+      x-authorization: Participant owner with current matching consent
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              '$ref': '#/components/schemas/RecordingFinalize'
+      responses:
+        '200':
+          description: Success.
+          content:
+            application/json:
+              schema:
+                '$ref': '#/components/schemas/RecordingStatus'
+        '400':
+          '$ref': '#/components/responses/BadRequest'
+        '401':
+          '$ref': '#/components/responses/Unauthenticated'
+        '403':
+          '$ref': '#/components/responses/Forbidden'
+        '404':
+          '$ref': '#/components/responses/NotFound'
+        '409':
+          '$ref': '#/components/responses/Conflict'
+        default:
+          '$ref': '#/components/responses/Unexpected'
+  '/meetings/{meetingId}/processing-jobs':
+    parameters:
+      - name: meetingId
+        in: path
+        required: true
+        schema:
+          '$ref': '#/components/schemas/EntityId'
+    post:
+      operationId: requestProcessing
+      tags:
+        - Processing
+      summary: Request processing
+      description:
+        Accept an ended meeting with eligible recordings. Record an immutable
+        input manifest. A new job for an already active meeting conflicts. Explicit
+        partial processing is provisional and requires a nonempty eligible input plus
+        disclosed omissions.
+      x-tracemate-status: proposed
+      x-authorization: Meeting manager with processing capability
+      parameters:
+        - '$ref': '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              '$ref': '#/components/schemas/ProcessingCreate'
+      responses:
+        '202':
+          description: Processing accepted or original response replayed.
+          content:
+            application/json:
+              schema:
+                '$ref': '#/components/schemas/ProcessingJob'
+        '400':
+          '$ref': '#/components/responses/BadRequest'
+        '401':
+          '$ref': '#/components/responses/Unauthenticated'
+        '403':
+          '$ref': '#/components/responses/Forbidden'
+        '404':
+          '$ref': '#/components/responses/NotFound'
+        '409':
+          '$ref': '#/components/responses/Conflict'
+        '503':
+          '$ref': '#/components/responses/Unavailable'
+        default:
+          '$ref': '#/components/responses/Unexpected'
+  '/processing-jobs/{jobId}':
+    parameters:
+      - name: jobId
+        in: path
+        required: true
+        schema:
+          '$ref': '#/components/schemas/EntityId'
+    get:
+      operationId: getProcessingJob
+      tags:
+        - Processing
+      summary: Get processing job
+      description:
+        Read the authorized job and coverage status. Poll at a bounded
+        interval.
+      x-tracemate-status: proposed
+      x-authorization: Project member with processing status access
+      responses:
+        '200':
+          description: Success.
+          content:
+            application/json:
+              schema:
+                '$ref': '#/components/schemas/ProcessingJob'
+        '400':
+          '$ref': '#/components/responses/BadRequest'
+        '401':
+          '$ref': '#/components/responses/Unauthenticated'
+        '403':
+          '$ref': '#/components/responses/Forbidden'
+        '404':
+          '$ref': '#/components/responses/NotFound'
+        default:
+          '$ref': '#/components/responses/Unexpected'
+  '/processing-jobs/{jobId}/transcript-segments':
+    parameters:
+      - name: jobId
+        in: path
+        required: true
+        schema:
+          '$ref': '#/components/schemas/EntityId'
+    get:
+      operationId: listTranscriptSegments
+      tags:
+        - Transcripts
+      summary: List transcript segments
+      description:
+        Read timestamped segments for one job after speech outputs are
+        committed. Offsets are relative to the meeting timeline. Overlap is allowed.
+        A not-ready transcript returns 409.
+      x-tracemate-status: proposed
+      x-authorization: Project member with transcript read access
+      parameters:
+        - '$ref': '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Success.
+          content:
+            application/json:
+              schema:
+                '$ref': '#/components/schemas/TranscriptSegmentPage'
+        '400':
+          '$ref': '#/components/responses/BadRequest'
+        '401':
+          '$ref': '#/components/responses/Unauthenticated'
+        '403':
+          '$ref': '#/components/responses/Forbidden'
+        '404':
+          '$ref': '#/components/responses/NotFound'
+        '409':
+          '$ref': '#/components/responses/Conflict'
+        default:
+          '$ref': '#/components/responses/Unexpected'
+  '/processing-jobs/{jobId}/extracted-items':
+    parameters:
+      - name: jobId
+        in: path
+        required: true
+        schema:
+          '$ref': '#/components/schemas/EntityId'
+    get:
+      operationId: listExtractedItems
+      tags:
+        - Extraction
+      summary: List extracted items
+      description:
+        Read suggestions and evidence for this job after extraction publishes.
+        Pending content is visible only to actors with review access.
+      x-tracemate-status: proposed
+      x-authorization: Project member with extraction review access
+      parameters:
+        - '$ref': '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Success.
+          content:
+            application/json:
+              schema:
+                '$ref': '#/components/schemas/ExtractedItemPage'
+        '400':
+          '$ref': '#/components/responses/BadRequest'
+        '401':
+          '$ref': '#/components/responses/Unauthenticated'
+        '403':
+          '$ref': '#/components/responses/Forbidden'
+        '404':
+          '$ref': '#/components/responses/NotFound'
+        '409':
+          '$ref': '#/components/responses/Conflict'
+        default:
+          '$ref': '#/components/responses/Unexpected'
+  '/extracted-items/{itemId}/reviews':
+    parameters:
+      - name: itemId
+        in: path
+        required: true
+        schema:
+          '$ref': '#/components/schemas/EntityId'
+    get:
+      operationId: listReviews
+      tags:
+        - Review
+      summary: List reviews
+      description:
+        Read the append-only review history with user IDs and resulting
+        revisions.
+      x-tracemate-status: proposed
+      x-authorization: Project member with review history access
+      parameters:
+        - '$ref': '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Success.
+          content:
+            application/json:
+              schema:
+                '$ref': '#/components/schemas/ReviewPage'
+        '400':
+          '$ref': '#/components/responses/BadRequest'
+        '401':
+          '$ref': '#/components/responses/Unauthenticated'
+        '403':
+          '$ref': '#/components/responses/Forbidden'
+        '404':
+          '$ref': '#/components/responses/NotFound'
+        default:
+          '$ref': '#/components/responses/Unexpected'
+    post:
+      operationId: reviewExtractedItem
+      tags:
+        - Review
+      summary: Review extracted item
+      description:
+        Edit a pending proposal or approve or reject its current revision.
+        Editing keeps it pending. Approval of a task-producing type creates one task
+        in the same transaction. Decisions are terminal in this demo proposal. Replays
+        do not create duplicate actions or tasks.
+      x-tracemate-status: proposed
+      x-authorization: Project member with review capability
+      parameters:
+        - '$ref': '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              '$ref': '#/components/schemas/ReviewWrite'
+      responses:
+        '201':
+          description: Resource created or original response replayed.
+          content:
+            application/json:
+              schema:
+                '$ref': '#/components/schemas/ReviewResult'
+        '400':
+          '$ref': '#/components/responses/BadRequest'
+        '401':
+          '$ref': '#/components/responses/Unauthenticated'
+        '403':
+          '$ref': '#/components/responses/Forbidden'
+        '404':
+          '$ref': '#/components/responses/NotFound'
+        '409':
+          '$ref': '#/components/responses/Conflict'
+        '422':
+          '$ref': '#/components/responses/Unprocessable'
+        default:
+          '$ref': '#/components/responses/Unexpected'
+  '/projects/{projectId}/tasks':
+    parameters:
+      - name: projectId
+        in: path
+        required: true
+        schema:
+          '$ref': '#/components/schemas/EntityId'
+    get:
+      operationId: listTasks
+      tags:
+        - Tasks
+      summary: List tasks
+      description: Read tasks derived from approved proposals.
+      x-tracemate-status: proposed
+      x-authorization: Project member with task read access
+      parameters:
+        - '$ref': '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Success.
+          content:
+            application/json:
+              schema:
+                '$ref': '#/components/schemas/TaskPage'
+        '400':
+          '$ref': '#/components/responses/BadRequest'
+        '401':
+          '$ref': '#/components/responses/Unauthenticated'
+        '403':
+          '$ref': '#/components/responses/Forbidden'
+        '404':
+          '$ref': '#/components/responses/NotFound'
+        default:
+          '$ref': '#/components/responses/Unexpected'
+  '/tasks/{taskId}':
+    parameters:
+      - name: taskId
+        in: path
+        required: true
+        schema:
+          '$ref': '#/components/schemas/EntityId'
+    patch:
+      operationId: updateTask
+      tags:
+        - Tasks
+      summary: Update task
+      description:
+        Update status with an expected revision. A same-key replay returns
+        the first result. A stale revision returns 409.
+      x-tracemate-status: proposed
+      x-authorization: Project member with task update capability
+      parameters:
+        - '$ref': '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              '$ref': '#/components/schemas/TaskUpdate'
+      responses:
+        '200':
+          description: Success.
+          content:
+            application/json:
+              schema:
+                '$ref': '#/components/schemas/Task'
+        '400':
+          '$ref': '#/components/responses/BadRequest'
+        '401':
+          '$ref': '#/components/responses/Unauthenticated'
+        '403':
+          '$ref': '#/components/responses/Forbidden'
+        '404':
+          '$ref': '#/components/responses/NotFound'
+        '409':
+          '$ref': '#/components/responses/Conflict'
+        default:
+          '$ref': '#/components/responses/Unexpected'
+  '/processing-jobs/{jobId}/summary':
+    parameters:
+      - name: jobId
+        in: path
+        required: true
+        schema:
+          '$ref': '#/components/schemas/EntityId'
+    get:
+      operationId: getMeetingSummary
+      tags:
+        - Dashboard
+      summary: Get meeting summary
+      description:
+        Read the summary derived from approved items, with job coverage
+        and omissions. A not-ready summary returns 409.
+      x-tracemate-status: proposed
+      x-authorization: Project member with summary read access
+      responses:
+        '200':
+          description: Success.
+          content:
+            application/json:
+              schema:
+                '$ref': '#/components/schemas/MeetingSummary'
+        '400':
+          '$ref': '#/components/responses/BadRequest'
+        '401':
+          '$ref': '#/components/responses/Unauthenticated'
+        '403':
+          '$ref': '#/components/responses/Forbidden'
+        '404':
+          '$ref': '#/components/responses/NotFound'
+        '409':
+          '$ref': '#/components/responses/Conflict'
+        default:
+          '$ref': '#/components/responses/Unexpected'
+  '/projects/{projectId}/dashboard':
+    parameters:
+      - name: projectId
+        in: path
+        required: true
+        schema:
+          '$ref': '#/components/schemas/EntityId'
+    get:
+      operationId: getDashboard
+      tags:
+        - Dashboard
+      summary: Get dashboard
+      description:
+        Return current approved task counts and a bounded set of recent
+        published meeting summaries.
+      x-tracemate-status: proposed
+      x-authorization: Project member with dashboard read access
+      responses:
+        '200':
+          description: Success.
+          content:
+            application/json:
+              schema:
+                '$ref': '#/components/schemas/Dashboard'
+        '400':
+          '$ref': '#/components/responses/BadRequest'
+        '401':
+          '$ref': '#/components/responses/Unauthenticated'
+        '403':
+          '$ref': '#/components/responses/Forbidden'
+        '404':
+          '$ref': '#/components/responses/NotFound'
+        default:
+          '$ref': '#/components/responses/Unexpected'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description:
+        Proposed expiring access token. Token persistence and issuer are
+        open.
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+      description:
+        Client-generated key scoped to actor, operation and resource. Same
+        request replays the recorded result. Changed payload returns 409. Never replays
+        a response to a caller who has lost access.
+    Cursor:
+      name: cursor
+      in: query
+      schema:
+        '$ref': '#/components/schemas/Cursor'
+      description: Opaque cursor bound to the scope and filters.
+  responses:
+    BadRequest:
+      description: Request validation failed or required metadata is missing.
+      content:
+        application/json:
+          schema:
+            '$ref': '#/components/schemas/APIError'
+    Unauthenticated:
+      description: Authentication is missing, invalid or expired.
+      content:
+        application/json:
+          schema:
+            '$ref': '#/components/schemas/APIError'
+    Forbidden:
+      description: The authenticated actor lacks the required capability or consent.
+      content:
+        application/json:
+          schema:
+            '$ref': '#/components/schemas/APIError'
+    NotFound:
+      description: Resource is missing or hidden from the caller.
+      content:
+        application/json:
+          schema:
+            '$ref': '#/components/schemas/APIError'
+    Conflict:
+      description:
+        State, revision, idempotency key, sequence or manifest conflicts
+        with the request.
+      content:
+        application/json:
+          schema:
+            '$ref': '#/components/schemas/APIError'
+    TooLarge:
+      description: Body exceeds the configured limit.
+      content:
+        application/json:
+          schema:
+            '$ref': '#/components/schemas/APIError'
+    UnsupportedMediaType:
+      description: Media type is unsupported for this session.
+      content:
+        application/json:
+          schema:
+            '$ref': '#/components/schemas/APIError'
+    Unprocessable:
+      description: Payload fails checksum, timing or semantic validation.
+      content:
+        application/json:
+          schema:
+            '$ref': '#/components/schemas/APIError'
+    RateLimited:
+      description: The caller has reached a request limit.
+      content:
+        application/json:
+          schema:
+            '$ref': '#/components/schemas/APIError'
+    Unavailable:
+      description: A required backend dependency is temporarily unavailable.
+      content:
+        application/json:
+          schema:
+            '$ref': '#/components/schemas/APIError'
+    Unexpected:
+      description: An unexpected server error occurred.
+      content:
+        application/json:
+          schema:
+            '$ref': '#/components/schemas/APIError'
+  schemas:
+    EntityId:
+      type: string
+      format: uuid
+    UtcTimestamp:
+      type: string
+      format: date-time
+      pattern: Z$
+    Cursor:
+      type: string
+      minLength: 1
+    ProjectRoleKey:
+      type: string
+      minLength: 1
+      description:
+        Opaque registry key. Four roles are expected. Their names and grants
+        are open. Writes require a registered key.
+    ExtractionTypeKey:
+      type: string
+      minLength: 1
+      description:
+        Opaque registry key. Six item types are expected. Names, payloads,
+        and task-producing types are open.
+    HealthResponseV1:
+      type: object
+      additionalProperties: false
+      required:
+        - status
+        - version
+        - timestamp
+      properties:
+        status:
+          type: string
+          enum:
+            - ok
+        version:
+          type: string
+          minLength: 1
+        timestamp:
+          '$ref': '#/components/schemas/UtcTimestamp'
+    APIError:
+      type: object
+      additionalProperties: false
+      required:
+        - error
+        - message
+        - code
+      properties:
+        error:
+          type: string
+          minLength: 1
+        message:
+          type: string
+          minLength: 1
+        code:
+          type: string
+          minLength: 1
+    User:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - displayName
+      properties:
+        id:
+          '$ref': '#/components/schemas/EntityId'
+        displayName:
+          type: string
+          minLength: 1
+    SignInRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - email
+        - password
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          minLength: 1
+          writeOnly: true
+    AuthSession:
+      type: object
+      additionalProperties: false
+      required:
+        - accessToken
+        - expiresAt
+        - user
+      properties:
+        accessToken:
+          type: string
+          minLength: 1
+        expiresAt:
+          '$ref': '#/components/schemas/UtcTimestamp'
+        user:
+          '$ref': '#/components/schemas/User'
+    ServerTime:
+      type: object
+      additionalProperties: false
+      required:
+        - serverTime
+      properties:
+        serverTime:
+          '$ref': '#/components/schemas/UtcTimestamp'
+    Project:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - name
+        - createdAt
+      properties:
+        id:
+          '$ref': '#/components/schemas/EntityId'
+        name:
+          type: string
+          minLength: 1
+        createdAt:
+          '$ref': '#/components/schemas/UtcTimestamp'
+    ProjectCreate:
+      type: object
+      additionalProperties: false
+      required:
+        - name
+      properties:
+        name:
+          type: string
+          minLength: 1
+    ProjectMember:
+      type: object
+      additionalProperties: false
+      required:
+        - projectId
+        - userId
+        - roleKey
+        - joinedAt
+      properties:
+        projectId:
+          '$ref': '#/components/schemas/EntityId'
+        userId:
+          '$ref': '#/components/schemas/EntityId'
+        roleKey:
+          '$ref': '#/components/schemas/ProjectRoleKey'
+        joinedAt:
+          '$ref': '#/components/schemas/UtcTimestamp'
+    MemberUpsert:
+      type: object
+      additionalProperties: false
+      required:
+        - roleKey
+      properties:
+        roleKey:
+          '$ref': '#/components/schemas/ProjectRoleKey'
+    Meeting:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - projectId
+        - title
+        - status
+        - startsAt
+        - startedAt
+        - endedAt
+      properties:
+        id:
+          '$ref': '#/components/schemas/EntityId'
+        projectId:
+          '$ref': '#/components/schemas/EntityId'
+        title:
+          type: string
+          minLength: 1
+        status:
+          type: string
+          enum:
+            - scheduled
+            - in_progress
+            - ended
+        startsAt:
+          '$ref': '#/components/schemas/UtcTimestamp'
+        startedAt:
+          oneOf:
+            - '$ref': '#/components/schemas/UtcTimestamp'
+            - type: 'null'
+        endedAt:
+          oneOf:
+            - '$ref': '#/components/schemas/UtcTimestamp'
+            - type: 'null'
+    MeetingCreate:
+      type: object
+      additionalProperties: false
+      required:
+        - title
+        - startsAt
+      properties:
+        title:
+          type: string
+          minLength: 1
+        startsAt:
+          '$ref': '#/components/schemas/UtcTimestamp'
+    MeetingTransition:
+      type: object
+      additionalProperties: false
+      required:
+        - status
+      properties:
+        status:
+          type: string
+          enum:
+            - in_progress
+            - ended
+    ConsentDecision:
+      type: string
+      enum:
+        - granted
+        - declined
+        - withdrawn
+    ConsentNotice:
+      type: object
+      additionalProperties: false
+      required:
+        - version
+        - text
+      properties:
+        version:
+          type: string
+          minLength: 1
+        text:
+          type: string
+          minLength: 1
+    ConsentWrite:
+      type: object
+      additionalProperties: false
+      required:
+        - decision
+        - noticeVersion
+      properties:
+        decision:
+          '$ref': '#/components/schemas/ConsentDecision'
+        noticeVersion:
+          type: string
+          minLength: 1
+    ConsentRecord:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - participantId
+        - decision
+        - noticeVersion
+        - recordedAt
+      properties:
+        id:
+          '$ref': '#/components/schemas/EntityId'
+        participantId:
+          '$ref': '#/components/schemas/EntityId'
+        decision:
+          '$ref': '#/components/schemas/ConsentDecision'
+        noticeVersion:
+          type: string
+          minLength: 1
+        recordedAt:
+          '$ref': '#/components/schemas/UtcTimestamp'
+    MeetingParticipant:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - meetingId
+        - userId
+        - joinedAt
+        - consentState
+      properties:
+        id:
+          '$ref': '#/components/schemas/EntityId'
+        meetingId:
+          '$ref': '#/components/schemas/EntityId'
+        userId:
+          '$ref': '#/components/schemas/EntityId'
+        joinedAt:
+          '$ref': '#/components/schemas/UtcTimestamp'
+        consentState:
+          type: string
+          enum:
+            - pending
+            - granted
+            - declined
+            - withdrawn
+    CaptureGap:
+      type: object
+      additionalProperties: false
+      required:
+        - startOffsetMs
+        - endOffsetMs
+        - kind
+      properties:
+        startOffsetMs:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+        endOffsetMs:
+          type: integer
+          minimum: 1
+          maximum: 9007199254740991
+        kind:
+          type: string
+          enum:
+            - paused
+            - interrupted
+    RecordingSession:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - participantId
+        - consentId
+        - startedAt
+        - clockUncertaintyMs
+        - mediaType
+        - status
+        - expectedChunkCount
+        - captureGaps
+      properties:
+        id:
+          '$ref': '#/components/schemas/EntityId'
+        participantId:
+          '$ref': '#/components/schemas/EntityId'
+        consentId:
+          '$ref': '#/components/schemas/EntityId'
+        startedAt:
+          '$ref': '#/components/schemas/UtcTimestamp'
+        clockUncertaintyMs:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+        mediaType:
+          type: string
+          minLength: 1
+        status:
+          type: string
+          enum:
+            - open
+            - finalized
+            - quarantined
+        expectedChunkCount:
+          oneOf:
+            - type: integer
+              minimum: 0
+              maximum: 9007199254740991
+            - type: 'null'
+        captureGaps:
+          type: array
+          items:
+            '$ref': '#/components/schemas/CaptureGap'
+    RecordingSessionCreate:
+      type: object
+      additionalProperties: false
+      required:
+        - consentId
+        - startedAt
+        - clockUncertaintyMs
+        - mediaType
+      properties:
+        consentId:
+          '$ref': '#/components/schemas/EntityId'
+        startedAt:
+          '$ref': '#/components/schemas/UtcTimestamp'
+        clockUncertaintyMs:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+        mediaType:
+          type: string
+          minLength: 1
+    RecordingFinalize:
+      type: object
+      additionalProperties: false
+      required:
+        - expectedChunkCount
+        - captureGaps
+      properties:
+        expectedChunkCount:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+        captureGaps:
+          type: array
+          items:
+            '$ref': '#/components/schemas/CaptureGap'
+    SequenceRange:
+      type: object
+      additionalProperties: false
+      required:
+        - first
+        - last
+      properties:
+        first:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+        last:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+    RecordingStatus:
+      type: object
+      additionalProperties: false
+      required:
+        - session
+        - missingSequenceRanges
+      properties:
+        session:
+          '$ref': '#/components/schemas/RecordingSession'
+        missingSequenceRanges:
+          type: array
+          items:
+            '$ref': '#/components/schemas/SequenceRange'
+    Sha256:
+      type: string
+      pattern: '^[a-f0-9]{64}$'
+    AudioChunkMetadata:
+      type: object
+      additionalProperties: false
+      required:
+        - sessionId
+        - sequence
+        - startOffsetMs
+        - durationMs
+        - byteLength
+        - sha256
+        - receivedAt
+      properties:
+        sessionId:
+          '$ref': '#/components/schemas/EntityId'
+        sequence:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+        startOffsetMs:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+        durationMs:
+          type: integer
+          minimum: 1
+          maximum: 9007199254740991
+        byteLength:
+          type: integer
+          minimum: 1
+          maximum: 9007199254740991
+        sha256:
+          '$ref': '#/components/schemas/Sha256'
+        receivedAt:
+          '$ref': '#/components/schemas/UtcTimestamp'
+    ProcessingCreate:
+      type: object
+      additionalProperties: false
+      required:
+        - allowPartial
+      properties:
+        allowPartial:
+          type: boolean
+          description:
+            Requires the proposed partial-processing permission and policy.
+            Otherwise the API returns 409 if accepted inputs have gaps.
+    ProcessingOmission:
+      type: object
+      additionalProperties: false
+      required:
+        - participantId
+        - sessionId
+        - reason
+      properties:
+        participantId:
+          '$ref': '#/components/schemas/EntityId'
+        sessionId:
+          oneOf:
+            - '$ref': '#/components/schemas/EntityId'
+            - type: 'null'
+        reason:
+          type: string
+          enum:
+            - no_audio
+            - missing_chunks
+            - unfinished_session
+            - interrupted_capture
+    ProcessingJob:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - meetingId
+        - status
+        - inputCoverage
+        - omissions
+        - createdAt
+      properties:
+        id:
+          '$ref': '#/components/schemas/EntityId'
+        meetingId:
+          '$ref': '#/components/schemas/EntityId'
+        status:
+          type: string
+          enum:
+            - queued
+            - transcribing
+            - extracting
+            - succeeded
+            - failed
+            - cancelled
+        inputCoverage:
+          type: string
+          enum:
+            - complete
+            - partial
+        omissions:
+          type: array
+          items:
+            '$ref': '#/components/schemas/ProcessingOmission'
+        createdAt:
+          '$ref': '#/components/schemas/UtcTimestamp'
+    TranscriptSegment:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - meetingId
+        - processingJobId
+        - participantId
+        - startMs
+        - endMs
+        - clockUncertaintyMs
+        - text
+        - languageTag
+      properties:
+        id:
+          '$ref': '#/components/schemas/EntityId'
+        meetingId:
+          '$ref': '#/components/schemas/EntityId'
+        processingJobId:
+          '$ref': '#/components/schemas/EntityId'
+        participantId:
+          '$ref': '#/components/schemas/EntityId'
+        startMs:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+        endMs:
+          type: integer
+          minimum: 1
+          maximum: 9007199254740991
+        clockUncertaintyMs:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+        text:
+          type: string
+          minLength: 1
+        languageTag:
+          oneOf:
+            - type: string
+              minLength: 1
+            - type: 'null'
+    ReviewStatus:
+      type: string
+      enum:
+        - pending
+        - approved
+        - rejected
+    ExtractedItem:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - meetingId
+        - processingJobId
+        - typeKey
+        - title
+        - details
+        - evidenceSegmentIds
+        - reviewStatus
+        - revision
+      properties:
+        id:
+          '$ref': '#/components/schemas/EntityId'
+        meetingId:
+          '$ref': '#/components/schemas/EntityId'
+        processingJobId:
+          '$ref': '#/components/schemas/EntityId'
+        typeKey:
+          '$ref': '#/components/schemas/ExtractionTypeKey'
+        title:
+          type: string
+          minLength: 1
+        details:
+          type: object
+          description: Schema per approved type is open.
+        evidenceSegmentIds:
+          type: array
+          items:
+            '$ref': '#/components/schemas/EntityId'
+          minItems: 1
+          uniqueItems: true
+        reviewStatus:
+          '$ref': '#/components/schemas/ReviewStatus'
+        revision:
+          type: integer
+          minimum: 1
+          maximum: 9007199254740991
+    ReviewEdit:
+      type: object
+      additionalProperties: false
+      required:
+        - action
+        - expectedRevision
+        - title
+        - details
+        - reason
+      properties:
+        action:
+          type: string
+          enum:
+            - edit
+        expectedRevision:
+          type: integer
+          minimum: 1
+          maximum: 9007199254740991
+        title:
+          type: string
+          minLength: 1
+        details:
+          type: object
+        reason:
+          type: string
+          minLength: 1
+    ReviewApprove:
+      type: object
+      additionalProperties: false
+      required:
+        - action
+        - expectedRevision
+      properties:
+        action:
+          type: string
+          enum:
+            - approve
+        expectedRevision:
+          type: integer
+          minimum: 1
+          maximum: 9007199254740991
+        reason:
+          type: string
+          minLength: 1
+    ReviewReject:
+      type: object
+      additionalProperties: false
+      required:
+        - action
+        - expectedRevision
+        - reason
+      properties:
+        action:
+          type: string
+          enum:
+            - reject
+        expectedRevision:
+          type: integer
+          minimum: 1
+          maximum: 9007199254740991
+        reason:
+          type: string
+          minLength: 1
+    ReviewWrite:
+      oneOf:
+        - '$ref': '#/components/schemas/ReviewEdit'
+        - '$ref': '#/components/schemas/ReviewApprove'
+        - '$ref': '#/components/schemas/ReviewReject'
+    Review:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - extractedItemId
+        - reviewerId
+        - action
+        - resultingRevision
+        - recordedAt
+      properties:
+        id:
+          '$ref': '#/components/schemas/EntityId'
+        extractedItemId:
+          '$ref': '#/components/schemas/EntityId'
+        reviewerId:
+          '$ref': '#/components/schemas/EntityId'
+        action:
+          type: string
+          enum:
+            - edit
+            - approve
+            - reject
+        resultingRevision:
+          type: integer
+          minimum: 1
+          maximum: 9007199254740991
+        recordedAt:
+          '$ref': '#/components/schemas/UtcTimestamp'
+    TaskStatus:
+      type: string
+      enum:
+        - todo
+        - in_progress
+        - done
+    Task:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - projectId
+        - sourceItemId
+        - title
+        - description
+        - assigneeId
+        - dueAt
+        - status
+        - revision
+      properties:
+        id:
+          '$ref': '#/components/schemas/EntityId'
+        projectId:
+          '$ref': '#/components/schemas/EntityId'
+        sourceItemId:
+          '$ref': '#/components/schemas/EntityId'
+        title:
+          type: string
+          minLength: 1
+        description:
+          oneOf:
+            - type: string
+            - type: 'null'
+        assigneeId:
+          oneOf:
+            - '$ref': '#/components/schemas/EntityId'
+            - type: 'null'
+        dueAt:
+          oneOf:
+            - '$ref': '#/components/schemas/UtcTimestamp'
+            - type: 'null'
+        status:
+          '$ref': '#/components/schemas/TaskStatus'
+        revision:
+          type: integer
+          minimum: 1
+          maximum: 9007199254740991
+    TaskUpdate:
+      type: object
+      additionalProperties: false
+      required:
+        - expectedRevision
+        - status
+      properties:
+        expectedRevision:
+          type: integer
+          minimum: 1
+          maximum: 9007199254740991
+        status:
+          '$ref': '#/components/schemas/TaskStatus'
+    ReviewResult:
+      type: object
+      additionalProperties: false
+      required:
+        - review
+        - item
+        - task
+      properties:
+        review:
+          '$ref': '#/components/schemas/Review'
+        item:
+          '$ref': '#/components/schemas/ExtractedItem'
+        task:
+          oneOf:
+            - '$ref': '#/components/schemas/Task'
+            - type: 'null'
+    MeetingSummary:
+      type: object
+      additionalProperties: false
+      required:
+        - meetingId
+        - processingJobId
+        - inputCoverage
+        - omissions
+        - approvedItemCount
+        - summary
+      properties:
+        meetingId:
+          '$ref': '#/components/schemas/EntityId'
+        processingJobId:
+          '$ref': '#/components/schemas/EntityId'
+        inputCoverage:
+          type: string
+          enum:
+            - complete
+            - partial
+        omissions:
+          type: array
+          items:
+            '$ref': '#/components/schemas/ProcessingOmission'
+        approvedItemCount:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+        summary:
+          type: string
+    Dashboard:
+      type: object
+      additionalProperties: false
+      required:
+        - projectId
+        - approvedTaskCounts
+        - recentMeetings
+      properties:
+        projectId:
+          '$ref': '#/components/schemas/EntityId'
+        approvedTaskCounts:
+          type: object
+          additionalProperties: false
+          required:
+            - todo
+            - in_progress
+            - done
+          properties:
+            todo:
+              type: integer
+              minimum: 0
+              maximum: 9007199254740991
+            in_progress:
+              type: integer
+              minimum: 0
+              maximum: 9007199254740991
+            done:
+              type: integer
+              minimum: 0
+              maximum: 9007199254740991
+        recentMeetings:
+          type: array
+          items:
+            '$ref': '#/components/schemas/MeetingSummary'
+    ProjectPage:
+      type: object
+      additionalProperties: false
+      required:
+        - items
+        - nextCursor
+      properties:
+        items:
+          type: array
+          items:
+            '$ref': '#/components/schemas/Project'
+        nextCursor:
+          oneOf:
+            - '$ref': '#/components/schemas/Cursor'
+            - type: 'null'
+    ProjectMemberPage:
+      type: object
+      additionalProperties: false
+      required:
+        - items
+        - nextCursor
+      properties:
+        items:
+          type: array
+          items:
+            '$ref': '#/components/schemas/ProjectMember'
+        nextCursor:
+          oneOf:
+            - '$ref': '#/components/schemas/Cursor'
+            - type: 'null'
+    MeetingPage:
+      type: object
+      additionalProperties: false
+      required:
+        - items
+        - nextCursor
+      properties:
+        items:
+          type: array
+          items:
+            '$ref': '#/components/schemas/Meeting'
+        nextCursor:
+          oneOf:
+            - '$ref': '#/components/schemas/Cursor'
+            - type: 'null'
+    MeetingParticipantPage:
+      type: object
+      additionalProperties: false
+      required:
+        - items
+        - nextCursor
+      properties:
+        items:
+          type: array
+          items:
+            '$ref': '#/components/schemas/MeetingParticipant'
+        nextCursor:
+          oneOf:
+            - '$ref': '#/components/schemas/Cursor'
+            - type: 'null'
+    TranscriptSegmentPage:
+      type: object
+      additionalProperties: false
+      required:
+        - items
+        - nextCursor
+      properties:
+        items:
+          type: array
+          items:
+            '$ref': '#/components/schemas/TranscriptSegment'
+        nextCursor:
+          oneOf:
+            - '$ref': '#/components/schemas/Cursor'
+            - type: 'null'
+    ExtractedItemPage:
+      type: object
+      additionalProperties: false
+      required:
+        - items
+        - nextCursor
+      properties:
+        items:
+          type: array
+          items:
+            '$ref': '#/components/schemas/ExtractedItem'
+        nextCursor:
+          oneOf:
+            - '$ref': '#/components/schemas/Cursor'
+            - type: 'null'
+    ReviewPage:
+      type: object
+      additionalProperties: false
+      required:
+        - items
+        - nextCursor
+      properties:
+        items:
+          type: array
+          items:
+            '$ref': '#/components/schemas/Review'
+        nextCursor:
+          oneOf:
+            - '$ref': '#/components/schemas/Cursor'
+            - type: 'null'
+    TaskPage:
+      type: object
+      additionalProperties: false
+      required:
+        - items
+        - nextCursor
+      properties:
+        items:
+          type: array
+          items:
+            '$ref': '#/components/schemas/Task'
+        nextCursor:
+          oneOf:
+            - '$ref': '#/components/schemas/Cursor'
+            - type: 'null'
+    FoundationError:
+      type: object
+      additionalProperties: false
+      required:
+        - error
+        - message
+      properties:
+        error:
+          type: string
+          minLength: 1
+        message:
+          type: string
+          minLength: 1

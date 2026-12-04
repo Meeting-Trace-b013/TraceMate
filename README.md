@@ -13,6 +13,18 @@ TM-001 provides the desktop shell, versioned API health check, shared TypeScript
 
 The approved recording design has each consenting participant's desktop capture and upload its own microphone audio. See the [architecture overview](docs/architecture/overview.md) and [design decision notes](docs/decisions/README.md).
 
+## Design and contracts
+
+TM-002 defines the target for the first two-laptop demo. Only the health operation is implemented. The remaining API operations, processing stages and data tables are design proposals.
+
+| Start here                                                                                                                  | Use it to                                                                           |
+| --------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| [Demo story](docs/DEMO_STORY.md)                                                                                            | Follow the end-to-end demo and its acceptance conditions.                           |
+| [System architecture](docs/architecture/SYSTEM_ARCHITECTURE.md) and [database design](docs/architecture/DATABASE_DESIGN.md) | Trace audio, ownership, evidence and review decisions across the client and server. |
+| [Decision register](docs/decisions/README.md)                                                                               | Check what is accepted, proposed or deferred before implementing a policy.          |
+| [OpenAPI v1](docs/api/openapi.yaml) and [shared TypeScript contracts](packages/contracts/src/system.ts)                     | Review endpoint authorization, wire fields, error handling and retry behavior.      |
+| [Test strategy](docs/TEST_STRATEGY.md)                                                                                      | Find the two-laptop protocol and bilingual speech and extraction evaluation.        |
+
 ## Prerequisites
 
 - Git
@@ -91,7 +103,7 @@ npm test
 npm run build
 ```
 
-Vitest covers API behavior and the desktop health client. GitHub Actions runs the same checks and builds on Linux, macOS, and Windows. Build output goes to `apps/api/dist`, `apps/desktop/out`, and the two package `dist` directories.
+Vitest covers API behavior, the desktop health client, and the OpenAPI contract. GitHub Actions runs the same checks and builds on Linux, macOS, and Windows. Build output goes to `apps/api/dist`, `apps/desktop/out`, and the two package `dist` directories.
 
 After building, run `npm run start:api` to launch the compiled API. In another terminal, run `npm run start:desktop` to build and preview the desktop app in production mode.
 
