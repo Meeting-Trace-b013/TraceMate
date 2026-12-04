@@ -7,3 +7,14 @@ Use `npm run build:packages` after changing package source while a development s
 For a desktop smoke check, start `npm run dev:desktop` before the API and confirm that it displays **Backend unavailable**. Start `npm run dev:api` and click **Retry Connection**. The desktop should display **Backend connected** and the API version.
 
 Use `npm ci` when reproducing CI with the checked-in npm lockfile.
+
+To reproduce the infrastructure smoke check, use a disposable Compose project with Docker running. Use free local PostgreSQL and Redis ports. The final command removes the smoke project's volumes.
+
+```sh
+docker compose -p tracemate-smoke -f infra/docker-compose.yml config --quiet
+docker compose -p tracemate-smoke -f infra/docker-compose.yml up -d --wait --wait-timeout 90
+docker compose -p tracemate-smoke -f infra/docker-compose.yml exec -T postgres sh -c 'psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT 1"'
+docker compose -p tracemate-smoke -f infra/docker-compose.yml down --volumes
+```
+
+The health check should pass for both services and PostgreSQL should return one row with value `1`. Run the cleanup command after success or failure. If startup fails, inspect the smoke project with `docker compose -p tracemate-smoke -f infra/docker-compose.yml logs` before cleanup.

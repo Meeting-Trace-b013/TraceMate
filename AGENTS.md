@@ -27,12 +27,21 @@ Check the [SRS](docs/requirements/SRS.md), [traceability matrix](docs/requiremen
 
 ## Implementation expectations
 
-- Work within the requested task and its acceptance criteria. Inspect current behavior and repository instructions before making changes.
+- Work within the requested task and its acceptance criteria. Before editing, inspect the affected implementation, existing tests, and the CI jobs that run them.
 - Use strict types at boundaries. Validate external data, handle failure paths, and keep modules focused. Prefer straightforward names and dependencies that serve the current scope.
 - Use environment configuration for runtime settings. Keep credentials, microphone audio, transcripts, and other sensitive content out of Git and routine logs.
 - Keep Electron context isolation and sandboxing enabled and renderer Node integration disabled. Route privileged operations through small, typed preload methods, validate IPC senders, and grant permissions only as required by an approved capability.
-- Add or update focused Vitest coverage for implemented behavior. Run relevant commands and verify visible changes through their normal entry points. The baseline checks are `npm run lint`, `npm run format:check`, `npm run typecheck`, `npm test`, and `npm run build`. Distinguish local success from checks that were unverified.
 - Record significant decisions and label unresolved options as proposed. Update documentation when commands or behavior change. Describe only implemented and verified capabilities as complete.
+
+## Definition of done for every implementation task
+
+Maintain the following in the same task as the functionality. These requirements apply to additions, modifications, fixes and removals without a separate request.
+
+1. Finish the requested change and verify its acceptance criteria through its normal entry points. Add automated tests for all new behavior and a regression test for each bug fix. Update tests when behavior changes. Revise or remove only the assertions that cover intentionally retired behavior, and record the reason in the PR. Maintain relevant contract, integration and end-to-end coverage. Follow the [test strategy](docs/TEST_STRATEGY.md).
+2. Wire tests into their runner and CI. Update the workflow and lockfiles as needed when a dependency, runtime, service, test command or build requirement changes. Use controlled fixtures and fakes for external platforms, devices and model services in routine PR checks.
+3. Update affected docs, OpenAPI and shared types, database schema and migrations, and migration or deployment instructions. Keep the SRS, thesis and traceability matrix aligned with evidence. Label planned, implemented and verified behavior accurately. List affected artifacts and changes in the PR.
+4. Pass `npm run lint`, `npm run format:check`, `npm run typecheck`, `npm test`, `npm run build` and any additional applicable checks. For behavior that cannot be fully automated, record the limitation, prerequisites, reproducible manual steps and expected result. Report which steps were actually run and their outcomes. Keep blocked checks visible.
+5. Never fabricate a test result, delete a test merely to make CI pass, weaken an assertion to hide a regression, or disable a check to hide a failure. Fix the underlying failure and rerun the affected checks. A task is complete when its applicable checks and acceptance criteria have passing evidence, its CI supports the change, and its affected docs are current.
 
 ## Git and GitHub Workflow — Mandatory
 
@@ -42,4 +51,4 @@ Follow the [Git workflow](docs/development/GIT_WORKFLOW.md) for every implementa
 2. Implement the requested scope, update relevant tests and documentation, and record significant decisions. Run the relevant validation commands. Report any failing or skipped checks and preserve work on the task branch if blocked.
 3. Review the diff and check staged changes for credentials, local environment files, generated output, and unrelated edits. Stage only task files and create descriptive Conventional Commits with the task ID where applicable.
 4. After validation passes, automatically push the task branch when authenticated and authorized, then create or update its pull request targeting `dev`. Maintainers may manually merge a PR to `dev` once all required CI checks pass. Teammate approval is encouraged and optional for `dev`. Merges to `main` still require successful CI and approval from at least one teammate with write access. Resolve open review conversations and treat an explicitly requested manual merge as a separate operation. Never enable auto-merge, force-push, rewrite teammates' commits, or push directly to `main` or `dev` during normal development.
-5. Report the actual commit hashes, pushed branch, pull request URL, and check results. Include the actual reason for any failed or skipped Git or GitHub operation.
+5. Monitor GitHub Actions for the latest PR commit. Diagnose failures, push fixes to the task branch and verify the rerun. Report the actual commit hashes, pushed branch, pull request URL, and local, CI and manual check results. Include the actual reason for any failed or skipped check or GitHub operation.

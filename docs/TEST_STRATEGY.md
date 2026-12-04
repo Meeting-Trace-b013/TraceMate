@@ -1,6 +1,29 @@
 # Test strategy
 
-TM-002 adds checks for the **design contracts**. Only the TM-001 desktop/API health flow is available to exercise today. The following recording, worker, review and two-laptop scenarios become acceptance tests as those components land.
+The current automated suites cover the desktop health client, the Fastify API and the design contracts. CI also verifies that the Compose PostgreSQL and Redis services start and that PostgreSQL accepts a query. The recording, worker, review and two-laptop scenarios below become acceptance tests as those components land.
+
+## Continuous verification
+
+GitHub Actions runs on pull requests to `dev` or `main` and on pushes to those branches and the task branch prefixes. It runs `npm ci`, lint, formatting, type checking, tests and builds on Linux, macOS and Windows. A Linux job verifies the Compose stack separately. The **TraceMate CI** check requires both jobs to succeed and checks the source branch of release PRs to `main`. [Workflow](../.github/workflows/ci.yml)
+
+Keep deterministic JavaScript and TypeScript tests in their workspace with names such as `*.test.ts`, `*.spec.ts` or `*.test.tsx`. The root `npm test` uses Vitest's workspace-wide default discovery. Verify a new test with `npm exec -- vitest list --filesOnly` and run the root suite before pushing. If a new component needs a different runner or a service-dependent suite, introduce a reproducible test command and wire it into an appropriate GitHub Actions job in the same PR. [Vitest discovery defaults](https://vitest.dev/config/include)
+
+CI validates the commands and assertions registered in the workflow. Task authors and active coding agents maintain coverage, documentation, acceptance evidence and CI setup. Reviewers can check that a diff and its evidence cover the intended behavior. The [Definition of done](../CONTRIBUTING.md#definition-of-done) covers those responsibilities.
+
+## Extending verification as components land
+
+Use small committed synthetic fixtures and deterministic fakes for time, devices, credentials, external meeting APIs and model responses. Prefer assertions on observable outputs and failures. Keep live meetings, physical microphones, provider credentials and GPU inference for dedicated manual or integration runs outside the routine PR suite.
+
+| Area                              | Routine PR coverage                                                                                                                                                                                      | Additional verification when applicable                                                                                                                                              |
+| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Electron and React                | Exercise main/preload boundaries and renderer state with injected IPC, media and network fakes. Build the main, preload and renderer on the OS matrix.                                                   | Use a synthetic device for a real Electron end-to-end run. Record platform-specific UI and device checks when hardware is needed.                                                    |
+| Node.js API and wire contracts    | Use Fastify injection and contract assertions for the request, response, errors and access boundaries.                                                                                                   | Start the API and controlled dependencies for end-to-end workflows.                                                                                                                  |
+| PostgreSQL and Redis              | Run the current Compose smoke check. Add a Linux integration job for migrations, constraints and job behavior when persistence or queue consumers land. Use disposable data.                             | Exercise migration from supported previous schemas and document recovery or rollback where applicable.                                                                               |
+| Meeting and participant recording | Use simulated meeting state, consent, mute signals and microphone frames. The accepted capture architecture records on participant desktops.                                                             | Follow the two-laptop protocol. Verify each supported external platform independently. A meeting bot would require an approved architecture change and its own mocked adapter tests. |
+| Audio and speech processing       | Test chunk ordering, decoding, timing and failure behavior using tiny synthetic audio. Test speech-to-text and diarization or source attribution with fixed segments and a deterministic worker adapter. | Evaluate real speech quality, timing and overlap against consented, labeled fixtures.                                                                                                |
+| AI task extraction                | Use fixed model responses to test schema validation, evidence links, unsupported suggestions and reviewer outcomes.                                                                                      | Run model quality evaluation with a declared dataset, model version and matching rules.                                                                                              |
+
+Add a separate integration or manually dispatched workflow when a component has real service, hardware or model requirements beyond the baseline. Document the trigger, dependencies, test data and expected outputs. If full automation is impractical, record the setup, steps, expected result, tested revision, actual result and unverified cases in the PR or a linked run sheet.
 
 ## Automated coverage
 
