@@ -22,4 +22,7 @@ Review the diff and keep credentials, local environment files, build output, and
 
 Open task pull requests against `dev`. Describe the behavior change, provide verification results, and disclose blocked or skipped checks. For desktop changes, include a screenshot or a short description of what you verified in the app.
 
-Before a maintainer merges, a teammate must approve the current changes, CI must pass, and review conversations must be resolved. Promote a stable milestone through a separate reviewed pull request from the repository's `dev` to `main`. Merge both kinds of pull request manually.
+- **Pull requests to `dev`.** Maintainers may merge when all required CI checks pass. Teammate approval is encouraged and optional.
+- **Pull requests to `main`.** Promote stable milestones from this repository's `dev` through a separate pull request. A maintainer can merge after at least one teammate with write access approves the current changes and all required CI checks pass.
+
+Resolve any open review conversations before merging. Merge through GitHub manually, preserve task branches, and keep the existing branch strategy. Never force-push or merge changes with failing checks.
