@@ -1,0 +1,29 @@
+name: Bug report
+description: Report unexpected behavior in TraceMate.
+title: 'fix: '
+body:
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Actual and expected behavior
+      description: Describe what happened and what you expected to happen.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      placeholder: 'Operating system, TraceMate version or commit, and relevant tool versions'
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Screenshots or logs
+      description: Remove credentials, personal information, and meeting content before attaching evidence.

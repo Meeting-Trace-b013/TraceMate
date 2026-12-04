@@ -1,0 +1,158 @@
+:root {
+  font-family: system-ui, sans-serif;
+  color: #edf2f9;
+  background: #10151e;
+  color-scheme: dark;
+  --border: #303d51;
+  --muted: #a9b6c9;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: radial-gradient(ellipse at 50% 0, #1c2e46, transparent 65%);
+}
+
+.app-shell {
+  width: min(100% - 3rem, 36rem);
+  margin: 0 auto;
+  padding: clamp(2.5rem, 12vh, 5.5rem) 0 2.5rem;
+}
+
+.app-header,
+.brand,
+.status {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.app-header {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  margin-bottom: 1.5rem;
+}
+
+.brand h1 {
+  margin: 0;
+  font-size: 1.85rem;
+  letter-spacing: -0.04em;
+  line-height: 1.1;
+}
+
+.brand-mark {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  width: 2.75rem;
+  height: 2.75rem;
+  border: 1px solid #597aa6;
+  border-radius: 0.8rem;
+  background: #284a74;
+}
+
+.brand-mark i {
+  width: 3px;
+  height: 9px;
+  border-radius: 2px;
+  background: #c9e2ff;
+}
+
+.brand-mark i:nth-child(2) {
+  height: 18px;
+}
+
+.brand-mark i:nth-child(3) {
+  height: 13px;
+}
+
+.environment {
+  border: 1px solid #4c6080;
+  border-radius: 2rem;
+  padding: 0.25rem 0.65rem;
+  color: #c9d9f0;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.connection {
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+  padding: clamp(1.25rem, 5vw, 2rem);
+  background: #171f2b;
+  box-shadow: 0 14px 36px #080c1466;
+}
+
+.connection h2 {
+  margin: 0;
+  font-size: 1.15rem;
+}
+
+.connection-result {
+  min-height: 5.25rem;
+  padding-block: 1rem;
+}
+
+.status,
+.detail {
+  margin: 0;
+  line-height: 1.5;
+}
+
+.status {
+  gap: 0.5rem;
+  font-weight: 600;
+}
+
+.status-dot {
+  width: 0.55rem;
+  height: 0.55rem;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: #a8c5f2;
+}
+
+[data-status='connected'] .status-dot {
+  background: #73dcac;
+}
+
+[data-status='unavailable'] .status-dot {
+  background: #f5bb78;
+}
+
+.detail {
+  margin-top: 0.25rem;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+button {
+  border: 1px solid #526c90;
+  border-radius: 0.5rem;
+  padding: 0.6rem 0.9rem;
+  background: #253750;
+  color: #edf2f9;
+  font: inherit;
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+button:hover:not(:disabled) {
+  background: #30496a;
+}
+
+button:focus-visible {
+  outline: 2px solid #a9ceff;
+  outline-offset: 3px;
+}
+
+button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}

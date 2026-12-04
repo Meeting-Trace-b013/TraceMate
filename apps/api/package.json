@@ -1,0 +1,21 @@
+{
+  "name": "@tracemate/api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node --watch --import tsx --env-file-if-exists=../../.env src/index.ts",
+    "start": "node --env-file-if-exists=../../.env dist/index.js",
+    "build": "tsc -b",
+    "typecheck": "tsc --project tsconfig.check.json"
+  },
+  "dependencies": {
+    "@fastify/cors": "^11.4.3",
+    "@tracemate/contracts": "0.1.0",
+    "@tracemate/shared": "0.1.0",
+    "fastify": "^5.12.8"
+  },
+  "devDependencies": {
+    "tsx": "^4.23.15"
+  }
+}

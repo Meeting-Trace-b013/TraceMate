@@ -1,0 +1,48 @@
+{
+  "name": "tracemate",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "engines": {
+    "node": ">=24 <25",
+    "npm": ">=11 <12"
+  },
+  "scripts": {
+    "build:packages": "tsc -b packages/contracts packages/shared",
+    "predev": "npm run build:packages",
+    "dev": "concurrently --kill-others --success first --names api,desktop \"npm run dev -w @tracemate/api\" \"npm run dev -w @tracemate/desktop\"",
+    "predev:api": "npm run build:packages",
+    "dev:api": "npm run dev -w @tracemate/api",
+    "predev:desktop": "npm run build:packages",
+    "dev:desktop": "npm run dev -w @tracemate/desktop",
+    "start:api": "npm run start -w @tracemate/api",
+    "start:desktop": "npm run start -w @tracemate/desktop",
+    "infra:up": "docker compose -f infra/docker-compose.yml up -d --wait",
+    "infra:down": "docker compose -f infra/docker-compose.yml down",
+    "infra:status": "docker compose -f infra/docker-compose.yml ps",
+    "lint": "eslint . --max-warnings 0",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "pretypecheck": "npm run build:packages",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "pretest": "npm run build:packages",
+    "test": "vitest run",
+    "build": "tsc -b apps/api && npm run build -w @tracemate/desktop"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.0",
+    "@types/node": "^24.0.0",
+    "concurrently": "^10.1.0",
+    "eslint": "^10.16.0",
+    "eslint-config-prettier": "^10.1.8",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "prettier": "^3.10.1",
+    "typescript": "~5.9.3",
+    "typescript-eslint": "^8.74.0",
+    "vitest": "^5.1.2"
+  }
+}

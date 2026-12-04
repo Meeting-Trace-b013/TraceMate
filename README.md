@@ -1,1 +1,127 @@
 # TraceMate
+
+TraceMate is a graduation project for student and project teams. It is designed to help teams capture meetings, process conversations, and review the tasks, decisions, and deadlines discussed.
+
+TM-001 provides the desktop shell, versioned API health check, shared TypeScript packages, and local infrastructure. The desktop reports whether it can reach the API and lets you retry the check.
+
+## Architecture
+
+- **Desktop** uses Electron, React, TypeScript, and Vite. The renderer calls a narrow preload bridge. Electron's main process performs the health request.
+- **API** uses Fastify and TypeScript with structured logs and a versioned REST API. `GET /api/v1/health` reports API liveness. Compose checks PostgreSQL and Redis independently.
+- **Infrastructure** uses Docker Compose to run PostgreSQL locally with a persistent volume and Redis for future background processing.
+- **Shared packages** hold cross-application API contracts and reusable utilities. Future Python workers have dedicated directories under `services/`.
+
+The approved recording design has each consenting participant's desktop capture and upload its own microphone audio. See the [architecture overview](docs/architecture/overview.md) and [design decision notes](docs/decisions/README.md).
+
+## Prerequisites
+
+- Git
+- Node.js 24.x and npm 11.x
+- A graphical desktop session for launching Electron
+- Docker Engine or Docker Desktop with the Docker Compose plugin if running PostgreSQL and Redis
+
+## Install and run
+
+Run these commands from the repository root.
+
+```sh
+npm install
+npm run dev
+```
+
+The first Electron launch downloads its platform binary if it is absent from the local cache. The API and desktop run with built-in local defaults. To run them in separate terminals, use these commands.
+
+```sh
+npm run dev:api
+```
+
+```sh
+npm run dev:desktop
+```
+
+Check the backend directly.
+
+```sh
+curl http://127.0.0.1:3000/api/v1/health
+```
+
+In PowerShell, you can also use `Invoke-RestMethod http://127.0.0.1:3000/api/v1/health`. The [health endpoint reference](docs/api/health.md) documents the response.
+
+## Environment
+
+Copy `.env.example` to `.env` in the repository root when you need to override defaults.
+
+```sh
+cp .env.example .env
+```
+
+On PowerShell, use `Copy-Item .env.example .env`. The API and local Electron launcher load the root file. Shell environment variables take precedence. Restart the affected application after changing its settings.
+
+| Variable            | Local default           | Purpose                                                                                                                                   |
+| ------------------- | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `API_HOST`          | `127.0.0.1`             | Fastify bind address                                                                                                                      |
+| `API_PORT`          | `3000`                  | Fastify listen port                                                                                                                       |
+| `API_LOG_LEVEL`     | `info`                  | Pino log level                                                                                                                            |
+| `API_CORS_ORIGIN`   | `http://127.0.0.1:5173` | Single browser origin allowed by CORS. Set to an empty string to disable CORS. With `NODE_ENV=production`, the unset default is disabled. |
+| `TRACEMATE_API_URL` | `http://127.0.0.1:3000` | Backend origin used by Electron. Supports loopback HTTP and HTTPS.                                                                        |
+| `POSTGRES_DB`       | `tracemate`             | Initial local database name                                                                                                               |
+| `POSTGRES_USER`     | `tracemate`             | Initial local database user                                                                                                               |
+| `POSTGRES_PASSWORD` | `tracemate_local`       | Local development password                                                                                                                |
+| `POSTGRES_PORT`     | `5432`                  | PostgreSQL host port                                                                                                                      |
+| `REDIS_PORT`        | `6379`                  | Redis host port                                                                                                                           |
+
+## Docker
+
+Start Docker, then run the following from the root. The first command waits for both containers' health checks.
+
+```sh
+npm run infra:up
+npm run infra:status
+```
+
+Both services publish their ports on loopback. Use `npm run infra:down` to stop and remove the Compose containers while retaining the PostgreSQL volume. PostgreSQL applies the initial database name, user, and password when the volume is empty. Use PostgreSQL administration commands when changing credentials on an initialized volume.
+
+## Testing and builds
+
+```sh
+npm run lint
+npm run format:check
+npm run typecheck
+npm test
+npm run build
+```
+
+Vitest covers API behavior and the desktop health client. GitHub Actions runs the same checks and builds on Linux, macOS, and Windows. Build output goes to `apps/api/dist`, `apps/desktop/out`, and the two package `dist` directories.
+
+After building, run `npm run start:api` to launch the compiled API. In another terminal, run `npm run start:desktop` to build and preview the desktop app in production mode.
+
+## Repository layout
+
+```text
+apps/api/                    Fastify API, configuration, routes, and tests
+apps/desktop/                Electron main, preload, React renderer, and tests
+packages/contracts/          Versioned API contracts
+packages/shared/             Shared TypeScript utilities
+services/                    Reserved Python worker workspaces
+infra/                       Local Docker Compose configuration
+docs/                        Architecture, API, decisions, and development notes
+scripts/                     Reserved for repository automation
+.github/workflows/           CI
+```
+
+## Troubleshooting
+
+| Symptom                               | Check                                                                                                              |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| Desktop shows **Backend unavailable** | Start the API, verify the health URL, and click **Retry Connection**. Match `TRACEMATE_API_URL` to the API's port. |
+| API reports `EADDRINUSE`              | Release port 3000 or change both `API_PORT` and `TRACEMATE_API_URL`.                                               |
+| Vite reports a port conflict          | Release port 5173 for the desktop development server.                                                              |
+| Electron fails to download or launch  | Check network access for the first binary download and launch from a graphical desktop session.                    |
+| Docker cannot connect                 | Start Docker Engine or Docker Desktop and retry. You can still run the API and Electron shell.                     |
+| Compose reports a port conflict       | Choose available host ports using `POSTGRES_PORT` or `REDIS_PORT`.                                                 |
+
+See [development notes](docs/development/README.md) for workspace build order and local verification.
+
+## Contributing
+
+Use a task branch and open a pull request to `dev`. See [CONTRIBUTING.md](CONTRIBUTING.md) for local checks and [the Git workflow](docs/development/GIT_WORKFLOW.md) for branch conventions, release promotion, and repository setup.
