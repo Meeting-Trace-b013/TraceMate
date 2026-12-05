@@ -7,15 +7,15 @@ TM-001 provides the desktop shell, versioned API health check, shared TypeScript
 ## Architecture
 
 - **Desktop** uses Electron, React, TypeScript, Vite and plain CSS. The implemented shell checks API health through a narrow preload bridge. Recording and meeting screens are planned.
-- **Main API** uses Node.js, Fastify and TypeScript. The implemented `GET /api/v1/health` reports API liveness.
-- **Infrastructure** runs PostgreSQL and Redis in local Docker Compose. Task 2.1 adds a pooled PostgreSQL connection and the initial users migration. Redis job coordination is planned.
+- **Main API** uses Node.js, Fastify and TypeScript. The versioned API provides health and account endpoints. Task 2.2 adds registration, sign-in, current identity, and session revocation.
+- **Infrastructure** runs PostgreSQL and Redis in local Docker Compose. PostgreSQL stores users and revocable sessions using the pooled Drizzle connection. Redis job coordination is planned.
 - **AI processing** is planned in separate Python speech and extraction workers. The directories under `services/` are reserved for them.
 
 [TraceMate — Features, November 30, 2026](docs/requirements/TraceMate-Features-2026-11-30.pdf) is the product requirements source. Each consenting desktop captures an independent 16 kHz mono FLAC track and records local state in SQLite. Smart Mute is required in Default and Strict modes, alongside manual controls. The design excludes a recording bot. An authorized human must approve an AI suggestion before it becomes official. [Architecture baseline](docs/architecture/overview.md) and [decisions](docs/decisions/README.md)
 
 ## Design and contracts
 
-The two-laptop demo is a verification milestone within the full product scope. The health operation is implemented. The initial users table is available after migration. Other API operations, processing stages and data tables describe the target.
+The two-laptop demo is a verification milestone within the full product scope. Health and the four account operations are implemented. Other API operations, processing stages and data tables describe the target.
 
 | Start here                                                                                                                  | Use it to                                                                           |
 | --------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
@@ -71,19 +71,23 @@ cp .env.example .env
 
 On PowerShell, use `Copy-Item .env.example .env`. The API and local Electron launcher load the root file. Shell environment variables take precedence. Restart the affected application after changing its settings.
 
-| Variable            | Local default           | Purpose                                                                                                                                    |
-| ------------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `API_HOST`          | `127.0.0.1`             | Fastify bind address                                                                                                                       |
-| `API_PORT`          | `3000`                  | Fastify listen port                                                                                                                        |
-| `API_LOG_LEVEL`     | `info`                  | Pino log level                                                                                                                             |
-| `API_CORS_ORIGIN`   | `http://127.0.0.1:5173` | Single browser origin allowed by CORS. Set to an empty string to disable CORS. With `NODE_ENV=production`, the unset default is disabled.  |
-| `DATABASE_URL`      | Unset                   | PostgreSQL connection URL. Set it to enable a pool and run migrations. Use the Compose connection in `.env.example` for local development. |
-| `TRACEMATE_API_URL` | `http://127.0.0.1:3000` | Backend origin used by Electron. Supports loopback HTTP and HTTPS.                                                                         |
-| `POSTGRES_DB`       | `tracemate`             | Initial local database name                                                                                                                |
-| `POSTGRES_USER`     | `tracemate`             | Initial local database user                                                                                                                |
-| `POSTGRES_PASSWORD` | `tracemate_local`       | Local development password                                                                                                                 |
-| `POSTGRES_PORT`     | `5432`                  | PostgreSQL host port                                                                                                                       |
-| `REDIS_PORT`        | `6379`                  | Redis host port                                                                                                                            |
+| Variable            | Local default             | Purpose                                                                                                                                    |
+| ------------------- | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `API_HOST`          | `127.0.0.1`               | Fastify bind address                                                                                                                       |
+| `API_PORT`          | `3000`                    | Fastify listen port                                                                                                                        |
+| `API_LOG_LEVEL`     | `info`                    | Pino log level                                                                                                                             |
+| `API_CORS_ORIGIN`   | `http://127.0.0.1:5173`   | Single browser origin allowed by CORS. Set to an empty string to disable CORS. With `NODE_ENV=production`, the unset default is disabled.  |
+| `DATABASE_URL`      | Unset                     | PostgreSQL connection URL. Set it to enable a pool and run migrations. Use the Compose connection in `.env.example` for local development. |
+| `JWT_SECRET`        | Unset                     | Optional server signing secret from at least 32 cryptographically random bytes encoded as base64url.                                       |
+| `JWT_SECRET_FILE`   | `~/.tracemate/jwt-secret` | Private persistent fallback signing key location.                                                                                          |
+| `TRACEMATE_API_URL` | `http://127.0.0.1:3000`   | Backend origin used by Electron. Supports loopback HTTP and HTTPS.                                                                         |
+| `POSTGRES_DB`       | `tracemate`               | Initial local database name                                                                                                                |
+| `POSTGRES_USER`     | `tracemate`               | Initial local database user                                                                                                                |
+| `POSTGRES_PASSWORD` | `tracemate_local`         | Local development password                                                                                                                 |
+| `POSTGRES_PORT`     | `5432`                    | PostgreSQL host port                                                                                                                       |
+| `REDIS_PORT`        | `6379`                    | Redis host port                                                                                                                            |
+
+For setup, key persistence and the server administrator reset command, see the [account authentication runbook](docs/development/README.md#account-authentication).
 
 ## Docker
 

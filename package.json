@@ -27,6 +27,8 @@
     "db:generate": "npm run db:generate -w @tracemate/api --",
     "predb:migrate": "npm run build:packages",
     "db:migrate": "npm run db:migrate -w @tracemate/api",
+    "preauth:reset-password": "npm run build:packages",
+    "auth:reset-password": "npm run auth:reset-password -w @tracemate/api --",
     "lint": "eslint . --max-warnings 0",
     "format": "prettier --write .",
     "format:check": "prettier --check .",

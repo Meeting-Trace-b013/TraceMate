@@ -1,6 +1,6 @@
 # Design decisions
 
-The [November 30 Features specification](../requirements/TraceMate-Features-2026-11-30.pdf) and the approved current stack determine scope. **Accepted** records approved behavior with its source. **Proposed** records a design to validate. **Deferred** leaves a decision open. **Superseded** identifies a retired proposal and its replacement. Delivery and verification are tracked separately. The tracked register uses ADRs 001–011. The external D1–D12 identifiers were unavailable and have no inferred mapping.
+The [November 30 Features specification](../requirements/TraceMate-Features-2026-11-30.pdf) and the approved current stack determine scope. **Accepted** records approved behavior with its source. **Proposed** records a design to validate. **Deferred** leaves a decision open. **Superseded** identifies a retired proposal and its replacement. Delivery and verification are tracked separately. The tracked register uses ADRs 001–012. The external D1–D12 identifiers were unavailable and have no inferred mapping.
 
 | ADR | Decision                                                               | Status                       |
 | --- | ---------------------------------------------------------------------- | ---------------------------- |
@@ -15,6 +15,7 @@ The [November 30 Features specification](../requirements/TraceMate-Features-2026
 | 009 | [Overlap and echo handling design](009-speaker-overlap.md)             | Proposed                     |
 | 010 | [Clock alignment algorithm](010-clock-alignment.md)                    | Proposed                     |
 | 011 | [PostgreSQL persistence and migrations](011-postgresql-persistence.md) | Accepted for Task 2.1        |
+| 012 | [Account sessions and password reset](012-account-sessions.md)         | Accepted for Task 2.2        |
 
 The approved source settles functional behavior. A merged draft or passing contract test supplies no evidence of working recording, model quality or desktop support. The former manual-only demo proposal, earlier WebM transport example and older leader-upload or meeting-bot PoCs are historical. The current main API uses Node.js and Fastify. [Stack and verification](../architecture/overview.md)
 

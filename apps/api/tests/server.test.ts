@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { healthPath, isHealthResponseV1 } from '@tracemate/contracts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readApiConfig } from '../src/config/environment.js';
@@ -74,6 +75,7 @@ describe('Fastify server', () => {
       readApiConfig({
         API_LOG_LEVEL: 'silent',
         DATABASE_URL: 'postgresql://127.0.0.1:1/tracemate',
+        JWT_SECRET: randomBytes(32).toString('base64url'),
       }),
     );
     try {
@@ -85,6 +87,72 @@ describe('Fastify server', () => {
     } finally {
       await configuredApp.close();
     }
+  });
+
+  it('keeps account operations unavailable without persistent storage', async () => {
+    const auth = await app.inject('/api/v1/users/me');
+    expect(auth.statusCode).toBe(503);
+    expect(auth.json()).toMatchObject({ code: 'auth_unavailable' });
+    expect(auth.headers['cache-control']).toBe('no-store');
+
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/accounts',
+      payload: {
+        email: 'account@example.test',
+        displayName: 'Account',
+        password: 'synthetic-long-password',
+      },
+    });
+    expect(response.statusCode).toBe(503);
+  });
+
+  it('sanitizes malformed account input and supports authentication CORS preflight', async () => {
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/sessions',
+      headers: { 'content-type': 'application/json' },
+      payload: '{"password":"synthetic-input",',
+    });
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toEqual({
+      error: 'Bad Request',
+      code: 'invalid_input',
+      message: 'Account input is invalid.',
+    });
+    const unsupported = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/sessions',
+      headers: { 'content-type': 'text/plain' },
+      payload: 'synthetic-text',
+    });
+    expect(unsupported.statusCode).toBe(415);
+    expect(unsupported.json()).toMatchObject({
+      code: 'unsupported_media_type',
+    });
+    const oversized = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/sessions',
+      payload: { password: 'a'.repeat(4_096) },
+    });
+    expect(oversized.statusCode).toBe(413);
+    expect(oversized.json()).toMatchObject({ code: 'body_too_large' });
+    const preflight = await app.inject({
+      method: 'OPTIONS',
+      url: '/api/v1/auth/sessions/current',
+      headers: {
+        origin: rendererOrigin,
+        'access-control-request-method': 'DELETE',
+        'access-control-request-headers': 'authorization',
+      },
+    });
+    expect(preflight.statusCode).toBe(204);
+    expect(preflight.headers['access-control-allow-methods']).toBe(
+      'GET, HEAD, POST, DELETE',
+    );
+    expect(preflight.headers['access-control-allow-headers']).toContain(
+      'authorization',
+    );
   });
 });
 

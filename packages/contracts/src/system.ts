@@ -12,6 +12,25 @@ export interface User {
   displayName: string;
 }
 
+export interface AccountUser extends User {
+  email: string;
+}
+
+export interface SignInRequest {
+  email: string;
+  password: string;
+}
+
+export interface RegisterAccount extends SignInRequest {
+  displayName: string;
+}
+
+export interface AuthSession {
+  accessToken: string;
+  expiresAt: UtcTimestamp;
+  user: AccountUser;
+}
+
 export interface Project {
   id: EntityId;
   name: string;
