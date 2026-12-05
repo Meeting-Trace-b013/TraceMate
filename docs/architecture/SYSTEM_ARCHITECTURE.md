@@ -1,6 +1,6 @@
 # System architecture
 
-The [November 30 Features specification](../requirements/TraceMate-Features-2026-11-30.pdf) defines product behavior. The current [stack and foundation](overview.md) establish Electron, React, TypeScript and plain CSS, the Node.js/Fastify API, PostgreSQL and Redis, and separate Python workers. Only the shell, health endpoint and local infrastructure foundation are implemented. This diagram describes the required product and draft implementation boundaries.
+The [November 30 Features specification](../requirements/TraceMate-Features-2026-11-30.pdf) defines product behavior. The current [stack and foundation](overview.md) establish Electron, React, TypeScript and plain CSS, the Node.js/Fastify API, PostgreSQL and Redis, and separate Python workers. The shell, health endpoint, local infrastructure and initial PostgreSQL persistence foundation are implemented. This diagram describes the required product and draft implementation boundaries.
 
 ```mermaid
 flowchart LR

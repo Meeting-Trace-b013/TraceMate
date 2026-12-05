@@ -2,16 +2,34 @@ import { createRequire } from 'node:module';
 import cors from '@fastify/cors';
 import Fastify from 'fastify';
 import { readApiConfig } from './config/environment.js';
+import { createDatabase, type ApiDatabase } from './db/connection.js';
 import { registerErrorHandling } from './plugins/error-handling.js';
 import { registerHealthRoute } from './routes/health.js';
 
 const require = createRequire(import.meta.url);
 const { version } = require('../package.json') as { version: string };
 
+declare module 'fastify' {
+  interface FastifyInstance {
+    database: ApiDatabase | null;
+  }
+}
+
 export function buildServer(config = readApiConfig()) {
   const app = Fastify({ logger: { level: config.logLevel } });
 
   registerErrorHandling(app);
+  const database = config.database
+    ? createDatabase(config.database, () => {
+        app.log.warn('PostgreSQL closed an idle connection.');
+      })
+    : null;
+
+  app.decorate('database', database);
+  if (database) {
+    app.addHook('onClose', async () => database.$client.end());
+  }
+
   if (config.corsOrigin) {
     void app.register(cors, { origin: [config.corsOrigin], methods: ['GET'] });
   }

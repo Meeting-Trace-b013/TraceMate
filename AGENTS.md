@@ -22,7 +22,7 @@ Check the [SRS](docs/requirements/SRS.md), [traceability matrix](docs/requiremen
 - `apps/desktop` uses Electron, React, strict TypeScript, Vite and plain CSS. Keep main, preload and renderer responsibilities separate.
 - `apps/api` uses Node.js, Fastify, strict TypeScript and versioned REST endpoints. Keep domain logic in modules and transport concerns in route handlers.
 - `packages/contracts` contains versioned wire contracts. `packages/shared` contains reusable, application-independent utilities. Workspace dependencies point from consumers to packages.
-- `infra` contains Docker Compose configuration for PostgreSQL and Redis. The local services are implemented. API persistence and Redis job coordination are planned.
+- `infra` contains Docker Compose configuration for PostgreSQL and Redis. The API uses Drizzle and node-postgres with versioned SQL migrations. Domain persistence beyond the initial users table and Redis job coordination are planned.
 - `services` reserves isolated directories for future Python speech and extraction workers. Keep the main API in Node.js. Select storage, migration and queue tooling only when the implementation demonstrates a requirement.
 - `docs` holds architecture, API references, decision records, and development notes.
 

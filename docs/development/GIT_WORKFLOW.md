@@ -55,7 +55,7 @@ When setting up protection, use a separate rule for each branch under **Settings
 1. Turn on **Require a pull request before merging** for both branches. For a new `main` rule, turn on **Require approvals** and select **1** approval. The documented `dev` policy requires passing checks and treats teammate approval as optional.
 2. Turn on **Require conversation resolution before merging**.
 3. Turn on **Do not allow bypassing the above settings** to include administrators and roles with bypass permissions where supported. Keep **Allow force pushes**, **Allow deletions**, and pull request bypass lists disabled or empty.
-4. Verify that **TraceMate CI** has passed on a real pull request. Then turn on **Require status checks to pass before merging**, add **TraceMate CI**, and select **GitHub Actions** as the expected source when offered. The check aggregates the operating-system matrix and the PostgreSQL and Redis smoke check. For pull requests targeting `main`, it also requires the head to be this repository's `dev`.
+4. Verify that **TraceMate CI** has passed on a real pull request. Then turn on **Require status checks to pass before merging**, add **TraceMate CI**, and select **GitHub Actions** as the expected source when offered. The check aggregates the operating-system matrix and the PostgreSQL and Redis integration job. For pull requests targeting `main`, it also requires the head to be this repository's `dev`.
 5. Save the rules. Reopen both rules to confirm the options, or verify them with these commands from the repository.
 
    ```sh

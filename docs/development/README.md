@@ -10,13 +10,25 @@ If the desktop still shows **Backend unavailable** after the API starts, open `h
 
 Use `npm ci` when reproducing CI with the checked-in npm lockfile.
 
-To reproduce the infrastructure smoke check, use a disposable Compose project with Docker running. Use free local PostgreSQL and Redis ports. The final command removes the smoke project's volumes.
+## PostgreSQL and migrations
+
+Copy `.env.example` to the root `.env` when setting up a local database for the first time. Keep `DATABASE_URL` aligned with the host port, role, password, and database in Compose. Percent-encode URL credentials as needed. Leave the URL unset for health-only development. Treat connection URLs as secrets outside the disposable local setup.
+
+```sh
+npm run infra:up
+npm run db:migrate
+```
+
+Run the migration command before starting work that needs the schema. For schema changes, edit the Drizzle declarations in `apps/api/src/db/schema.ts`, run `npm run db:generate -- --name=describe_schema_change`, and review the generated SQL. Commit the SQL and Drizzle metadata together. Apply them to a disposable database and repeat the migration command before opening the PR. Add subsequent changes as new migrations. The API starts independently of this command.
+
+To reproduce the infrastructure job, use a separate Compose project with Docker running and free loopback ports. The integration tests create and drop uniquely named databases on that disposable PostgreSQL instance. `TEST_DATABASE_URL` must point to that instance with permission to create databases. The final command removes only the isolated project's volumes.
 
 ```sh
 docker compose -p tracemate-smoke -f infra/docker-compose.yml config --quiet
 docker compose -p tracemate-smoke -f infra/docker-compose.yml up -d --wait --wait-timeout 90
 docker compose -p tracemate-smoke -f infra/docker-compose.yml exec -T postgres sh -c 'psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT 1"'
+TEST_DATABASE_URL=postgresql://tracemate:tracemate_local@127.0.0.1:5432/tracemate npm run test:db
 docker compose -p tracemate-smoke -f infra/docker-compose.yml down --volumes
 ```
 
-The health check should pass for both services and PostgreSQL should return one row with value `1`. Run the cleanup command after success or failure. If startup fails, inspect the smoke project with `docker compose -p tracemate-smoke -f infra/docker-compose.yml logs` before cleanup.
+If you changed the Compose defaults or ports, adjust the test URL as well. In PowerShell, set the test URL with `$env:TEST_DATABASE_URL = 'postgresql://tracemate:tracemate_local@127.0.0.1:5432/tracemate'` before running the test command. Run cleanup after success or failure. If a migration fails, check PostgreSQL access and the unapplied SQL, then retry after correcting the cause.

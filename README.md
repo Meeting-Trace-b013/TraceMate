@@ -8,14 +8,14 @@ TM-001 provides the desktop shell, versioned API health check, shared TypeScript
 
 - **Desktop** uses Electron, React, TypeScript, Vite and plain CSS. The implemented shell checks API health through a narrow preload bridge. Recording and meeting screens are planned.
 - **Main API** uses Node.js, Fastify and TypeScript. The implemented `GET /api/v1/health` reports API liveness.
-- **Infrastructure** runs PostgreSQL and Redis in local Docker Compose. App persistence and Redis job coordination are planned.
+- **Infrastructure** runs PostgreSQL and Redis in local Docker Compose. Task 2.1 adds a pooled PostgreSQL connection and the initial users migration. Redis job coordination is planned.
 - **AI processing** is planned in separate Python speech and extraction workers. The directories under `services/` are reserved for them.
 
 [TraceMate — Features, November 30, 2026](docs/requirements/TraceMate-Features-2026-11-30.pdf) is the product requirements source. Each consenting desktop captures an independent 16 kHz mono FLAC track and records local state in SQLite. Smart Mute is required in Default and Strict modes, alongside manual controls. The design excludes a recording bot. An authorized human must approve an AI suggestion before it becomes official. [Architecture baseline](docs/architecture/overview.md) and [decisions](docs/decisions/README.md)
 
 ## Design and contracts
 
-The two-laptop demo is a verification milestone within the full product scope. The health operation is implemented. The remaining API operations, processing stages and data tables describe the target.
+The two-laptop demo is a verification milestone within the full product scope. The health operation is implemented. The initial users table is available after migration. Other API operations, processing stages and data tables describe the target.
 
 | Start here                                                                                                                  | Use it to                                                                           |
 | --------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
@@ -71,18 +71,19 @@ cp .env.example .env
 
 On PowerShell, use `Copy-Item .env.example .env`. The API and local Electron launcher load the root file. Shell environment variables take precedence. Restart the affected application after changing its settings.
 
-| Variable            | Local default           | Purpose                                                                                                                                   |
-| ------------------- | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `API_HOST`          | `127.0.0.1`             | Fastify bind address                                                                                                                      |
-| `API_PORT`          | `3000`                  | Fastify listen port                                                                                                                       |
-| `API_LOG_LEVEL`     | `info`                  | Pino log level                                                                                                                            |
-| `API_CORS_ORIGIN`   | `http://127.0.0.1:5173` | Single browser origin allowed by CORS. Set to an empty string to disable CORS. With `NODE_ENV=production`, the unset default is disabled. |
-| `TRACEMATE_API_URL` | `http://127.0.0.1:3000` | Backend origin used by Electron. Supports loopback HTTP and HTTPS.                                                                        |
-| `POSTGRES_DB`       | `tracemate`             | Initial local database name                                                                                                               |
-| `POSTGRES_USER`     | `tracemate`             | Initial local database user                                                                                                               |
-| `POSTGRES_PASSWORD` | `tracemate_local`       | Local development password                                                                                                                |
-| `POSTGRES_PORT`     | `5432`                  | PostgreSQL host port                                                                                                                      |
-| `REDIS_PORT`        | `6379`                  | Redis host port                                                                                                                           |
+| Variable            | Local default           | Purpose                                                                                                                                    |
+| ------------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `API_HOST`          | `127.0.0.1`             | Fastify bind address                                                                                                                       |
+| `API_PORT`          | `3000`                  | Fastify listen port                                                                                                                        |
+| `API_LOG_LEVEL`     | `info`                  | Pino log level                                                                                                                             |
+| `API_CORS_ORIGIN`   | `http://127.0.0.1:5173` | Single browser origin allowed by CORS. Set to an empty string to disable CORS. With `NODE_ENV=production`, the unset default is disabled.  |
+| `DATABASE_URL`      | Unset                   | PostgreSQL connection URL. Set it to enable a pool and run migrations. Use the Compose connection in `.env.example` for local development. |
+| `TRACEMATE_API_URL` | `http://127.0.0.1:3000` | Backend origin used by Electron. Supports loopback HTTP and HTTPS.                                                                         |
+| `POSTGRES_DB`       | `tracemate`             | Initial local database name                                                                                                                |
+| `POSTGRES_USER`     | `tracemate`             | Initial local database user                                                                                                                |
+| `POSTGRES_PASSWORD` | `tracemate_local`       | Local development password                                                                                                                 |
+| `POSTGRES_PORT`     | `5432`                  | PostgreSQL host port                                                                                                                       |
+| `REDIS_PORT`        | `6379`                  | Redis host port                                                                                                                            |
 
 ## Docker
 
@@ -95,6 +96,8 @@ npm run infra:status
 
 Both services publish their ports on loopback. Use `npm run infra:down` to stop and remove the Compose containers while retaining the PostgreSQL volume. PostgreSQL applies the initial database name, user, and password when the volume is empty. Use PostgreSQL administration commands when changing credentials on an initialized volume.
 
+With `DATABASE_URL` set in the shell or root `.env`, apply the checked-in schema with `npm run db:migrate`. Running the command again keeps previously applied migrations and rows intact. API liveness works with `DATABASE_URL` unset or PostgreSQL stopped. See the [migration and integration test instructions](docs/development/README.md#postgresql-and-migrations).
+
 ## Testing and builds
 
 ```sh
@@ -105,7 +108,7 @@ npm test
 npm run build
 ```
 
-Vitest covers API behavior, the desktop health client, and the OpenAPI contract. GitHub Actions runs the same checks and builds on Linux, macOS, and Windows, plus a Linux smoke check for PostgreSQL and Redis. See the [test strategy](docs/TEST_STRATEGY.md) for test discovery and verification responsibilities. Build output goes to `apps/api/dist`, `apps/desktop/out`, and the two package `dist` directories.
+Vitest covers API behavior, the desktop health client, and the OpenAPI contract. GitHub Actions runs the same checks and builds on Linux, macOS, and Windows. A separate Linux job starts PostgreSQL and Redis and runs the real PostgreSQL suite with `npm run test:db`. See the [test strategy](docs/TEST_STRATEGY.md) for test discovery and verification responsibilities. Build output goes to `apps/api/dist`, `apps/desktop/out`, and the two package `dist` directories.
 
 After building, run `npm run start:api` to launch the compiled API. In another terminal, run `npm run start:desktop` to build and preview the desktop app in production mode.
 
