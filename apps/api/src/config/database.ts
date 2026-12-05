@@ -1,4 +1,5 @@
 import { parseTcpPort } from '@tracemate/shared';
+import { Client } from 'pg';
 
 export interface DatabaseConfig {
   connectionString: string;
@@ -6,6 +7,8 @@ export interface DatabaseConfig {
 
 const invalidDatabaseUrl =
   'DATABASE_URL must be a PostgreSQL URL with a host, database name, and valid port.';
+const invalidConnectionSettings =
+  'DATABASE_URL contains invalid PostgreSQL connection settings.';
 const connectionKeys = [
   'host',
   'port',
@@ -39,6 +42,17 @@ export function readDatabaseConfig(
     decodeURIComponent(connectionString);
   } catch {
     throw new Error(invalidDatabaseUrl);
+  }
+
+  let port: number;
+  try {
+    // The driver resolves its options here. Only connect() opens the connection.
+    ({ port } = new Client({ connectionString }));
+  } catch {
+    throw new Error(invalidConnectionSettings);
+  }
+  if (parseTcpPort(String(port)) === undefined) {
+    throw new Error(invalidConnectionSettings);
   }
 
   return { connectionString };

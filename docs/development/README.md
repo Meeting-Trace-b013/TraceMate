@@ -31,4 +31,4 @@ TEST_DATABASE_URL=postgresql://tracemate:tracemate_local@127.0.0.1:5432/tracemat
 docker compose -p tracemate-smoke -f infra/docker-compose.yml down --volumes
 ```
 
-If you changed the Compose defaults or ports, adjust the test URL as well. In PowerShell, set the test URL with `$env:TEST_DATABASE_URL = 'postgresql://tracemate:tracemate_local@127.0.0.1:5432/tracemate'` before running the test command. Run cleanup after success or failure. If a migration fails, check PostgreSQL access and the unapplied SQL, then retry after correcting the cause.
+If you changed the Compose defaults or ports, adjust the test URL as well. In PowerShell, set the test URL with `$env:TEST_DATABASE_URL = 'postgresql://tracemate:tracemate_local@127.0.0.1:5432/tracemate'` before running the test command. Run cleanup after success or failure. The migration command limits lock waits to five seconds. If another migration holds the lock, let it finish before retrying. For other failures, check PostgreSQL access and the unapplied SQL.

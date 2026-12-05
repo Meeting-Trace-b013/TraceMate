@@ -16,7 +16,6 @@ export async function applyMigrations(
   const client = new Client({
     connectionString: config.connectionString,
     connectionTimeoutMillis: databaseConnectTimeoutMs,
-    lock_timeout: 5_000,
   });
   let connectionError: Error | undefined;
   client.on('error', (error) => {
@@ -25,6 +24,7 @@ export async function applyMigrations(
 
   try {
     await client.connect();
+    await client.query("set lock_timeout = '5s'");
     // The dedicated session holds the lock through both the journal check and writes.
     await client.query(
       "select pg_advisory_lock(hashtextextended('tracemate-api-migrations', 0))",
