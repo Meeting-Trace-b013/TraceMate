@@ -1,6 +1,6 @@
 # System architecture
 
-The [November 30 Features specification](../requirements/TraceMate-Features-2026-11-30.pdf) defines product behavior. The current [stack and foundation](overview.md) establish Electron, React, TypeScript and plain CSS, the Node.js/Fastify API, PostgreSQL and Redis, and separate Python workers. The shell, health endpoint, local infrastructure and initial PostgreSQL persistence foundation are implemented. This diagram describes the required product and draft implementation boundaries.
+The [November 30 Features specification](../requirements/TraceMate-Features-2026-11-30.pdf) defines product behavior. The current [stack and foundation](overview.md) establish Electron, React, TypeScript and plain CSS, the Node.js/Fastify API, PostgreSQL and Redis, and separate Python workers. The shell, health endpoint, local infrastructure, PostgreSQL persistence and account session API are implemented. [ADR 012](../decisions/012-account-sessions.md) This diagram describes the required product and draft implementation boundaries.
 
 ```mermaid
 flowchart LR
@@ -74,7 +74,7 @@ WebM/Opus appeared in historical draft examples. It does not satisfy the lossles
 
 ## Server responsibilities
 
-The leader hosts Docker services and uses a Cloudflare quick tunnel for remote participants. The login flow accepts and validates local, LAN and tunnel addresses. Features describes tunnel-only remote access in its diagram and also lists local and LAN addresses in its settings. Loopback HTTP is implemented for development health. Use authenticated HTTPS for remote access and settle LAN transport policy before rollout. Keep the JWT signing secret and provider credentials on the server. [Features pp. 8–10](../requirements/TraceMate-Features-2026-11-30.pdf#page=8)
+The leader hosts Docker services and uses a Cloudflare quick tunnel for remote participants. The login flow accepts and validates local, LAN and tunnel addresses. Features describes tunnel-only remote access in its diagram and also lists local and LAN addresses in its settings. Loopback HTTP supports development health and account testing. Use authenticated HTTPS for remote access and settle LAN transport policy before rollout. Keep the JWT signing secret and provider credentials on the server. [Features pp. 8–10](../requirements/TraceMate-Features-2026-11-30.pdf#page=8)
 
 The Fastify API owns identity, role checks, meeting lifecycle, consent, upload admission, job state, review, task publication and chat access. Keep PostgreSQL as the durable source and pass references via Redis. The worker library, relay strategy and private storage layout still need an implementation decision. Use the job manifest with immutable chunk references, recheck consent before publishing, and make receipts and stage writes safe to repeat.
 

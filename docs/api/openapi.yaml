@@ -4,8 +4,8 @@ info:
   title: TraceMate API
   version: 1.0.0-draft
   description: >-
-    Features-aligned proposed v1 interface. GET /api/v1/health is the implemented
-    application operation. All other operations are draft. IDs are opaque UUIDs and
+    Features-aligned v1 interface. Health and the four account operations are
+    implemented. The remaining operations are draft. IDs are opaque UUIDs and
     timestamps are UTC. See CONTRACT_NOTES.md for wire mappings and unresolved
     decisions. Draft errors include a stable code. The foundation envelope uses
     error and message.
@@ -51,8 +51,8 @@ paths:
       summary: Sign in
       description: >-
         Sign in with email and password. The server verifies a bcrypt hash and issues
-        a 24-hour JWT.
-      x-tracemate-status: proposed
+        a 24-hour JWT backed by a revocable PostgreSQL session. Send JSON up to 4096 bytes.
+      x-tracemate-status: implemented
       x-authorization: Public
       security: []
       requestBody:
@@ -72,8 +72,12 @@ paths:
           '$ref': '#/components/responses/BadRequest'
         '401':
           '$ref': '#/components/responses/Unauthenticated'
-        '429':
-          '$ref': '#/components/responses/RateLimited'
+        '413':
+          '$ref': '#/components/responses/BodyTooLarge'
+        '415':
+          '$ref': '#/components/responses/UnsupportedMediaType'
+        '503':
+          '$ref': '#/components/responses/Unavailable'
         default:
           '$ref': '#/components/responses/Unexpected'
   '/auth/sessions/current':
@@ -85,17 +89,15 @@ paths:
       description:
         Revoke the presented session. A repeat using an already revoked
         token returns 401 and leaves it revoked.
-      x-tracemate-status: proposed
+      x-tracemate-status: implemented
       x-authorization: Authenticated session owner
       responses:
         '204':
           description: Session revoked.
-        '400':
-          '$ref': '#/components/responses/BadRequest'
         '401':
           '$ref': '#/components/responses/Unauthenticated'
-        '403':
-          '$ref': '#/components/responses/Forbidden'
+        '503':
+          '$ref': '#/components/responses/Unavailable'
         default:
           '$ref': '#/components/responses/Unexpected'
   '/users/me':
@@ -105,7 +107,7 @@ paths:
         - Authentication
       summary: Get current user
       description: Return the actor identity bound to the access token.
-      x-tracemate-status: proposed
+      x-tracemate-status: implemented
       x-authorization: Authenticated user
       responses:
         '200':
@@ -113,13 +115,11 @@ paths:
           content:
             application/json:
               schema:
-                '$ref': '#/components/schemas/User'
-        '400':
-          '$ref': '#/components/responses/BadRequest'
+                '$ref': '#/components/schemas/AccountUser'
         '401':
           '$ref': '#/components/responses/Unauthenticated'
-        '403':
-          '$ref': '#/components/responses/Forbidden'
+        '503':
+          '$ref': '#/components/responses/Unavailable'
         default:
           '$ref': '#/components/responses/Unexpected'
   '/time':
@@ -1372,8 +1372,10 @@ paths:
       tags:
         - Authentication
       summary: Register account
-      description: Register with email and password. Persist only a bcrypt password hash.
-      x-tracemate-status: proposed
+      description: >-
+        Register with email and password. The server trims and lowercases the email
+        before checking uniqueness and stores only a bcrypt password hash. Send JSON up to 4096 bytes.
+      x-tracemate-status: implemented
       x-authorization: Public
       security: []
       requestBody:
@@ -1388,13 +1390,17 @@ paths:
           content:
             application/json:
               schema:
-                '$ref': '#/components/schemas/User'
+                '$ref': '#/components/schemas/AccountUser'
         '400':
           '$ref': '#/components/responses/BadRequest'
         '409':
           '$ref': '#/components/responses/Conflict'
-        '429':
-          '$ref': '#/components/responses/RateLimited'
+        '413':
+          '$ref': '#/components/responses/BodyTooLarge'
+        '415':
+          '$ref': '#/components/responses/UnsupportedMediaType'
+        '503':
+          '$ref': '#/components/responses/Unavailable'
         default:
           '$ref': '#/components/responses/Unexpected'
   '/projects/{projectId}/ai-settings':
@@ -1934,7 +1940,8 @@ components:
     bearerAuth:
       type: http
       scheme: bearer
-      description: Proposed 24-hour JWT session. The server persists its signing secret privately.
+      bearerFormat: JWT
+      description: 24-hour JWT sent in the Authorization header. The server verifies both the token and its active session.
   parameters:
     IdempotencyKey:
       name: Idempotency-Key
@@ -1994,13 +2001,19 @@ components:
           schema:
             '$ref': '#/components/schemas/APIError'
     UnsupportedMediaType:
-      description: Media type is unsupported for this session.
+      description: Media type is unsupported for this operation.
       content:
         application/json:
           schema:
             '$ref': '#/components/schemas/APIError'
     Unprocessable:
       description: Payload fails checksum, timing or semantic validation.
+      content:
+        application/json:
+          schema:
+            '$ref': '#/components/schemas/APIError'
+    BodyTooLarge:
+      description: The account request body exceeds 4096 bytes.
       content:
         application/json:
           schema:
@@ -2103,6 +2116,24 @@ components:
         email:
           type: string
           format: email
+    AccountUser:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - displayName
+        - email
+      properties:
+        id:
+          '$ref': '#/components/schemas/EntityId'
+        displayName:
+          type: string
+          minLength: 1
+          maxLength: 100
+        email:
+          type: string
+          format: email
+          maxLength: 254
     SignInRequest:
       type: object
       additionalProperties: false
@@ -2113,9 +2144,14 @@ components:
         email:
           type: string
           format: email
+          maxLength: 254
+          description: The server trims and lowercases the email before use.
         password:
           type: string
           minLength: 1
+          maxLength: 72
+          pattern: '^[^\x00\r\n]+$'
+          description: At most 72 UTF-8 bytes.
           writeOnly: true
     AuthSession:
       type: object
@@ -2131,7 +2167,7 @@ components:
         expiresAt:
           '$ref': '#/components/schemas/UtcTimestamp'
         user:
-          '$ref': '#/components/schemas/User'
+          '$ref': '#/components/schemas/AccountUser'
     ServerTime:
       type: object
       additionalProperties: false
@@ -3447,12 +3483,19 @@ components:
         email:
           type: string
           format: email
+          maxLength: 254
+          description: The server trims and lowercases the email before use.
         displayName:
           type: string
           minLength: 1
+          maxLength: 100
+          description: The server trims surrounding whitespace.
         password:
           type: string
-          minLength: 1
+          minLength: 12
+          maxLength: 72
+          pattern: '^[^\x00\r\n]+$'
+          description: At most 72 UTF-8 bytes.
           writeOnly: true
     ProjectAiSettings:
       type: object

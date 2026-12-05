@@ -1,12 +1,25 @@
-import { execFile } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { execFile, spawn } from 'node:child_process';
+import { randomBytes, randomUUID } from 'node:crypto';
+import {
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { sql } from 'drizzle-orm';
+import { compare } from 'bcrypt';
+import { eq, sql } from 'drizzle-orm';
 import { Client } from 'pg';
+import type {
+  AccountUser,
+  AuthSession,
+  RegisterAccount,
+} from '@tracemate/contracts';
 import {
   afterAll,
   afterEach,
@@ -22,8 +35,8 @@ import {
 } from '../src/config/database.js';
 import { readApiConfig } from '../src/config/environment.js';
 import type { ApiDatabase } from '../src/db/connection.js';
-import { applyMigrations } from '../src/db/migrations.js';
-import { users } from '../src/db/schema.js';
+import { applyMigrations, migrationsFolder } from '../src/db/migrations.js';
+import { authSessions, users } from '../src/db/schema.js';
 import { buildServer } from '../src/server.js';
 
 const testUrl = process.env.TEST_DATABASE_URL;
@@ -36,6 +49,22 @@ const admin = new Client({
 });
 const runCommand = promisify(execFile);
 const cli = fileURLToPath(new URL('../src/db/migrate-cli.ts', import.meta.url));
+const resetCli = fileURLToPath(
+  new URL('../src/modules/auth/reset-password-cli.ts', import.meta.url),
+);
+const signingSecret = randomBytes(32).toString('base64url');
+const registration = {
+  displayName: '  TraceMate member  ',
+  email: '  Member@EXAMPLE.TEST  ',
+  password: 'test-only-account-password',
+} satisfies RegisterAccount;
+const credentials = {
+  email: registration.email,
+  password: registration.password,
+};
+const accountsPath = '/api/v1/auth/accounts';
+const sessionsPath = '/api/v1/auth/sessions';
+const mePath = '/api/v1/users/me';
 
 const accountRow = {
   email: 'reference@example.test',
@@ -58,7 +87,11 @@ describe('PostgreSQL persistence', () => {
     databaseName = name;
     const url = new URL(testUrl);
     url.pathname = `/${name}`;
-    const env = { DATABASE_URL: url.toString(), API_LOG_LEVEL: 'silent' };
+    const env = {
+      DATABASE_URL: url.toString(),
+      API_LOG_LEVEL: 'silent',
+      JWT_SECRET: signingSecret,
+    };
     const databaseConfig = readDatabaseConfig(env);
     app = buildServer(readApiConfig(env));
     if (!databaseConfig || !app.database)
@@ -110,7 +143,7 @@ describe('PostgreSQL persistence', () => {
       .values(accountRow)
       .returning();
     expect(accounts).toEqual([{ ...accountRow, id: expect.any(String) }]);
-    expect((await knownMigrations()).rowCount).toBe(1);
+    expect((await knownMigrations()).rowCount).toBe(2);
 
     await expect(
       database.insert(users).values(accountRow),
@@ -124,7 +157,7 @@ describe('PostgreSQL persistence', () => {
     ).rejects.toMatchObject({ cause: { code: '23514' } });
   });
 
-  it('preserves data and records migration once across concurrent and repeated runs', async () => {
+  it('preserves data and records each migration once across concurrent and repeated runs', async () => {
     await Promise.all([applyMigrations(config), applyMigrations(config)]);
     const [original] = await database
       .insert(users)
@@ -132,7 +165,43 @@ describe('PostgreSQL persistence', () => {
       .returning();
     await applyMigrations(config);
     expect(await database.select().from(users)).toEqual([original]);
-    expect((await knownMigrations()).rowCount).toBe(1);
+    expect((await knownMigrations()).rowCount).toBe(2);
+  });
+
+  it('upgrades the Task 2.1 schema without modifying existing accounts', async () => {
+    const folder = await mkdtemp(join(tmpdir(), 'tracemate-task-2-1-'));
+    try {
+      await mkdir(join(folder, 'meta'));
+      const journal = JSON.parse(
+        await readFile(join(migrationsFolder, 'meta', '_journal.json'), 'utf8'),
+      ) as {
+        entries: unknown[];
+      };
+      await writeFile(
+        join(folder, 'meta', '_journal.json'),
+        JSON.stringify({
+          ...journal,
+          entries: journal.entries.slice(0, 1),
+        }),
+      );
+      await copyFile(
+        join(migrationsFolder, '0000_initialize_users.sql'),
+        join(folder, '0000_initialize_users.sql'),
+      );
+      await applyMigrations(config, folder);
+      const [original] = await database
+        .insert(users)
+        .values(accountRow)
+        .returning();
+      expect((await knownMigrations()).rowCount).toBe(1);
+
+      await applyMigrations(config);
+      expect(await database.select().from(users)).toEqual([original]);
+      expect(await database.select().from(authSessions)).toEqual([]);
+      expect((await knownMigrations()).rowCount).toBe(2);
+    } finally {
+      await rm(folder, { recursive: true, force: true });
+    }
   });
 
   it('times out on a held migration lock despite URL options, closes the session, and retries', async () => {
@@ -180,7 +249,7 @@ describe('PostgreSQL persistence', () => {
     }
 
     await applyMigrations(migrationConfig);
-    expect((await knownMigrations()).rowCount).toBe(1);
+    expect((await knownMigrations()).rowCount).toBe(2);
   }, 15_000);
 
   it('rolls back a failed migration and allows the checked-in migration to run afterward', async () => {
@@ -218,7 +287,7 @@ describe('PostgreSQL persistence', () => {
       expect((await knownMigrations()).rowCount).toBe(0);
 
       await applyMigrations(config);
-      expect((await knownMigrations()).rowCount).toBe(1);
+      expect((await knownMigrations()).rowCount).toBe(2);
     } finally {
       await rm(folder, { recursive: true, force: true });
     }
@@ -235,6 +304,271 @@ describe('PostgreSQL persistence', () => {
       code: 1,
       stderr:
         'PostgreSQL migration failed. Check the connection, database permissions, and pending migration SQL.\n',
+    });
+  });
+
+  describe('account authentication', () => {
+    function server() {
+      if (!app) throw new Error('Expected the test API.');
+      return app;
+    }
+
+    const register = (payload: RegisterAccount = registration) =>
+      server().inject({ method: 'POST', url: accountsPath, payload });
+    const login = (payload = credentials) =>
+      server().inject({ method: 'POST', url: sessionsPath, payload });
+    const authHeader = (token: string) => ({
+      authorization: `Bearer ${token}`,
+    });
+    const me = (token: string) =>
+      server().inject({ url: mePath, headers: authHeader(token) });
+
+    async function signIn(payload = credentials) {
+      const response = await login(payload);
+      expect(response.statusCode).toBe(201);
+      expect(response.headers['cache-control']).toBe('no-store');
+      return response.json<AuthSession>();
+    }
+
+    beforeEach(async () => applyMigrations(config));
+
+    it('normalizes identity, stores a bcrypt hash, and preserves a 24-hour session across API restart', async () => {
+      const created = await register();
+      expect(created.statusCode).toBe(201);
+      const account = created.json<AccountUser>();
+      expect(account).toEqual({
+        id: expect.any(String),
+        email: 'member@example.test',
+        displayName: 'TraceMate member',
+      });
+      const [stored] = await database.select().from(users);
+      expect(stored?.passwordHash).toMatch(/^\$2b\$12\$/u);
+      expect(
+        await compare(registration.password, stored?.passwordHash ?? ''),
+      ).toBe(true);
+
+      const session = await signIn();
+      expect(session.user).toEqual(account);
+      const claims = server().jwt.decode<{
+        jti: string;
+        sub: string;
+        exp: number;
+        iat: number;
+      }>(session.accessToken);
+      if (!claims) throw new Error('Expected issued JWT claims.');
+      expect(claims.exp - claims.iat).toBe(86_400);
+      expect(new Date(claims.exp * 1_000).toISOString()).toBe(
+        session.expiresAt,
+      );
+      expect(await database.select().from(authSessions)).toEqual([
+        {
+          id: claims.jti,
+          userId: account.id,
+          expiresAt: new Date(session.expiresAt),
+        },
+      ]);
+      await server().close();
+      app = buildServer(
+        readApiConfig({
+          DATABASE_URL: config.connectionString,
+          API_LOG_LEVEL: 'silent',
+          JWT_SECRET: signingSecret,
+        }),
+      );
+      const identity = await me(session.accessToken);
+      expect(identity.statusCode).toBe(200);
+      expect(identity.json()).toEqual(account);
+    });
+
+    it('allows one concurrent registration per normalized email and rejects later duplicates', async () => {
+      const results = await Promise.all([
+        register(),
+        register({ ...registration, email: 'member@example.test' }),
+      ]);
+      expect(results.map(({ statusCode }) => statusCode).sort()).toEqual([
+        201, 409,
+      ]);
+      const duplicate = await register();
+      expect(duplicate.statusCode).toBe(409);
+      expect(duplicate.json()).toMatchObject({ code: 'email_in_use' });
+      expect(await database.select().from(users)).toHaveLength(1);
+    });
+
+    it('rejects invalid input and returns the same error for incorrect and unknown credentials', async () => {
+      const invalid = [
+        { ...registration, email: 'invalid-email' },
+        { ...registration, displayName: '   ' },
+        { ...registration, password: 'short' },
+        { ...registration, password: 'é'.repeat(37) },
+        { ...registration, role: 'admin' },
+      ];
+      for (const payload of invalid) {
+        const response = await register(payload);
+        expect(response.statusCode).toBe(400);
+        expect(response.json()).toMatchObject({ code: 'invalid_input' });
+      }
+      expect(await database.select().from(users)).toHaveLength(0);
+      expect((await register()).statusCode).toBe(201);
+      const wrong = await login({
+        ...credentials,
+        password: 'different-password',
+      });
+      const unknown = await login({
+        ...credentials,
+        email: 'unknown@example.test',
+      });
+      expect(wrong.statusCode).toBe(401);
+      expect(unknown.statusCode).toBe(401);
+      expect(wrong.json()).toEqual(unknown.json());
+      expect(
+        (await login({ ...credentials, password: 'a'.repeat(73) })).statusCode,
+      ).toBe(400);
+      expect(await database.select().from(authSessions)).toHaveLength(0);
+    });
+
+    it('requires a valid signed JWT with matching subject, issuer, audience and expiry', async () => {
+      expect((await register()).statusCode).toBe(201);
+      const { accessToken } = await signIn();
+      const claims = server().jwt.decode<{
+        jti: string;
+        sub: string;
+        exp: number;
+        iat: number;
+      }>(accessToken);
+      if (!claims) throw new Error('Expected issued JWT claims.');
+      const { jti, sub, exp, iat } = claims;
+      const [header, payload, signature = ''] = accessToken.split('.');
+      const wrongSignature = `${header}.${payload}.${signature.startsWith('a') ? 'b' : 'a'}${signature.slice(1)}`;
+      const missingExpiry = server().jwt.sign({ jti, sub, iat });
+      const wrongSubject = server().jwt.sign({
+        jti,
+        sub: randomUUID(),
+        exp,
+        iat,
+      });
+      const wrongAudience = server().jwt.sign(
+        { jti, sub, exp, iat },
+        { aud: 'other-api' },
+      );
+      const wrongIssuer = server().jwt.sign(
+        { jti, sub, exp, iat },
+        { iss: 'other-service' },
+      );
+      for (const token of [
+        'not-a-token',
+        wrongSignature,
+        missingExpiry,
+        wrongSubject,
+        wrongAudience,
+        wrongIssuer,
+      ]) {
+        const response = await me(token);
+        expect(response.statusCode).toBe(401);
+        expect(response.json()).toMatchObject({ code: 'invalid_session' });
+      }
+      expect((await server().inject(mePath)).statusCode).toBe(401);
+      expect(
+        (await server().inject({ url: mePath, query: { accessToken } }))
+          .statusCode,
+      ).toBe(401);
+      expect((await me(accessToken)).statusCode).toBe(200);
+
+      const past = iat - 1;
+      await database
+        .update(authSessions)
+        .set({ expiresAt: new Date(past * 1_000) })
+        .where(eq(authSessions.id, jti));
+      const expired = server().jwt.sign({
+        jti,
+        sub,
+        iat: past - 86_400,
+        exp: past,
+      });
+      expect((await me(expired)).statusCode).toBe(401);
+    });
+
+    it('revokes only the signed-out session and rejects reuse immediately', async () => {
+      expect((await register()).statusCode).toBe(201);
+      const first = await signIn();
+      const second = await signIn();
+      const signOut = (token: string) =>
+        server().inject({
+          method: 'DELETE',
+          url: `${sessionsPath}/current`,
+          headers: authHeader(token),
+        });
+      const result = await signOut(first.accessToken);
+      expect(result.statusCode).toBe(204);
+      expect(result.body).toBe('');
+      expect((await me(first.accessToken)).statusCode).toBe(401);
+      expect((await signOut(first.accessToken)).statusCode).toBe(401);
+      expect((await me(second.accessToken)).statusCode).toBe(200);
+      expect(await database.select().from(authSessions)).toHaveLength(1);
+    });
+
+    it('resets passwords through the server CLI and invalidates every session for that account', async () => {
+      const other = {
+        email: 'other@example.test',
+        password: 'other-test-password',
+      };
+      expect((await register()).statusCode).toBe(201);
+      expect((await register({ ...registration, ...other })).statusCode).toBe(
+        201,
+      );
+      const first = await signIn();
+      const second = await signIn();
+      const independent = await signIn(other);
+      const password = 'replacement-test-password';
+      const child = spawn(
+        process.execPath,
+        ['--import', 'tsx', resetCli, registration.email],
+        {
+          env: { ...process.env, DATABASE_URL: config.connectionString },
+          stdio: ['pipe', 'pipe', 'pipe'],
+          timeout: 5_000,
+        },
+      );
+      const resetResult = new Promise<{
+        code: number | null;
+        stdout: string;
+        stderr: string;
+      }>((resolve, reject) => {
+        let stdout = '';
+        let stderr = '';
+        child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
+          stdout += chunk;
+        });
+        child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
+          stderr += chunk;
+        });
+        child.once('error', reject);
+        child.once('close', (code) => resolve({ code, stdout, stderr }));
+      });
+      child.stdin.end(`${password}\n`);
+      expect(await resetResult).toEqual({
+        code: 0,
+        stdout: 'Password reset. Existing sessions are revoked.\n',
+        stderr: '',
+      });
+      expect((await me(first.accessToken)).statusCode).toBe(401);
+      expect((await me(second.accessToken)).statusCode).toBe(401);
+      expect((await me(independent.accessToken)).statusCode).toBe(200);
+      expect((await login()).statusCode).toBe(401);
+      const replacement = await signIn({ ...credentials, password });
+      expect((await me(replacement.accessToken)).statusCode).toBe(200);
+    }, 15_000);
+
+    it('fails closed when session state is unavailable', async () => {
+      expect((await register()).statusCode).toBe(201);
+      const { accessToken } = await signIn();
+      await database.execute(sql`drop table auth_sessions`);
+      const response = await me(accessToken);
+      expect(response.statusCode).toBe(503);
+      expect(response.json()).toEqual({
+        error: 'Service Unavailable',
+        message: 'Authentication is unavailable.',
+        code: 'auth_unavailable',
+      });
     });
   });
 });

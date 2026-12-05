@@ -11,7 +11,7 @@ TraceMate helps student and project teams capture meetings and turn discussions 
 - Capture and upload 16 kHz mono FLAC. Journal sessions, chunks and pause/resume events in local SQLite. Preserve participant identity and timing through transcription.
 - AI output is a suggestion until an owner, leader or reviewer approves it. Use the four roles, six extraction types and five task statuses in the SRS. Chat uses project-scoped evidence and approved extracted items.
 
-The [OpenAPI draft](docs/api/openapi.yaml), [contract notes](docs/api/CONTRACT_NOTES.md), [shared types](packages/contracts/src/index.ts) and [database design](docs/architecture/DATABASE_DESIGN.md) describe target interfaces. The health path is implemented. Use the [test strategy](docs/TEST_STRATEGY.md) to verify planned behavior and record actual results.
+The [OpenAPI draft](docs/api/openapi.yaml), [contract notes](docs/api/CONTRACT_NOTES.md), [shared types](packages/contracts/src/index.ts) and [database design](docs/architecture/DATABASE_DESIGN.md) describe target interfaces. Health and the four account routes are implemented. Use the [session decision](docs/decisions/012-account-sessions.md) and the reusable authentication hook for future protected routes. Apply project authorization separately when a task implements it. Use the [test strategy](docs/TEST_STRATEGY.md) to verify planned behavior and record actual results.
 
 ## Documentation impact on every task
 

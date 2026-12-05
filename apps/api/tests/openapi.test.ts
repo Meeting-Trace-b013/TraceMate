@@ -4,9 +4,11 @@ import { Ajv2020 } from 'ajv/dist/2020.js';
 import { fullFormats } from 'ajv-formats/dist/formats.js';
 import {
   healthPath,
+  type AccountUser,
   type APIError,
   type ApprovedItem,
   type AudioChunkMetadata,
+  type AuthSession,
   type ExtractedItem,
   type Meeting,
   type MeetingParticipant,
@@ -17,6 +19,8 @@ import {
   type RecorderPresence,
   type RecordingHeartbeat,
   type RecordingSession,
+  type RegisterAccount,
+  type SignInRequest,
   type Task,
   type TranscriptSegment,
   type User,
@@ -77,7 +81,27 @@ const pausedPresence = {
   ...pausedHeartbeat,
   lastHeartbeatAt: now,
 } satisfies RecorderPresence;
+const accountUser = {
+  id,
+  displayName: 'Test member',
+  email: 'test@example.test',
+} satisfies AccountUser;
+const signInRequest = {
+  email: accountUser.email,
+  password: 'example-only-password',
+} satisfies SignInRequest;
 const examples = {
+  AccountUser: accountUser,
+  SignInRequest: signInRequest,
+  RegisterAccount: {
+    ...signInRequest,
+    displayName: accountUser.displayName,
+  } satisfies RegisterAccount,
+  AuthSession: {
+    accessToken: 'test-token-placeholder',
+    expiresAt: now,
+    user: accountUser,
+  } satisfies AuthSession,
   User: { id, displayName: 'Test member' } satisfies User,
   Project: {
     id,
@@ -216,8 +240,15 @@ describe('v1 design contracts', () => {
     }
   });
 
-  it('declares an access policy for each operation and identifies the sole live route', () => {
+  it('declares access policies and identifies the implemented health and account routes', () => {
     expect(api.security).toEqual([{ bearerAuth: [] }]);
+    const implemented = new Set([
+      'getHealth',
+      'registerAccount',
+      'signIn',
+      'signOut',
+      'getCurrentUser',
+    ]);
     for (const [path, resource] of Object.entries(api.paths ?? {})) {
       for (const method of ['get', 'post', 'put', 'patch', 'delete'] as const) {
         const operation = resource?.[method];
@@ -226,9 +257,9 @@ describe('v1 design contracts', () => {
           operation.operationId === 'getHealth' ||
           operation.operationId === 'signIn' ||
           operation.operationId === 'registerAccount';
+        const live = implemented.has(operation.operationId ?? '');
         expect(operation, method + ' ' + path).toMatchObject({
-          'x-tracemate-status':
-            method === 'get' && path === '/health' ? 'implemented' : 'proposed',
+          'x-tracemate-status': live ? 'implemented' : 'proposed',
           'x-authorization': expect.stringMatching(/\S/),
         });
         expect(operation.security ?? api.security).toEqual(
@@ -236,7 +267,7 @@ describe('v1 design contracts', () => {
         );
         if (!publicOperation) {
           expect(operation.responses).toHaveProperty('401');
-          expect(operation.responses).toHaveProperty('403');
+          if (!live) expect(operation.responses).toHaveProperty('403');
         }
       }
     }

@@ -1,6 +1,17 @@
 # TraceMate v1 contract notes
 
-[OpenAPI](openapi.yaml) describes the proposed REST interface for the approved [Features requirements](../requirements/SRS.md) and [system architecture](../architecture/SYSTEM_ARCHITECTURE.md). The only implemented operation is [GET /api/v1/health](health.md). Its path, public access, response and foundation error envelope are preserved. The other operations and schemas are draft. Contract tests verify their structure and fixtures.
+[OpenAPI](openapi.yaml) describes the v1 REST interface for the approved [Features requirements](../requirements/SRS.md) and [system architecture](../architecture/SYSTEM_ARCHITECTURE.md). Health and four account operations are implemented. The public [health endpoint](health.md) retains its existing response and foundation error envelope. The other operations are draft.
+
+## Accounts and sessions
+
+| Operation                              | Success                                                     |
+| -------------------------------------- | ----------------------------------------------------------- |
+| `POST /api/v1/auth/accounts`           | `201` with account identity                                 |
+| `POST /api/v1/auth/sessions`           | `201` with an access token, UTC expiry and account identity |
+| `GET /api/v1/users/me`                 | `200` with account identity                                 |
+| `DELETE /api/v1/auth/sessions/current` | `204` with an empty body                                    |
+
+Account requests accept JSON. The server trims and lowercases emails, returns `409` for a duplicate, and uses a generic `401` for incorrect credentials. Send JWTs using the `Authorization: Bearer <token>` header. Missing, invalid, expired or revoked sessions return `401` when authentication storage is configured. Account operations require PostgreSQL. Account responses use `Cache-Control: no-store` and never include password hashes. The server administrator uses a host-side command to reset passwords. [ADR 012](../decisions/012-account-sessions.md) and [runbook](../development/README.md#administrator-password-reset)
 
 ## Wire vocabulary
 

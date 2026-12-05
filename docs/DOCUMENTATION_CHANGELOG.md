@@ -1,5 +1,9 @@
 # Documentation change history
 
+## 0.2.2 · 2026-12-05 · Task 2.2 accounts and authentication
+
+Recorded the implemented account API, revocable 24-hour JWT sessions, bcrypt credentials, and the server administrator reset procedure. Preserved FR-003 and FR-038 and recorded their verified portions without advancing project or platform permissions. [ADR 012](decisions/012-account-sessions.md) and [traceability](requirements/TRACEABILITY.md)
+
 ## 0.2.1 · 2026-12-05 · Task 2.1 PostgreSQL foundation
 
 Documented the selected Drizzle and node-postgres approach, the first users migration and the PostgreSQL test workflow. The traceability matrix records the storage foundation for FR-003, which remains Planned. The implementation chapter records the database integration scope. [ADR 011](decisions/011-postgresql-persistence.md) and [integration suite](../apps/api/tests/database.integration.ts)

@@ -32,3 +32,22 @@ docker compose -p tracemate-smoke -f infra/docker-compose.yml down --volumes
 ```
 
 If you changed the Compose defaults or ports, adjust the test URL as well. In PowerShell, set the test URL with `$env:TEST_DATABASE_URL = 'postgresql://tracemate:tracemate_local@127.0.0.1:5432/tracemate'` before running the test command. Run cleanup after success or failure. The migration command limits lock waits to five seconds. If another migration holds the lock, let it finish before retrying. For other failures, check PostgreSQL access and the unapplied SQL.
+
+## Account authentication
+
+Start PostgreSQL, apply the migrations, and start the API. See [OpenAPI](../api/openapi.yaml) for the four account endpoints and their JSON payloads. The desktop still uses its health panel. Exercise the account endpoints with an API client and disposable credentials.
+
+Set `JWT_SECRET` to at least 32 cryptographically random bytes encoded as base64url when managing the key yourself. A local API with a missing or invalid configured value generates a random key once and reuses it from `~/.tracemate/jwt-secret`. Set `JWT_SECRET_FILE` to relocate it to private persistent storage outside the checkout. The API requires a private file on macOS and Linux. On Windows, use a directory whose ACL limits access to the server account and authorized administrators. Preserve the key across restarts and keep it separate from client configuration, logs and version control. Use HTTPS outside loopback development. [ADR 012](../decisions/012-account-sessions.md)
+
+### Administrator password reset
+
+Run on the server as an administrator with access to the configured PostgreSQL database. Apply the database migrations first. The password must meet the same rules as registration. This Bash example reads it without displaying it or placing it in command history or process arguments.
+
+```bash
+IFS= read -rs -p "New account password: " new_password
+printf '\n'
+printf '%s\n' "$new_password" | npm run auth:reset-password -- member@example.test
+unset new_password
+```
+
+On other shells, use a hidden input prompt and pipe the password as UTF-8 text to the same command. Success revokes all existing sessions for the account immediately. Verify with a disposable account by signing in twice, resetting its password, checking both earlier tokens receive `401`, and signing in with the replacement password. The [PostgreSQL suite](../../apps/api/tests/database.integration.ts) automates the command and these checks.

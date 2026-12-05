@@ -1,5 +1,6 @@
 import { parseTcpPort } from '@tracemate/shared';
 import { readDatabaseConfig, type DatabaseConfig } from './database.js';
+import type { SigningKeySettings } from '../modules/auth/signing-key.js';
 
 const logLevels = [
   'fatal',
@@ -18,6 +19,7 @@ export interface ApiConfig {
   logLevel: LogLevel;
   corsOrigin?: string;
   database?: DatabaseConfig;
+  signingKey?: SigningKeySettings;
 }
 
 export function readApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
@@ -40,7 +42,13 @@ export function readApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
 
   const config: ApiConfig = { host, port, logLevel };
   const database = readDatabaseConfig(env);
-  if (database) config.database = database;
+  if (database) {
+    config.database = database;
+    config.signingKey = {
+      secret: env.JWT_SECRET,
+      file: env.JWT_SECRET_FILE,
+    };
+  }
   if (!corsOrigin) return config;
 
   const url = URL.parse(corsOrigin);

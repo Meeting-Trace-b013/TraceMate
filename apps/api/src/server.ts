@@ -3,6 +3,7 @@ import cors from '@fastify/cors';
 import Fastify from 'fastify';
 import { readApiConfig } from './config/environment.js';
 import { createDatabase, type ApiDatabase } from './db/connection.js';
+import { registerAuthentication } from './modules/auth/http.js';
 import { registerErrorHandling } from './plugins/error-handling.js';
 import { registerHealthRoute } from './routes/health.js';
 
@@ -16,7 +17,19 @@ declare module 'fastify' {
 }
 
 export function buildServer(config = readApiConfig()) {
-  const app = Fastify({ logger: { level: config.logLevel } });
+  const app = Fastify({
+    logger: {
+      level: config.logLevel,
+      serializers: {
+        req: (request) => ({
+          method: request.method,
+          url: request.url?.split('?', 1)[0],
+          hostname: request.hostname,
+          remoteAddress: request.ip,
+        }),
+      },
+    },
+  });
 
   registerErrorHandling(app);
   const database = config.database
@@ -31,9 +44,13 @@ export function buildServer(config = readApiConfig()) {
   }
 
   if (config.corsOrigin) {
-    void app.register(cors, { origin: [config.corsOrigin], methods: ['GET'] });
+    void app.register(cors, {
+      origin: [config.corsOrigin],
+      methods: ['GET', 'POST', 'DELETE'],
+    });
   }
   registerHealthRoute(app, version);
+  registerAuthentication(app, database, config.signingKey);
 
   return app;
 }

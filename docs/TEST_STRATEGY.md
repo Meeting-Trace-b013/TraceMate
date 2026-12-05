@@ -2,6 +2,8 @@
 
 The current automated suites cover the desktop health client, the Fastify API and the design contracts. CI also starts the Compose PostgreSQL and Redis services, queries PostgreSQL, and runs the connection and migration integration tests on disposable databases. The recording, worker, review and two-laptop scenarios below become acceptance tests as those components land.
 
+The account integration cases run against disposable PostgreSQL in the existing Linux job. They cover migration upgrades, registration under concurrency, credential and token rejection, restart persistence, sign-out and administrator reset. The normal OS matrix runs API and contract tests plus JWT signing-key tests. Future project authorization needs separate acceptance coverage. [PostgreSQL suite](../apps/api/tests/database.integration.ts) and [key tests](../apps/api/tests/signing-key.test.ts)
+
 ## Continuous verification
 
 GitHub Actions runs on pull requests to `dev` or `main` and on pushes to those branches and the task branch prefixes. It runs `npm ci`, lint, formatting, type checking, tests and builds on Linux, macOS and Windows. A Linux job verifies the Compose stack separately. The **TraceMate CI** check requires both jobs to succeed and checks the source branch of release PRs to `main`. [Workflow](../.github/workflows/ci.yml)
