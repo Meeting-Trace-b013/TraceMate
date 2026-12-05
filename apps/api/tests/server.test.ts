@@ -147,8 +147,8 @@ describe('Fastify server', () => {
       },
     });
     expect(preflight.statusCode).toBe(204);
-    expect(preflight.headers['access-control-allow-methods']).toContain(
-      'DELETE',
+    expect(preflight.headers['access-control-allow-methods']).toBe(
+      'GET, HEAD, POST, DELETE',
     );
     expect(preflight.headers['access-control-allow-headers']).toContain(
       'authorization',

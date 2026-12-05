@@ -24,8 +24,10 @@ export function buildServer(config = readApiConfig()) {
         req: (request) => ({
           method: request.method,
           url: request.url?.split('?', 1)[0],
-          hostname: request.hostname,
+          version: request.headers['accept-version']?.toString(),
+          host: request.host,
           remoteAddress: request.ip,
+          remotePort: request.socket.remotePort,
         }),
       },
     },
@@ -46,7 +48,7 @@ export function buildServer(config = readApiConfig()) {
   if (config.corsOrigin) {
     void app.register(cors, {
       origin: [config.corsOrigin],
-      methods: ['GET', 'POST', 'DELETE'],
+      methods: ['GET', 'HEAD', 'POST', 'DELETE'],
     });
   }
   registerHealthRoute(app, version);
