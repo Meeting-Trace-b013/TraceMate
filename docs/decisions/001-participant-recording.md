@@ -2,6 +2,8 @@
 
 **Status** Accepted
 
+The approved plan in TM-001 and the baseline in TM-002 establish participant-side recording and central asynchronous processing. [Foundation PR](https://github.com/Meeting-Trace-b013/TraceMate/pull/1) and [system design PR](https://github.com/Meeting-Trace-b013/TraceMate/pull/2)
+
 ## Problem
 
 A reviewable timeline needs attributable audio from each consenting participant.

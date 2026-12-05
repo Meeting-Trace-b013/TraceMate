@@ -4,7 +4,8 @@ info:
   title: TraceMate API
   version: 1.0.0-draft
   description:
-    TM-002 proposed interface. Only GET /api/v1/health is implemented.
+    TM-002 proposed interface. GET /api/v1/health is the implemented application operation.
+    The recording, processing, review and task operations below are proposals.
     UUID identifiers are opaque. UTC timestamps end in Z. Capabilities describe proposed
     authorization checks. Role and item type registries require approval. Proposed
     errors include a stable code. The foundation error envelope uses only error and
@@ -447,6 +448,7 @@ paths:
         Move scheduled to in_progress or in_progress to ended. Repeating
         the current target is a no-op. Record actual startedAt and endedAt on their
         first respective transitions. startsAt is the scheduled time.
+        Ending the meeting and finalizing a recording session are separate operations.
       x-tracemate-status: proposed
       x-authorization: Project member with meeting management capability
       requestBody:
@@ -644,8 +646,9 @@ paths:
         - Recording
       summary: Open recording session
       description:
-        Open a track for an active meeting. Start time is the estimated
-        server UTC epoch of the first sample. Use one active session per participant.
+        Open a track for an in_progress meeting with a current participant grant.
+        Start time is the estimated server UTC epoch of the first sample.
+        Use one open session per participant.
         Unsupported formats return 422.
       x-tracemate-status: proposed
       x-authorization: Participant owner with current matching consent
@@ -693,7 +696,9 @@ paths:
       description:
         Report finalized manifest coverage and inclusive missing sequence
         ranges. Before finalization the expected count is null and missing ranges
-        and reported capture gaps are empty. No raw audio is exposed.
+        and reported capture gaps are empty. Finalized status means the manifest
+        is sealed. Use the missing ranges to determine upload completeness.
+        This operation exposes metadata and coverage only.
       x-tracemate-status: proposed
       x-authorization:
         Participant owner or meeting manager with recording status
@@ -802,9 +807,11 @@ paths:
       requestBody:
         required: true
         description:
-          Send the bytes with Content-Type application/octet-stream. The
-          session mediaType identifies their audio encoding. The server validates
-          size and hashes the bytes.
+          Send the encoded recording bytes with Content-Type application/octet-stream.
+          The session mediaType describes the recorded representation, for example
+          audio/webm in the design fixture. A chunk may depend on earlier chunks
+          in the same session for decoding. The server validates size and hashes
+          the uploaded bytes. Normalization belongs to the proposed speech worker.
         content:
           application/octet-stream: {}
   '/recording-sessions/{sessionId}/finalization':
@@ -825,7 +832,7 @@ paths:
         conflicting count or gap list returns 409. Each gap spans monotonic offsets
         with end greater than start. A deliberate pause is expected. An unexpected
         interruption counts as incomplete coverage. Finalization ends capture and
-        may precede upload completion.
+        may precede upload completion. Requesting processing is a separate operation.
       x-tracemate-status: proposed
       x-authorization: Participant owner with current matching consent
       requestBody:
@@ -868,8 +875,9 @@ paths:
       description:
         Accept an ended meeting with eligible recordings. Record an immutable
         input manifest. A new job for an already active meeting conflicts. Explicit
-        partial processing is provisional and requires a nonempty eligible input plus
-        disclosed omissions.
+        partial processing is provisional and requires approved authority,
+        at least one usable eligible input and disclosed omissions.
+        Partial describes input coverage for the job. The meeting status remains ended.
       x-tracemate-status: proposed
       x-authorization: Meeting manager with processing capability
       parameters:
@@ -1057,7 +1065,8 @@ paths:
         Edit a pending proposal or approve or reject its current revision.
         Editing keeps it pending. Approval of a task-producing type creates one task
         in the same transaction. Decisions are terminal in this demo proposal. Replays
-        do not create duplicate actions or tasks.
+        do not create duplicate actions or tasks. The role-to-capability mapping,
+        self-review rules and task-producing type registry await approval.
       x-tracemate-status: proposed
       x-authorization: Project member with review capability
       parameters:
@@ -1137,7 +1146,9 @@ paths:
       summary: Update task
       description:
         Update status with an expected revision. A same-key replay returns
-        the first result. A stale revision returns 409.
+        the first result. A stale revision returns 409. The allowed status
+        values are defined by TaskStatus. Transition and reopening policy
+        require confirmation before implementation.
       x-tracemate-status: proposed
       x-authorization: Project member with task update capability
       parameters:
@@ -1373,6 +1384,7 @@ components:
           minLength: 1
         timestamp:
           '$ref': '#/components/schemas/UtcTimestamp'
+          description: The health handler serializes this instant with Date.toISOString(). The desktop health client validates that canonical form.
     APIError:
       type: object
       additionalProperties: false
@@ -1509,6 +1521,7 @@ components:
           minLength: 1
         status:
           type: string
+          description: A UI label of Live corresponds to the in_progress wire value.
           enum:
             - scheduled
             - in_progress
@@ -1673,8 +1686,10 @@ components:
         mediaType:
           type: string
           minLength: 1
+          description: Media type of the uploaded recording bytes. The design fixture uses audio/webm.
         status:
           type: string
+          description: Finalized seals the session manifest. Upload progress is reported separately.
           enum:
             - open
             - finalized
@@ -1709,6 +1724,7 @@ components:
         mediaType:
           type: string
           minLength: 1
+          description: Media type of the recorder output. Accepted containers and codecs await implementation.
     RecordingFinalize:
       type: object
       additionalProperties: false
@@ -1845,6 +1861,7 @@ components:
             - succeeded
             - failed
             - cancelled
+          description: Cancelled is proposed as a job outcome. This draft exposes no cancellation request.
         inputCoverage:
           type: string
           enum:
@@ -1931,7 +1948,7 @@ components:
           minLength: 1
         details:
           type: object
-          description: Schema per approved type is open.
+          description: The field schema for each proposed type awaits approval.
         evidenceSegmentIds:
           type: array
           items:
@@ -2043,6 +2060,7 @@ components:
           '$ref': '#/components/schemas/UtcTimestamp'
     TaskStatus:
       type: string
+      description: Draft task-board values. Blocked and cancelled task states are open design decisions.
       enum:
         - todo
         - in_progress

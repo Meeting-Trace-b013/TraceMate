@@ -16,4 +16,6 @@
 
 The API and desktop use `HealthResponseV1` from `@tracemate/contracts`. The desktop validates the returned JSON before showing a connected state.
 
+The health timestamp validator expects the canonical `Date.toISOString()` representation, including milliseconds for current dates. The foundation's JSON error envelope contains `error` and `message`. The `code` field in the general [v1 OpenAPI draft](openapi.yaml) belongs to the proposed endpoints.
+
 For local PostgreSQL and Redis readiness, use `npm run infra:status`. A healthy Compose service passes its container health check. Application-level readiness probes belong with future dependency integration.

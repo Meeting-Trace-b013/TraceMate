@@ -8,8 +8,8 @@ Use two laptops, two seeded test accounts, one project and a short scripted meet
 
 1. The leader signs in, creates a project, adds the second test account, and creates and starts a meeting.
 2. Both users join through TraceMate desktop. The clients display the recording and processing notice. Each user actively grants consent on their own device.
-3. Each client requests microphone access and captures its local microphone track. The UI shows recording activity and offers a manual pause. A user who declines can join without recording.
-4. Each client uploads ordered chunks and displays server-confirmed progress. The leader ends the meeting and the clients finalize their manifests.
+3. Each consenting client requests microphone access and captures its local track. The proposed independent recording mode offers a visible manual pause and requires approval of the notice and privacy behavior. A user who declines can join without recording. [Mute behavior](decisions/002-mute-observations.md) and [unknown signals](decisions/003-unknown-mute.md)
+4. Each client uploads ordered chunks and displays server-confirmed progress. The leader ends the meeting. Each client seals its own manifest, and the server checks coverage independently. [Recording lifecycle](architecture/SYSTEM_ARCHITECTURE.md#meeting-and-recording-lifecycle)
 5. Once upload coverage is verified, the leader requests processing. The server transcribes the tracks and aligns the segments on a meeting timeline with source-participant attribution.
 6. Extraction proposes reviewable items with transcript evidence. The reviewer opens the supporting segments, checks the proposed task against the discussion, edits an ambiguous item where the evidence allows it, and approves the confirmed task. Reject an unsupported suggestion if one is present. Exercise rejection with a labeled test fixture if the model produced only supported suggestions.
 7. The approved task appears once on the project task board. The meeting summary and project dashboard show approved information and identify any recording gaps.

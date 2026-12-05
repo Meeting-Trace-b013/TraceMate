@@ -1,5 +1,9 @@
 # Documentation change history
 
+## 0.1.1 · 2026-12-05 · Architecture reconciliation
+
+Clarified the intended stack, evidence for the current foundation, and the proposed lifecycle and audio boundaries for FR-005 and FR-007 through FR-016. Preserved all 24 requirement IDs, decision statuses and API schema constraints. Documented open approvals, including the stage of the reported Baseline audio requirement and the availability of the separate D1–D12 records. The thesis continues to distinguish design from implementation and evaluation evidence. [Decision register](decisions/README.md) and [system architecture](architecture/SYSTEM_ARCHITECTURE.md)
+
 ## 0.1.0 · 2026-12-02 · TM-DOC-001
 
 Initial review draft based on [TM-002 at 7c78702](https://github.com/Meeting-Trace-b013/TraceMate/commit/7c787028008df88be872da4c48e3de11b215e269). Established FR-001 through FR-017 and NFR-001 through NFR-007, their acceptance criteria and a matrix separating present evidence from planned tests. Added seven thesis chapters, primary-source literature notes and the documentation impact and versioning workflow.

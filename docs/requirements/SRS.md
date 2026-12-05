@@ -1,6 +1,6 @@
 # TraceMate software requirements specification
 
-**Draft 0.1.0 · TM-DOC-001.** This specification describes the first integrated demonstration for the student project team, its supervisor and its testers. Requirement IDs remain stable as implementation progresses. A “shall” in this draft describes the intended product. The [traceability matrix](TRACEABILITY.md) records delivery and verification separately.
+**Draft 0.1.1.** This specification describes the first integrated demonstration for the student project team, its supervisor and its testers. Requirement IDs remain stable as implementation progresses. A “shall” in this draft describes the intended product. The [traceability matrix](TRACEABILITY.md) records delivery and verification separately.
 
 ## Scope and operating context
 
@@ -28,6 +28,19 @@ Leader, participant and reviewer describe responsibilities in the scenarios. One
 | Conferencing and hardware  | Validate each OS, client version and conferencing platform separately. External mute support, unknown-state policy, clock tolerance and codec selection remain open.                                                                                                     |
 
 Contract details belong in the [v1 API](../api/openapi.yaml), [shared types](../../packages/contracts/src/system.ts), [system architecture](../architecture/SYSTEM_ARCHITECTURE.md) and [database design](../architecture/DATABASE_DESIGN.md).
+
+## Proposed lifecycle vocabulary
+
+The v1 draft and its shared types agree on the values below. They describe planned functionality. The current desktop and backend exercise the health API.
+
+| Concept          | Draft contract                                                                                                                                   | Gaps to resolve before implementation                                                                                                                  |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Meeting          | `scheduled`, `in_progress`, `ended`. “Live” may be a display label for `in_progress`. Uppercase `LIVE` has no demonstrated application consumer. | If meeting cancellation or reopening is required, define transitions, time fields, authorization and participant effects.                              |
+| Recording        | `open`, `finalized`, `quarantined`. Pause and interruption are gap kinds. Finalization seals the manifest. Upload coverage is separate.          | Define cutoff, how an ended meeting reaches offline devices and how incomplete sessions are presented.                                                 |
+| Processing       | `queued`, `transcribing`, `extracting`, `succeeded`, `failed`, `cancelled`. `complete` and `partial` describe job coverage.                      | Define what can cancel a job, who can request it, and how retries, replacement and published evidence behave. No cancellation operation is specified.  |
+| Review and tasks | Review progresses from `pending` to `approved` or `rejected`. The task board and dashboard use `todo`, `in_progress` and `done`.                 | Confirm task transitions, reopening, whether `blocked` is a workflow state or a separate impediment, and whether `cancelled` is a terminal task state. |
+
+If a gap changes the interface, open a separate implementation task for wire values, transitions, permissions, migration or compatibility needs, dashboard counts and contract tests. Confirm actual consumers before planning any compatibility mapping. [Open decisions](../decisions/README.md#open-decisions-and-implementation-follow-up)
 
 ## Requirements and acceptance
 
@@ -68,6 +81,8 @@ Each row completes “TraceMate shall …”. Acceptance criteria describe obser
 | <a id="nfr-007"></a>NFR-007 | Apply the approved retention and deletion policy across devices and server data.        | Once policy is approved, exercise expiry or an authorized deletion across affected data classes. Verify cleanup, backup handling and prevention of republication after restore.                                                                   |
 
 ## Review and release boundaries
+
+FR-007 through FR-013 distinguish consent, capture, upload and processing. Manual pause is a demo candidate, with strict mute following under separate evaluation. The reported 16 kHz mono lossless chunk requirement is retained for confirmation of its stage. The recommended processing boundary uses normalized losslessly represented samples. A requirement on original capture or transport would also constrain the earlier stages. [Audio formats by stage](../architecture/SYSTEM_ARCHITECTURE.md#audio-formats-by-stage)
 
 The team must define the four roles, six extraction types, their payloads and which types can create tasks. Review mute behavior, recovery, partial uploads, reviewer scope, transport, overlap and clock alignment against the proposed ADRs. Retention periods, deletion authority and treatment of derived material and backups are deferred. Approval belongs in the relevant ADR with a date and decision reference.
 

@@ -1,10 +1,12 @@
 # Requirements traceability matrix
 
-**Draft 0.1.0 · TM-DOC-001.** Each row links to the normative wording and acceptance criterion. “Verified” means the specified behavior has passing evidence. “Implemented” means code exists and some acceptance evidence remains outstanding. “Planned” includes work whose policy is pending. A design-contract test verifies schema consistency only.
+**Draft 0.1.1.** Each row links to the normative wording and acceptance criterion. “Verified” means the specified behavior has passing evidence. “Implemented” means code exists and some acceptance evidence remains outstanding. “Planned” includes work whose policy is pending. An unverified scenario still needs execution evidence. A design-contract test verifies schema consistency only.
 
 TM-001 is an existing task. Other work descriptions below are proposed implementation packages, without assigned issue numbers. Replace the descriptions with linked issues when scheduled. Test descriptions without file links are planned scenarios in the [test strategy](../TEST_STRATEGY.md). For FR-001, the baseline suite passed on the TM-002 revision. [Baseline CI](https://github.com/Meeting-Trace-b013/TraceMate/actions/runs/46933032421)
 
 Design references resolve through the [ADR register](../decisions/README.md), [OpenAPI operation IDs](../api/openapi.yaml), [system architecture](../architecture/SYSTEM_ARCHITECTURE.md), [database design](../architecture/DATABASE_DESIGN.md), [demo story](../DEMO_STORY.md), [foundation overview](../architecture/overview.md) and [health reference](../api/health.md).
+
+For FR-010 through FR-013, the audio stage distinctions govern the future real-media tests. For FR-005, FR-011, FR-012 and FR-016, check the separate lifecycle fields before implementing status transitions or adding wire values. [Audio formats](../architecture/SYSTEM_ARCHITECTURE.md#audio-formats-by-stage) and [lifecycle vocabulary](SRS.md#proposed-lifecycle-vocabulary)
 
 | Requirement               | Implementation task              | Design source                                  | Delivery    | Test or evidence                                                                                                                                                      |
 | ------------------------- | -------------------------------- | ---------------------------------------------- | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
