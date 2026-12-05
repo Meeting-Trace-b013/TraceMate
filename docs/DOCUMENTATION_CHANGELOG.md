@@ -1,5 +1,9 @@
 # Documentation change history
 
+## 0.2.1 · 2026-12-05 · Task 2.1 PostgreSQL foundation
+
+Documented the selected Drizzle and node-postgres approach, the first users migration and the PostgreSQL test workflow. The traceability matrix records the storage foundation for FR-003, which remains Planned. The implementation chapter records the database integration scope. [ADR 011](decisions/011-postgresql-persistence.md) and [integration suite](../apps/api/tests/database.integration.ts)
+
 ## 0.2.0 · 2026-12-05 · Approved Features alignment
 
 Tracked the November 30 Features specification and aligned the SRS, architecture, decision register, API draft, demo, test strategy and thesis. Preserved the original 24 requirement IDs and added 22 covering the wider product. ADRs 002–007 record accepted functional requirements with source evidence and preserve open implementation choices. ADRs 008–010 remain proposed.

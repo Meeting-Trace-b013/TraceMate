@@ -24,6 +24,9 @@
     "infra:up": "docker compose -f infra/docker-compose.yml up -d --wait",
     "infra:down": "docker compose -f infra/docker-compose.yml down",
     "infra:status": "docker compose -f infra/docker-compose.yml ps",
+    "db:generate": "npm run db:generate -w @tracemate/api --",
+    "predb:migrate": "npm run build:packages",
+    "db:migrate": "npm run db:migrate -w @tracemate/api",
     "lint": "eslint . --max-warnings 0",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
@@ -31,7 +34,14 @@
     "typecheck": "npm run typecheck --workspaces --if-present",
     "pretest": "npm run build:packages",
     "test": "vitest run",
+    "pretest:db": "npm run build:packages",
+    "test:db": "vitest run --config vitest.database.config.ts",
     "build": "tsc -b apps/api && npm run build -w @tracemate/desktop"
+  },
+  "overrides": {
+    "drizzle-kit": {
+      "esbuild": "0.28.2"
+    }
   },
   "devDependencies": {
     "@apidevtools/swagger-parser": "^13.1.0",

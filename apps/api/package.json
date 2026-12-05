@@ -7,15 +7,21 @@
     "dev": "node --watch --import tsx --env-file-if-exists=../../.env src/index.ts",
     "start": "node --env-file-if-exists=../../.env dist/index.js",
     "build": "tsc -b",
-    "typecheck": "tsc --project tsconfig.check.json"
+    "typecheck": "tsc --project tsconfig.check.json",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "node --env-file-if-exists=../../.env --import tsx src/db/migrate-cli.ts"
   },
   "dependencies": {
     "@fastify/cors": "^11.4.3",
     "@tracemate/contracts": "0.1.0",
     "@tracemate/shared": "0.1.0",
-    "fastify": "^5.12.8"
+    "drizzle-orm": "^0.45.4",
+    "fastify": "^5.12.8",
+    "pg": "^8.23.1"
   },
   "devDependencies": {
+    "@types/pg": "^8.23.1",
+    "drizzle-kit": "^0.31.11",
     "tsx": "^4.23.15"
   }
 }

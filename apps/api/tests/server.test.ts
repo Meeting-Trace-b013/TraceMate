@@ -68,6 +68,24 @@ describe('Fastify server', () => {
       message: 'An unexpected error occurred.',
     });
   });
+
+  it('serves the same health contract before opening a database connection', async () => {
+    const configuredApp = buildServer(
+      readApiConfig({
+        API_LOG_LEVEL: 'silent',
+        DATABASE_URL: 'postgresql://127.0.0.1:1/tracemate',
+      }),
+    );
+    try {
+      const response = await configuredApp.inject(healthPath);
+      expect(response.statusCode).toBe(200);
+      expect(isHealthResponseV1(response.json())).toBe(true);
+      expect(response.headers['cache-control']).toBe('no-store');
+      expect(configuredApp.database?.$client.totalCount).toBe(0);
+    } finally {
+      await configuredApp.close();
+    }
+  });
 });
 
 describe('API configuration', () => {
@@ -92,6 +110,40 @@ describe('API configuration', () => {
     ).toThrow('API_CORS_ORIGIN');
     expect(() => readApiConfig({ API_LOG_LEVEL: 'verbose' })).toThrow(
       'API_LOG_LEVEL',
+    );
+  });
+
+  it('accepts a PostgreSQL connection URL with escaped credentials and TLS options', () => {
+    const url = 'postgres://team:p%40ss@[::1]:5440/tracemate?sslmode=require';
+    expect(
+      readApiConfig({ DATABASE_URL: url }).database?.connectionString,
+    ).toBe(url);
+  });
+
+  it.each([
+    '',
+    'https://postgres.example/tracemate',
+    'postgresql:///tracemate',
+    'postgresql://localhost',
+    'postgresql://localhost:0/tracemate',
+    'postgresql://localhost:65536/tracemate',
+    'postgresql://localhost/tracemate?port=wrong',
+    'postgresql://localhost/tracemate#fragment',
+    'postgresql://team:bad%encoding@localhost/tracemate',
+  ])('rejects unsupported DATABASE_URL configuration', (value) => {
+    expect(() => readApiConfig({ DATABASE_URL: value })).toThrow(
+      'DATABASE_URL',
+    );
+  });
+
+  it('keeps the database URL and password out of configuration errors', () => {
+    const password = 'secret-for-test';
+    expect(() =>
+      readApiConfig({
+        DATABASE_URL: `postgresql://user:${password}@localhost/`,
+      }),
+    ).toThrow(
+      /^DATABASE_URL must be a PostgreSQL URL with a host, database name, and valid port\.$/,
     );
   });
 });

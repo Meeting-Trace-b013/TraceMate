@@ -1,4 +1,5 @@
 import { parseTcpPort } from '@tracemate/shared';
+import { readDatabaseConfig, type DatabaseConfig } from './database.js';
 
 const logLevels = [
   'fatal',
@@ -16,6 +17,7 @@ export interface ApiConfig {
   port: number;
   logLevel: LogLevel;
   corsOrigin?: string;
+  database?: DatabaseConfig;
 }
 
 export function readApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
@@ -36,7 +38,10 @@ export function readApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     env.API_CORS_ORIGIN ??
     (env.NODE_ENV === 'production' ? '' : 'http://127.0.0.1:5173');
 
-  if (!corsOrigin) return { host, port, logLevel };
+  const config: ApiConfig = { host, port, logLevel };
+  const database = readDatabaseConfig(env);
+  if (database) config.database = database;
+  if (!corsOrigin) return config;
 
   const url = URL.parse(corsOrigin);
   if (
@@ -49,5 +54,5 @@ export function readApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     );
   }
 
-  return { host, port, logLevel, corsOrigin };
+  return { ...config, corsOrigin };
 }

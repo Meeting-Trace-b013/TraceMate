@@ -1,8 +1,12 @@
 # Requirements traceability matrix
 
-**Requirements baseline 0.2.0.** [TraceMate — Features (November 30, 2026)](TraceMate-Features-2026-11-30.pdf) supplies product scope. Page links refer to the PDF's printed page numbers. Foundation entries retain their prior evidence. **Planned** means implementation or acceptance evidence is pending. **Implemented** means inspectable code exists. **Verified** means passing evidence covers the stated acceptance condition.
+**Requirements baseline 0.2.1.** [TraceMate — Features (November 30, 2026)](TraceMate-Features-2026-11-30.pdf) supplies product scope. Page links refer to the PDF's printed page numbers. Foundation entries retain their prior evidence. **Planned** means implementation or acceptance evidence is pending. **Implemented** means inspectable code exists. **Verified** means passing evidence covers the stated acceptance condition.
 
 Implementation work packages below are descriptions for planning. Replace them with issue and PR links as work lands. A passing OpenAPI schema test verifies draft shape consistency. It does not verify the proposed feature. The [test strategy](../TEST_STRATEGY.md) describes the future run conditions.
+
+## Task 2.1 · Persistence foundation
+
+The pooled PostgreSQL connection and first users migration support [FR-003](SRS.md#fr-003). The [database integration suite](../../apps/api/tests/database.integration.ts) checks connectivity, schema application, repeated and concurrent runs, and failure recovery on disposable PostgreSQL. FR-003 remains **Planned** until Task 2.2 delivers the account behavior. [Persistence design](../architecture/DATABASE_DESIGN.md)
 
 | Requirement               | Source                                                                                                                                                 | Implementation work package                 | Acceptance evidence or planned check                                                                                                                                                           | Delivery    |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
