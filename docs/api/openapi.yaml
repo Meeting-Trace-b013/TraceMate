@@ -899,6 +899,43 @@ paths:
           '$ref': '#/components/responses/Conflict'
         default:
           '$ref': '#/components/responses/Unexpected'
+  '/meetings/{meetingId}/recording-coverage':
+    parameters:
+      - name: meetingId
+        in: path
+        required: true
+        schema:
+          '$ref': '#/components/schemas/EntityId'
+    get:
+      operationId: getMeetingRecordingCoverage
+      tags:
+        - Recording
+      summary: Read meeting upload readiness
+      description: >-
+        Report expected participants and their sessions, including missing and
+        incomplete recordings, using server-verified manifests and durable chunk
+        receipts. Declined consent does not count as a missing recording. Recorder
+        heartbeats are separate from upload readiness. Check this status before
+        Finalize & process. The processing write rechecks eligibility atomically.
+      x-tracemate-status: proposed
+      x-authorization: Project owner or leader
+      responses:
+        '200':
+          description: Current server-confirmed coverage for this meeting.
+          content:
+            application/json:
+              schema:
+                '$ref': '#/components/schemas/MeetingRecordingCoverage'
+        '400':
+          '$ref': '#/components/responses/BadRequest'
+        '401':
+          '$ref': '#/components/responses/Unauthenticated'
+        '403':
+          '$ref': '#/components/responses/Forbidden'
+        '404':
+          '$ref': '#/components/responses/NotFound'
+        default:
+          '$ref': '#/components/responses/Unexpected'
   '/meetings/{meetingId}/processing-jobs':
     parameters:
       - name: meetingId
@@ -913,8 +950,9 @@ paths:
       summary: Request processing
       description: >-
         Finalize and process an ended meeting after every expected eligible recording
-        has a complete sealed manifest. Missing expected inputs return 409. Freeze
-        the set of input chunks and enqueue the job. Replays reuse the original job.
+        has a complete sealed manifest. Recheck meeting recording coverage at the
+        write. Missing expected inputs return 409. Freeze the set of input chunks
+        and enqueue the job. Replays reuse the original job.
         Partial-input processing remains outside this operation pending approval.
       x-tracemate-status: proposed
       x-authorization: Project owner or leader
@@ -2466,6 +2504,166 @@ components:
           type: array
           items:
             '$ref': '#/components/schemas/SequenceRange'
+    RecordingSessionCoverage:
+      type: object
+      additionalProperties: false
+      required:
+        - sessionId
+        - uploadStatus
+        - expectedChunkCount
+        - receivedChunkCount
+        - missingSequenceRanges
+      properties:
+        sessionId:
+          '$ref': '#/components/schemas/EntityId'
+        uploadStatus:
+          type: string
+          enum: [incomplete, complete]
+          description: Complete requires a sealed manifest and durable receipts for every expected sequence.
+        expectedChunkCount:
+          description: Null before the manifest is sealed.
+          oneOf:
+            - type: integer
+              minimum: 0
+              maximum: 9007199254740991
+            - type: 'null'
+        receivedChunkCount:
+          description: Number of distinct, verified chunks accepted by the server.
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+        missingSequenceRanges:
+          description: Missing inclusive ranges from a sealed manifest. Empty if the manifest is still open.
+          type: array
+          items:
+            '$ref': '#/components/schemas/SequenceRange'
+      if:
+        properties:
+          uploadStatus:
+            const: complete
+      then:
+        properties:
+          expectedChunkCount:
+            type: integer
+          missingSequenceRanges:
+            type: array
+            maxItems: 0
+    ExpectedRecordingParticipant:
+      type: object
+      additionalProperties: false
+      required:
+        - participantId
+        - uploadStatus
+        - sessions
+      properties:
+        participantId:
+          '$ref': '#/components/schemas/EntityId'
+        uploadStatus:
+          type: string
+          enum: [missing, incomplete, complete]
+          description: >-
+            Missing means no expected session is registered. Incomplete means
+            the participant has a registered session and the server still
+            expects input or a sealed manifest. Complete means every expected
+            session is registered and complete.
+        sessions:
+          type: array
+          items:
+            '$ref': '#/components/schemas/RecordingSessionCoverage'
+      allOf:
+        - if:
+            properties:
+              uploadStatus:
+                const: missing
+          then:
+            properties:
+              sessions:
+                type: array
+                maxItems: 0
+          else:
+            properties:
+              sessions:
+                type: array
+                minItems: 1
+        - if:
+            properties:
+              uploadStatus:
+                const: complete
+          then:
+            properties:
+              sessions:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    uploadStatus:
+                      const: complete
+    MeetingRecordingCoverage:
+      type: object
+      additionalProperties: false
+      required:
+        - meetingId
+        - meetingStatus
+        - expectedParticipants
+        - uploadReady
+        - eligibleForFinalization
+      properties:
+        meetingId:
+          '$ref': '#/components/schemas/EntityId'
+        meetingStatus:
+          type: string
+          enum: [scheduled, in_progress, ended]
+        expectedParticipants:
+          description: Participants with an expected recording. Declined-only participants are excluded.
+          type: array
+          items:
+            '$ref': '#/components/schemas/ExpectedRecordingParticipant'
+        uploadReady:
+          type: boolean
+          description: True when there is at least one expected participant and all expected recordings are complete.
+        eligibleForFinalization:
+          type: boolean
+          description: >-
+            True when the meeting has ended, uploadReady is true, at least one
+            usable chunk is eligible, and initial processing has not been accepted.
+      allOf:
+        - if:
+            properties:
+              uploadReady:
+                const: true
+          then:
+            properties:
+              expectedParticipants:
+                type: array
+                minItems: 1
+                items:
+                  type: object
+                  properties:
+                    uploadStatus:
+                      const: complete
+        - if:
+            properties:
+              eligibleForFinalization:
+                const: true
+          then:
+            properties:
+              uploadReady:
+                const: true
+              meetingStatus:
+                const: ended
+              expectedParticipants:
+                type: array
+                contains:
+                  type: object
+                  properties:
+                    sessions:
+                      type: array
+                      contains:
+                        type: object
+                        properties:
+                          receivedChunkCount:
+                            type: integer
+                            minimum: 1
     Sha256:
       type: string
       pattern: '^[a-f0-9]{64}$'
@@ -2691,8 +2889,9 @@ components:
             '$ref': '#/components/schemas/EntityId'
           uniqueItems: true
           description: >-
-            Pending suggestions may have a missing_evidence warning. Approval requires valid supporting
-            evidence from the same job.
+            Evidence-free pending suggestions require a missing_evidence warning.
+            The service verifies that approval references existing, authorized
+            segments from this item's processing job.
         reviewStatus:
           '$ref': '#/components/schemas/ReviewStatus'
         revision:
@@ -2703,6 +2902,7 @@ components:
           '$ref': '#/components/schemas/ItemOriginal'
         warnings:
           type: array
+          uniqueItems: true
           items:
             '$ref': '#/components/schemas/ItemWarning'
       allOf:
@@ -2715,6 +2915,19 @@ components:
               evidenceSegmentIds:
                 type: array
                 minItems: 1
+        - if:
+            properties:
+              reviewStatus:
+                const: pending
+              evidenceSegmentIds:
+                type: array
+                maxItems: 0
+          then:
+            properties:
+              warnings:
+                type: array
+                contains:
+                  const: missing_evidence
     ReviewEdit:
       type: object
       additionalProperties: false
@@ -3301,6 +3514,14 @@ components:
         - paused
         - no_signal
       description: no_signal is server-derived after 20 seconds without a heartbeat.
+    PauseReason:
+      type: string
+      enum:
+        - mute_detected
+        - mute_unavailable
+        - manual
+        - device_interrupted
+        - permission_lost
     RecordingHeartbeat:
       type: object
       additionalProperties: false
@@ -3320,13 +3541,7 @@ components:
             - paused
         pauseReason:
           oneOf:
-            - type: string
-              enum:
-                - mute_detected
-                - mute_unavailable
-                - manual
-                - device_interrupted
-                - permission_lost
+            - '$ref': '#/components/schemas/PauseReason'
             - type: 'null'
         muteMode:
           '$ref': '#/components/schemas/MuteMode'
@@ -3342,6 +3557,14 @@ components:
           type: integer
           minimum: 0
           maximum: 9007199254740991
+      if:
+        properties:
+          status:
+            const: paused
+      then:
+        properties:
+          pauseReason:
+            '$ref': '#/components/schemas/PauseReason'
     RecorderPresence:
       type: object
       additionalProperties: false
@@ -3358,13 +3581,7 @@ components:
           '$ref': '#/components/schemas/RecorderPresenceState'
         pauseReason:
           oneOf:
-            - type: string
-              enum:
-                - mute_detected
-                - mute_unavailable
-                - manual
-                - device_interrupted
-                - permission_lost
+            - '$ref': '#/components/schemas/PauseReason'
             - type: 'null'
         muteMode:
           oneOf:
@@ -3386,6 +3603,14 @@ components:
           type: integer
           minimum: 0
           maximum: 9007199254740991
+      if:
+        properties:
+          status:
+            const: paused
+      then:
+        properties:
+          pauseReason:
+            '$ref': '#/components/schemas/PauseReason'
     ParticipantJoin:
       type: object
       additionalProperties: false
@@ -3459,6 +3684,7 @@ components:
       description: Priority is supported. Its value registry awaits approval.
     TaskCreate:
       type: object
+      description: Create a manual task without an AI source item. Approval of a qualifying extracted TASK uses the review operation.
       additionalProperties: false
       required:
         - title
@@ -3783,8 +4009,8 @@ components:
             '$ref': '#/components/schemas/EntityId'
           uniqueItems: true
           description: >-
-            Pending suggestions may have a missing_evidence warning. Approval requires valid supporting
-            evidence from the same job.
+            Existing, authorized transcript segments from this item's processing
+            job, validated before approval.
           minItems: 1
         reviewStatus:
           const: approved

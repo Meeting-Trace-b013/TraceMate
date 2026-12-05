@@ -12,6 +12,8 @@ Ending a meeting, sealing a recording manifest and receiving every eligible chun
 
 Keep separate meeting, recording and job state. Each participant seals the expected chunk count and gaps. Exclude participants who declined from the expected recording set. Missing expected uploads keep processing blocked. Finalize & process freezes the eligible input set only after complete coverage. Record a deliberate pause as a timeline gap. Check that the stored FLAC can be decoded.
 
+The [proposed recording-coverage read](../api/CONTRACT_NOTES.md#meeting-recording-coverage) gives the owner or leader server-confirmed participant and session status before finalization. Recorder heartbeat expiry does not remove an expected recording. The processing write rechecks coverage and eligibility before freezing the manifest.
+
 ## Risks and open details
 
 Decide offline stop propagation, how to handle abandoned or withdrawn tracks, upload grace and late arrivals. Partial-input processing is a separate proposal and requires a product decision. A job failure after complete upload is a processing outcome.

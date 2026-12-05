@@ -5,19 +5,23 @@ import { fullFormats } from 'ajv-formats/dist/formats.js';
 import {
   healthPath,
   type APIError,
+  type ApprovedItem,
   type AudioChunkMetadata,
   type ExtractedItem,
   type Meeting,
   type MeetingParticipant,
+  type MeetingRecordingCoverage,
   type ProcessingJob,
   type Project,
   type ProjectMember,
+  type RecorderPresence,
+  type RecordingHeartbeat,
   type RecordingSession,
   type Task,
   type TranscriptSegment,
   type User,
 } from '@tracemate/contracts';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, expectTypeOf, it } from 'vitest';
 import { buildServer } from '../src/server.js';
 import { readApiConfig } from '../src/config/environment.js';
 
@@ -40,6 +44,39 @@ function validate(name: string, value: unknown) {
 
 const id = '83a376b2-aece-464e-8e9c-6cd355f35bf7';
 const now = '2026-12-02T12:00:00.000Z';
+const otherParticipantId = '3f2b157d-a112-4a23-a519-b6f66d6182aa';
+const completedParticipant = {
+  participantId: id,
+  uploadStatus: 'complete',
+  sessions: [
+    {
+      sessionId: '1e92cd31-e21b-4b82-a4b5-d0721dd5ceaa',
+      uploadStatus: 'complete',
+      expectedChunkCount: 2,
+      receivedChunkCount: 2,
+      missingSequenceRanges: [],
+    },
+  ],
+} satisfies MeetingRecordingCoverage['expectedParticipants'][number];
+const readyCoverage = {
+  meetingId: id,
+  meetingStatus: 'ended',
+  expectedParticipants: [completedParticipant],
+  uploadReady: true,
+  eligibleForFinalization: true,
+} satisfies MeetingRecordingCoverage;
+const pausedHeartbeat = {
+  status: 'paused',
+  pauseReason: 'mute_unavailable',
+  muteMode: 'strict',
+  chunksSaved: 2,
+  chunksUploaded: 1,
+  chunksWaiting: 1,
+} satisfies RecordingHeartbeat;
+const pausedPresence = {
+  ...pausedHeartbeat,
+  lastHeartbeatAt: now,
+} satisfies RecorderPresence;
 const examples = {
   User: { id, displayName: 'Test member' } satisfies User,
   Project: {
@@ -247,16 +284,216 @@ describe('v1 design contracts', () => {
     ).toHaveProperty('requestBody.content.application/octet-stream');
   });
 
-  it('allows warned candidates and requires evidence for approved results', () => {
+  it('exposes meeting coverage to owners and leaders and identifies missing inputs', () => {
+    expect(
+      api.paths?.['/meetings/{meetingId}/recording-coverage']?.get,
+    ).toMatchObject({
+      operationId: 'getMeetingRecordingCoverage',
+      'x-authorization': 'Project owner or leader',
+      responses: {
+        '200': {
+          content: {
+            'application/json': { schema: schemas.MeetingRecordingCoverage },
+          },
+        },
+      },
+    });
+    const missingParticipant = {
+      participantId: otherParticipantId,
+      uploadStatus: 'missing',
+      sessions: [],
+    } satisfies MeetingRecordingCoverage['expectedParticipants'][number];
+    const incompleteParticipant = {
+      participantId: otherParticipantId,
+      uploadStatus: 'incomplete',
+      sessions: [
+        {
+          sessionId: '99b59a01-f233-4db3-ab12-8805d964c85d',
+          uploadStatus: 'incomplete',
+          expectedChunkCount: 3,
+          receivedChunkCount: 2,
+          missingSequenceRanges: [{ first: 1, last: 1 }],
+        },
+      ],
+    } satisfies MeetingRecordingCoverage['expectedParticipants'][number];
+    for (const participant of [missingParticipant, incompleteParticipant]) {
+      const waiting = {
+        ...readyCoverage,
+        expectedParticipants: [completedParticipant, participant],
+        uploadReady: false,
+        eligibleForFinalization: false,
+      } satisfies MeetingRecordingCoverage;
+      expect(validate('MeetingRecordingCoverage', waiting)).toBe(true);
+      expect(
+        validate('MeetingRecordingCoverage', { ...waiting, uploadReady: true }),
+      ).toBe(false);
+    }
+    expect(
+      validate('ExpectedRecordingParticipant', {
+        ...completedParticipant,
+        sessions: incompleteParticipant.sessions,
+      }),
+    ).toBe(false);
+  });
+
+  it('ties finalization eligibility to a complete upload set and an ended meeting', () => {
+    expect(validate('MeetingRecordingCoverage', readyCoverage)).toBe(true);
+    expect(
+      validate('MeetingRecordingCoverage', {
+        ...readyCoverage,
+        meetingStatus: 'in_progress',
+        eligibleForFinalization: false,
+      }),
+    ).toBe(true);
+    expect(
+      validate('MeetingRecordingCoverage', {
+        ...readyCoverage,
+        meetingStatus: 'in_progress',
+      }),
+    ).toBe(false);
+    expect(
+      validate('MeetingRecordingCoverage', {
+        ...readyCoverage,
+        uploadReady: false,
+      }),
+    ).toBe(false);
+    expect(
+      validate('MeetingRecordingCoverage', {
+        ...readyCoverage,
+        expectedParticipants: [],
+      }),
+    ).toBe(false);
+    const silentMeeting = {
+      ...readyCoverage,
+      expectedParticipants: [
+        {
+          ...completedParticipant,
+          sessions: [
+            {
+              ...completedParticipant.sessions[0],
+              receivedChunkCount: 0,
+              expectedChunkCount: 0,
+            },
+          ],
+        },
+      ],
+    };
+    expect(validate('MeetingRecordingCoverage', silentMeeting)).toBe(false);
+    expect(
+      validate('MeetingRecordingCoverage', {
+        ...silentMeeting,
+        eligibleForFinalization: false,
+      }),
+    ).toBe(true);
+  });
+
+  it('requires a pause reason in a paused heartbeat and paused presence', () => {
+    const invalidHeartbeat = { ...pausedHeartbeat, pauseReason: null };
+    const invalidPresence = { ...pausedPresence, pauseReason: null };
+    expectTypeOf<typeof invalidHeartbeat>().not.toExtend<RecordingHeartbeat>();
+    expectTypeOf<typeof invalidPresence>().not.toExtend<RecorderPresence>();
+    expect(validate('RecordingHeartbeat', pausedHeartbeat)).toBe(true);
+    expect(validate('RecorderPresence', pausedPresence)).toBe(true);
+    expect(validate('RecordingHeartbeat', invalidHeartbeat)).toBe(false);
+    expect(validate('RecorderPresence', invalidPresence)).toBe(false);
+    expect(
+      validate('RecordingHeartbeat', {
+        ...pausedHeartbeat,
+        pauseReason: undefined,
+      }),
+    ).toBe(false);
+    expect(
+      validate('RecorderPresence', {
+        ...pausedPresence,
+        pauseReason: undefined,
+      }),
+    ).toBe(false);
+    expect(
+      validate('RecordingHeartbeat', {
+        ...invalidHeartbeat,
+        status: 'recording',
+      }),
+    ).toBe(true);
+    expect(
+      validate('RecorderPresence', { ...invalidPresence, status: 'no_signal' }),
+    ).toBe(true);
+    expect(
+      validate('RecordingHeartbeat', {
+        ...invalidHeartbeat,
+        status: 'no_signal',
+      }),
+    ).toBe(false);
+  });
+
+  it('requires a missing-evidence warning on pending candidates without references', () => {
     const candidate = {
       ...examples.ExtractedItem,
       evidenceSegmentIds: [],
-      warnings: ['missing_evidence'],
-    };
+      warnings: ['unclear_owner', 'missing_evidence'],
+    } satisfies ExtractedItem;
+    const unwarned = { ...candidate, warnings: [] };
+    expectTypeOf<typeof unwarned>().not.toExtend<ExtractedItem>();
     expect(validate('ExtractedItem', candidate)).toBe(true);
+    expect(validate('ExtractedItem', unwarned)).toBe(false);
     expect(
-      validate('ExtractedItem', { ...candidate, reviewStatus: 'approved' }),
+      validate('ExtractedItem', { ...candidate, warnings: ['unclear_owner'] }),
     ).toBe(false);
+  });
+
+  it('requires nonempty, unique UUID references for approved results', () => {
+    const approved = {
+      ...examples.ExtractedItem,
+      reviewStatus: 'approved',
+    } satisfies ExtractedItem;
+    const publicItem: ApprovedItem = {
+      id: approved.id,
+      meetingId: approved.meetingId,
+      processingJobId: approved.processingJobId,
+      typeKey: approved.typeKey,
+      title: approved.title,
+      details: approved.details,
+      evidenceSegmentIds: approved.evidenceSegmentIds,
+      reviewStatus: approved.reviewStatus,
+      revision: approved.revision,
+    };
+    const missingEvidence = { ...approved, evidenceSegmentIds: [] };
+    expectTypeOf<typeof missingEvidence>().not.toExtend<ExtractedItem>();
+    expect(validate('ExtractedItem', approved)).toBe(true);
+    expect(validate('ApprovedItem', publicItem)).toBe(true);
+    expect(validate('ExtractedItem', missingEvidence)).toBe(false);
+    expect(
+      validate('ApprovedItem', { ...publicItem, evidenceSegmentIds: [] }),
+    ).toBe(false);
+    for (const references of [['not-a-uuid'], [id, id]]) {
+      expect(
+        validate('ExtractedItem', {
+          ...approved,
+          evidenceSegmentIds: references,
+        }),
+      ).toBe(false);
+      expect(
+        validate('ApprovedItem', {
+          ...publicItem,
+          evidenceSegmentIds: references,
+        }),
+      ).toBe(false);
+    }
+  });
+
+  it('allows manual tasks without an AI source and rejects injecting one into manual creation', () => {
+    const manualRequest = { title: 'Prepare the agenda' };
+    const manualTask = {
+      ...examples.Task,
+      ...manualRequest,
+      sourceItemId: null,
+      sourceMeetingId: null,
+      evidenceSegmentIds: [],
+    } satisfies Task;
+    expect(validate('TaskCreate', manualRequest)).toBe(true);
+    expect(validate('TaskCreate', { ...manualRequest, sourceItemId: id })).toBe(
+      false,
+    );
+    expect(validate('Task', manualTask)).toBe(true);
   });
 
   it('requires a review revision and permits an optional review note', () => {

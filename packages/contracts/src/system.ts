@@ -61,22 +61,31 @@ export interface MeetingParticipant {
 }
 
 export type MuteMode = 'default' | 'strict';
+export type PauseReason =
+  | 'mute_detected'
+  | 'mute_unavailable'
+  | 'manual'
+  | 'device_interrupted'
+  | 'permission_lost';
 
-export interface RecorderPresence {
-  status: 'idle' | 'recording' | 'paused' | 'no_signal';
-  pauseReason:
-    | 'mute_detected'
-    | 'mute_unavailable'
-    | 'manual'
-    | 'device_interrupted'
-    | 'permission_lost'
-    | null;
-  muteMode: MuteMode | null;
-  lastHeartbeatAt: UtcTimestamp | null;
+type RecorderState<OtherStatus extends 'idle' | 'recording' | 'no_signal'> =
+  | { status: 'paused'; pauseReason: PauseReason }
+  | { status: OtherStatus; pauseReason: PauseReason | null };
+
+interface RecordingChunkCounts {
   chunksSaved: number;
   chunksUploaded: number;
   chunksWaiting: number;
 }
+
+export type RecordingHeartbeat = RecordingChunkCounts &
+  RecorderState<'idle' | 'recording'> & { muteMode: MuteMode };
+
+export type RecorderPresence = RecordingChunkCounts &
+  RecorderState<'idle' | 'recording' | 'no_signal'> & {
+    muteMode: MuteMode | null;
+    lastHeartbeatAt: UtcTimestamp | null;
+  };
 
 export interface CaptureGap {
   startOffsetMs: number;
@@ -118,6 +127,62 @@ export interface SequenceRange {
   first: number;
   last: number;
 }
+
+export type RecordingSessionCoverage = {
+  sessionId: EntityId;
+  receivedChunkCount: number;
+} & (
+  | {
+      uploadStatus: 'complete';
+      expectedChunkCount: number;
+      missingSequenceRanges: [];
+    }
+  | {
+      uploadStatus: 'incomplete';
+      expectedChunkCount: number | null;
+      missingSequenceRanges: SequenceRange[];
+    }
+);
+
+type CompleteRecordingParticipant = {
+  participantId: EntityId;
+  uploadStatus: 'complete';
+  sessions: [
+    Extract<RecordingSessionCoverage, { uploadStatus: 'complete' }>,
+    ...Extract<RecordingSessionCoverage, { uploadStatus: 'complete' }>[],
+  ];
+};
+
+export type ExpectedRecordingParticipant =
+  | CompleteRecordingParticipant
+  | ({ participantId: EntityId } & (
+      | { uploadStatus: 'missing'; sessions: [] }
+      | {
+          uploadStatus: 'incomplete';
+          sessions: [RecordingSessionCoverage, ...RecordingSessionCoverage[]];
+        }
+    ));
+
+export type MeetingRecordingCoverage = {
+  meetingId: EntityId;
+  meetingStatus: Meeting['status'];
+} & (
+  | {
+      eligibleForFinalization: false;
+      uploadReady: false;
+      expectedParticipants: ExpectedRecordingParticipant[];
+    }
+  | ({
+      uploadReady: true;
+      expectedParticipants: [
+        CompleteRecordingParticipant,
+        ...CompleteRecordingParticipant[],
+      ];
+    } & (
+      | { eligibleForFinalization: false }
+      | { eligibleForFinalization: true; meetingStatus: 'ended' }
+    ))
+);
 
 export type ProcessingStage =
   | 'preparing'
@@ -162,20 +227,50 @@ export interface TranscriptSegment {
 }
 
 export type ReviewStatus = 'pending' | 'approved' | 'rejected';
+export type ItemWarning = 'missing_evidence' | 'unclear_owner';
 
-export interface ExtractedItem {
+type EvidenceReferences = [EntityId, ...EntityId[]];
+type MissingEvidenceWarnings =
+  | ['missing_evidence']
+  | ['missing_evidence', 'unclear_owner']
+  | ['unclear_owner', 'missing_evidence'];
+
+interface ExtractedItemFields {
   id: EntityId;
   meetingId: EntityId;
   processingJobId: EntityId;
   typeKey: ExtractionTypeKey;
   title: string;
   details: { [key: string]: JsonValue };
-  evidenceSegmentIds: EntityId[];
-  reviewStatus: ReviewStatus;
   revision: number;
-  original: Pick<ExtractedItem, 'title' | 'details' | 'evidenceSegmentIds'>;
-  warnings: ('missing_evidence' | 'unclear_owner')[];
 }
+
+export type ApprovedItem = ExtractedItemFields & {
+  reviewStatus: 'approved';
+  evidenceSegmentIds: EvidenceReferences;
+};
+
+export type ExtractedItem = ExtractedItemFields & {
+  original: Pick<ExtractedItemFields, 'title' | 'details'> & {
+    evidenceSegmentIds: EntityId[];
+  };
+} & (
+    | {
+        reviewStatus: 'approved' | 'pending';
+        evidenceSegmentIds: EvidenceReferences;
+        warnings: ItemWarning[];
+      }
+    | {
+        reviewStatus: 'pending';
+        evidenceSegmentIds: [];
+        warnings: MissingEvidenceWarnings;
+      }
+    | {
+        reviewStatus: 'rejected';
+        evidenceSegmentIds: EntityId[];
+        warnings: ItemWarning[];
+      }
+  );
 
 export interface Review {
   id: EntityId;

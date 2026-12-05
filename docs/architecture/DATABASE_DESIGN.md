@@ -24,7 +24,7 @@ erDiagram
   TRANSCRIPT_SEGMENTS ||--o{ ITEM_EVIDENCE : supports
   EXTRACTED_ITEMS ||--o{ REVIEWS : receives
   USERS ||--o{ REVIEWS : performs
-  EXTRACTED_ITEMS ||--o| TASKS : yields
+  EXTRACTED_ITEMS o|--o| TASKS : yields
   PROJECTS ||--o{ TASKS : tracks
   TASKS ||--o{ TASK_CHANGES : records
   PROJECTS ||--o{ CHAT_TURNS : scopes
