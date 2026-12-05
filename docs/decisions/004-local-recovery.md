@@ -1,23 +1,17 @@
-# ADR 004 · Local audio storage and recovery
+# Local audio storage and recovery
 
-**Status** Proposed
+**Status** Accepted for the functional baseline. Implementation details and results are tracked separately.
+
+[Features, pp. 3–5](../requirements/TraceMate-Features-2026-11-30.pdf#page=3) specifies local SQLite persistence, short FLAC chunks, Interrupted recovery and offline upload retry.
 
 ## Problem
 
-A disconnect or client crash can leave audio unacknowledged, duplicated or exposed on a shared laptop.
+Network loss and crashes can sever the link between encoded files, local journal records and durable server receipts.
 
-## Available options
+## Selected behavior
 
-Stream without buffering, keep everything until the meeting ends, or maintain a bounded local spool with per-chunk receipts.
+Journal sessions, chunk metadata, receipts and pause/resume events in per-account SQLite. Store FLAC bytes privately. A proposal uses temporary writes, atomic rename and reconciliation of files and rows. Seal the open chunk on orderly quit. A crashed session is Interrupted, retaining saved chunks for retries without silently restarting the mic. Revalidate identity and consent before retrying.
 
-## Recommended solution
+## Risks and open details
 
-Use a per-account spool and session journal. Write a temporary chunk, atomically rename it, then record sequence, offsets and digest. Reconcile orphaned files and journal entries after a crash. Compare with server receipts or retry immutable uploads. Revalidate identity and consent before sending. Require explicit action to restart capture. Delete acknowledged bytes per the retention decision.
-
-## Trade-offs
-
-A disk spool survives brief outages and adds sensitive files and recovery logic. On quota exhaustion, pause and show the gap.
-
-## Risks
-
-Evaluate OS-backed key storage and encryption before using real voices. On withdrawal block queued sends immediately. Offline withdrawal must reach the server before any resumed upload.
+Validate durability order, disk quotas, SQLite recovery and encryption. Block queued sends immediately on withdrawal. Apply local cleanup three days after confirmed upload.

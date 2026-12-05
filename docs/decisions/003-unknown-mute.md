@@ -1,23 +1,17 @@
-# ADR 003 · Unknown mute states
+# Default and Strict mute policies
 
-**Status** Proposed
+**Status** Accepted for the functional baseline. Implementation details and results are tracked separately.
+
+[Features, p. 4](../requirements/TraceMate-Features-2026-11-30.pdf#page=4) specifies both modes and automatic pause and resume.
 
 ## Problem
 
-External mute information can be absent, stale or contradictory while the microphone remains accessible.
+An app can be closed, unsupported, stale or present conflicting mute observations.
 
-## Available options
+## Selected behavior
 
-Suspend on uncertainty, continue with a warning, or allow only independent manual recording on unsupported configurations.
+Known mute pauses both modes. Default lets capture continue when a conferencing check is unavailable and remaining checks pass. Strict pauses on unavailable detection. Both resume automatically once applicable checks clear, provided capture remains requested and consent, device and manual controls permit it. Preserve an interruption boundary and show its reason. Consent withdrawal, manual Pause and Stop, or session end cannot be cleared by an observation.
 
-## Recommended solution
+## Risks and open details
 
-In any mode advertised as following a platform mute, treat stale, conflicting and unavailable observations as unknown. Suspend capture, record a gap, and require a confirmed state and deliberate resume. Offer independent manual mode only through an explicit choice with a persistent notice and separately approved privacy behavior. Decline or withdrawal always takes precedence.
-
-## Trade-offs
-
-Conservative suspension can lose speech. Independent manual mode requires the participant to understand the separate recording control.
-
-## Risks
-
-Platform updates can invalidate observations. Define and test freshness thresholds for each adapter. Leave unsupported combinations disabled for follow-platform mode.
+Default can capture speech unheard by the meeting when conferencing state is unavailable. Strict can omit intended speech. Explain both before consent. Define stale, conflicting, denied and forged-signal classifications and detailed mode switching before enabling supported adapters.

@@ -20,4 +20,4 @@ Track attribution is explainable and preserves overlap. A nearby speaker may be 
 
 ## Risks
 
-Do not automatically delete similar phrases across tracks. Test with headsets and an intentional overlap, then separately test shared-room leakage and record attribution errors.
+Features requires detection of duplicate cross-track pickup. Similar wording alone is insufficient evidence. Use measured timing and source evidence to suppress genuine echo, preserve independent overlap and retain provenance. Test with headsets and an intentional overlap, then separately test shared-room leakage and record attribution errors.

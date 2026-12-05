@@ -9,6 +9,7 @@ import {
   type ExtractedItem,
   type Meeting,
   type MeetingParticipant,
+  type ProcessingJob,
   type Project,
   type ProjectMember,
   type RecordingSession,
@@ -41,11 +42,20 @@ const id = '83a376b2-aece-464e-8e9c-6cd355f35bf7';
 const now = '2026-12-02T12:00:00.000Z';
 const examples = {
   User: { id, displayName: 'Test member' } satisfies User,
-  Project: { id, name: 'Test project', createdAt: now } satisfies Project,
+  Project: {
+    id,
+    name: 'Test project',
+    createdAt: now,
+    aiSettings: {
+      speechLanguage: 'arabic',
+      summaryLanguage: 'meeting_language',
+      vocabulary: [],
+    },
+  } satisfies Project,
   ProjectMember: {
     projectId: id,
     userId: id,
-    roleKey: 'fixture-role',
+    roleKey: 'member',
     joinedAt: now,
   } satisfies ProjectMember,
   Meeting: {
@@ -63,6 +73,8 @@ const examples = {
     userId: id,
     joinedAt: now,
     consentState: 'pending',
+    conferenceApp: 'google_meet',
+    recorderPresence: null,
   } satisfies MeetingParticipant,
   RecordingSession: {
     id,
@@ -70,7 +82,10 @@ const examples = {
     consentId: id,
     startedAt: now,
     clockUncertaintyMs: 12,
-    mediaType: 'audio/webm',
+    mediaType: 'audio/flac',
+    sampleRateHz: 16000,
+    channelCount: 1,
+    muteMode: 'strict',
     status: 'open',
     expectedChunkCount: null,
     captureGaps: [],
@@ -84,6 +99,16 @@ const examples = {
     sha256: 'a'.repeat(64),
     receivedAt: now,
   } satisfies AudioChunkMetadata,
+  ProcessingJob: {
+    id,
+    meetingId: id,
+    status: 'synchronizing',
+    inputCoverage: 'complete',
+    omissions: [],
+    createdAt: now,
+    progressPercent: null,
+    failure: null,
+  } satisfies ProcessingJob,
   TranscriptSegment: {
     id,
     meetingId: id,
@@ -92,29 +117,42 @@ const examples = {
     startMs: 0,
     endMs: 900,
     clockUncertaintyMs: 12,
+    speakerName: 'Test member',
+    originalText: 'Demo',
     text: 'Demo',
     languageTag: 'en',
+    revision: 1,
   } satisfies TranscriptSegment,
   ExtractedItem: {
     id,
     meetingId: id,
     processingJobId: id,
-    typeKey: 'fixture-type',
+    typeKey: 'task',
     title: 'Check the example',
     details: {},
     evidenceSegmentIds: [id],
     reviewStatus: 'pending',
     revision: 1,
+    original: {
+      title: 'Check the example',
+      details: {},
+      evidenceSegmentIds: [id],
+    },
+    warnings: [],
   } satisfies ExtractedItem,
   Task: {
     id,
     projectId: id,
     sourceItemId: id,
+    sourceMeetingId: id,
+    evidenceSegmentIds: [id],
     title: 'Check the example',
     description: null,
     assigneeId: null,
     dueAt: null,
     status: 'todo',
+    priority: null,
+    overdue: false,
     revision: 1,
   } satisfies Task,
   APIError: {
@@ -149,7 +187,8 @@ describe('v1 design contracts', () => {
         if (!operation) continue;
         const publicOperation =
           operation.operationId === 'getHealth' ||
-          operation.operationId === 'signIn';
+          operation.operationId === 'signIn' ||
+          operation.operationId === 'registerAccount';
         expect(operation, method + ' ' + path).toMatchObject({
           'x-tracemate-status':
             method === 'get' && path === '/health' ? 'implemented' : 'proposed',
@@ -178,7 +217,7 @@ describe('v1 design contracts', () => {
     },
   );
 
-  it('rejects an invalid chunk receipt, an evidence-free extraction and an unversioned review', () => {
+  it('rejects invalid chunk receipts and unsupported recording formats', () => {
     expect(
       validate('AudioChunkMetadata', {
         ...examples.AudioChunkMetadata,
@@ -191,19 +230,91 @@ describe('v1 design contracts', () => {
         sha256: 'invalid',
       }),
     ).toBe(false);
+    for (const format of [
+      { mediaType: 'audio/webm' },
+      { sampleRateHz: 48000 },
+      { channelCount: 2 },
+    ]) {
+      expect(
+        validate('RecordingSession', {
+          ...examples.RecordingSession,
+          ...format,
+        }),
+      ).toBe(false);
+    }
     expect(
-      validate('ExtractedItem', {
-        ...examples.ExtractedItem,
-        evidenceSegmentIds: [],
-      }),
+      api.paths?.['/recording-sessions/{sessionId}/chunks/{sequence}']?.put,
+    ).toHaveProperty('requestBody.content.application/octet-stream');
+  });
+
+  it('allows warned candidates and requires evidence for approved results', () => {
+    const candidate = {
+      ...examples.ExtractedItem,
+      evidenceSegmentIds: [],
+      warnings: ['missing_evidence'],
+    };
+    expect(validate('ExtractedItem', candidate)).toBe(true);
+    expect(
+      validate('ExtractedItem', { ...candidate, reviewStatus: 'approved' }),
     ).toBe(false);
+  });
+
+  it('requires a review revision and permits an optional review note', () => {
     expect(
       validate('ReviewWrite', { action: 'approve', expectedRevision: 1 }),
     ).toBe(true);
     expect(validate('ReviewWrite', { action: 'approve' })).toBe(false);
     expect(
       validate('ReviewWrite', { action: 'reject', expectedRevision: 1 }),
-    ).toBe(false);
+    ).toBe(true);
     expect(validate('ReviewStatus', 'published')).toBe(false);
+  });
+
+  it('defines the approved vocabulary and the complete-input processing request', () => {
+    expect(schemas.ProjectRoleKey).toMatchObject({
+      enum: ['owner', 'leader', 'reviewer', 'member'],
+    });
+    expect(schemas.ExtractionTypeKey).toMatchObject({
+      enum: [
+        'task',
+        'decision',
+        'agreement',
+        'problem',
+        'question',
+        'progress',
+      ],
+    });
+    expect(schemas.TaskStatus).toMatchObject({
+      enum: ['todo', 'in_progress', 'blocked', 'done', 'cancelled'],
+    });
+    expect(
+      api.paths?.['/meetings/{meetingId}/processing-jobs']?.post,
+    ).toMatchObject({
+      operationId: 'requestProcessing',
+      responses: expect.objectContaining({ '409': expect.anything() }),
+    });
+    expect(
+      api.paths?.['/meetings/{meetingId}/processing-jobs']?.post,
+    ).not.toHaveProperty('requestBody');
+  });
+
+  it('requires evidence for grounded chat and a writable field for task edits', () => {
+    const turn = {
+      id,
+      question: 'Who owns the task?',
+      answer: 'I could not find enough evidence.',
+      sources: [],
+      createdAt: now,
+    };
+    expect(
+      validate('ChatTurn', { ...turn, outcome: 'insufficient_evidence' }),
+    ).toBe(true);
+    expect(validate('ChatTurn', { ...turn, outcome: 'grounded' })).toBe(false);
+    expect(
+      validate('TaskUpdate', { expectedRevision: 1, note: 'A note' }),
+    ).toBe(false);
+    expect(
+      validate('TaskUpdate', { expectedRevision: 1, status: 'blocked' }),
+    ).toBe(true);
   });
 });

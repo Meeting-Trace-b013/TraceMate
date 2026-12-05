@@ -1,8 +1,9 @@
-/** Proposed v1 wire shapes. See docs/api/openapi.yaml and the TM-002 ADRs. */
+/** Proposed v1 wire shapes. See docs/api/openapi.yaml and CONTRACT_NOTES.md. */
 export type EntityId = string; // UUID
 export type UtcTimestamp = string; // RFC 3339 UTC
-export type ProjectRoleKey = string; // Four roles expected. Names and grants are pending.
-export type ExtractionTypeKey = string; // Six types expected. Names and payloads are pending.
+export type ProjectRoleKey = 'owner' | 'leader' | 'reviewer' | 'member';
+export type ExtractionTypeKey =
+  'task' | 'decision' | 'agreement' | 'problem' | 'question' | 'progress';
 export type JsonValue =
   null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
 
@@ -15,6 +16,13 @@ export interface Project {
   id: EntityId;
   name: string;
   createdAt: UtcTimestamp;
+  aiSettings: ProjectAiSettings;
+}
+
+export interface ProjectAiSettings {
+  speechLanguage: 'arabic' | 'english' | 'mixed' | 'auto';
+  summaryLanguage: 'meeting_language' | 'arabic' | 'english';
+  vocabulary: string[];
 }
 
 export interface ProjectMember {
@@ -48,6 +56,26 @@ export interface MeetingParticipant {
   userId: EntityId;
   joinedAt: UtcTimestamp;
   consentState: 'pending' | ConsentRecord['decision'];
+  conferenceApp: 'teams' | 'zoom' | 'google_meet' | 'discord' | 'other' | null;
+  recorderPresence: RecorderPresence | null;
+}
+
+export type MuteMode = 'default' | 'strict';
+
+export interface RecorderPresence {
+  status: 'idle' | 'recording' | 'paused' | 'no_signal';
+  pauseReason:
+    | 'mute_detected'
+    | 'mute_unavailable'
+    | 'manual'
+    | 'device_interrupted'
+    | 'permission_lost'
+    | null;
+  muteMode: MuteMode | null;
+  lastHeartbeatAt: UtcTimestamp | null;
+  chunksSaved: number;
+  chunksUploaded: number;
+  chunksWaiting: number;
 }
 
 export interface CaptureGap {
@@ -62,7 +90,10 @@ export interface RecordingSession {
   consentId: EntityId;
   startedAt: UtcTimestamp;
   clockUncertaintyMs: number;
-  mediaType: string;
+  mediaType: 'audio/flac';
+  sampleRateHz: 16000;
+  channelCount: 1;
+  muteMode: MuteMode;
   status: 'open' | 'finalized' | 'quarantined';
   expectedChunkCount: number | null;
   captureGaps: CaptureGap[];
@@ -88,16 +119,18 @@ export interface SequenceRange {
   last: number;
 }
 
+export type ProcessingStage =
+  | 'preparing'
+  | 'transcribing'
+  | 'synchronizing'
+  | 'extracting'
+  | 'summarizing'
+  | 'validating';
+
 export interface ProcessingJob {
   id: EntityId;
   meetingId: EntityId;
-  status:
-    | 'queued'
-    | 'transcribing'
-    | 'extracting'
-    | 'succeeded'
-    | 'failed'
-    | 'cancelled';
+  status: 'queued' | ProcessingStage | 'succeeded' | 'failed' | 'cancelled';
   inputCoverage: 'complete' | 'partial';
   omissions: {
     participantId: EntityId;
@@ -109,6 +142,8 @@ export interface ProcessingJob {
       | 'interrupted_capture';
   }[];
   createdAt: UtcTimestamp;
+  progressPercent: number | null;
+  failure: { stage: ProcessingStage; code: string; message: string } | null;
 }
 
 export interface TranscriptSegment {
@@ -119,8 +154,11 @@ export interface TranscriptSegment {
   startMs: number;
   endMs: number;
   clockUncertaintyMs: number;
+  speakerName: string;
+  originalText: string;
   text: string;
   languageTag: string | null;
+  revision: number;
 }
 
 export type ReviewStatus = 'pending' | 'approved' | 'rejected';
@@ -135,6 +173,8 @@ export interface ExtractedItem {
   evidenceSegmentIds: EntityId[];
   reviewStatus: ReviewStatus;
   revision: number;
+  original: Pick<ExtractedItem, 'title' | 'details' | 'evidenceSegmentIds'>;
+  warnings: ('missing_evidence' | 'unclear_owner')[];
 }
 
 export interface Review {
@@ -144,17 +184,22 @@ export interface Review {
   action: 'edit' | 'approve' | 'reject';
   resultingRevision: number;
   recordedAt: UtcTimestamp;
+  reason: string | null;
 }
 
 export interface Task {
   id: EntityId;
   projectId: EntityId;
-  sourceItemId: EntityId;
+  sourceItemId: EntityId | null;
+  sourceMeetingId: EntityId | null;
+  evidenceSegmentIds: EntityId[];
   title: string;
   description: string | null;
   assigneeId: EntityId | null;
   dueAt: UtcTimestamp | null;
-  status: 'todo' | 'in_progress' | 'done';
+  status: 'todo' | 'in_progress' | 'blocked' | 'done' | 'cancelled';
+  priority: string | null;
+  overdue: boolean;
   revision: number;
 }
 

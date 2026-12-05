@@ -2,15 +2,16 @@
 
 TraceMate helps student and project teams capture meetings and turn discussions into reviewable information. TM-001 establishes the API and desktop shell, local infrastructure, and the tooling needed for later work.
 
-## Approved recording design
+## Canonical requirements and architecture
 
-Each consenting participant's desktop captures its own microphone, tracks local recording state and interruptions, and uploads chunks to the central API. Asynchronous server processing aligns participant audio and builds a meeting timeline. A custom meeting bot is outside the approved architecture. Validate system-level and conferencing-platform mute detection independently before treating it as reliable.
+[TraceMate — Features, November 30, 2026](docs/requirements/TraceMate-Features-2026-11-30.pdf) is the functional source. Preserve the current Node.js/Fastify API and separate Python workers. Use the [SRS](docs/requirements/SRS.md), [traceability matrix](docs/requirements/TRACEABILITY.md), [system design](docs/architecture/SYSTEM_ARCHITECTURE.md) and [decision register](docs/decisions/README.md) to determine scope and evidence.
 
-## System design and contracts
+- Each consenting desktop records only its participant's local microphone as a separate track. There is no meeting recording bot.
+- Smart Mute using OS, desktop-app and browser observations is required in both Default and Strict. Manual Pause, Resume and Stop supplement it. Consent and manual inhibit take precedence over automatic resume.
+- Capture and upload 16 kHz mono FLAC. Journal sessions, chunks and pause/resume events in local SQLite. Preserve participant identity and timing through transcription.
+- AI output is a suggestion until an owner, leader or reviewer approves it. Use the four roles, six extraction types and five task statuses in the SRS. Chat uses project-scoped evidence and approved extracted items.
 
-Read the [demo story](docs/DEMO_STORY.md), [system architecture](docs/architecture/SYSTEM_ARCHITECTURE.md) and [decision register](docs/decisions/README.md) before changing capture, consent, processing or review. Follow accepted decisions and take proposed or deferred policies to the team before relying on them. The four project roles, six extraction types and their mappings still need definition.
-
-Check the [OpenAPI proposal](docs/api/openapi.yaml), [exported contracts](packages/contracts/src/index.ts) and [relational design](docs/architecture/DATABASE_DESIGN.md) together when changing a boundary. Use the [test strategy](docs/TEST_STRATEGY.md) for coverage, hardware verification and multilingual evaluation. Mark an operation implemented after its handler and behavior are verified.
+The [OpenAPI draft](docs/api/openapi.yaml), [contract notes](docs/api/CONTRACT_NOTES.md), [shared types](packages/contracts/src/index.ts) and [database design](docs/architecture/DATABASE_DESIGN.md) describe target interfaces. The health path is implemented. Use the [test strategy](docs/TEST_STRATEGY.md) to verify planned behavior and record actual results.
 
 ## Documentation impact on every task
 
