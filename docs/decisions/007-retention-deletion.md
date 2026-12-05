@@ -1,23 +1,17 @@
-# ADR 007 · Retention and deletion
+# Retention and evidence preservation
 
-**Status** Deferred
+**Status** Accepted for the functional baseline. Implementation details and results are tracked separately.
+
+[Features, pp. 5 and 8](../requirements/TraceMate-Features-2026-11-30.pdf#page=8) sets the normal retention stages and the pending-review hold.
 
 ## Problem
 
-Raw voice, text, review evidence, device buffers and backups may survive after capture or withdrawal. The team has not set a retention period or assigned deletion authority.
+Raw audio is sensitive and consumes storage. Evidence must remain usable while suggestions are under review and after full audio expires.
 
-## Available options
+## Selected behavior
 
-Purge after processing, retain until a project owner deletes, or use separate expiry periods by data class.
+Remove local audio three days after a confirmed upload. By default archive server audio as speech-only Opus after seven days, then remove full audio after thirty days while retaining evidence clips, transcripts and records. The server timing is per project. Pending review blocks server archival and deletion. Schedule every six hours, support Apply now, and display usage and counts by stage.
 
-## Recommended solution
+## Risks and open details
 
-Before collecting real meeting data, approve a policy for each data class and the notice describing it. For controlled tests use a consented script, restrict access and verify cleanup after the run. A withdrawal immediately stops capture and blocks affected inputs. Quarantine pending a decision about earlier data.
-
-## Trade-offs
-
-Earlier purge limits exposure and reduces opportunities for retranscription and dispute review. Retained evidence needs continued access controls.
-
-## Risks
-
-Decide who may delete what, approved-task and audit treatment, device cleanup, backup expiry and recovery. Make deletion retryable, revoke access immediately, and prevent in-flight jobs or restores from republishing withdrawn data.
+Deletion authority, withdrawal treatment, clips, backups and restore policy still require approval for these exceptional cases. Prevent jobs and restored data from republishing purged content.

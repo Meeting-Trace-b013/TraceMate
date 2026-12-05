@@ -1,23 +1,17 @@
-# ADR 006 · Reviewer permissions
+# Reviewer permissions and publication
 
-**Status** Proposed
+**Status** Accepted for the functional baseline. Implementation details and results are tracked separately.
+
+[Features, pp. 2–3 and 7](../requirements/TraceMate-Features-2026-11-30.pdf#page=2) names the four roles and allows an owner, leader or reviewer to make AI items official.
 
 ## Problem
 
-A suggestion can create a team task. Project membership alone does not establish who may approve changes.
+AI suggestions can change a shared task board. Each action needs an identifiable person and appropriate project authority.
 
-## Available options
+## Selected behavior
 
-Let every member review, assign a fixed leader role, or authorize explicit project-scoped review capabilities.
+Check project scope, role and revision on the server. OWNER manages membership/settings and all capabilities, LEADER manages meetings/tasks and can review, REVIEWER reviews, MEMBER attends/records/reads/chats and updates own tasks. Keep original AI content, reviewer notes and action history. The draft uses edits that remain pending and explicit approval that publishes. Commit approval and any qualifying task together and notify its owner. Rejecting a suggestion creates no task.
 
-## Recommended solution
+## Risks and open details
 
-Check active membership, review capability, item scope and current revision on the server. Keep edits pending. On approval, write the reviewer action and any task from an approved task-producing type in one transaction. Rejections produce no task. Record actor, action, revision and time.
-
-## Trade-offs
-
-Explicit checks and history support accountability but need a maintained capability mapping and conflict handling.
-
-## Risks
-
-The four role names, grants, self-review rules and task-producing extraction types need team approval. A demo account acting as leader and reviewer requires both capabilities and approval of that combination. A meeting leadership label alone grants no review authority in the proposal.
+Confirm self-review, edit-and-approve and reopening rules. Use the six named extraction types. Only TASK approval creates a new board task. PROGRESS can suggest an update for human confirmation.

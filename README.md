@@ -11,18 +11,18 @@ TM-001 provides the desktop shell, versioned API health check, shared TypeScript
 - **Infrastructure** runs PostgreSQL and Redis in local Docker Compose. App persistence and Redis job coordination are planned.
 - **AI processing** is planned in separate Python speech and extraction workers. The directories under `services/` are reserved for them.
 
-The approved recording design has each consenting participant's desktop capture and upload its own microphone audio. See the [architecture overview](docs/architecture/overview.md) and [design decision notes](docs/decisions/README.md).
+[TraceMate — Features, November 30, 2026](docs/requirements/TraceMate-Features-2026-11-30.pdf) is the product requirements source. Each consenting desktop captures an independent 16 kHz mono FLAC track and records local state in SQLite. Smart Mute is required in Default and Strict modes, alongside manual controls. The design excludes a recording bot. An authorized human must approve an AI suggestion before it becomes official. [Architecture baseline](docs/architecture/overview.md) and [decisions](docs/decisions/README.md)
 
 ## Design and contracts
 
-TM-002 defines the target for the first two-laptop demo. Only the health operation is implemented. The remaining API operations, processing stages and data tables are design proposals.
+The two-laptop demo is a verification milestone within the full product scope. The health operation is implemented. The remaining API operations, processing stages and data tables describe the target.
 
 | Start here                                                                                                                  | Use it to                                                                           |
 | --------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
 | [Demo story](docs/DEMO_STORY.md)                                                                                            | Follow the end-to-end demo and its acceptance conditions.                           |
 | [System architecture](docs/architecture/SYSTEM_ARCHITECTURE.md) and [database design](docs/architecture/DATABASE_DESIGN.md) | Trace audio, ownership, evidence and review decisions across the client and server. |
 | [Decision register](docs/decisions/README.md)                                                                               | Check what is accepted, proposed or deferred before implementing a policy.          |
-| [OpenAPI v1](docs/api/openapi.yaml) and [shared TypeScript contracts](packages/contracts/src/system.ts)                     | Review endpoint authorization, wire fields, error handling and retry behavior.      |
+| [OpenAPI v1](docs/api/openapi.yaml) and [contract notes](docs/api/CONTRACT_NOTES.md)                                        | Review endpoint authorization, wire fields, error handling and retry behavior.      |
 | [Test strategy](docs/TEST_STRATEGY.md)                                                                                      | Find the two-laptop protocol and bilingual speech and extraction evaluation.        |
 
 The [SRS](docs/requirements/SRS.md) and [traceability matrix](docs/requirements/TRACEABILITY.md) connect the demo to acceptance criteria and tests. The [graduation thesis](docs/thesis/README.md) contains the seven-chapter manuscript. See the [documentation workflow and versioning conventions](docs/DOCUMENTATION.md) for updates.

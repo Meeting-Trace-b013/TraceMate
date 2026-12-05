@@ -20,4 +20,4 @@ Polling and API-mediated binary traffic are simple to operate for two laptops. I
 
 ## Risks
 
-A client timeout can occur after commit. Replay identical writes, reject conflicting payloads, enforce access on retries and bound upload sizes. Authentication issuer, codec and limits await implementation decisions. Session media type describes the upload bytes. The speech worker's normalized input belongs to a different processing stage. [Audio formats by stage](../architecture/SYSTEM_ARCHITECTURE.md#audio-formats-by-stage)
+A client timeout can occur after commit. Replay identical writes, reject conflicting payloads, enforce access on retries and bound upload sizes. Use the specified 24-hour JWT session and FLAC upload. LAN TLS, the worker delivery protocol, implementation limits and retry/key lifetimes await a design decision. Session media type describes the upload bytes. The speech worker's normalized input belongs to a different processing stage. [Audio formats by stage](../architecture/SYSTEM_ARCHITECTURE.md#capture-and-audio-formats)

@@ -1,6 +1,6 @@
 # Maintaining the TraceMate documentation
 
-The [SRS](requirements/SRS.md) defines observable behavior. The [traceability matrix](requirements/TRACEABILITY.md) records where each requirement comes from, which task delivers it and how to check it. The [thesis manuscript](thesis/README.md) explains the problem, design, implementation and evaluation to an academic reader. The [changelog](DOCUMENTATION_CHANGELOG.md) records revisions to this collection.
+The [November 30 Features specification](requirements/TraceMate-Features-2026-11-30.pdf) defines approved product behavior. The [SRS](requirements/SRS.md) records that behavior as traceable requirements. The [architecture overview](architecture/overview.md) records the current stack decision. The [traceability matrix](requirements/TRACEABILITY.md) records where each requirement comes from, which task delivers it and how to check it. The [thesis manuscript](thesis/README.md) explains the problem, design, implementation and evaluation to an academic reader. The [changelog](DOCUMENTATION_CHANGELOG.md) records revisions to this collection.
 
 ## For every task
 

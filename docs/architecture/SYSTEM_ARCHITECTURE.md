@@ -1,124 +1,123 @@
 # System architecture
 
-The accepted baseline is participant-side, consent-gated microphone recording and central asynchronous processing. The desktop shell, health endpoint and local Compose services are the implemented foundation. The diagrams and responsibilities below describe the target. [Foundation and stack](overview.md) and [decision register](../decisions/README.md)
+The [November 30 Features specification](../requirements/TraceMate-Features-2026-11-30.pdf) defines product behavior. The current [stack and foundation](overview.md) establish Electron, React, TypeScript and plain CSS, the Node.js/Fastify API, PostgreSQL and Redis, and separate Python workers. Only the shell, health endpoint and local infrastructure foundation are implemented. This diagram describes the required product and draft implementation boundaries.
 
 ```mermaid
 flowchart LR
-  subgraph Desktop["Participant laptop"]
-    UI["React UI · sandboxed renderer"]
-    Mic["Recorder · browser media APIs"]
-    Mute["Mute and device-state interface"]
-    Preload["Typed Electron preload"]
-    Main["Electron main process"]
-    Local["Local session journal and audio spool"]
-    Upload["Upload manager"]
-    UI --> Mic
-    Mute --> Mic
-    Mute --> UI
-    UI --> Preload
-    Mic --> Preload
-    Preload --> Main
-    Main --> Local
-    Main --> Upload
-    Local --> Upload
+  subgraph Desktop["Each consenting participant laptop"]
+    Mic["Own microphone"]
+    OS["OS volume, permission and hardware state"]
+    UIA["Desktop app mute observer"]
+    Ext["Local Chrome or Edge extension"]
+    Gate["Smart Mute, consent and manual controls"]
+    Recorder["16 kHz mono FLAC recorder"]
+    Journal["SQLite sessions, chunks and events"]
+    Files["Private local FLAC files"]
+    Main["Electron main and typed preload"]
+    OS --> Gate
+    UIA --> Gate
+    Ext --> Gate
+    Mic --> Recorder
+    Gate --> Recorder
+    Recorder --> Journal
+    Recorder --> Files
+    Journal --> Main
+    Files --> Main
   end
-  subgraph Server["Central backend"]
-    API["Fastify REST API"]
-    Domain["Meeting, consent and recording services"]
-    Review["Review and task services"]
-    DB["PostgreSQL · metadata and audit"]
-    Audio["Private audio storage"]
-    Redis["Redis · job delivery"]
-    Speech["Speech worker · Python"]
-    AI["Extraction worker · Python"]
-    API --> Domain
-    API --> Review
-    Domain --> DB
-    Domain --> Audio
-    Domain --> Redis
-    Review --> DB
+  subgraph Server["Leader laptop on Docker"]
+    API["Node.js and Fastify"]
+    DB["PostgreSQL including pgvector"]
+    Redis["Redis job delivery"]
+    Audio["Private FLAC, archive and evidence storage"]
+    Speech["Python speech and alignment worker"]
+    AI["Python extraction, summary and validation"]
+    Review["Authorized human review"]
+    Board["Task board and dashboard"]
+    Chat["Project-scoped grounded chat"]
+    API --> DB
+    API --> Audio
+    API --> Redis
     Redis --> Speech
-    Speech --> Audio
+    Audio --> Speech
+    Speech --> AI
     Speech --> DB
-    Speech --> Redis
-    Redis --> AI
     AI --> DB
+    DB --> Review
+    Review --> Board
+    DB --> Chat
   end
-  Upload -->|"HTTPS chunk PUT and status"| API
-  Main -->|"HTTPS JSON and status polling"| API
+  Main -->|"HTTPS through configured server access"| API
 ```
 
 ## Desktop responsibilities
 
-React presents meetings, consent, recording and upload progress, and review controls. The recorder uses browser microphone APIs in the trusted application renderer, subject to an explicit user action and Electron's main-process permission policy. Preload exposes narrow methods for session and chunk operations. Main validates the sending frame, meeting scope, payload size and session ownership. It manages authentication material, networking and bounded file access. Keep tokens, raw filesystem paths and privileged primitives out of React components. Use an authenticated HTTPS origin for a shared demo. [Electron security guidelines](https://www.electronjs.org/docs/latest/tutorial/security/)
+Each consenting desktop captures one local microphone track. A recording bot and a mixed conference stream are outside the product design. The React UI presents consent, device/app selection, active level and duration, mute checks, Pause, Resume, Stop, Open folder and saved/uploaded/waiting counts. Use typed IPC with sender validation for settings, restricted file and database access, and the upload manager. Electron main retains session tokens and validates the configured backend address. The local MV3 extension reports only browser-meeting mute observations to the desktop through a trusted local bridge. It takes no screenshots and webpages cannot act as a trusted sender. [Features pp. 2–4](../requirements/TraceMate-Features-2026-11-30.pdf#page=2)
 
-The proposed recorder separates TraceMate pause, device or permission loss, and conferencing mute observations. Decline and withdrawal prevent capture in either mode. A device disconnect or revoked OS permission interrupts capture and surfaces the reason. The independent manual demo option requires privacy approval, an explicit choice and a persistent indicator that identifies which control governs the recording. A mode that follows a conferencing mute signal would suspend capture when that signal is unknown, stale or contradictory. Probe Zoom, Teams and Google Meet separately for each tested OS and client version before relying on it. [ADR 002](../decisions/002-mute-observations.md), [ADR 003](../decisions/003-unknown-mute.md) and [Media Capture and Streams](https://w3c.github.io/mediacapture-main/)
+### Smart Mute and lifecycle
 
-The journal associates immutable buffered chunks with a recording session, consent record, offsets, checksums, and acknowledgment state. Persist journal updates in a recoverable order. Main reconciles local state with server acknowledgments on restart. Keep the spool bounded and isolate it by local account and session. Require a deliberate recording restart after a crash. See ADR 004 for proposed spool details.
+The recorder combines OS input state and permission, digital hardware silence, desktop conferencing mute, browser conferencing mute, and manual control. The platform adapters described in Features use Windows Core Audio and UI Automation, macOS input volume and Accessibility or app menus, and a Chrome/Edge extension. Recognize Arabic and English self-mute labels and ignore host-wide controls. Show the exact observed label locally when applicable. Probe each supported OS, application and version before claiming verified behavior. [ADR 002](../decisions/002-mute-observations.md)
+
+Known mute pauses capture in Default and Strict. When the conferencing observation is unavailable and other checks pass, Default continues and Strict pauses. Clear automatically imposed pauses when all required checks pass again and capture remains explicitly requested. Keep manual Pause or Stop, withdrawal, device/permission loss, and session end authoritative. On pause, exclude frames past the boundary and preserve the gap on the meeting timeline. Sources that are stale, conflicted or permission-denied need the explicit classification in the [open decisions](../decisions/README.md#open-decisions-and-implementation-follow-up). [ADR 003](../decisions/003-unknown-mute.md)
+
+While participating, the client reports presence every five seconds. The server derives No signal after twenty seconds without a heartbeat. Recorder presence and mute policy are separate from meeting state, recording manifest state and upload coverage. SQLite logs sessions, chunk metadata, upload receipts and pause/resume events. Capture finishes the open chunk on orderly quit. Crash recovery marks the local session Interrupted, restarts eligible transfers and leaves the microphone idle. [ADR 004](../decisions/004-local-recovery.md)
+
+### Capture and audio formats
+
+| Stage                             | Required representation and behavior                                                                                                                                                                                                                                     |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Capture                           | Each selected microphone produces 16 kHz mono samples encoded into short independent lossless FLAC chunks using the project encoder. Record monotonic offsets and gap events.                                                                                            |
+| Upload and initial server storage | Upload each saved FLAC chunk with sequence, timing and SHA-256. Retain original bytes and a durable receipt. Check FLAC format, rate and channel count. Keep private binary storage separate from PostgreSQL metadata.                                                   |
+| Speech preparation                | Decode FLAC, identify speech using Silero VAD and maintain mappings from filtered windows to the unaltered source timeline. Send at most five minutes of speech per request as FLAC. The worker adapter handles each model's sample representation.                      |
+| Archival                          | After the retention hold and default seven days, archive speech as Opus. Preserve playable evidence clips and their timing at full audio deletion after thirty days. Delete the confirmed local copy after three days. [ADR 007](../decisions/007-retention-deletion.md) |
+
+WebM/Opus appeared in historical draft examples. It does not satisfy the lossless capture and transport requirement. Opus compression in the server archive is a separate, later stage.
 
 ## Server responsibilities
 
-Fastify authenticates requests and delegates authorization and writes to domain services. PostgreSQL owns membership, consent, session and workflow state. Store raw audio in private server-side storage. For the demo, a private server volume is a proposed candidate. Keep binary storage behind the service boundary. Redis delivers job IDs and retry notifications. PostgreSQL owns processing status and immutable input manifests. Use a database-backed enqueue record or reconciliation of queued rows so a transient Redis failure does not lose a requested job.
+The leader hosts Docker services and uses a Cloudflare quick tunnel for remote participants. The login flow accepts and validates local, LAN and tunnel addresses. Features describes tunnel-only remote access in its diagram and also lists local and LAN addresses in its settings. Loopback HTTP is implemented for development health. Use authenticated HTTPS for remote access and settle LAN transport policy before rollout. Keep the JWT signing secret and provider credentials on the server. [Features pp. 8–10](../requirements/TraceMate-Features-2026-11-30.pdf#page=8)
 
-Python workers consume job IDs and read eligible inputs from an immutable manifest. The speech worker prepares and transcribes each source track and maps segment offsets onto the meeting timeline. The extraction worker consumes transcript segments and writes pending suggestions with evidence references. The Node.js API owns consent, upload admission, authorization, review and task publication. Redis delivers job references. PostgreSQL holds durable job state. Under the review proposal, an authorized approval and any resulting task commit with the review record in one transaction. [Reviewer permissions](../decisions/006-reviewer-permissions.md) and [database design](DATABASE_DESIGN.md)
+The Fastify API owns identity, role checks, meeting lifecycle, consent, upload admission, job state, review, task publication and chat access. Keep PostgreSQL as the durable source and pass references via Redis. The worker library, relay strategy and private storage layout still need an implementation decision. Use the job manifest with immutable chunk references, recheck consent before publishing, and make receipts and stage writes safe to repeat.
 
 ```mermaid
 sequenceDiagram
-  participant D as Desktop
-  participant A as API
-  participant L as Meeting manager
-  participant DB as PostgreSQL
+  participant D as Participant desktop
+  participant A as Fastify API
+  participant L as Leader
   participant Q as Redis
-  participant W as Workers
-  participant R as Reviewer
-  D->>A: Join and record explicit consent
-  A-->>D: Consent record and participant state
-  D->>A: Open session and upload chunks by sequence
-  A-->>D: Confirm durable receipts
+  participant W as Python workers
+  participant R as Authorized reviewer
+  D->>A: Join, grant consent and open a track
+  loop While meeting is active
+    D->>A: Upload FLAC chunks and send presence
+    A-->>D: Return durable receipts
+  end
   L->>A: End meeting
-  D->>A: Seal session manifest with expected count and gaps
-  A-->>D: Report upload gaps
-  L->>A: Request processing for an ended meeting
-  A->>DB: Commit queued job and immutable manifest
-  A->>Q: Dispatch job ID
+  D->>A: Seal recording manifest and finish eligible uploads
+  L->>A: Finalize and process after complete coverage
+  A->>Q: Enqueue immutable input manifest reference
   Q->>W: Deliver job
-  W->>DB: Persist transcript and extraction stage results
-  R->>A: Review evidence and approve an item
-  A->>DB: Commit review, revision and qualifying task together
-  A-->>R: Return review result
+  W-->>A: Persist stage progress and evidence-linked results
+  R->>A: Review suggestions and approve qualifying tasks
+  A-->>R: Return review and official task result
 ```
 
-The proposed deployment gives workers narrowly scoped PostgreSQL access. The API controls which results a project member can read.
+### Processing and evidence
 
-## Meeting and recording lifecycle
+Prepare input after complete upload coverage. Measure server-clock offsets throughout each recording, interpolate between accepted samples reported with the manifest, preserve monotonic gap timing, and align to actual meeting start. Speech segments retain source-participant provenance. With crosstalk, a track label identifies the recording microphone. Test a safe echo-deduplication method against genuine simultaneous speech and preserve overlap. [ADRs 009–010](../decisions/README.md)
 
-| Boundary                | Proposed v1 behavior                                                                                                                                                                                                                                                                  |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Meeting                 | `scheduled → in_progress → ended`. Use `in_progress` on the wire for the state a UI might call “Live”. `startsAt` is the scheduled time. `startedAt` anchors the timeline and `endedAt` records the end. Ending the meeting closes the window for new recording sessions.             |
-| Participant and session | Join establishes attendance. A current grant is required for an `open` session. A manual pause or device interruption marks a gap on the source timeline. A `finalized` session has a sealed expected chunk count and gap list. Withdrawal can quarantine affected sessions.          |
-| Upload coverage         | A finalized session can still be missing chunks. Reconcile durable receipts with the manifest, including a session that finalizes with zero chunks. The draft allows late, in-range chunks subject to the upload cutoff and current consent.                                          |
-| Processing              | End the meeting before requesting a job. Complete coverage is the default path. The separate proposal for an authorized partial job requires usable, eligible input and explicit omissions. Each job freezes its input selection. The meeting stays `ended` while the job progresses. |
+The required stage flow is queue, prepare, transcribe, synchronize, extract, summarize, validate and complete. Persist checkpoints and distinguish resume from last completed stage, fresh rerun and re-analysis of an existing transcript. The Features model targets and fallback order follow below. Verify identifiers, availability, quotas and model quality on this codebase before reporting support. [Features p. 10](../requirements/TraceMate-Features-2026-11-30.pdf#page=10)
 
-The draft defines session states, coverage and job states independently. There is no meeting-level `finalized` or `partially_finalized` field. Stop propagation to an offline desktop, the cutoff and partial-result replacement still need decisions. Application changes belong in the follow-up work, with matching OpenAPI, TypeScript and test updates. [ADR 005](../decisions/005-upload-coverage.md) and [OpenAPI draft](../api/openapi.yaml)
+| Job                          | Model and fallback order from Features                                                                                                                                                          |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Voice activity detection     | Local Silero VAD. The source lists no alternate detector.                                                                                                                                       |
+| Speech-to-text               | Groq `whisper-large-v3`, then `whisper-large-v3-turbo`, then available local Faster-Whisper models in order `large-v3-turbo`, `large-v3`, `medium`, `small`.                                    |
+| Extraction, summary and chat | Groq `openai/gpt-oss-120b`, `qwen/qwen3.8-27b`, `openai/gpt-oss-20b`, `llama-3.3-70b-versatile`, `qwen/qwen3-32b`, Gemini 2.5 Flash, Gemini 2.0 Flash, then optional local Ollama `qwen2.5:7b`. |
+| Embeddings                   | Local `paraphrase-multilingual-MiniLM-L12-v2` via fastembed, Gemini `text-embedding-004`, then keyword-only search.                                                                             |
 
-## Audio formats by stage
+Validate evidence in code. Keep transcript corrections separate from the original speech result and link clips through stable source timing. Retain the AI original in review. Only an owner, leader or reviewer can make an AI item official. A qualifying TASK approval creates one board task and notifies its owner. Pending warnings and review holds affect publication and audio lifecycle independently. [ADR 006](../decisions/006-reviewer-permissions.md)
 
-The reconciliation request reports a Baseline requirement for **16 kHz mono lossless chunks**. The suggested interpretation applies that format to normalized processing samples. Confirm the intended stage with the team before choosing a capture codec. If the Baseline requires lossless capture, transport or archival, that requirement must also govern the format at those earlier stages. This repository revision has no recorder, decoder or speech worker implementation.
+### Project chat
 
-| Stage                     | Proposed contract and open choices                                                                                                                                                                                                                                                                                                                                                                                  |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Capture                   | After consent, acquire the participant's own microphone at the supported device settings. A browser recorder producing audio-only WebM is a candidate. Verify container and codec support and record what was actually produced. The fixture value `audio/webm` identifies a container, with no guarantee of a sample rate, channel count or lossless encoding.                                                     |
-| Upload and storage        | The draft PUT body is `application/octet-stream`. `RecordingSession.mediaType` describes the encoded recording. Keep the encoded bytes and their checksum, sequence, offset and session metadata intact in private storage. Treat each payload as part of one source session. Consecutive recorder blobs can depend on earlier initialization data, so recover a decodable stream before submitting it to a worker. |
-| Internal audio processing | The proposed speech worker demuxes and decodes each eligible track, downmixes to mono and resamples to 16 kHz. Preserve the normalized samples in a lossless representation such as PCM or FLAC if intermediate chunks are needed. Preserve gap intervals and timing metadata through normalization. Decoding and re-encoding lossy input cannot recover discarded signal detail.                                   |
-| Transcription input       | Pass decoded samples or a file in the selected model's required representation. Verify its sample rate, shape, dtype and time-offset behavior with fixtures before wiring the adapter. Keep each participant's source identifier and timing provenance through transcript generation.                                                                                                                               |
+Authorize retrieval before ranking or model calls. Search project transcripts, summaries, approved extracted items, task and history records, and live project facts. Resolve follow-ups, rewrite Arabic and English queries, and fuse Arabic-aware keyword and multilingual pgvector results using reciprocal rank fusion. Use content hashes for changed-record indexing. If embeddings are unavailable, use keyword search. Answers cite valid project evidence with deep links or abstain. Keep conversation history scoped to its owner and project and provide clearing. [Features pp. 7–8](../requirements/TraceMate-Features-2026-11-30.pdf#page=7)
 
-WebM carrying Opus is a lossy recording option. A requirement to preserve lossless samples before normalization calls for evaluating a lossless capture and storage path. Test standalone and stream-dependent payloads, truncated data, pauses and missing sequences. A partial manifest can contain chunks that are stored but cannot be decoded without earlier bytes. Establish decodability before calling that input usable. [WebM Container Guidelines](https://www.webmproject.org/docs/container/), [Opus specification](https://www.rfc-editor.org/rfc/rfc6716.html) and [MediaStream Recording](https://www.w3.org/TR/mediastream-recording/)
-
-## Failure and privacy boundaries
-
-- Acknowledge a chunk after durable storage and metadata commit. Identical retries reuse the receipt. Conflicting payloads are rejected. The owner sees missing sequences and reported capture gaps. Reviewers and summary readers see incomplete coverage and which inputs were affected.
-- Recheck project access and relevant consent on session creation, uploads, and processing. A withdrawal stops client capture, blocks further upload and quarantines affected input. Derived-result and deletion handling are open in ADR 007.
-- Audit consent, reviewer actions, processing retries and deletion events using IDs and metadata. Exclude audio bytes, tokens, transcripts and extraction text from routine logs. Restrict access to local and server-side audio and treat fixtures as sensitive if they contain real voices.
-- Keep worker access scoped to its stage. Redis payloads carry references. Use polling for demo progress and record permanent failures for operator review. Track unsupported devices or low clock confidence explicitly.
-
-See the [OpenAPI proposal](../api/openapi.yaml), [database proposal](DATABASE_DESIGN.md), and [test strategy](../TEST_STRATEGY.md).
+See the [SRS](../requirements/SRS.md), [wire contract notes](../api/CONTRACT_NOTES.md) and [proposed persistence design](DATABASE_DESIGN.md) for acceptance and boundary details.

@@ -12,7 +12,7 @@ Align by upload time, use estimated server time plus monotonic offsets, or corre
 
 ## Recommended solution
 
-Take several timestamped server-time samples around session start. Use the midpoint estimate from the lowest round-trip sample and retain the uncertainty. Anchor the first sample to estimated server UTC. Add monotonic chunk offsets, then subtract the meeting’s actual start to compute meeting-relative segment time. Preserve gaps across pauses. Resample after sleep or a clock jump and open a new anchored session if the old mapping is unreliable.
+Take timestamped server-time samples at start and repeatedly throughout capture. Interpolate offset across accepted samples. Use the midpoint estimate from the lowest round-trip sample and retain the uncertainty. Anchor the first sample to estimated server UTC. Add monotonic chunk offsets, then subtract the meeting’s actual start to compute meeting-relative segment time. Preserve gaps across pauses. Resample after sleep or a clock jump and open a new anchored session if the old mapping is unreliable.
 
 ## Trade-offs
 

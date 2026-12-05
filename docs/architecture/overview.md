@@ -12,7 +12,7 @@ Fastify serves `GET /api/v1/health`, logs structured request and error informati
 | Main API           | Node.js, Fastify and TypeScript                 | Implemented versioned health endpoint. The other operations are proposed. Python FastAPI is outside the main API stack.                                                                                          |
 | Relational storage | PostgreSQL                                      | Implemented local Compose service with a smoke check. API persistence and migrations are planned. The Node-side data access and migration tools are open. SQLAlchemy and Alembic are outside the main API stack. |
 | Job coordination   | Redis                                           | Implemented local Compose service with a smoke check. Job dispatch, retries and worker orchestration are proposed. Celery and a specific Redis queue library have no approved adoption.                          |
-| AI processing      | Separate Python speech and extraction workers   | Planned services. The directories exist. The models, decoder, inference interfaces and model quality remain unverified.                                                                                          |
+| AI processing      | Separate Python speech and extraction workers   | Planned services. The directories exist. The Features model and fallback targets guide the adapters. Their implementation and measured quality on this repository remain unverified.                             |
 
 ```mermaid
 flowchart LR
@@ -33,4 +33,4 @@ The plan uses participant-side capture. Mute behavior varies by operating system
 
 ## Design and verification
 
-This overview records the repository foundation and the stack confirmed in TM-001 and the reconciliation request. The system design describes planned responsibilities and proposed interfaces. Implementation status and verification evidence are tracked per requirement. [System design](SYSTEM_ARCHITECTURE.md), [decision register](../decisions/README.md) and [traceability matrix](../requirements/TRACEABILITY.md)
+The [November 30 Features specification](../requirements/TraceMate-Features-2026-11-30.pdf) governs product behavior. Its FastAPI, SQLAlchemy, Pydantic, Celery and Tailwind entries are historical stack proposals. Use the Node.js/Fastify, plain CSS and Redis-coordinated Python worker baseline above. Older leader-only upload and meeting-bot PoCs are historical experiments. The system design describes planned responsibilities and draft interfaces. Implementation status and verification evidence are tracked per requirement. [System design](SYSTEM_ARCHITECTURE.md), [decision register](../decisions/README.md) and [traceability matrix](../requirements/TRACEABILITY.md)

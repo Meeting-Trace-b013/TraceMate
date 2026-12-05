@@ -1,5 +1,13 @@
 # Documentation change history
 
+## 0.2.0 · 2026-12-05 · Approved Features alignment
+
+Tracked the November 30 Features specification and aligned the SRS, architecture, decision register, API draft, demo, test strategy and thesis. Preserved the original 24 requirement IDs and added 22 covering the wider product. ADRs 002–007 record accepted functional requirements with source evidence and preserve open implementation choices. ADRs 008–010 remain proposed.
+
+The draft API specifies the required FLAC track, mute and presence states, four roles, six extraction types, five task states, complete-upload processing, human approval, retention and project chat. The implemented health contract is unchanged. The matrix tracks foundation evidence and remaining product verification. [Traceability matrix](requirements/TRACEABILITY.md) and [contract notes](api/CONTRACT_NOTES.md)
+
+The final review aligned the meeting upload coverage, pause reason and extraction evidence contracts. It also recorded the required Smart Mute platform coverage and corrected the manual-task relationship in the database diagram.
+
 ## 0.1.1 · 2026-12-05 · Architecture reconciliation
 
 Clarified the intended stack, evidence for the current foundation, and the proposed lifecycle and audio boundaries for FR-005 and FR-007 through FR-016. Preserved all 24 requirement IDs, decision statuses and API schema constraints. Documented open approvals, including the stage of the reported Baseline audio requirement and the availability of the separate D1–D12 records. The thesis continues to distinguish design from implementation and evaluation evidence. [Decision register](decisions/README.md) and [system architecture](architecture/SYSTEM_ARCHITECTURE.md)

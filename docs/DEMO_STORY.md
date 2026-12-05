@@ -1,27 +1,19 @@
 # TraceMate demo story
 
-This is the target for the first integrated demo. The repository currently provides the desktop shell and API health check. The recording, processing, and collaboration workflow below is planned.
+This planned demonstration follows two consenting participants from their own microphones through approved work and project chat. The current repository implements the desktop and API foundation. Track case results in the [test protocol](TEST_STRATEGY.md#two-laptop-protocol).
 
 ## Essential path
 
-Use two laptops, two seeded test accounts, one project and a short scripted meeting. One account acts as project leader and reviewer for the demo, subject to approval of the permission model. Use synthetic meeting content with one clearly assigned task, one decision, an ambiguous deadline and short Egyptian Arabic, English and code-switched segments.
+1. Use disposable accounts, two laptops and a scripted Arabic, English and mixed-language meeting. An owner creates the project, sets its language preferences and assigns roles. A leader schedules and starts the meeting.
+2. Each participant joins, selects their own microphone and conferencing app, reads the notice and grants consent independently. Demonstrate joining without recording on decline. The live recorder view shows level, recording time, mute checks, upload counts and heartbeat state.
+3. Compare Default and Strict on a supported meeting client. A known mute pauses under both policies and clears automatically when conditions allow. With a conferencing observation unavailable and other checks passing, Default can capture speech the conference does not receive. Strict pauses. Demonstrate that manual Pause and Stop still hold after a mute clears.
+4. Each laptop journals its own 16 kHz mono FLAC chunks in SQLite and uploads with receipts. Withhold one chunk across a disconnect. End the meeting and show why Finalize & process waits. Reconnect, finish uploading, verify the digest and confirm both manifests. Show a crash recovery in a separate run. The recovered client preserves saved chunks and stays idle.
+5. The leader requests processing. Follow stage progress and compare the synchronized transcript to the prepared cues. Show the two real voices during an overlap and the playback evidence used to check duplicate pickup. Correct a transcript line and inspect its original.
+6. A permitted reviewer inspects the six extraction types across the script and labeled fixtures, resolves a warning where there is evidence, and accepts or rejects the item. Show that approving a TASK creates one linked board task and notification. Verify a normal member cannot approve. Demonstrate member status updates on their own task, task history, My tasks, the dashboard and an approved decision.
+7. Ask project chat a supported question, a follow-up and a question without evidence. Open the exact source for the supported answer and show abstention on the unsupported one. Compare the chat's account/project scope with a second account.
 
-1. The leader signs in, creates a project, adds the second test account, and creates and starts a meeting.
-2. Both users join through TraceMate desktop. The clients display the recording and processing notice. Each user actively grants consent on their own device.
-3. Each consenting client requests microphone access and captures its local track. The proposed independent recording mode offers a visible manual pause and requires approval of the notice and privacy behavior. A user who declines can join without recording. [Mute behavior](decisions/002-mute-observations.md) and [unknown signals](decisions/003-unknown-mute.md)
-4. Each client uploads ordered chunks and displays server-confirmed progress. The leader ends the meeting. Each client seals its own manifest, and the server checks coverage independently. [Recording lifecycle](architecture/SYSTEM_ARCHITECTURE.md#meeting-and-recording-lifecycle)
-5. Once upload coverage is verified, the leader requests processing. The server transcribes the tracks and aligns the segments on a meeting timeline with source-participant attribution.
-6. Extraction proposes reviewable items with transcript evidence. The reviewer opens the supporting segments, checks the proposed task against the discussion, edits an ambiguous item where the evidence allows it, and approves the confirmed task. Reject an unsupported suggestion if one is present. Exercise rejection with a labeled test fixture if the model produced only supported suggestions.
-7. The approved task appears once on the project task board. The meeting summary and project dashboard show approved information and identify any recording gaps.
+## Demo acceptance and evidence
 
-## Demo acceptance
+Pass the core path using the two live participant tracks. Compare consent events, mute and manual markers, chunk hashes, recovered state, start/end cue alignment, overlap, playback and review/board outcomes with the [acceptance scenarios](TEST_STRATEGY.md). Label fixture-backed steps, unavailable platform cases and unverified outcomes. A recording gap remains visible. The approved finalization path waits for all expected uploads. Any partial-input alternative requires a separate decision. [ADR 005](decisions/005-upload-coverage.md)
 
-Use the live prototype for every essential step. Verify consent for both tracks, finalized uploads, speaker attribution, evidence links, review history, approved-task provenance, and the summary. If a track is missing, identify it explicitly. A partial processing option requires approval of the policy in ADR 005. A failure to capture both tracks means the primary two-track demo path did not pass.
-
-## Optional enhancements
-
-Demonstrate an upload retry, a recovered local session, keyboard shortcuts, participant invitation delivery, or a visible overlap marker once the essential path is reliable. A pre-recorded fixture may support troubleshooting or a clearly labeled fallback demo.
-
-## Outside the initial demo
-
-Conferencing integrations, platform-specific automatic mute parity, fully automatic diarization across mixed-room audio, enterprise sign-on, production-scale orchestration, and shipping installers are later work.
+Run the platform mute and packaging matrix, worker fallbacks, retention stages and permissions separately using reproducible evidence. Keep test audio private. [Requirements traceability](requirements/TRACEABILITY.md)
