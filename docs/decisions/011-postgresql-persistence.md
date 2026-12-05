@@ -6,9 +6,9 @@
 
 Use Drizzle ORM with the node-postgres driver in the Fastify API. Use Drizzle Kit as a development dependency to generate SQL and metadata from the TypeScript schema. Commit the SQL, journal and schema snapshots together. Review and apply those migrations with the explicit migration command. Apply changes to existing databases through new migrations.
 
-The API owns one lazy connection pool per Fastify instance when `DATABASE_URL` is configured. Fastify closes the pool during shutdown. An omitted URL supports the existing health-only setup. Invalid configured URLs fail before startup. The health endpoint continues to report process liveness. It makes no database query.
+The API owns one lazy connection pool per Fastify instance when `DATABASE_URL` is configured. Fastify closes the pool during shutdown. An omitted URL supports the existing health-only setup. The installed PostgreSQL driver validates connection settings before startup, and configuration errors use a sanitized message. The health endpoint continues to report process liveness independently of the database.
 
-The migration command uses a dedicated PostgreSQL connection with a bounded advisory-lock wait. The lock serializes migration runs in the same database. Drizzle records applied migrations in its database journal and performs pending changes transactionally. The initial migration adds only `users`, the durable identity storage needed by Task 2.2. Use verified migration tests on disposable PostgreSQL 17 databases. [Database design](../architecture/DATABASE_DESIGN.md) and [development instructions](../development/README.md#postgresql-and-migrations)
+The migration command uses a dedicated PostgreSQL connection. It sets a five-second lock timeout on the connected session before acquiring the advisory lock, taking precedence over startup options in `DATABASE_URL`. The lock serializes migration runs in the same database. Drizzle records applied migrations in its database journal and performs pending changes transactionally. The initial migration adds only `users`, the durable identity storage needed by Task 2.2. Use verified migration tests on disposable PostgreSQL 17 databases. [Database design](../architecture/DATABASE_DESIGN.md) and [development instructions](../development/README.md#postgresql-and-migrations)
 
 ## Alternatives and trade-offs
 

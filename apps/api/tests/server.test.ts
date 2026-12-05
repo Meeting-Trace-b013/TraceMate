@@ -1,5 +1,5 @@
 import { healthPath, isHealthResponseV1 } from '@tracemate/contracts';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readApiConfig } from '../src/config/environment.js';
 import { buildServer } from '../src/server.js';
 
@@ -114,7 +114,8 @@ describe('API configuration', () => {
   });
 
   it('accepts a PostgreSQL connection URL with escaped credentials and TLS options', () => {
-    const url = 'postgres://team:p%40ss@[::1]:5440/tracemate?sslmode=require';
+    const url =
+      'postgres://team:p%40ss@[::1]:5440/tracemate?sslmode=verify-full&sslnegotiation=direct';
     expect(
       readApiConfig({ DATABASE_URL: url }).database?.connectionString,
     ).toBe(url);
@@ -145,5 +146,35 @@ describe('API configuration', () => {
     ).toThrow(
       /^DATABASE_URL must be a PostgreSQL URL with a host, database name, and valid port\.$/,
     );
+  });
+
+  it.each(['sslnegotiation=invalid', 'sslnegotiation=direct&sslmode=disable'])(
+    'sanitizes database driver configuration errors for %s',
+    (options) => {
+      expect(() =>
+        readApiConfig({
+          DATABASE_URL: `postgresql://team:synthetic-secret@localhost/tracemate?${options}`,
+        }),
+      ).toThrow(
+        /^DATABASE_URL contains invalid PostgreSQL connection settings\.$/,
+      );
+    },
+  );
+
+  it('validates the effective port when node-postgres falls back to PGPORT', () => {
+    vi.stubEnv('PGPORT', 'invalid-port');
+    try {
+      expect(() =>
+        readApiConfig({ DATABASE_URL: 'postgresql://localhost/tracemate' }),
+      ).toThrow(
+        /^DATABASE_URL contains invalid PostgreSQL connection settings\.$/,
+      );
+      expect(
+        readApiConfig({ DATABASE_URL: 'postgresql://localhost:5432/tracemate' })
+          .database,
+      ).toBeDefined();
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });

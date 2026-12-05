@@ -135,6 +135,54 @@ describe('PostgreSQL persistence', () => {
     expect((await knownMigrations()).rowCount).toBe(1);
   });
 
+  it('times out on a held migration lock despite URL options, closes the session, and retries', async () => {
+    const holder = new Client({
+      connectionString: config.connectionString,
+      connectionTimeoutMillis: 3_000,
+    });
+    const applicationName = 'tracemate-migration-lock-test';
+    const url = new URL(config.connectionString);
+    url.searchParams.set('application_name', applicationName);
+    url.searchParams.set('lock_timeout', '0');
+    url.searchParams.set('options', '-c lock_timeout=0');
+    // The separate watchdog ends the query even if a regression removes the lock timeout.
+    url.searchParams.set('statement_timeout', '8000');
+    const migrationConfig = { connectionString: url.toString() };
+
+    try {
+      await holder.connect();
+      await holder.query(
+        "select pg_advisory_lock(hashtextextended('tracemate-api-migrations', 0))",
+      );
+
+      const startedAt = performance.now();
+      await expect(applyMigrations(migrationConfig)).rejects.toMatchObject({
+        code: '55P03',
+      });
+      expect(performance.now() - startedAt).toBeGreaterThanOrEqual(4_500);
+      expect(performance.now() - startedAt).toBeLessThan(8_000);
+
+      await expect
+        .poll(async () => {
+          const sessions = await holder.query(
+            'select pid from pg_stat_activity where datname = current_database() and application_name = $1',
+            [applicationName],
+          );
+          return sessions.rowCount;
+        })
+        .toBe(0);
+      expect(
+        (await holder.query("select to_regclass('public.users') as users"))
+          .rows,
+      ).toEqual([{ users: null }]);
+    } finally {
+      await holder.end();
+    }
+
+    await applyMigrations(migrationConfig);
+    expect((await knownMigrations()).rowCount).toBe(1);
+  }, 15_000);
+
   it('rolls back a failed migration and allows the checked-in migration to run afterward', async () => {
     const folder = await mkdtemp(join(tmpdir(), 'tracemate-migrations-'));
     try {
