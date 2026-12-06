@@ -1,0 +1,22 @@
+name: CI full cross-platform
+
+# Manual run of every CI job on Linux, Windows and macOS, regardless of the
+# changed paths. Use it for milestones, releases and platform-sensitive work
+# (microphone capture, Smart Mute, native integrations and packaging).
+on:
+  workflow_dispatch:
+    inputs:
+      reason:
+        description: Why the full run is needed (milestone, release, platform check)
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    name: CI
+    uses: ./.github/workflows/ci.yml
+    with:
+      full: true

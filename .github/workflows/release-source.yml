@@ -1,0 +1,29 @@
+name: Release source
+
+# Promotion pull requests to main must come from this repository's dev
+# branch. CI checks this too. This lightweight job also covers a pull request
+# retargeted to main, which edits the pull request without a new commit.
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, edited]
+
+permissions: {}
+
+jobs:
+  source:
+    name: Release source
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Check the promotion source branch
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          if [[ "$HEAD_REF" != 'dev' || "$HEAD_REPOSITORY" != "$REPOSITORY" ]]; then
+            echo '::error::Only the dev branch of this repository can be promoted to main.'
+            exit 1
+          fi
+          echo 'Promotion source is this repository'"'"'s dev branch.'
