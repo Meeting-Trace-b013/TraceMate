@@ -2,11 +2,13 @@ import {
   app,
   BrowserWindow,
   ipcMain,
+  safeStorage,
   session,
   shell,
   systemPreferences,
   type IpcMainInvokeEvent,
 } from 'electron';
+import { readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { loadEnvFile } from 'node:process';
 import { pathToFileURL } from 'node:url';
@@ -16,13 +18,21 @@ import {
   openMicrophoneSettingsChannel,
   requestMicrophoneAccessChannel,
 } from '../bridge';
-import { checkBackendHealth } from './backend-health';
+import { createAccountHandlers, registerTrustedHandlers } from './account-ipc';
+import { createAccountService } from './account-service';
+import { createApiTransport } from './api-client';
+import { checkBackendHealth, resolveApiOrigin } from './backend-health';
 import { createMicrophoneAccess } from './microphone-access';
 import {
   createPermissionCheckHandler,
   createPermissionRequestHandler,
   isTrustedIpcSender,
 } from './permissions';
+import {
+  canEncryptSessions,
+  createEncryptedVault,
+  createMemoryVault,
+} from './session-vault';
 
 const rendererFile = join(__dirname, '../renderer/index.html');
 const developmentUrl =
@@ -129,6 +139,28 @@ async function launch(): Promise<void> {
     assertTrustedSender(event, 'open microphone settings');
     return microphoneAccess.openSettings();
   });
+
+  // The bearer token stays in main. See ADR 017.
+  const vault = canEncryptSessions(safeStorage, process.platform)
+    ? createEncryptedVault({
+        safeStorage,
+        path: join(app.getPath('userData'), 'session.bin'),
+        files: {
+          read: (path) => readFile(path),
+          write: (path, data) => writeFile(path, data, { mode: 0o600 }),
+          remove: (path) => rm(path, { force: true }),
+        },
+      })
+    : createMemoryVault();
+  const accounts = createAccountService({
+    transport: createApiTransport({ origin: () => resolveApiOrigin() }),
+    vault,
+  });
+  registerTrustedHandlers(
+    ipcMain,
+    createAccountHandlers(accounts),
+    assertTrustedSender,
+  );
 
   await openWindow();
   app.on('activate', () => {

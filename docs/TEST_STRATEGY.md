@@ -71,7 +71,27 @@ Add a separate integration or manually dispatched workflow when a component has 
 | Project chat                               | Ask a supported bilingual question, a follow-up, an unsupported question and a question about another project. Disable embedding retrieval and retry the supported question.          | Evidence opens with project authorization, pending items do not appear, unsupported facts prompt abstention, and keyword search still works. Two accounts cannot read or clear each other's histories.                                                                                                                                                   |
 | Retention                                  | Advance a fake clock across local cleanup, server archive and full audio deletion. Repeat the server run with pending review.                                                         | Unconfirmed local files survive. Pending review prevents both server transitions. Eligible archives use speech-only Opus, and cited clips remain playable after full audio deletion.                                                                                                                                                                     |
 
+## Desktop sign-in and join manual check
+
+Routine CI exercises the desktop account service, IPC checks and screens with a scripted API. Run this check against a real local API before reporting the Electron flow as verified. Record the OS version, TraceMate revision and date. Prerequisites: `npm run infra:up`, `npm run db:migrate` and a graphical desktop session.
+
+1. Run `npm run dev`. The sign-in screen appears and the connection panel shows **Backend connected**.
+2. Select **Create an account**. Submit an empty form, then a password shorter than 12 characters, then mismatched passwords. Each field explains the problem and nothing is sent. Register with valid details. The project list appears with your name in the header.
+3. The project list is empty and says so. Create a project. It appears with the **Owner** role.
+4. Select **Sign out**, then sign in with a wrong password. The form reads **The email or password is incorrect.** Sign in with the right password.
+5. With a second account, create a project, add the first account as a member and schedule three meetings through the API. Start one, and start and end another. Select the project in the desktop. The list shows one **Scheduled**, one **Live** and one **Ended** meeting, and only the live meeting has **Join**.
+6. Select **Join**. The screen shows the notice text and version, the five meeting apps with none selected, and the marked microphone slot. Both buttons stay disabled until an app is chosen. Choose an app and select **Decline and join without recording**. The screen confirms that you joined without recording. The attendance list read by the leader shows the decision and app.
+7. Join again. The screen shows the existing decision and does not ask again.
+8. With a third account that is not a member, confirm the project is absent from its list.
+9. Close and reopen the app. On Windows and macOS you stay signed in. On Linux without a secret service, you sign in again.
+10. Reset the first account's password with `npm run auth:reset-password`. The next action in the desktop returns to sign-in with **Your session has ended. Sign in again.**
+11. Stop the API and select **Refresh** on the project list. The page explains that TraceMate cannot reach the server. Restart the API without `DATABASE_URL` and sign in. The form says the server is unavailable.
+
+Expected result: no step opens the microphone or shows a camera or screen prompt, and the renderer developer tools show no request to the API. Record any step that differs as a failure with the observed text.
+
 ## Microphone picker manual check
+
+Since Task 2.7 the picker is not mounted on any screen. It returns on the join screen when recording is connected (Task 2.9). Until then this check needs a temporary development build that mounts the panel.
 
 Routine CI exercises the microphone picker with fake devices, Web Audio and permission requests. Run this check on a real laptop for each OS before reporting hardware behavior as verified. Record the OS version, TraceMate revision, devices and date. Prerequisites: a built-in microphone and a removable USB or Bluetooth headset. On macOS, reset the consent first with `tccutil reset Microphone com.github.Electron` for development runs.
 

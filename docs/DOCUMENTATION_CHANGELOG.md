@@ -3,6 +3,9 @@
 ## Repository workflow · 2026-12-06 · CI usage reduction
 
 Documented the path-selected CI jobs, the single pull request run per commit, cancellation of superseded runs, the manual full cross-platform workflow and the release-source check. Required local checks before pull requests and Windows and macOS evidence for microphone capture, Smart Mute, native integrations and packaging. [Test strategy](TEST_STRATEGY.md#continuous-verification) and [Git workflow](development/GIT_WORKFLOW.md)
+## 0.2.10 · 2026-12-06 · Task 2.7 sign-in, projects, meetings and consent screens
+
+Recorded the desktop sign-in, registration, sign-out, project list with roles, meeting list and join screen with the recording notice and an explicit agree or decline. Recorded that main holds the session token and validates senders, arguments and responses. Added proposed ADR 017 for session storage. Added desktop evidence to FR-003, FR-006, FR-007, FR-008, NFR-001 and NFR-002, which stay Implemented. Added the manual sign-in and join check to the test strategy. The Electron window walkthrough has not been run. [ADR 017](decisions/017-desktop-sessions.md) and [traceability](requirements/TRACEABILITY.md#task-27--sign-in-projects-meetings-and-consent-screens)
 
 ## 0.2.9 · 2026-12-06 · Task 2.8 microphone picker, level meter and timer
 
