@@ -1,5 +1,9 @@
 # Documentation change history
 
+## Repository workflow · 2026-12-06 · Checklist sync
+
+Documented the GitHub merge trigger, Google Sheets setup, recovery and verification for the team checklist. [Git workflow](development/GIT_WORKFLOW.md#sync-the-shared-task-checklist) and [test strategy](TEST_STRATEGY.md#continuous-verification)
+
 ## 0.2.4 · 2026-12-06 · Task 2.19 speech stage
 
 Added ADR 013 for the speech stage and engine interface. FR-027 is now Implemented with synthetic and scripted-engine evidence. Real-model runs and the duplicate-pickup guard remain pending. FR-018 records the worker's language modes and vocabulary while project configuration remains Planned. Updated the implementation chapter and test strategy. [ADR 013](decisions/013-speech-stage.md) and [traceability](requirements/TRACEABILITY.md)

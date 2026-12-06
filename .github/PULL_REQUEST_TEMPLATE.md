@@ -1,6 +1,6 @@
 ## Task
 
-<!-- Include the task ID and link the related issue if available. -->
+<!-- Include the task ID and link the related issue if available. For the PR that finishes a checklist task, put its number in the title as "Task 2.2". For partial work, put the number in the description. -->
 
 ## Changes
 
