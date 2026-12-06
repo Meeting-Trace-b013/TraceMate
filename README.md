@@ -7,7 +7,7 @@ TM-001 provides the desktop shell, versioned API health check, shared TypeScript
 ## Architecture
 
 - **Desktop** uses Electron, React, TypeScript, Vite and plain CSS. The implemented shell checks API health through a narrow preload bridge. Recording and meeting screens are planned.
-- **Main API** uses Node.js, Fastify and TypeScript. The versioned API provides health, account and project endpoints. Task 2.2 adds registration, sign-in, current identity, and session revocation. Task 2.3 adds projects, membership by email and four project roles.
+- **Main API** uses Node.js, Fastify and TypeScript. The versioned API provides health, account and project endpoints. Task 2.2 adds registration, sign-in, current identity, and session revocation. Task 2.3 adds projects, membership by email and four project roles. Task 2.4 adds meeting lifecycle, attendance and versioned server-side consent.
 - **Infrastructure** runs PostgreSQL and Redis in local Docker Compose. PostgreSQL stores users and revocable sessions using the pooled Drizzle connection. Redis job coordination is planned.
 - **AI processing** is planned in separate Python speech and extraction workers under `services/`. The speech worker provides the speech stage (silence removal and transcription) and the speech evaluation toolkit. See its [README](services/speech-worker/README.md).
 
@@ -15,7 +15,7 @@ TM-001 provides the desktop shell, versioned API health check, shared TypeScript
 
 ## Design and contracts
 
-The two-laptop demo is a verification milestone within the full product scope. Health, the four account operations and the project and membership operations are implemented. Other API operations, processing stages and data tables describe the target.
+The two-laptop demo is a verification milestone within the full product scope. Health, accounts, projects, membership, meeting lifecycle, attendance and server-side consent are implemented. Other API operations, processing stages and data tables describe the target.
 
 | Start here                                                                                                                  | Use it to                                                                           |
 | --------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |

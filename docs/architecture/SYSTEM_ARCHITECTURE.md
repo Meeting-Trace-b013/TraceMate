@@ -74,6 +74,8 @@ WebM/Opus appeared in historical draft examples. It does not satisfy the lossles
 
 ## Server responsibilities
 
+The Fastify API implements scheduling, attendance and consent decisions. PostgreSQL serializes meeting transitions and participant decisions. Each consent event records the exact notice version and a per-participant sequence. Future recording and upload handlers must recheck the current participant decision under lock. See [ADR 015](../decisions/015-meetings-and-consent.md).
+
 The leader hosts Docker services and uses a Cloudflare quick tunnel for remote participants. The login flow accepts and validates local, LAN and tunnel addresses. Features describes tunnel-only remote access in its diagram and also lists local and LAN addresses in its settings. Loopback HTTP supports development health and account testing. Use authenticated HTTPS for remote access and settle LAN transport policy before rollout. Keep the JWT signing secret and provider credentials on the server. [Features pp. 8–10](../requirements/TraceMate-Features-2026-11-30.pdf#page=8)
 
 The Fastify API owns identity, role checks, meeting lifecycle, consent, upload admission, job state, review, task publication and chat access. Keep PostgreSQL as the durable source and pass references via Redis. The worker library, relay strategy and private storage layout still need an implementation decision. Use the job manifest with immutable chunk references, recheck consent before publishing, and make receipts and stage writes safe to repeat.

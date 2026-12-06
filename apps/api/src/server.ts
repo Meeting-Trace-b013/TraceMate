@@ -4,6 +4,7 @@ import Fastify from 'fastify';
 import { readApiConfig } from './config/environment.js';
 import { createDatabase, type ApiDatabase } from './db/connection.js';
 import { registerAuthentication } from './modules/auth/http.js';
+import { registerMeetings } from './modules/meetings/http.js';
 import { registerProjects } from './modules/projects/http.js';
 import { registerErrorHandling } from './plugins/error-handling.js';
 import { registerHealthRoute } from './routes/health.js';
@@ -55,6 +56,7 @@ export function buildServer(config = readApiConfig()) {
   registerHealthRoute(app, version);
   registerAuthentication(app, database, config.signingKey);
   registerProjects(app, database);
+  registerMeetings(app, database);
 
   return app;
 }

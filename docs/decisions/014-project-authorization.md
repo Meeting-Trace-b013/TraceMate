@@ -26,6 +26,8 @@ An outsider receives the same 404 for a hidden and an unknown project. Scoped wr
 
 Project creation requires only an authenticated account. The creator becomes the OWNER in the same transaction. Membership is added by the email of a registered account or by account ID. An unregistered email returns 404 `account_not_found` and a repeated membership returns 409 `already_member`.
 
+Task 2.4 adds the meeting and attendance capabilities described in [ADR 015](015-meetings-and-consent.md).
+
 ## Ownership integrity
 
 A project has exactly one OWNER, its creator. PostgreSQL enforces this with a partial unique index on the owner role and a deferred trigger that requires an owner when a project is inserted. A trigger also rejects changing or deleting the owner's membership while the project exists. The API rejects assigning the owner role (422 `ownership_transfer_unsupported`) and changing the owner's role (422 `owner_role_immutable`). Deleting a user who is a project member is restricted.

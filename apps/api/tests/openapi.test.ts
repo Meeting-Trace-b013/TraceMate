@@ -276,7 +276,7 @@ describe('v1 design contracts', () => {
     }
   });
 
-  it('declares access policies and identifies the implemented health, account and project routes', () => {
+  it('declares access policies and identifies the implemented health, account, project and meeting routes', () => {
     expect(api.security).toEqual([{ bearerAuth: [] }]);
     const implemented = new Set([
       'getHealth',
@@ -291,6 +291,14 @@ describe('v1 design contracts', () => {
       'addProjectMemberByEmail',
       'setMembership',
       'setProjectAiSettings',
+      'listMeetings',
+      'createMeeting',
+      'getMeeting',
+      'transitionMeeting',
+      'joinMeeting',
+      'listParticipants',
+      'getConsentNotice',
+      'recordConsent',
     ]);
     for (const [path, resource] of Object.entries(api.paths ?? {})) {
       for (const method of ['get', 'post', 'put', 'patch', 'delete'] as const) {

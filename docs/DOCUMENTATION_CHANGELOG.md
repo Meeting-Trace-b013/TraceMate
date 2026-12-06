@@ -1,5 +1,9 @@
 # Documentation change history
 
+## 0.2.7 · 2026-12-06 · Task 2.4 meetings and consent
+
+Documented the implemented meeting lifecycle, attendance, notice versioning and consent decisions. Recorded PostgreSQL and live API evidence for the server portions of FR-005–008 and NFR-002. Desktop capture and upload enforcement await later verification. [ADR 015](decisions/015-meetings-and-consent.md) and [traceability](requirements/TRACEABILITY.md)
+
 ## 0.2.6 · 2026-12-06 · Task 2.3 review fixes
 
 Recorded the original PR's passing CI evidence and the follow-up live HTTP regressions for canonical UUID retries, well-formed vocabulary and authorization before request parsing. Aligned the project contract, persistence notes and thesis implementation chapter. [Traceability](requirements/TRACEABILITY.md#task-23--projects-members-and-four-roles) and [ADR 014](decisions/014-project-authorization.md)
