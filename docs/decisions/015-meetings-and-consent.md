@@ -1,0 +1,29 @@
+# ADR 015 · Meeting lifecycle and participant consent
+
+**Status** Task 2.4 implementation of the approved lifecycle and consent requirements. The open decisions below remain pending team agreement. [Features pp. 2–3](../requirements/TraceMate-Features-2026-11-30.pdf#page=3), [SRS FR-005–008](../requirements/SRS.md#fr-005) and [ADR 001](001-participant-recording.md)
+
+## Project access and lifecycle
+
+Project owners and leaders schedule, start and end meetings. Current project members can list and read meetings, read the notice and join live meetings. Owners and leaders can list current attendance and its consent state under the existing meeting management and oversight roles. The server resolves the resource's project and checks the caller's current role before processing write bodies. Participant consent writes additionally require the authenticated participant's own attendance record. Unknown and hidden resources receive equivalent not-found responses.
+
+The API locks the meeting row for transitions and accepts scheduled → live → ended. Repeating the current target returns the existing state and actual timestamps. Server time supplies the first actual start and end independently of the scheduled start. API timestamps use UTC and millisecond precision. New attendance requires a live meeting. A repeat join returns the original attendance identity, conferencing app and join time and the current consent state. It can return an existing record after the meeting ends. Meeting scheduling uses the shared transaction-backed idempotency key.
+
+Meeting and attendance list cursors are signed and scoped to the list operation and its canonical resource IDs. The API returns `400 invalid_input` for altered cursors or cursors from another list. Clients holding old unsigned meeting or attendance cursors restart from the first page.
+
+Scheduling accepts RFC 3339 UTC timestamps with uppercase or lowercase T and Z. Responses use uppercase separators and millisecond precision. The API trims surrounding whitespace from titles and requires a nonblank title.
+
+## Consent
+
+Attendance begins with pending consent. The API serves the exact versioned notice text, and each explicit decision refers to that version. A stale notice conflicts. Within a transaction the API locks the meeting before the attendance record, appends an event with a per-participant sequence and updates the current consent state and sequence. Repeated keys replay the historical decision without rewriting current consent. Only a current grant can be considered for recording by later tasks, and the attendance row points to that decision by participant ID and event sequence.
+
+Grants and declines require a live meeting. Withdrawal can be recorded after the meeting ends so a delayed delivery can still revoke the grant. Once withdrawn, the record stays withdrawn. A future re-grant protocol must distinguish deliberate new consent from a delayed grant. Neither attendance nor an earlier grant replay supplies current consent.
+
+The first notice describes optional local-microphone capture, upload, authorized project use and withdrawal. The migration seeds its text. Deploy a new text version by inserting a new notice and updating the API's active version. The database preserves the old text and decision rows.
+
+## Open decisions and dependencies
+
+- Pre-meeting attendance and broader visibility of attendance or decision history require an explicit role policy.
+- Re-grant after withdrawal, applying a changed notice to an existing recording, and any future grant precondition protocol require agreement.
+- Client notice presentation, microphone choice, capture gating, offline delivery, upload enforcement and quarantine of prior audio have separate acceptance work. Withdrawal and deletion of prior artifacts remain governed by the open policies in [ADR 005](005-upload-coverage.md) and [ADR 007](007-retention-deletion.md).
+
+[OpenAPI](../api/openapi.yaml) and [live HTTP suite](../../apps/api/tests/meetings.integration.ts)

@@ -1,0 +1,125 @@
+# System architecture
+
+The [November 30 Features specification](../requirements/TraceMate-Features-2026-11-30.pdf) defines product behavior. The current [stack and foundation](overview.md) establish Electron, React, TypeScript and plain CSS, the Node.js/Fastify API, PostgreSQL and Redis, and separate Python workers. The shell, health endpoint, local infrastructure, PostgreSQL persistence and account session API are implemented. [ADR 012](../decisions/012-account-sessions.md) This diagram describes the required product and draft implementation boundaries.
+
+```mermaid
+flowchart LR
+  subgraph Desktop["Each consenting participant laptop"]
+    Mic["Own microphone"]
+    OS["OS volume, permission and hardware state"]
+    UIA["Desktop app mute observer"]
+    Ext["Local Chrome or Edge extension"]
+    Gate["Smart Mute, consent and manual controls"]
+    Recorder["16 kHz mono FLAC recorder"]
+    Journal["SQLite sessions, chunks and events"]
+    Files["Private local FLAC files"]
+    Main["Electron main and typed preload"]
+    OS --> Gate
+    UIA --> Gate
+    Ext --> Gate
+    Mic --> Recorder
+    Gate --> Recorder
+    Recorder --> Journal
+    Recorder --> Files
+    Journal --> Main
+    Files --> Main
+  end
+  subgraph Server["Leader laptop on Docker"]
+    API["Node.js and Fastify"]
+    DB["PostgreSQL including pgvector"]
+    Redis["Redis job delivery"]
+    Audio["Private FLAC, archive and evidence storage"]
+    Speech["Python speech and alignment worker"]
+    AI["Python extraction, summary and validation"]
+    Review["Authorized human review"]
+    Board["Task board and dashboard"]
+    Chat["Project-scoped grounded chat"]
+    API --> DB
+    API --> Audio
+    API --> Redis
+    Redis --> Speech
+    Audio --> Speech
+    Speech --> AI
+    Speech --> DB
+    AI --> DB
+    DB --> Review
+    Review --> Board
+    DB --> Chat
+  end
+  Main -->|"HTTPS through configured server access"| API
+```
+
+## Desktop responsibilities
+
+Each consenting desktop captures one local microphone track. A recording bot and a mixed conference stream are outside the product design. The React UI presents consent, device/app selection, active level and duration, mute checks, Pause, Resume, Stop, Open folder and saved/uploaded/waiting counts. Task 2.8 implements device selection, the active level and the recorded-time display. Main grants audio-only media to the app renderer and denies other permissions. [ADR 016](../decisions/016-microphone-access.md) Use typed IPC with sender validation for settings, restricted file and database access, and the upload manager. Electron main retains session tokens and validates the configured backend address. The local MV3 extension reports only browser-meeting mute observations to the desktop through a trusted local bridge. It takes no screenshots and webpages cannot act as a trusted sender. [Features pp. 2–4](../requirements/TraceMate-Features-2026-11-30.pdf#page=2)
+
+### Smart Mute and lifecycle
+
+The recorder combines OS input state and permission, digital hardware silence, desktop conferencing mute, browser conferencing mute, and manual control. The platform adapters described in Features use Windows Core Audio and UI Automation, macOS input volume and Accessibility or app menus, and a Chrome/Edge extension. Recognize Arabic and English self-mute labels and ignore host-wide controls. Show the exact observed label locally when applicable. Probe each supported OS, application and version before claiming verified behavior. [ADR 002](../decisions/002-mute-observations.md)
+
+Known mute pauses capture in Default and Strict. When the conferencing observation is unavailable and other checks pass, Default continues and Strict pauses. Clear automatically imposed pauses when all required checks pass again and capture remains explicitly requested. Keep manual Pause or Stop, withdrawal, device/permission loss, and session end authoritative. On pause, exclude frames past the boundary and preserve the gap on the meeting timeline. Sources that are stale, conflicted or permission-denied need the explicit classification in the [open decisions](../decisions/README.md#open-decisions-and-implementation-follow-up). [ADR 003](../decisions/003-unknown-mute.md)
+
+While participating, the client reports presence every five seconds. The server derives No signal after twenty seconds without a heartbeat. Recorder presence and mute policy are separate from meeting state, recording manifest state and upload coverage. SQLite logs sessions, chunk metadata, upload receipts and pause/resume events. Capture finishes the open chunk on orderly quit. Crash recovery marks the local session Interrupted, restarts eligible transfers and leaves the microphone idle. [ADR 004](../decisions/004-local-recovery.md)
+
+### Capture and audio formats
+
+| Stage                             | Required representation and behavior                                                                                                                                                                                                                                     |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Capture                           | Each selected microphone produces 16 kHz mono samples encoded into short independent lossless FLAC chunks using the project encoder. Record monotonic offsets and gap events.                                                                                            |
+| Upload and initial server storage | Upload each saved FLAC chunk with sequence, timing and SHA-256. Retain original bytes and a durable receipt. Check FLAC format, rate and channel count. Keep private binary storage separate from PostgreSQL metadata.                                                   |
+| Speech preparation                | Decode FLAC, identify speech using Silero VAD and maintain mappings from filtered windows to the unaltered source timeline. Send at most five minutes of speech per request as FLAC. The worker adapter handles each model's sample representation.                      |
+| Archival                          | After the retention hold and default seven days, archive speech as Opus. Preserve playable evidence clips and their timing at full audio deletion after thirty days. Delete the confirmed local copy after three days. [ADR 007](../decisions/007-retention-deletion.md) |
+
+WebM/Opus appeared in historical draft examples. It does not satisfy the lossless capture and transport requirement. Opus compression in the server archive is a separate, later stage.
+
+## Server responsibilities
+
+The Fastify API implements scheduling, attendance and consent decisions. PostgreSQL serializes meeting transitions and participant decisions. Each consent event records the exact notice version and a per-participant sequence. Future recording and upload handlers must recheck the current participant decision under lock. See [ADR 015](../decisions/015-meetings-and-consent.md).
+
+The leader hosts Docker services and uses a Cloudflare quick tunnel for remote participants. The login flow accepts and validates local, LAN and tunnel addresses. Features describes tunnel-only remote access in its diagram and also lists local and LAN addresses in its settings. Loopback HTTP supports development health and account testing. Use authenticated HTTPS for remote access and settle LAN transport policy before rollout. Keep the JWT signing secret and provider credentials on the server. [Features pp. 8–10](../requirements/TraceMate-Features-2026-11-30.pdf#page=8)
+
+The Fastify API owns identity, role checks, meeting lifecycle, consent, upload admission, job state, review, task publication and chat access. Keep PostgreSQL as the durable source and pass references via Redis. The worker library, relay strategy and private storage layout still need an implementation decision. Use the job manifest with immutable chunk references, recheck consent before publishing, and make receipts and stage writes safe to repeat.
+
+```mermaid
+sequenceDiagram
+  participant D as Participant desktop
+  participant A as Fastify API
+  participant L as Leader
+  participant Q as Redis
+  participant W as Python workers
+  participant R as Authorized reviewer
+  D->>A: Join, grant consent and open a track
+  loop While meeting is active
+    D->>A: Upload FLAC chunks and send presence
+    A-->>D: Return durable receipts
+  end
+  L->>A: End meeting
+  D->>A: Seal recording manifest and finish eligible uploads
+  L->>A: Finalize and process after complete coverage
+  A->>Q: Enqueue immutable input manifest reference
+  Q->>W: Deliver job
+  W-->>A: Persist stage progress and evidence-linked results
+  R->>A: Review suggestions and approve qualifying tasks
+  A-->>R: Return review and official task result
+```
+
+### Processing and evidence
+
+Prepare input after complete upload coverage. Measure server-clock offsets throughout each recording, interpolate between accepted samples reported with the manifest, preserve monotonic gap timing, and align to actual meeting start. Speech segments retain source-participant provenance. With crosstalk, a track label identifies the recording microphone. Test a safe echo-deduplication method against genuine simultaneous speech and preserve overlap. [ADRs 009–010](../decisions/README.md)
+
+The required stage flow is queue, prepare, transcribe, synchronize, extract, summarize, validate and complete. Persist checkpoints and distinguish resume from last completed stage, fresh rerun and re-analysis of an existing transcript. The Features model targets and fallback order follow below. Verify identifiers, availability, quotas and model quality on this codebase before reporting support. [Features p. 10](../requirements/TraceMate-Features-2026-11-30.pdf#page=10)
+
+| Job                          | Model and fallback order from Features                                                                                                                                                          |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Voice activity detection     | Local Silero VAD. The source lists no alternate detector.                                                                                                                                       |
+| Speech-to-text               | Groq `whisper-large-v3`, then `whisper-large-v3-turbo`, then available local Faster-Whisper models in order `large-v3-turbo`, `large-v3`, `medium`, `small`.                                    |
+| Extraction, summary and chat | Groq `openai/gpt-oss-120b`, `qwen/qwen3.8-27b`, `openai/gpt-oss-20b`, `llama-3.3-70b-versatile`, `qwen/qwen3-32b`, Gemini 2.5 Flash, Gemini 2.0 Flash, then optional local Ollama `qwen2.5:7b`. |
+| Embeddings                   | Local `paraphrase-multilingual-MiniLM-L12-v2` via fastembed, Gemini `text-embedding-004`, then keyword-only search.                                                                             |
+
+Validate evidence in code. Keep transcript corrections separate from the original speech result and link clips through stable source timing. Retain the AI original in review. Only an owner, leader or reviewer can make an AI item official. A qualifying TASK approval creates one board task and notifies its owner. Pending warnings and review holds affect publication and audio lifecycle independently. [ADR 006](../decisions/006-reviewer-permissions.md)
+
+### Project chat
+
+Authorize retrieval before ranking or model calls. Search project transcripts, summaries, approved extracted items, task and history records, and live project facts. Resolve follow-ups, rewrite Arabic and English queries, and fuse Arabic-aware keyword and multilingual pgvector results using reciprocal rank fusion. Use content hashes for changed-record indexing. If embeddings are unavailable, use keyword search. Answers cite valid project evidence with deep links or abstain. Keep conversation history scoped to its owner and project and provide clearing. [Features pp. 7–8](../requirements/TraceMate-Features-2026-11-30.pdf#page=7)
+
+See the [SRS](../requirements/SRS.md), [wire contract notes](../api/CONTRACT_NOTES.md) and [proposed persistence design](DATABASE_DESIGN.md) for acceptance and boundary details.

@@ -1,0 +1,54 @@
+# ADR 014 · Project membership and authorization
+
+**Status** Accepted for Task 2.3 on 2026-12-06. Items marked **Proposed** or **Open** need team confirmation. The [Features specification, pp. 2–3](../requirements/TraceMate-Features-2026-11-30.pdf#page=2) names the four project roles and the owner's membership and settings authority. [FR-004](../requirements/SRS.md#fr-004), [FR-018](../requirements/SRS.md#fr-018) and [NFR-002](../requirements/SRS.md#nfr-002) apply. [ADR 006](006-reviewer-permissions.md) defines the role capabilities.
+
+## Authorization model
+
+Every route below `/api/v1/projects/{projectId}` runs the authentication hook and then one reusable check, `requireProjectCapability`. The check reads the caller's role from `project_members` on each request. The role is never stored in the token and no client-supplied role, user ID or header is trusted. The outcomes are:
+
+| Condition                                             | Response                |
+| ----------------------------------------------------- | ----------------------- |
+| Malformed project ID                                  | 400 `invalid_input`     |
+| Caller is not a member, or the project does not exist | 404 `project_not_found` |
+| Member whose role lacks the capability                | 403 `forbidden`         |
+| Member whose role has the capability                  | The handler runs        |
+
+An outsider receives the same 404 for a hidden and an unknown project. Scoped writes run authentication and the project capability check in Fastify's `onRequest` hook before checking media type or parsing the body. Authorized callers still receive the configured media-type, body-size and validation errors. Capabilities live in one table in `capabilities.ts`. A capability that is not in the table is denied to every role. Each later task adds the capabilities for its own routes.
+
+## Capabilities implemented in Task 2.3
+
+| Capability        | OWNER | LEADER | REVIEWER | MEMBER |
+| ----------------- | ----- | ------ | -------- | ------ |
+| `project.read`    | Yes   | Yes    | Yes      | Yes    |
+| `members.read`    | Yes   | Yes    | Yes      | Yes    |
+| `members.manage`  | Yes   | No     | No       | No     |
+| `settings.manage` | Yes   | No     | No       | No     |
+
+Project creation requires only an authenticated account. The creator becomes the OWNER in the same transaction. Membership is added by the email of a registered account or by account ID. An unregistered email returns 404 `account_not_found` and a repeated membership returns 409 `already_member`.
+
+Task 2.4 adds the meeting and attendance capabilities described in [ADR 015](015-meetings-and-consent.md).
+
+## Ownership integrity
+
+A project has exactly one OWNER, its creator. PostgreSQL enforces this with a partial unique index on the owner role and a deferred trigger that requires an owner when a project is inserted. A trigger also rejects changing or deleting the owner's membership while the project exists. The API rejects assigning the owner role (422 `ownership_transfer_unsupported`) and changing the owner's role (422 `owner_role_immutable`). Deleting a user who is a project member is restricted.
+
+## Retry safety and concurrency
+
+`POST /projects` and `POST /projects/{id}/members` require an `Idempotency-Key` header. The key row is stored in `idempotency_keys` under (actor, operation, resource, key) and committed with the write, so concurrent retries return one result. The same key with another request returns 409 `idempotency_key_conflict`. A failed request rolls its key back. A replayed project creation returns 404 once the caller no longer belongs to the project. Membership writes rely on the (project, user) primary key, so two simultaneous additions produce one membership and one conflict.
+
+Membership retry keys use the lowercase form of the validated project UUID. The API reads historical UUID casing variants within the same actor, operation and key. An existing lowercase record takes precedence. Otherwise the oldest stored variant supplies the response, with the stored resource string breaking timestamp ties. The lookup preserves the historical records and requires no migration.
+
+## Settings
+
+Project settings use the existing fields: speech language (`arabic`, `english`, `mixed`, `auto`, default `arabic`), summary language (`meeting_language`, `arabic`, `english`, default `meeting_language`) and a vocabulary list. The server trims vocabulary entries and rejects more than 200 entries, blank or duplicate entries, control characters, unpaired Unicode surrogates and entries longer than 100 characters (422 `invalid_vocabulary`). Valid Unicode, including supplementary characters, is stored as entered after trimming. Project names are trimmed and limited to 1–100 characters.
+
+## Proposed and open decisions
+
+- **Confirmed by the team leader on 2026-12-06.** Every project member can read the project and its membership list. The list returns IDs, roles and join times only.
+- **Open.** Ownership transfer, multiple owners and owner departure. Task 2.3 keeps one fixed owner.
+- **Open.** Member removal or leaving a project. No endpoint exists in the draft contract, so none was added. Historical references and an active flag need a decision first.
+- **Open.** A permission to create projects beyond holding an account. Self-review and other grants from ADR 006 remain open for the review task.
+- **Open.** The retention window for idempotency records. Task 2.3 keeps them without expiry.
+- **Open.** Project listing order. Pages of 50 are ordered by project ID. Clients sort by creation time.
+
+[Database design](../architecture/DATABASE_DESIGN.md), [API contract](../api/CONTRACT_NOTES.md#projects-and-membership), [authorization module](../../apps/api/src/modules/projects/), [integration suite](../../apps/api/tests/projects.integration.ts)

@@ -1,0 +1,59 @@
+# Documentation change history
+
+## 0.2.9 · 2026-12-06 · Task 2.8 microphone picker, level meter and timer
+
+Recorded the desktop microphone picker, live level meter, digital-silence value and recorded-time timer. Recorded that microphone access is no longer blanket-denied: main grants only audio-only requests from the app renderer, prompts on macOS and reports Windows privacy blocks. Added proposed ADR 016. Added desktop microphone-choice evidence to FR-006, which stays Implemented. Added level, timer and macOS permission evidence to FR-009 and FR-038, which stay Planned until recorder controls and Accessibility land. Updated the NFR-001 evidence. Added the manual microphone check to the test strategy and a Task 2.8 account to the implementation chapter. [ADR 016](decisions/016-microphone-access.md) and [traceability](requirements/TRACEABILITY.md#task-28--microphone-picker-level-meter-and-timer)
+
+## 0.2.8 · 2026-12-06 · Task 2.4 review fixes
+
+Recorded signed, scoped meeting and attendance pagination and matching schema and HTTP rules for meeting scheduling. [ADR 015](decisions/015-meetings-and-consent.md) and [traceability](requirements/TRACEABILITY.md)
+
+## 0.2.7 · 2026-12-06 · Task 2.4 meetings and consent
+
+Documented the implemented meeting lifecycle, attendance, notice versioning and consent decisions. Recorded PostgreSQL and live API evidence for the server portions of FR-005–008 and NFR-002. Desktop capture and upload enforcement await later verification. [ADR 015](decisions/015-meetings-and-consent.md) and [traceability](requirements/TRACEABILITY.md)
+
+## 0.2.6 · 2026-12-06 · Task 2.3 review fixes
+
+Recorded the original PR's passing CI evidence and the follow-up live HTTP regressions for canonical UUID retries, well-formed vocabulary and authorization before request parsing. Aligned the project contract, persistence notes and thesis implementation chapter. [Traceability](requirements/TRACEABILITY.md#task-23--projects-members-and-four-roles) and [ADR 014](decisions/014-project-authorization.md)
+
+## Repository workflow · 2026-12-06 · Checklist sync
+
+Documented the GitHub merge trigger, Google Sheets setup, recovery and verification for the team checklist. [Git workflow](development/GIT_WORKFLOW.md#sync-the-shared-task-checklist) and [test strategy](TEST_STRATEGY.md#continuous-verification)
+
+## 0.2.5 · 2026-12-06 · Task 2.3 projects, members and roles
+
+Recorded the implemented project, membership and settings API, the project-scoped authorization check and the ownership rules enforced by PostgreSQL. Moved FR-004, FR-018 and NFR-002 to Implemented for these routes. Added ADR 014 and left ownership transfer and member removal open. [ADR 014](decisions/014-project-authorization.md) and [traceability](requirements/TRACEABILITY.md)
+
+## 0.2.4 · 2026-12-06 · Task 2.19 speech stage
+
+Added ADR 013 for the speech stage and engine interface. FR-027 is now Implemented with synthetic and scripted-engine evidence. Real-model runs and the duplicate-pickup guard remain pending. FR-018 records the worker's language modes and vocabulary while project configuration remains Planned. Updated the implementation chapter and test strategy. [ADR 013](decisions/013-speech-stage.md) and [traceability](requirements/TRACEABILITY.md)
+
+## 0.2.3 · 2026-12-05 · Task 2.16 speech evaluation toolkit
+
+Recorded the speech labelling rules, the `tm-norm-1` normalization and the scoring method in the test strategy and the evaluation chapter. NFR-006 is now Implemented for its speech-measurement tool. Model benchmarks and other evaluation remain pending. The implementation chapter describes the speech worker package. [Speech worker](../services/speech-worker/README.md) and [traceability](requirements/TRACEABILITY.md)
+
+## 0.2.2 · 2026-12-05 · Task 2.2 accounts and authentication
+
+Recorded the implemented account API, revocable 24-hour JWT sessions, bcrypt credentials, and the server administrator reset procedure. Preserved FR-003 and FR-038 and recorded their verified portions without advancing project or platform permissions. [ADR 012](decisions/012-account-sessions.md) and [traceability](requirements/TRACEABILITY.md)
+
+## 0.2.1 · 2026-12-05 · Task 2.1 PostgreSQL foundation
+
+Documented the selected Drizzle and node-postgres approach, the first users migration and the PostgreSQL test workflow. The traceability matrix records the storage foundation for FR-003, which remains Planned. The implementation chapter records the database integration scope. [ADR 011](decisions/011-postgresql-persistence.md) and [integration suite](../apps/api/tests/database.integration.ts)
+
+## 0.2.0 · 2026-12-05 · Approved Features alignment
+
+Tracked the November 30 Features specification and aligned the SRS, architecture, decision register, API draft, demo, test strategy and thesis. Preserved the original 24 requirement IDs and added 22 covering the wider product. ADRs 002–007 record accepted functional requirements with source evidence and preserve open implementation choices. ADRs 008–010 remain proposed.
+
+The draft API specifies the required FLAC track, mute and presence states, four roles, six extraction types, five task states, complete-upload processing, human approval, retention and project chat. The implemented health contract is unchanged. The matrix tracks foundation evidence and remaining product verification. [Traceability matrix](requirements/TRACEABILITY.md) and [contract notes](api/CONTRACT_NOTES.md)
+
+The final review aligned the meeting upload coverage, pause reason and extraction evidence contracts. It also recorded the required Smart Mute platform coverage and corrected the manual-task relationship in the database diagram.
+
+## 0.1.1 · 2026-12-05 · Architecture reconciliation
+
+Clarified the intended stack, evidence for the current foundation, and the proposed lifecycle and audio boundaries for FR-005 and FR-007 through FR-016. Preserved all 24 requirement IDs, decision statuses and API schema constraints. Documented open approvals, including the stage of the reported Baseline audio requirement and the availability of the separate D1–D12 records. The thesis continues to distinguish design from implementation and evaluation evidence. [Decision register](decisions/README.md) and [system architecture](architecture/SYSTEM_ARCHITECTURE.md)
+
+## 0.1.0 · 2026-12-02 · TM-DOC-001
+
+Initial review draft based on [TM-002 at 7c78702](https://github.com/Meeting-Trace-b013/TraceMate/commit/7c787028008df88be872da4c48e3de11b215e269). Established FR-001 through FR-017 and NFR-001 through NFR-007, their acceptance criteria and a matrix separating present evidence from planned tests. Added seven thesis chapters, primary-source literature notes and the documentation impact and versioning workflow.
+
+The foundation and its contract suite support the current implementation account. The SRS awaits team review. ADR 001 remains accepted, ADR 007 remains deferred and the other eight TM-002 decisions remain proposed. Hardware, model and reviewer outcomes await later work. [Decision register](decisions/README.md) and [requirements traceability](requirements/TRACEABILITY.md)
