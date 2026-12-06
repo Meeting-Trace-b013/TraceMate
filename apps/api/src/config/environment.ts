@@ -1,4 +1,5 @@
 import { parseTcpPort } from '@tracemate/shared';
+import { isAbsolute } from 'node:path';
 import { readDatabaseConfig, type DatabaseConfig } from './database.js';
 import type { SigningKeySettings } from '../modules/auth/signing-key.js';
 
@@ -13,6 +14,8 @@ const logLevels = [
 ] as const;
 type LogLevel = (typeof logLevels)[number];
 
+export const audioUploadDefaults = { slots: 8, bodyTimeoutMs: 20_000 };
+
 export interface ApiConfig {
   host: string;
   port: number;
@@ -20,6 +23,29 @@ export interface ApiConfig {
   corsOrigin?: string;
   database?: DatabaseConfig;
   signingKey?: SigningKeySettings;
+  audioStorageDirectory?: string;
+  audioUploadSlots?: number;
+  audioBodyTimeoutMs?: number;
+}
+
+function readBoundedInteger(
+  env: NodeJS.ProcessEnv,
+  name: string,
+  min: number,
+  max: number,
+) {
+  const raw = env[name];
+  if (raw === undefined) return;
+  const value = Number(raw);
+  if (
+    !/^\d+$/.test(raw) ||
+    !Number.isInteger(value) ||
+    value < min ||
+    value > max
+  ) {
+    throw new Error(`${name} must be an integer between ${min} and ${max}.`);
+  }
+  return value;
 }
 
 export function readApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
@@ -41,6 +67,22 @@ export function readApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     (env.NODE_ENV === 'production' ? '' : 'http://127.0.0.1:5173');
 
   const config: ApiConfig = { host, port, logLevel };
+  const slots = readBoundedInteger(env, 'API_AUDIO_UPLOAD_SLOTS', 1, 32);
+  const timeout = readBoundedInteger(
+    env,
+    'API_AUDIO_BODY_TIMEOUT_MS',
+    100,
+    120_000,
+  );
+  if (slots !== undefined) config.audioUploadSlots = slots;
+  if (timeout !== undefined) config.audioBodyTimeoutMs = timeout;
+  const audioStorageDirectory = env.API_AUDIO_STORAGE_DIRECTORY?.trim();
+  if (audioStorageDirectory) {
+    if (!isAbsolute(audioStorageDirectory)) {
+      throw new Error('API_AUDIO_STORAGE_DIRECTORY must be an absolute path.');
+    }
+    config.audioStorageDirectory = audioStorageDirectory;
+  }
   const database = readDatabaseConfig(env);
   if (database) {
     config.database = database;

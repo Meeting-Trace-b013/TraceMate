@@ -1,0 +1,287 @@
+import { and, eq } from 'drizzle-orm';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import type { ApiDatabase } from '../../db/connection.js';
+import { participants, recordingSessions } from '../../db/schema.js';
+import { participantMissing } from '../meetings/store.js';
+import {
+  authorizeProject,
+  isUuid,
+  sendError,
+} from '../projects/authorization.js';
+import { requireKey, sendIdempotent, sendOutcome } from '../projects/http.js';
+import { createUploadAdmission } from './admission.js';
+import { createFlacValidator } from './flac.js';
+import { maxChunkBytes, readChunk, readRecordingSession } from './inputs.js';
+import {
+  initializeAudioStorage,
+  sha256,
+  type AudioStorage,
+} from './storage.js';
+import { openRecordingSession, recordingMissing, storeChunk } from './store.js';
+
+function unavailable(reply: FastifyReply) {
+  return sendError(
+    reply,
+    503,
+    'audio_storage_unavailable',
+    'Audio storage is unavailable.',
+  );
+}
+
+function invalid(reply: FastifyReply) {
+  return sendError(
+    reply,
+    400,
+    'invalid_input',
+    'The recording request is invalid.',
+  );
+}
+
+function mime(type: string) {
+  return async (request: FastifyRequest, reply: FastifyReply) => {
+    if (
+      request.headers['content-type']
+        ?.split(';', 1)[0]
+        ?.trim()
+        .toLowerCase() !== type
+    )
+      return sendError(
+        reply,
+        415,
+        'unsupported_media_type',
+        `Use a ${type} request body.`,
+      );
+  };
+}
+
+export function registerRecordings(
+  app: FastifyInstance,
+  database: ApiDatabase | null,
+  root: string | undefined,
+  uploadSlots: number,
+  bodyTimeoutMs: number,
+) {
+  let storage: AudioStorage | undefined;
+  const validateFlac = createFlacValidator();
+  const admission = createUploadAdmission(uploadSlots, bodyTimeoutMs);
+  if (root) {
+    app.addHook('onReady', async () => {
+      if (!database) throw new Error('Audio storage requires PostgreSQL.');
+      storage = await initializeAudioStorage(database, root);
+    });
+  }
+
+  void app.register((routes, _options, done) => {
+    routes.addContentTypeParser(
+      'application/octet-stream',
+      { parseAs: 'buffer' },
+      (_request, body, next) => next(null, body),
+    );
+    routes.addHook('onRequest', async (_request, reply) => {
+      reply.header('cache-control', 'no-store');
+    });
+    routes.setErrorHandler(
+      (error: Error & { statusCode?: number }, request, reply) => {
+        if (error.statusCode === 400) return invalid(reply);
+        if (error.statusCode === 408) {
+          reply.header('connection', 'close');
+          return sendError(
+            reply,
+            408,
+            'audio_body_timeout',
+            'The audio upload body was not received in time.',
+          );
+        }
+        if (error.statusCode === 413) {
+          reply.header('connection', 'close');
+          return sendError(
+            reply,
+            413,
+            'body_too_large',
+            'Audio request exceeds the size limit.',
+          );
+        }
+        if (error.statusCode === 415)
+          return sendError(
+            reply,
+            415,
+            'unsupported_media_type',
+            'This content type is unsupported.',
+          );
+        request.log.error('Recording request failed.');
+        return unavailable(reply);
+      },
+    );
+
+    routes.decorateRequest('recordingOwner', null);
+    function authorizeResource(resource: 'participantId' | 'sessionId') {
+      return async (request: FastifyRequest, reply: FastifyReply) => {
+        if (!database || !request.identity) return unavailable(reply);
+        const id = (request.params as Record<string, unknown>)[resource];
+        if (!isUuid(id)) return invalid(reply);
+        const userId = request.identity.user.id;
+        const missing =
+          resource === 'participantId' ? participantMissing : recordingMissing;
+        const ownerColumns = {
+          participantId: participants.id,
+          projectId: participants.projectId,
+          consentState: participants.consentState,
+        };
+        const owner = eq(participants.userId, userId);
+        const [row] =
+          resource === 'participantId'
+            ? await database
+                .select(ownerColumns)
+                .from(participants)
+                .where(and(eq(participants.id, id), owner))
+            : await database
+                .select(ownerColumns)
+                .from(recordingSessions)
+                .innerJoin(
+                  participants,
+                  eq(participants.id, recordingSessions.participantId),
+                )
+                .where(and(eq(recordingSessions.id, id), owner));
+        if (!row) return sendError(reply, 404, missing.code, missing.message);
+        await authorizeProject(
+          database,
+          request,
+          reply,
+          row.projectId,
+          'recordings.writeOwn',
+          missing,
+        );
+        if (reply.sent) return;
+        if (row.consentState !== 'granted')
+          return sendError(
+            reply,
+            403,
+            'recording_consent_required',
+            'Current matching recording consent is required.',
+          );
+        if (!storage) return unavailable(reply);
+        request.recordingOwner = {
+          participantId: row.participantId,
+          projectId: row.projectId,
+          userId,
+        };
+      };
+    }
+
+    routes.post(
+      '/api/v1/participants/:participantId/recording-sessions',
+      {
+        bodyLimit: 4_096,
+        onRequest: [
+          app.authenticate,
+          authorizeResource('participantId'),
+          mime('application/json'),
+        ],
+      },
+      async (request, reply) => {
+        if (!database || !storage || !request.recordingOwner)
+          return unavailable(reply);
+        const key = requireKey(request, reply);
+        if (!key) return;
+        const parsed = readRecordingSession(request.body);
+        if (parsed.kind === 'invalid') return invalid(reply);
+        if (parsed.kind === 'format')
+          return sendError(
+            reply,
+            422,
+            'unsupported_recording_format',
+            'Recording sessions require 16 kHz mono FLAC.',
+          );
+        return sendIdempotent(
+          reply,
+          await openRecordingSession(
+            database,
+            storage,
+            request.recordingOwner,
+            parsed.input,
+            key,
+          ),
+        );
+      },
+    );
+
+    routes.put(
+      '/api/v1/recording-sessions/:sessionId/chunks/:sequence',
+      {
+        bodyLimit: maxChunkBytes,
+        onRequest: [
+          app.authenticate,
+          authorizeResource('sessionId'),
+          mime('application/octet-stream'),
+          admission.admit,
+        ],
+        preParsing: admission.receive,
+        onResponse: admission.finished,
+      },
+      (request, reply) =>
+        admission.handle(request, async () => {
+          if (!database || !storage || !request.recordingOwner)
+            return unavailable(reply);
+          const { sessionId, sequence } = request.params as {
+            sessionId: string;
+            sequence: string;
+          };
+          const input = readChunk(sequence, request.headers);
+          const bytes = request.body;
+          if (!input || !Buffer.isBuffer(bytes)) return invalid(reply);
+          if (sha256(bytes) !== input.sha256)
+            return sendError(
+              reply,
+              422,
+              'invalid_checksum',
+              'The SHA-256 does not match the request body.',
+            );
+          const decoded = await validateFlac(bytes);
+          if (decoded.kind === 'unavailable') return unavailable(reply);
+          if (decoded.kind === 'busy') {
+            reply.header('retry-after', '1');
+            return sendError(
+              reply,
+              429,
+              'audio_validation_busy',
+              'Audio validation is busy. Retry shortly.',
+            );
+          }
+          if (
+            decoded.kind !== 'valid' ||
+            decoded.durationMs !== input.durationMs
+          )
+            return sendError(
+              reply,
+              422,
+              'invalid_flac',
+              'Send an intact 16 kHz mono FLAC chunk of up to 30 seconds with the matching duration.',
+            );
+          return sendOutcome(
+            reply,
+            await storeChunk(
+              database,
+              storage,
+              request.recordingOwner,
+              sessionId.toLowerCase(),
+              input,
+              bytes,
+              decoded.exactDurationMs,
+            ),
+          );
+        }),
+    );
+    done();
+  });
+  return () => storage?.close();
+}
+
+declare module 'fastify' {
+  interface FastifyRequest {
+    recordingOwner: {
+      participantId: string;
+      projectId: string;
+      userId: string;
+    } | null;
+  }
+}

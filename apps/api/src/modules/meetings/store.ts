@@ -14,6 +14,7 @@ import {
   consentRecords,
   meetings,
   participants,
+  recordingSessions,
 } from '../../db/schema.js';
 import {
   digestRequest,
@@ -280,6 +281,9 @@ export function recordConsent(
       digest: digestRequest(input),
     },
     async (tx) => {
+      if (input.decision === 'withdrawn') {
+        await tx.execute(sql`SET LOCAL synchronous_commit = on`);
+      }
       const participantScope = and(
         eq(participants.id, participantId),
         eq(participants.projectId, projectId),
@@ -335,6 +339,17 @@ export function recordConsent(
         .update(participants)
         .set({ consentState: event.decision, consentEventNumber: eventNumber })
         .where(participantScope);
+      if (event.decision === 'withdrawn') {
+        await tx
+          .update(recordingSessions)
+          .set({ status: 'quarantined' })
+          .where(
+            and(
+              eq(recordingSessions.participantId, participantId),
+              eq(recordingSessions.status, 'open'),
+            ),
+          );
+      }
       return { kind: 'success', status: 201, body: toConsent(event) };
     },
   );

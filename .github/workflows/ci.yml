@@ -65,7 +65,9 @@ jobs:
         run: >
           docker compose exec -T postgres sh -c
           'psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT 1"'
-      - name: Test PostgreSQL migrations, authentication, projects, meetings and consent
+      - name: Install the FLAC validation runtime
+        run: command -v ffmpeg || (sudo apt-get update -q && sudo apt-get install -y ffmpeg)
+      - name: Test PostgreSQL migrations, authentication, projects, meetings, consent and audio intake
         run: npm run test:db
       - name: Show service diagnostics
         if: ${{ failure() }}
