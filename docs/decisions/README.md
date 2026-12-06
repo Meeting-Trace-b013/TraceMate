@@ -20,6 +20,7 @@ The [November 30 Features specification](../requirements/TraceMate-Features-2026
 | 014 | [Project membership and authorization](014-project-authorization.md)     | Accepted for Task 2.3        |
 | 015 | [Meeting lifecycle and participant consent](015-meetings-and-consent.md) | Task 2.4 implementation      |
 | 016 | [Desktop microphone access](016-microphone-access.md)                    | Proposed for Task 2.8        |
+| 017 | [Desktop session storage](017-desktop-sessions.md)                       | Proposed for Task 2.7        |
 
 The approved source settles functional behavior. A merged draft or passing contract test supplies no evidence of working recording, model quality or desktop support. The former manual-only demo proposal, earlier WebM transport example and older leader-upload or meeting-bot PoCs are historical. The current main API uses Node.js and Fastify. [Stack and verification](../architecture/overview.md)
 

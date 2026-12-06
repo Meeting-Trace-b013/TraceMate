@@ -288,3 +288,261 @@ button.secondary {
     transition: none;
   }
 }
+
+/* Task 2.7: account, project, meeting and consent screens */
+
+.header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.account {
+  max-width: 14rem;
+  overflow: hidden;
+  color: #c9d9f0;
+  font-size: 0.9rem;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.auth-layout > .connection {
+  margin-top: 1.25rem;
+}
+
+.auth.panel {
+  margin-top: 0;
+}
+
+.form {
+  margin-top: 1rem;
+}
+
+.field > span,
+.choice-group legend {
+  color: var(--muted);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+input[type='text'],
+input[type='email'],
+input[type='password'] {
+  width: 100%;
+  border: 1px solid #526c90;
+  border-radius: 0.5rem;
+  padding: 0.55rem 0.7rem;
+  background: #10151e;
+  color: #edf2f9;
+  font: inherit;
+  font-size: 0.9rem;
+}
+
+input:focus-visible {
+  outline: 2px solid #a9ceff;
+  outline-offset: 2px;
+}
+
+input[aria-invalid='true'] {
+  border-color: #f28b82;
+}
+
+.field-error,
+.form-error {
+  margin: 0;
+  color: #ffb4ab;
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+
+.form-error {
+  margin-block: 0.75rem;
+}
+
+.form-error p {
+  margin: 0 0 0.5rem;
+}
+
+.notice {
+  margin: 0.75rem 0 0;
+  border: 1px solid #6b5a33;
+  border-radius: 0.5rem;
+  padding: 0.6rem 0.8rem;
+  background: #2b2416;
+  color: #f5d9a8;
+  font-size: 0.875rem;
+}
+
+button.primary {
+  border-color: #6f9bd6;
+  background: #2f5f99;
+}
+
+button.primary:hover:not(:disabled) {
+  background: #3a70b0;
+}
+
+button.link {
+  border: 0;
+  padding: 0;
+  background: none;
+  color: #a9ceff;
+  text-decoration: underline;
+}
+
+button.link:hover:not(:disabled) {
+  background: none;
+}
+
+.back {
+  margin-bottom: 0.75rem;
+}
+
+.switch-mode {
+  margin-top: 1rem;
+}
+
+.inline-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  gap: 0 0.75rem;
+}
+
+.inline-form .field {
+  flex: 1 1 14rem;
+}
+
+.inline-form button {
+  margin-top: 1.55rem;
+}
+
+.empty {
+  margin: 1rem 0 0;
+  border: 1px dashed var(--border);
+  border-radius: 0.75rem;
+  padding: 1rem;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.item-list {
+  display: grid;
+  gap: 0.6rem;
+  margin: 1rem 0;
+  padding: 0;
+  list-style: none;
+}
+
+.item {
+  display: grid;
+  gap: 0.4rem;
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  padding: 0.8rem 1rem;
+  background: #10151e;
+  text-align: left;
+  font-weight: 400;
+}
+
+.item.static {
+  cursor: default;
+}
+
+.item.static button {
+  justify-self: start;
+}
+
+.item-title {
+  font-weight: 600;
+}
+
+.item-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.75rem;
+  margin: 0.25rem 0 0.75rem;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.item .item-meta {
+  margin: 0;
+}
+
+.badge {
+  border: 1px solid #4c6080;
+  border-radius: 2rem;
+  padding: 0.1rem 0.55rem;
+  color: #c9d9f0;
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.badge[data-meeting-status='in_progress'] {
+  border-color: #3e8f69;
+  background: #173a2b;
+  color: #9ff0c9;
+}
+
+.badge[data-meeting-status='ended'] {
+  color: var(--muted);
+}
+
+.notice-text {
+  max-height: 14rem;
+  overflow: auto;
+  margin-block: 0.75rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  padding: 0.9rem 1rem;
+  background: #10151e;
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
+
+.notice-text:focus-visible {
+  outline: 2px solid #a9ceff;
+  outline-offset: 2px;
+}
+
+.choice-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  margin: 0 0 0.75rem;
+  border: 0;
+  padding: 0;
+}
+
+.choice-group legend {
+  margin-bottom: 0.5rem;
+  padding: 0;
+}
+
+.choice {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.9rem;
+}
+
+.consent .actions {
+  margin-top: 1rem;
+}
+
+.join-outcome[data-consent='granted'] {
+  border-color: #3e8f69;
+}
+
+.slot {
+  border-style: dashed;
+  box-shadow: none;
+  background: transparent;
+}
