@@ -15,7 +15,7 @@ This applies to all contributors, including coding agents. The author owns imple
 - Keep CI in step with new test commands, dependencies, services and build steps. Keep routine checks deterministic and runnable without live meeting accounts, physical microphones or paid model access.
 - Record how each acceptance criterion was checked. If full automation is impractical, include prerequisites, reproducible manual steps, expected results and the observed outcome if executed. Report actual results, including skipped, failed and blocked checks. Fix failures at the source.
 
-Run the baseline checks from the repository root, then any additional checks relevant to the change.
+Run the baseline checks from the repository root before opening a pull request, then any additional checks relevant to the change. CI runs Linux verification on every pull request but selects the PostgreSQL, Windows, macOS and speech worker jobs from the changed paths. Run `npm run test:db` for API, database, contract or shared package changes and the speech worker checks for worker changes. For microphone capture, Smart Mute, native integrations or packaging, also run the manual **CI full cross-platform** workflow and the relevant hardware check on Windows and macOS. [Continuous verification](docs/TEST_STRATEGY.md#continuous-verification)
 
 ```sh
 npm run lint
