@@ -84,12 +84,45 @@ export interface Meeting {
   endedAt: UtcTimestamp | null;
 }
 
+export interface MeetingCreate {
+  title: string;
+  startsAt: UtcTimestamp;
+}
+
+export interface MeetingTransition {
+  status: Exclude<Meeting['status'], 'scheduled'>;
+}
+
+export interface MeetingPage {
+  items: Meeting[];
+  nextCursor: string | null;
+}
+
+export type ConsentDecision = 'granted' | 'declined' | 'withdrawn';
+
+export interface ConsentNotice {
+  version: string;
+  text: string;
+}
+
+export interface ConsentWrite {
+  decision: ConsentDecision;
+  noticeVersion: string;
+}
+
 export interface ConsentRecord {
   id: EntityId;
   participantId: EntityId;
-  decision: 'granted' | 'declined' | 'withdrawn';
+  decision: ConsentDecision;
   noticeVersion: string;
   recordedAt: UtcTimestamp;
+}
+
+export type ConferenceApp =
+  'teams' | 'zoom' | 'google_meet' | 'discord' | 'other';
+
+export interface ParticipantJoin {
+  conferenceApp: ConferenceApp;
 }
 
 export interface MeetingParticipant {
@@ -98,8 +131,13 @@ export interface MeetingParticipant {
   userId: EntityId;
   joinedAt: UtcTimestamp;
   consentState: 'pending' | ConsentRecord['decision'];
-  conferenceApp: 'teams' | 'zoom' | 'google_meet' | 'discord' | 'other' | null;
+  conferenceApp: ConferenceApp | null;
   recorderPresence: RecorderPresence | null;
+}
+
+export interface MeetingParticipantPage {
+  items: MeetingParticipant[];
+  nextCursor: string | null;
 }
 
 export type MuteMode = 'default' | 'strict';

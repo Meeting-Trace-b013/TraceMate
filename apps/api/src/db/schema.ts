@@ -1,13 +1,16 @@
 import { sql } from 'drizzle-orm';
 import {
   check,
+  foreignKey,
   index,
+  integer,
   jsonb,
   pgTable,
   primaryKey,
   smallint,
   text,
   timestamp,
+  unique,
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
@@ -127,5 +130,121 @@ export const idempotencyKeys = pgTable(
     primaryKey({
       columns: [table.actorId, table.operation, table.resource, table.key],
     }),
+  ],
+);
+
+export const meetings = pgTable(
+  'meetings',
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id),
+    title: text().notNull(),
+    status: text({ enum: ['scheduled', 'in_progress', 'ended'] })
+      .notNull()
+      .default('scheduled'),
+    startsAt: timestamp('starts_at', { withTimezone: true }).notNull(),
+    startedAt: timestamp('started_at', { withTimezone: true }),
+    endedAt: timestamp('ended_at', { withTimezone: true }),
+  },
+  (table) => [
+    unique('meetings_id_project_unique').on(table.id, table.projectId),
+    index('meetings_project_id_id_idx').on(table.projectId, table.id),
+    check('meetings_title_nonempty', sql`char_length(${table.title}) > 0`),
+    check(
+      'meetings_lifecycle_valid',
+      sql`
+      (${table.status} = 'scheduled' AND ${table.startedAt} IS NULL AND ${table.endedAt} IS NULL)
+      OR (${table.status} = 'in_progress' AND ${table.startedAt} IS NOT NULL AND ${table.endedAt} IS NULL)
+      OR (${table.status} = 'ended' AND ${table.startedAt} IS NOT NULL AND ${table.endedAt} IS NOT NULL
+        AND ${table.endedAt} >= ${table.startedAt})
+    `,
+    ),
+  ],
+);
+
+export const participants = pgTable(
+  'participants',
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    meetingId: uuid('meeting_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    userId: uuid('user_id').notNull(),
+    joinedAt: timestamp('joined_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    conferenceApp: text('conference_app', {
+      enum: ['teams', 'zoom', 'google_meet', 'discord', 'other'],
+    }).notNull(),
+    consentState: text('consent_state', {
+      enum: ['pending', 'granted', 'declined', 'withdrawn'],
+    })
+      .notNull()
+      .default('pending'),
+    consentEventNumber: integer('consent_event_number').notNull().default(0),
+  },
+  (table) => [
+    foreignKey({
+      name: 'participants_meeting_project_fk',
+      columns: [table.meetingId, table.projectId],
+      foreignColumns: [meetings.id, meetings.projectId],
+    }),
+    foreignKey({
+      name: 'participants_project_member_fk',
+      columns: [table.projectId, table.userId],
+      foreignColumns: [projectMembers.projectId, projectMembers.userId],
+    }),
+    unique('participants_meeting_user_unique').on(
+      table.meetingId,
+      table.userId,
+    ),
+    index('participants_meeting_id_id_idx').on(table.meetingId, table.id),
+    index('participants_project_user_idx').on(table.projectId, table.userId),
+    check(
+      'participants_conference_app_valid',
+      sql`${table.conferenceApp} IN ('teams', 'zoom', 'google_meet', 'discord', 'other')`,
+    ),
+    check(
+      'participants_consent_valid',
+      sql`
+      (${table.consentState} = 'pending' AND ${table.consentEventNumber} = 0)
+      OR (${table.consentState} IN ('granted', 'declined', 'withdrawn') AND ${table.consentEventNumber} > 0)
+    `,
+    ),
+  ],
+);
+
+export const consentNotices = pgTable('consent_notices', {
+  version: text().primaryKey(),
+  text: text().notNull(),
+});
+
+export const consentRecords = pgTable(
+  'consent_records',
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    participantId: uuid('participant_id')
+      .notNull()
+      .references(() => participants.id),
+    eventNumber: integer('event_number').notNull(),
+    decision: text({ enum: ['granted', 'declined', 'withdrawn'] }).notNull(),
+    noticeVersion: text('notice_version')
+      .notNull()
+      .references(() => consentNotices.version),
+    recordedAt: timestamp('recorded_at', { withTimezone: true })
+      .notNull()
+      .default(sql`clock_timestamp()`),
+  },
+  (table) => [
+    unique('consent_records_participant_event_unique').on(
+      table.participantId,
+      table.eventNumber,
+    ),
+    check('consent_records_event_positive', sql`${table.eventNumber} > 0`),
+    check(
+      'consent_records_decision_valid',
+      sql`${table.decision} IN ('granted', 'declined', 'withdrawn')`,
+    ),
   ],
 );

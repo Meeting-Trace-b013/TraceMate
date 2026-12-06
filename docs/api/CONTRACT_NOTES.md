@@ -1,6 +1,6 @@
 # TraceMate v1 contract notes
 
-[OpenAPI](openapi.yaml) describes the v1 REST interface for the approved [Features requirements](../requirements/SRS.md) and [system architecture](../architecture/SYSTEM_ARCHITECTURE.md). Health, four account operations and seven project and membership operations are implemented. The public [health endpoint](health.md) retains its existing response and foundation error envelope. The other operations are draft.
+[OpenAPI](openapi.yaml) describes the v1 REST interface for the approved [Features requirements](../requirements/SRS.md) and [system architecture](../architecture/SYSTEM_ARCHITECTURE.md). Health, account, project, membership, meeting and consent operations are implemented. The public [health endpoint](health.md) retains its existing response and foundation error envelope. The other operations are draft.
 
 ## Accounts and sessions
 
@@ -30,6 +30,12 @@ The server reads the caller's role from PostgreSQL on every request. For scoped 
 Both creation operations require an `Idempotency-Key` header. Replays return the original status and body. A changed request under the same key returns `409 idempotency_key_conflict`. Uppercase, lowercase and mixed-case UUIDs identify the same project for membership retries, including records written before canonicalization. List pages hold 50 items and the `nextCursor` is opaque. Project responses use `Cache-Control: no-store`.
 
 The owner role cannot be assigned or changed. Ownership transfer is not defined, so the API returns `422 ownership_transfer_unsupported` or `422 owner_role_immutable`. An unregistered email or unknown account returns `404 account_not_found`. A duplicate membership returns `409 already_member`. Vocabulary entries must be well-formed Unicode and unique after trimming. Vocabulary violations return `422 invalid_vocabulary`. [ADR 014](../decisions/014-project-authorization.md)
+
+## Meetings and consent
+
+Owners and leaders schedule, start and end meetings. Project members can list and read meetings, obtain the versioned notice and join a live meeting. Only owners and leaders list attendance. Scoped writes authorize before parsing, and resources outside the caller's project return the same not-found response as unknown resources.
+
+Scheduling and consent writes require an idempotency key. Repeating a meeting's current transition target preserves its actual timestamps. Rejoining returns the original attendance record with its current consent state. A new attendee starts with pending consent. An attendee can append a decision for their own current notice and can deliver a withdrawal after the meeting ends. Withdrawal keeps the attendance record closed to grants pending a re-grant policy. A consent replay is a historical receipt. Server-side current consent and the matching event must govern future capture and upload checks. [ADR 015](../decisions/015-meetings-and-consent.md)
 
 ## Wire vocabulary
 

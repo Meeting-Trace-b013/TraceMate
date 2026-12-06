@@ -6,6 +6,8 @@ The account integration cases run against disposable PostgreSQL in the existing 
 
 The project integration suite also starts Fastify on a disposable loopback port and sends real HTTP requests. These cases cover UUID spelling and legacy retry records, concurrent retries, malformed Unicode and multilingual round trips, and authorization before parsing malformed or oversized bodies. They run in the same PostgreSQL CI job. [Live HTTP cases](../apps/api/tests/projects.integration.ts)
 
+The [meeting HTTP suite](../apps/api/tests/meetings.integration.ts) opens Fastify on a loopback port against disposable PostgreSQL. It covers the role matrix, idempotent scheduling, concurrent state changes and joins, consent isolation and ordering, session rejection, API restart, and upgrade from Task 2.3. The existing PostgreSQL CI job runs the suite. Desktop enforcement requires the later two-laptop tests.
+
 ## Continuous verification
 
 GitHub Actions runs on pull requests to `dev` or `main` and on pushes to those branches and the task branch prefixes. It runs `npm ci`, lint, formatting, type checking, tests and builds on Linux, macOS and Windows. A Linux job verifies the Compose stack separately. The **TraceMate CI** check requires both jobs to succeed and checks the source branch of release PRs to `main`. [Workflow](../.github/workflows/ci.yml)

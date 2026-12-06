@@ -19,6 +19,10 @@ export const capabilityMatrix = {
   'members.read': everyRole,
   'members.manage': ['owner'],
   'settings.manage': ['owner'],
+  'meetings.read': everyRole,
+  'meetings.manage': ['owner', 'leader'],
+  'meetings.join': everyRole,
+  'attendance.read': ['owner', 'leader'],
 } as const satisfies Record<string, readonly ProjectRoleKey[]>;
 
 export type Capability = keyof typeof capabilityMatrix;
