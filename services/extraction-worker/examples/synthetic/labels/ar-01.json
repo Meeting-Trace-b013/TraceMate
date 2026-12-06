@@ -1,0 +1,49 @@
+{
+  "meetingId": "ar-01",
+  "meetingDate": "2026-12-06",
+  "members": ["مريم", "يوسف", "نور"],
+  "items": [
+    {
+      "type": "progress",
+      "title": "خلص صفحة التسجيل وشغالة",
+      "owner": "يوسف",
+      "deadline": null,
+      "evidenceLines": [2]
+    },
+    {
+      "type": "task",
+      "title": "تصميم الشاشة الرئيسية",
+      "owner": "نور",
+      "deadline": "2026-12-07",
+      "evidenceLines": [3, 4]
+    },
+    {
+      "type": "problem",
+      "title": "السيرفر بيقع كل شوية وموقف الشغل",
+      "owner": null,
+      "deadline": null,
+      "evidenceLines": [5]
+    },
+    {
+      "type": "decision",
+      "title": "عمل سيرفر خاص بدل خدمة جاهزة",
+      "owner": null,
+      "deadline": null,
+      "evidenceLines": [6, 7, 8, 9]
+    },
+    {
+      "type": "task",
+      "title": "ظبط السيرفر",
+      "owner": "يوسف",
+      "deadline": "2026-12-10",
+      "evidenceLines": [10, 11]
+    },
+    {
+      "type": "question",
+      "title": "مين هيكلم الدكتور المشرف بخصوص ميعاد التسليم (لسه مفتوح)",
+      "owner": null,
+      "deadline": null,
+      "evidenceLines": [12, 13]
+    }
+  ]
+}

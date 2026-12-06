@@ -10,6 +10,51 @@
       "transcript": "transcripts/en-01.json",
       "labels": "labels/en-01.json",
       "notes": "Covers progress, task with relative date, problem, decision and an open question."
+    },
+    {
+      "id": "en-02",
+      "language": "en",
+      "meetingDate": "2026-12-10",
+      "members": ["Sara", "Omar", "Lina"],
+      "transcript": "transcripts/en-02.json",
+      "labels": "labels/en-02.json",
+      "notes": "Follow-up to en-01. Covers agreement, progress, the same task for two owners, a repeated task to merge, a vague date left null and a task with no owner."
+    },
+    {
+      "id": "ar-01",
+      "language": "ar",
+      "meetingDate": "2026-12-06",
+      "members": ["مريم", "يوسف", "نور"],
+      "transcript": "transcripts/ar-01.json",
+      "labels": "labels/ar-01.json",
+      "notes": "Egyptian Arabic. Covers progress, tasks with a relative date and a weekday, a blocking problem, a decision and an open question."
+    },
+    {
+      "id": "ar-02",
+      "language": "ar",
+      "meetingDate": "2026-12-13",
+      "members": ["مريم", "يوسف", "نور"],
+      "transcript": "transcripts/ar-02.json",
+      "labels": "labels/ar-02.json",
+      "notes": "Egyptian Arabic follow-up to ar-01. Covers progress, an agreement, the same task for two owners, a repeated task to merge, relative dates, a problem, a task with no owner and an open question."
+    },
+    {
+      "id": "mixed-01",
+      "language": "mixed",
+      "meetingDate": "2026-12-08",
+      "members": ["كريم", "هنا", "آدم"],
+      "transcript": "transcripts/mixed-01.json",
+      "labels": "labels/mixed-01.json",
+      "notes": "Egyptian Arabic with English words mixed in. Covers progress, a task with a weekday, a blocking problem, a decision, an agreement, a task with بكرة and an open question."
+    },
+    {
+      "id": "mixed-02",
+      "language": "mixed",
+      "meetingDate": "2026-12-15",
+      "members": ["كريم", "هنا", "آدم"],
+      "transcript": "transcripts/mixed-02.json",
+      "labels": "labels/mixed-02.json",
+      "notes": "Egyptian Arabic with English words mixed in, a follow-up to mixed-01. Covers a problem that stays open, a decision, relative and numeric dates, a question left open and an agreement."
     }
   ]
 }

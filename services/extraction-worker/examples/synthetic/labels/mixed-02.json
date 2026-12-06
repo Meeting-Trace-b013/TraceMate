@@ -1,0 +1,70 @@
+{
+  "meetingId": "mixed-02",
+  "meetingDate": "2026-12-15",
+  "members": ["كريم", "هنا", "آدم"],
+  "items": [
+    {
+      "type": "progress",
+      "title": "خلصت الـ dashboard design وبعتته للكل",
+      "owner": "هنا",
+      "deadline": null,
+      "evidenceLines": [2]
+    },
+    {
+      "type": "progress",
+      "title": "الـ Docker build لسه بيفشل وآدم stuck",
+      "owner": "آدم",
+      "deadline": null,
+      "evidenceLines": [3]
+    },
+    {
+      "type": "problem",
+      "title": "الـ Docker build لسه بيفشل",
+      "owner": null,
+      "deadline": null,
+      "evidenceLines": [3]
+    },
+    {
+      "type": "task",
+      "title": "مساعدة آدم في مشكلة الـ Docker build",
+      "owner": "هنا",
+      "deadline": "2026-12-17",
+      "evidenceLines": [4, 5]
+    },
+    {
+      "type": "task",
+      "title": "كتابة الـ documentation بتاعة الـ API",
+      "owner": "آدم",
+      "deadline": "2026-12-20",
+      "evidenceLines": [6, 7]
+    },
+    {
+      "type": "decision",
+      "title": "استخدام DigitalOcean للـ hosting",
+      "owner": null,
+      "deadline": null,
+      "evidenceLines": [8, 9, 10]
+    },
+    {
+      "type": "task",
+      "title": "إضافة الـ dark mode",
+      "owner": "هنا",
+      "deadline": "2026-12-17",
+      "evidenceLines": [11, 12]
+    },
+    {
+      "type": "question",
+      "title": "إمتى الـ final presentation بالظبط (مفتوح)",
+      "owner": null,
+      "deadline": null,
+      "evidenceLines": [13, 14]
+    },
+    {
+      "type": "agreement",
+      "title": "خلاص الـ features قبل يوم 25 ومفيش features جديدة بعدها",
+      "owner": null,
+      "deadline": null,
+      "evidenceLines": [15, 16, 17]
+    }
+  ]
+}

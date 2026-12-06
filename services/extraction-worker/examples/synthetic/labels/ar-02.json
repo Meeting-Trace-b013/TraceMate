@@ -1,0 +1,77 @@
+{
+  "meetingId": "ar-02",
+  "meetingDate": "2026-12-13",
+  "members": ["مريم", "يوسف", "نور"],
+  "items": [
+    {
+      "type": "progress",
+      "title": "خلصت تصميم الشاشة الرئيسية",
+      "owner": "نور",
+      "deadline": null,
+      "evidenceLines": [2]
+    },
+    {
+      "type": "progress",
+      "title": "لسه شغال على السيرفر وفاضل حاجات بسيطة",
+      "owner": "يوسف",
+      "deadline": null,
+      "evidenceLines": [3]
+    },
+    {
+      "type": "task",
+      "title": "خلص السيرفر",
+      "owner": "يوسف",
+      "deadline": "2026-12-15",
+      "evidenceLines": [4, 5, 19, 20]
+    },
+    {
+      "type": "agreement",
+      "title": "كل واحد يكتب اللي عمله في الجروب كل يوم بالليل",
+      "owner": null,
+      "deadline": null,
+      "evidenceLines": [6, 7, 8]
+    },
+    {
+      "type": "task",
+      "title": "كتابة دليل الاستخدام",
+      "owner": "نور",
+      "deadline": "2026-12-17",
+      "evidenceLines": [9, 10]
+    },
+    {
+      "type": "task",
+      "title": "مراجعة كود صفحة الدفع",
+      "owner": "يوسف",
+      "deadline": null,
+      "evidenceLines": [11, 12]
+    },
+    {
+      "type": "task",
+      "title": "مراجعة كود صفحة الدفع",
+      "owner": "نور",
+      "deadline": "2026-12-13",
+      "evidenceLines": [13, 14]
+    },
+    {
+      "type": "problem",
+      "title": "الاستضافة المجانية ممكن تخلص قبل التسليم",
+      "owner": null,
+      "deadline": null,
+      "evidenceLines": [15]
+    },
+    {
+      "type": "task",
+      "title": "حضور العرض التقديمي",
+      "owner": null,
+      "deadline": null,
+      "evidenceLines": [16]
+    },
+    {
+      "type": "question",
+      "title": "هنقدم المشروع بالعربي ولا بالإنجليزي (لسه مفتوح)",
+      "owner": null,
+      "deadline": null,
+      "evidenceLines": [17, 18]
+    }
+  ]
+}

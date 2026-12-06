@@ -1,0 +1,84 @@
+{
+  "meetingId": "en-02",
+  "meetingDate": "2026-12-10",
+  "members": ["Sara", "Omar", "Lina"],
+  "items": [
+    {
+      "type": "progress",
+      "title": "Login tests finished and passing",
+      "owner": "Lina",
+      "deadline": null,
+      "evidenceLines": [2]
+    },
+    {
+      "type": "problem",
+      "title": "Database timeouts still happening and put the demo at risk",
+      "owner": null,
+      "deadline": null,
+      "evidenceLines": [3]
+    },
+    {
+      "type": "task",
+      "title": "Fix the database timeouts",
+      "owner": "Omar",
+      "deadline": "2026-12-11",
+      "evidenceLines": [3, 4, 5]
+    },
+    {
+      "type": "problem",
+      "title": "CI pipeline is slow and may become a problem before the demo",
+      "owner": null,
+      "deadline": null,
+      "evidenceLines": [6]
+    },
+    {
+      "type": "progress",
+      "title": "Opened the profile page pull request",
+      "owner": "Sara",
+      "deadline": null,
+      "evidenceLines": [7]
+    },
+    {
+      "type": "task",
+      "title": "Review the profile page pull request",
+      "owner": "Lina",
+      "deadline": null,
+      "evidenceLines": [7, 8]
+    },
+    {
+      "type": "task",
+      "title": "Review the profile page pull request",
+      "owner": "Omar",
+      "deadline": "2026-12-10",
+      "evidenceLines": [9, 10]
+    },
+    {
+      "type": "agreement",
+      "title": "Push code regularly with clear commit messages",
+      "owner": null,
+      "deadline": null,
+      "evidenceLines": [11, 12, 13]
+    },
+    {
+      "type": "task",
+      "title": "Update the report",
+      "owner": "Lina",
+      "deadline": "2026-12-13",
+      "evidenceLines": [14, 18]
+    },
+    {
+      "type": "question",
+      "title": "Deploy locally or in the cloud for the demo (left open)",
+      "owner": null,
+      "deadline": null,
+      "evidenceLines": [15, 16]
+    },
+    {
+      "type": "task",
+      "title": "Book the demo room",
+      "owner": null,
+      "deadline": null,
+      "evidenceLines": [17]
+    }
+  ]
+}
