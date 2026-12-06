@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "notes": "Synthetic meetings only. No real people or real conversations. Checker: to be recorded per meeting.",
+  "meetings": [
+    {
+      "id": "en-01",
+      "language": "en",
+      "meetingDate": "2026-12-07",
+      "members": ["Sara", "Omar", "Lina"],
+      "transcript": "transcripts/en-01.json",
+      "labels": "labels/en-01.json",
+      "notes": "Covers progress, task with relative date, problem, decision and an open question."
+    }
+  ]
+}
