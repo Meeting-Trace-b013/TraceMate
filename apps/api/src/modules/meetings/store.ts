@@ -281,6 +281,9 @@ export function recordConsent(
       digest: digestRequest(input),
     },
     async (tx) => {
+      if (input.decision === 'withdrawn') {
+        await tx.execute(sql`SET LOCAL synchronous_commit = on`);
+      }
       const participantScope = and(
         eq(participants.id, participantId),
         eq(participants.projectId, projectId),

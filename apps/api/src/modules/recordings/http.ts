@@ -9,6 +9,7 @@ import {
   sendError,
 } from '../projects/authorization.js';
 import { requireKey, sendIdempotent, sendOutcome } from '../projects/http.js';
+import { createUploadAdmission } from './admission.js';
 import { createFlacValidator } from './flac.js';
 import { maxChunkBytes, readChunk, readRecordingSession } from './inputs.js';
 import {
@@ -57,16 +58,16 @@ export function registerRecordings(
   app: FastifyInstance,
   database: ApiDatabase | null,
   root: string | undefined,
+  uploadSlots: number,
+  bodyTimeoutMs: number,
 ) {
   let storage: AudioStorage | undefined;
   const validateFlac = createFlacValidator();
-  if (database && root) {
+  const admission = createUploadAdmission(uploadSlots, bodyTimeoutMs);
+  if (root) {
     app.addHook('onReady', async () => {
-      try {
-        storage = await initializeAudioStorage(database, root);
-      } catch {
-        app.log.error('Could not initialize private audio storage.');
-      }
+      if (!database) throw new Error('Audio storage requires PostgreSQL.');
+      storage = await initializeAudioStorage(database, root);
     });
   }
 
@@ -82,13 +83,24 @@ export function registerRecordings(
     routes.setErrorHandler(
       (error: Error & { statusCode?: number }, request, reply) => {
         if (error.statusCode === 400) return invalid(reply);
-        if (error.statusCode === 413)
+        if (error.statusCode === 408) {
+          reply.header('connection', 'close');
+          return sendError(
+            reply,
+            408,
+            'audio_body_timeout',
+            'The audio upload body was not received in time.',
+          );
+        }
+        if (error.statusCode === 413) {
+          reply.header('connection', 'close');
           return sendError(
             reply,
             413,
             'body_too_large',
             'Audio request exceeds the size limit.',
           );
+        }
         if (error.statusCode === 415)
           return sendError(
             reply,
@@ -167,7 +179,8 @@ export function registerRecordings(
         ],
       },
       async (request, reply) => {
-        if (!database || !request.recordingOwner) return unavailable(reply);
+        if (!database || !storage || !request.recordingOwner)
+          return unavailable(reply);
         const key = requireKey(request, reply);
         if (!key) return;
         const parsed = readRecordingSession(request.body);
@@ -183,6 +196,7 @@ export function registerRecordings(
           reply,
           await openRecordingSession(
             database,
+            storage,
             request.recordingOwner,
             parsed.input,
             key,
@@ -199,59 +213,67 @@ export function registerRecordings(
           app.authenticate,
           authorizeResource('sessionId'),
           mime('application/octet-stream'),
+          admission.admit,
         ],
+        preParsing: admission.receive,
+        onResponse: admission.finished,
       },
-      async (request, reply) => {
-        if (!database || !storage || !request.recordingOwner)
-          return unavailable(reply);
-        const { sessionId, sequence } = request.params as {
-          sessionId: string;
-          sequence: string;
-        };
-        const input = readChunk(sequence, request.headers);
-        const bytes = request.body;
-        if (!input || !Buffer.isBuffer(bytes)) return invalid(reply);
-        if (sha256(bytes) !== input.sha256)
-          return sendError(
+      (request, reply) =>
+        admission.handle(request, async () => {
+          if (!database || !storage || !request.recordingOwner)
+            return unavailable(reply);
+          const { sessionId, sequence } = request.params as {
+            sessionId: string;
+            sequence: string;
+          };
+          const input = readChunk(sequence, request.headers);
+          const bytes = request.body;
+          if (!input || !Buffer.isBuffer(bytes)) return invalid(reply);
+          if (sha256(bytes) !== input.sha256)
+            return sendError(
+              reply,
+              422,
+              'invalid_checksum',
+              'The SHA-256 does not match the request body.',
+            );
+          const decoded = await validateFlac(bytes);
+          if (decoded.kind === 'unavailable') return unavailable(reply);
+          if (decoded.kind === 'busy') {
+            reply.header('retry-after', '1');
+            return sendError(
+              reply,
+              429,
+              'audio_validation_busy',
+              'Audio validation is busy. Retry shortly.',
+            );
+          }
+          if (
+            decoded.kind !== 'valid' ||
+            decoded.durationMs !== input.durationMs
+          )
+            return sendError(
+              reply,
+              422,
+              'invalid_flac',
+              'Send an intact 16 kHz mono FLAC chunk of up to 30 seconds with the matching duration.',
+            );
+          return sendOutcome(
             reply,
-            422,
-            'invalid_checksum',
-            'The SHA-256 does not match the request body.',
+            await storeChunk(
+              database,
+              storage,
+              request.recordingOwner,
+              sessionId.toLowerCase(),
+              input,
+              bytes,
+              decoded.exactDurationMs,
+            ),
           );
-        const decoded = await validateFlac(bytes);
-        if (decoded.kind === 'unavailable') return unavailable(reply);
-        if (decoded.kind === 'busy') {
-          reply.header('retry-after', '1');
-          return sendError(
-            reply,
-            429,
-            'audio_validation_busy',
-            'Audio validation is busy. Retry shortly.',
-          );
-        }
-        if (decoded.kind !== 'valid' || decoded.durationMs !== input.durationMs)
-          return sendError(
-            reply,
-            422,
-            'invalid_flac',
-            'Send an intact 16 kHz mono FLAC chunk of up to 30 seconds with the matching duration.',
-          );
-        return sendOutcome(
-          reply,
-          await storeChunk(
-            database,
-            storage,
-            request.recordingOwner,
-            sessionId.toLowerCase(),
-            input,
-            bytes,
-            decoded.exactDurationMs,
-          ),
-        );
-      },
+        }),
     );
     done();
   });
+  return () => storage?.close();
 }
 
 declare module 'fastify' {

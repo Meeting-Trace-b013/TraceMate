@@ -25,4 +25,7 @@ try {
 } catch (error) {
   app.log.fatal({ err: error }, 'API startup failed');
   process.exitCode = 1;
+  await app.close().catch(() => {
+    app.log.error('API startup cleanup failed.');
+  });
 }

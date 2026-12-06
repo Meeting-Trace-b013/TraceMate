@@ -259,6 +259,7 @@ export const audioStorageIdentity = pgTable(
   {
     singleton: integer().primaryKey().default(1),
     namespace: uuid().notNull().defaultRandom(),
+    volumeId: uuid('volume_id'),
   },
   (table) => [check('audio_storage_singleton', sql`${table.singleton} = 1`)],
 );

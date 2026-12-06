@@ -3,7 +3,7 @@
 ## 0.2.11 · 2026-12-06 · Task 2.5 audio chunk intake
 
 - Document server-side recording ownership, FLAC validation, upload receipts, retry behavior and the post-meeting cutoff.
-- Record private storage recovery, withdrawal quarantine and the pending deletion decision.
+- Record the persistent volume identity, migration and Task 2.6 handoff. Cover synchronous withdrawal, decoder environment isolation, and upload admission and deadlines. Permanent deletion and backup handling remain open.
 
 ## 0.2.10 · 2026-12-06 · Task 2.7 sign-in, projects, meetings and consent screens
 

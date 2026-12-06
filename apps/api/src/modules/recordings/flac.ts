@@ -59,35 +59,47 @@ type DecodeResult =
 
 async function decode(bytes: Buffer): Promise<DecodeResult> {
   return new Promise((resolve) => {
-    const child = spawn('ffmpeg', [
-      '-hide_banner',
-      '-nostdin',
-      '-nostats',
-      '-loglevel',
-      'info',
-      '-xerror',
-      '-max_alloc',
-      '16777216',
-      '-filter_threads',
-      '1',
-      '-err_detect',
-      'crccheck+explode',
-      '-threads',
-      '1',
-      '-protocol_whitelist',
-      'pipe',
-      '-f',
-      'flac',
-      '-i',
-      'pipe:0',
-      '-map',
-      '0:a:0',
-      '-af',
-      'ashowinfo',
-      '-f',
-      's32le',
-      'pipe:1',
-    ]);
+    const child = spawn(
+      'ffmpeg',
+      [
+        '-hide_banner',
+        '-nostdin',
+        '-nostats',
+        '-loglevel',
+        'info',
+        '-xerror',
+        '-max_alloc',
+        '16777216',
+        '-filter_threads',
+        '1',
+        '-err_detect',
+        'crccheck+explode',
+        '-threads',
+        '1',
+        '-protocol_whitelist',
+        'pipe',
+        '-f',
+        'flac',
+        '-i',
+        'pipe:0',
+        '-map',
+        '0:a:0',
+        '-af',
+        'ashowinfo',
+        '-f',
+        's32le',
+        'pipe:1',
+      ],
+      {
+        env: {
+          PATH: process.env.PATH,
+          ...(process.platform === 'win32'
+            ? { SystemRoot: process.env.SystemRoot }
+            : {}),
+          LC_ALL: 'C',
+        },
+      },
+    );
     const pcm: Buffer[] = [];
     const diagnostics: Buffer[] = [];
     let pcmLength = 0;

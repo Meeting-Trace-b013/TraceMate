@@ -898,6 +898,12 @@ paths:
           '$ref': '#/components/responses/Forbidden'
         '404':
           '$ref': '#/components/responses/NotFound'
+        '408':
+          description: The admitted upload body did not finish before the reception deadline. Retry the same sequence and payload.
+          content:
+            application/json:
+              schema:
+                '$ref': '#/components/schemas/APIError'
         '409':
           '$ref': '#/components/responses/Conflict'
         '413':
@@ -907,7 +913,16 @@ paths:
         '422':
           '$ref': '#/components/responses/Unprocessable'
         '429':
-          '$ref': '#/components/responses/RateLimited'
+          description: Upload admission or FLAC decoder capacity is full. Retry the same sequence and payload.
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+                example: 1
+          content:
+            application/json:
+              schema:
+                '$ref': '#/components/schemas/APIError'
         '503':
           '$ref': '#/components/responses/Unavailable'
         default:
@@ -940,6 +955,7 @@ paths:
         description: >-
           Send one independent, lossless 16 kHz mono FLAC chunk as application/octet-stream.
           Maximum request body 2097152 bytes and maximum decoded duration 30 seconds.
+          The default body reception deadline is 20 seconds from admission.
         content:
           application/octet-stream: {}
   '/recording-sessions/{sessionId}/finalization':

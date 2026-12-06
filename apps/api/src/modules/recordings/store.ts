@@ -145,6 +145,7 @@ function captureLowerBound(
 
 export function openRecordingSession(
   database: ApiDatabase,
+  storage: AudioStorage,
   scope: OwnerScope,
   input: RecordingSessionCreate,
   key: string,
@@ -194,6 +195,9 @@ export function openRecordingSession(
       return { kind: 'success', status: 201, body: sessionResponse(row) };
     },
     async (tx): Promise<Failure | undefined> => {
+      await tx.execute(sql`SET LOCAL lock_timeout = '5s'`);
+      await tx.execute(lockAudioWrite);
+      await storage.assertOwned(tx);
       locked = await lockOwner(tx, scope);
       if (locked?.grant?.id !== input.consentId) return noConsent();
     },
@@ -210,7 +214,10 @@ export async function storeChunk(
   exactDurationMs: number,
 ): Promise<Outcome<AudioChunkMetadata>> {
   return database.transaction(async (tx) => {
+    await tx.execute(sql`SET LOCAL lock_timeout = '5s'`);
+    await tx.execute(sql`SET LOCAL statement_timeout = '10s'`);
     await tx.execute(lockAudioWrite);
+    await storage.assertOwned(tx);
     await tx.execute(sql`SET LOCAL synchronous_commit = on`);
     const locked = await lockOwner(tx, scope);
     if (!locked)
@@ -271,6 +278,7 @@ export async function storeChunk(
         );
       try {
         await storage.verify(existing.storageKey, bytes.length, input.sha256);
+        await storage.assertOwned(tx);
       } catch {
         return unavailable();
       }
@@ -284,6 +292,7 @@ export async function storeChunk(
       return unavailable();
     }
     try {
+      await storage.assertOwned(tx);
       if (
         end !== undefined &&
         (await serverTime(tx)) > end + lateUploadWindowMs
@@ -305,6 +314,7 @@ export async function storeChunk(
         })
         .returning();
       if (!row) throw new Error('Audio receipt insert returned no row.');
+      await storage.assertOwned(tx);
       return { kind: 'success', status: 201, body: receipt(row) };
     } catch (error) {
       // COMMIT has not been sent, so this transaction cannot publish a receipt.

@@ -181,6 +181,24 @@ describe('API configuration', () => {
     );
   });
 
+  it('validates bounded audio upload concurrency and body deadlines', () => {
+    expect(
+      readApiConfig({
+        API_AUDIO_UPLOAD_SLOTS: '7',
+        API_AUDIO_BODY_TIMEOUT_MS: '15000',
+      }),
+    ).toMatchObject({
+      audioUploadSlots: 7,
+      audioBodyTimeoutMs: 15000,
+    });
+    expect(() => readApiConfig({ API_AUDIO_UPLOAD_SLOTS: '33' })).toThrow(
+      'API_AUDIO_UPLOAD_SLOTS',
+    );
+    expect(() => readApiConfig({ API_AUDIO_BODY_TIMEOUT_MS: '0' })).toThrow(
+      'API_AUDIO_BODY_TIMEOUT_MS',
+    );
+  });
+
   it('accepts a PostgreSQL connection URL with escaped credentials and TLS options', () => {
     const url =
       'postgres://team:p%40ss@[::1]:5440/tracemate?sslmode=verify-full&sslnegotiation=direct';

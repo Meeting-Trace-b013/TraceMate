@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module';
 import cors from '@fastify/cors';
 import Fastify from 'fastify';
-import { readApiConfig } from './config/environment.js';
+import { audioUploadDefaults, readApiConfig } from './config/environment.js';
 import { createDatabase, type ApiDatabase } from './db/connection.js';
 import { registerAuthentication } from './modules/auth/http.js';
 import { loadSigningKey } from './modules/auth/signing-key.js';
@@ -45,10 +45,6 @@ export function buildServer(config = readApiConfig()) {
     : null;
 
   app.decorate('database', database);
-  if (database) {
-    app.addHook('onClose', async () => database.$client.end());
-  }
-
   if (config.corsOrigin) {
     void app.register(cors, {
       origin: [config.corsOrigin],
@@ -60,7 +56,19 @@ export function buildServer(config = readApiConfig()) {
   registerAuthentication(app, database, signingKey);
   registerProjects(app, database);
   registerMeetings(app, database, signingKey);
-  registerRecordings(app, database, config.audioStorageDirectory);
+  const closeRecordings = registerRecordings(
+    app,
+    database,
+    config.audioStorageDirectory,
+    config.audioUploadSlots ?? audioUploadDefaults.slots,
+    config.audioBodyTimeoutMs ?? audioUploadDefaults.bodyTimeoutMs,
+  );
+  if (database) {
+    app.addHook('onClose', async () => {
+      closeRecordings();
+      await database.$client.end();
+    });
+  }
 
   return app;
 }
