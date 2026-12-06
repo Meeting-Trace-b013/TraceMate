@@ -22,11 +22,10 @@ function fields(
 
 function utcTimestamp(value: unknown): string | undefined {
   if (typeof value !== 'string') return;
-  const match = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d+))?Z$/.exec(
-    value,
-  );
+  const match =
+    /^(\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2})(?:\.(\d+))?[Zz]$/.exec(value);
   if (!match || value.startsWith('0000')) return;
-  const canonical = `${match[1]}.${(match[2] ?? '').slice(0, 3).padEnd(3, '0')}Z`;
+  const canonical = `${match[1]!.toUpperCase()}.${(match[2] ?? '').slice(0, 3).padEnd(3, '0')}Z`;
   const date = new Date(canonical);
   if (Number.isFinite(date.valueOf()) && date.toISOString() === canonical)
     return canonical;

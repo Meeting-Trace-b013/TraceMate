@@ -1,5 +1,9 @@
 # Documentation change history
 
+## 0.2.8 · 2026-12-06 · Task 2.4 review fixes
+
+Recorded signed, scoped meeting and attendance pagination and matching schema and HTTP rules for meeting scheduling. [ADR 015](decisions/015-meetings-and-consent.md) and [traceability](requirements/TRACEABILITY.md)
+
 ## 0.2.7 · 2026-12-06 · Task 2.4 meetings and consent
 
 Documented the implemented meeting lifecycle, attendance, notice versioning and consent decisions. Recorded PostgreSQL and live API evidence for the server portions of FR-005–008 and NFR-002. Desktop capture and upload enforcement await later verification. [ADR 015](decisions/015-meetings-and-consent.md) and [traceability](requirements/TRACEABILITY.md)

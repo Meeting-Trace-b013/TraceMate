@@ -260,6 +260,33 @@ const examples = {
 };
 
 describe('v1 design contracts', () => {
+  it('matches the documented scheduling input formats', () => {
+    const startsAt = '2028-02-29t12:30:00.125456Z';
+    expect(validate('MeetingCreate', { title: '  مشروع  ', startsAt })).toBe(
+      true,
+    );
+    expect(
+      validate('MeetingCreate', {
+        title: '\tMeeting\n',
+        startsAt: '2028-02-29T12:30:00z',
+      }),
+    ).toBe(true);
+    for (const title of ['   ', '\t\n', 'Line\nbreak', '\ud800']) {
+      expect(validate('MeetingCreate', { title, startsAt })).toBe(false);
+    }
+    for (const value of [
+      '2027-02-29T12:30:00Z',
+      '2028-02-29T24:00:00Z',
+      '2028-02-29T12:30:60Z',
+      '2028-02-29T12:30:00+00:00',
+      '0000-01-01T00:00:00Z',
+    ]) {
+      expect(
+        validate('MeetingCreate', { title: 'Meeting', startsAt: value }),
+      ).toBe(false);
+    }
+  });
+
   it('keeps the live health response compatible with its published schema', async () => {
     const app = buildServer(readApiConfig({ API_LOG_LEVEL: 'silent' }));
     try {

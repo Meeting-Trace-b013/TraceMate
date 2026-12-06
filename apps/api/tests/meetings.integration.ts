@@ -18,7 +18,7 @@ import type {
   MeetingParticipant,
   MeetingParticipantPage,
 } from '@tracemate/contracts';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { Client } from 'pg';
 import {
   afterAll,
@@ -173,6 +173,142 @@ describe('meeting and consent HTTP API', () => {
       { decision, noticeVersion },
       key,
     );
+
+  it('binds live HTTP pagination to its original resource and scope', async () => {
+    const { token } = await account('owner');
+    const first = await project(token);
+    const second = await project(token);
+    const firstId = first.split('/').at(-1)!;
+    const db = app.database!;
+    const meeting = (await schedule(first, token)).body;
+    await transition(meetingPath(meeting), token, 'in_progress');
+    await db.execute(sql`INSERT INTO meetings (project_id, title, starts_at)
+      SELECT ${firstId}::uuid, 'Page fixture ' || n, now() FROM generate_series(1, 50) AS n`);
+    const page = await request<MeetingPage>('GET', first + '/meetings', token);
+    expect(page.status).toBe(200);
+    expect(page.body.items).toHaveLength(50);
+    const cursor = page.body.nextCursor!;
+    expect(cursor).toBeTruthy();
+    const next = await request<MeetingPage>(
+      'GET',
+      `${projectsPath}/${firstId.toUpperCase()}/meetings?cursor=${cursor}`,
+      token,
+    );
+    expect(next.status).toBe(200);
+    expect(next.body.items).toHaveLength(1);
+    expect(next.body.nextCursor).toBeNull();
+    expect(page.body.items.map(({ id }) => id)).not.toContain(
+      next.body.items[0]?.id,
+    );
+
+    for (const path of [
+      second + '/meetings',
+      meetingPath(meeting) + '/participants',
+      first + '/members',
+      projectsPath,
+    ]) {
+      expect(
+        (await request('GET', path + '?cursor=' + cursor, token)).status,
+      ).toBe(400);
+    }
+    const [version, , signature] = cursor.split('.');
+    const changed = `${version}.${Buffer.from(randomUUID()).toString('base64url')}.${signature}`;
+    for (const invalid of [
+      changed,
+      cursor + 'x',
+      'not!base64',
+      Buffer.from(meeting.id).toString('base64url'),
+    ]) {
+      expect(
+        (await request('GET', first + '/meetings?cursor=' + invalid, token))
+          .status,
+      ).toBe(400);
+    }
+
+    const otherMeeting = (await schedule(first, token)).body;
+    await db.execute(sql`
+      WITH fixture_users AS (
+        INSERT INTO users (email, display_name, password_hash)
+        SELECT 'cursor-fixture-' || n || '@example.test', 'Cursor fixture', 'unused'
+        FROM generate_series(1, 51) AS n
+        RETURNING id
+      ), fixture_members AS (
+        INSERT INTO project_members (project_id, user_id, role_key)
+        SELECT ${firstId}::uuid, id, 'member' FROM fixture_users
+        RETURNING project_id, user_id
+      )
+      INSERT INTO participants (meeting_id, project_id, user_id, conference_app)
+      SELECT ${meeting.id}::uuid, project_id, user_id, 'teams' FROM fixture_members
+    `);
+    const attendance = await request<MeetingParticipantPage>(
+      'GET',
+      meetingPath(meeting) + '/participants',
+      token,
+    );
+    expect(attendance.status).toBe(200);
+    expect(attendance.body.items).toHaveLength(50);
+    const attendanceCursor = attendance.body.nextCursor!;
+    expect(attendanceCursor).toBeTruthy();
+    const attendanceNext = await request<MeetingParticipantPage>(
+      'GET',
+      meetingPath({ ...meeting, id: meeting.id.toUpperCase() }) +
+        '/participants?cursor=' +
+        attendanceCursor,
+      token,
+    );
+    expect(attendanceNext.status).toBe(200);
+    expect(attendanceNext.body.items).toHaveLength(1);
+    expect(attendanceNext.body.nextCursor).toBeNull();
+    for (const path of [
+      first + '/meetings',
+      meetingPath(otherMeeting) + '/participants',
+    ]) {
+      expect(
+        (await request('GET', path + '?cursor=' + attendanceCursor, token))
+          .status,
+      ).toBe(400);
+    }
+  });
+
+  it('schedules valid RFC 3339 UTC case variants and rejects invalid input over HTTP', async () => {
+    const { token } = await account('owner');
+    const scope = await project(token);
+    const key = randomUUID();
+    const scheduleAt = (title: string, startsAt: string) =>
+      request<Meeting>(
+        'POST',
+        scope + '/meetings',
+        token,
+        { title, startsAt },
+        key,
+      );
+    const first = await scheduleAt(
+      '  Project meeting  ',
+      '2028-02-29t12:30:00.125456Z',
+    );
+    expect(first.status).toBe(201);
+    expect(first.body).toMatchObject({
+      title: 'Project meeting',
+      startsAt: '2028-02-29T12:30:00.125Z',
+    });
+    expect(
+      await scheduleAt('Project meeting', '2028-02-29T12:30:00.125z'),
+    ).toEqual(first);
+    for (const title of ['   ', '\t\n', 'Line\nbreak', '\ud800']) {
+      expect((await scheduleAt(title, '2028-02-29T12:30:00Z')).status).toBe(
+        400,
+      );
+    }
+    for (const value of [
+      '2027-02-29T12:30:00Z',
+      '2028-02-29T24:00:00Z',
+      '2028-02-29T12:30:60Z',
+      '2028-02-29T12:30:00+00:00',
+      '0000-01-01T00:00:00Z',
+    ]) {
+      expect((await scheduleAt('Meeting', value)).status).toBe(400);
+    }
+  });
 
   it('schedules, reads and serializes idempotent lifecycle transitions', async () => {
     const owner = await account('owner');

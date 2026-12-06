@@ -4,6 +4,7 @@ import Fastify from 'fastify';
 import { readApiConfig } from './config/environment.js';
 import { createDatabase, type ApiDatabase } from './db/connection.js';
 import { registerAuthentication } from './modules/auth/http.js';
+import { loadSigningKey } from './modules/auth/signing-key.js';
 import { registerMeetings } from './modules/meetings/http.js';
 import { registerProjects } from './modules/projects/http.js';
 import { registerErrorHandling } from './plugins/error-handling.js';
@@ -54,9 +55,10 @@ export function buildServer(config = readApiConfig()) {
     });
   }
   registerHealthRoute(app, version);
-  registerAuthentication(app, database, config.signingKey);
+  const signingKey = database ? loadSigningKey(config.signingKey) : undefined;
+  registerAuthentication(app, database, signingKey);
   registerProjects(app, database);
-  registerMeetings(app, database);
+  registerMeetings(app, database, signingKey);
 
   return app;
 }

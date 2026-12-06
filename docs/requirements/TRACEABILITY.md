@@ -1,6 +1,6 @@
 # Requirements traceability matrix
 
-**Requirements baseline 0.2.7.** [TraceMate — Features (November 30, 2026)](TraceMate-Features-2026-11-30.pdf) supplies product scope. Page links refer to the PDF's printed page numbers. Foundation entries retain their prior evidence. **Planned** means implementation or acceptance evidence is pending. **Implemented** means inspectable code exists. **Verified** means passing evidence covers the stated acceptance condition.
+**Requirements baseline 0.2.8.** [TraceMate — Features (November 30, 2026)](TraceMate-Features-2026-11-30.pdf) supplies product scope. Page links refer to the PDF's printed page numbers. Foundation entries retain their prior evidence. **Planned** means implementation or acceptance evidence is pending. **Implemented** means inspectable code exists. **Verified** means passing evidence covers the stated acceptance condition.
 
 Implementation work packages below are descriptions for planning. Replace them with issue and PR links as work lands. A passing OpenAPI schema test verifies draft shape consistency. It does not verify the proposed feature. The [test strategy](../TEST_STRATEGY.md) describes the future run conditions.
 
@@ -21,6 +21,8 @@ The post-merge live HTTP tests reproduce UUID retry failures, malformed Unicode 
 ## Task 2.4 · Meetings and consent
 
 The server implements the meeting lifecycle and the attendance and consent portions of FR-005–008 and NFR-002. Live HTTP tests exercise role scope, concurrent scheduling and transitions, repeated joins, notice versioning, decision replay, participant isolation, API restart and migration upgrade. Server-side consent persists independently of attendance. Desktop notice presentation, microphone selection and capture enforcement, along with upload and withdrawal propagation, require later evidence. [ADR 015](../decisions/015-meetings-and-consent.md) and [live PostgreSQL tests](../../apps/api/tests/meetings.integration.ts)
+
+The post-merge review fixes verify that signed meeting and attendance cursors stay within their original resource scope. The follow-up tests also check schema and HTTP agreement for nonblank titles and RFC 3339 UTC scheduling input, including lowercase separators. [Live HTTP cases](../../apps/api/tests/meetings.integration.ts) and [OpenAPI schema tests](../../apps/api/tests/openapi.test.ts)
 
 ## Task 2.16 · Speech evaluation toolkit
 
