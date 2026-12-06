@@ -1,5 +1,9 @@
 # Documentation change history
 
+## 0.2.7 · 2026-12-06 · Task 2.8 microphone picker, level meter and timer
+
+Recorded the desktop microphone picker, live level meter, digital-silence value and recorded-time timer. Recorded that microphone access is no longer blanket-denied: main grants only audio-only requests from the app renderer, prompts on macOS and reports Windows privacy blocks. Added proposed ADR 015. Updated FR-006, FR-009 and FR-038 evidence (all three remain Planned until join, consent, recorder controls and Accessibility land) and the NFR-001 evidence. Added the manual microphone check to the test strategy and a Task 2.8 account to the implementation chapter. [ADR 015](decisions/015-microphone-access.md) and [traceability](requirements/TRACEABILITY.md#task-28--microphone-picker-level-meter-and-timer)
+
 ## 0.2.6 · 2026-12-06 · Task 2.3 review fixes
 
 Recorded the original PR's passing CI evidence and the follow-up live HTTP regressions for canonical UUID retries, well-formed vocabulary and authorization before request parsing. Aligned the project contract, persistence notes and thesis implementation chapter. [Traceability](requirements/TRACEABILITY.md#task-23--projects-members-and-four-roles) and [ADR 014](decisions/014-project-authorization.md)

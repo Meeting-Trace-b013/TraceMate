@@ -1,6 +1,6 @@
 # Test strategy
 
-The current automated suites cover the desktop health client, the Fastify API and the design contracts. CI also starts the Compose PostgreSQL and Redis services, queries PostgreSQL, and runs the connection and migration integration tests on disposable databases. The recording, worker, review and two-laptop scenarios below become acceptance tests as those components land.
+The current automated suites cover the desktop health client, the desktop microphone picker, level meter, timer and permission policy, the Fastify API and the design contracts. CI also starts the Compose PostgreSQL and Redis services, queries PostgreSQL, and runs the connection and migration integration tests on disposable databases. The recording, worker, review and two-laptop scenarios below become acceptance tests as those components land.
 
 The account integration cases run against disposable PostgreSQL in the existing Linux job. They cover migration upgrades, registration under concurrency, credential and token rejection, restart persistence, sign-out and administrator reset. The normal OS matrix runs API and contract tests plus JWT signing-key tests. The project integration cases use the same disposable PostgreSQL. They cover each role against every project route, outsider 404s, escalation attempts, concurrent additions and role changes, settings validation, database ownership rules and the upgrade from the Task 2.2 schema. Unit tests cover the capability table and input validation. Later routes need their own authorization coverage. [PostgreSQL suite](../apps/api/tests/database.integration.ts), [projects suite](../apps/api/tests/projects.integration.ts), [projects unit tests](../apps/api/tests/projects.test.ts) and [key tests](../apps/api/tests/signing-key.test.ts)
 
@@ -56,6 +56,21 @@ Add a separate integration or manually dispatched workflow when a component has 
 | Task management                            | Move a manual or approved task through all five states, change its assignee with an owner or leader account, and attempt an unrelated write as a member.                              | Own status updates succeed. Other member writes fail. History shows actor, time and note. The board filters completed and cancelled work correctly.                                                                                                                                                                                                      |
 | Project chat                               | Ask a supported bilingual question, a follow-up, an unsupported question and a question about another project. Disable embedding retrieval and retry the supported question.          | Evidence opens with project authorization, pending items do not appear, unsupported facts prompt abstention, and keyword search still works. Two accounts cannot read or clear each other's histories.                                                                                                                                                   |
 | Retention                                  | Advance a fake clock across local cleanup, server archive and full audio deletion. Repeat the server run with pending review.                                                         | Unconfirmed local files survive. Pending review prevents both server transitions. Eligible archives use speech-only Opus, and cited clips remain playable after full audio deletion.                                                                                                                                                                     |
+
+## Microphone picker manual check
+
+Routine CI exercises the microphone picker with fake devices, Web Audio and permission requests. Run this check on a real laptop for each OS before reporting hardware behavior as verified. Record the OS version, TraceMate revision, devices and date. Prerequisites: a built-in microphone and a removable USB or Bluetooth headset. On macOS, reset the consent first with `tccutil reset Microphone com.github.Electron` for development runs.
+
+1. Run `npm run dev:desktop`. On macOS, the Microphone panel shows **Microphone access needed**. Select **Allow Microphone** and accept the system prompt. The status changes to **Microphone ready**.
+2. Open **Input device**. Every connected input appears with a readable name, and **System default** comes first.
+3. Speak at a normal level. The bar moves with speech and falls back between words. The white peak marker holds briefly, then falls. Silence leaves the bar low but not stuck.
+4. Choose the headset, close the app and start it again. The headset is selected.
+5. Unplug the headset. The list drops it within a few seconds and the panel names the disconnected device and switches to the system default. Plug it back in. The panel returns to the headset.
+6. Mute the input in OS sound settings or with a hardware switch. The hint reads **No signal. The input is digitally silent.** when the device delivers exact zeros. Some devices deliver low noise instead. Record which.
+7. Block access. On macOS, turn TraceMate (or Electron in development) off under **Privacy & Security → Microphone** and restart. On Windows, turn off **Settings → Privacy & security → Microphone → Microphone access**. The panel shows **Microphone blocked**. **Open Settings** opens that settings page. Restore access and select **Check Again**.
+8. Disconnect every microphone, or disable them in the OS. The panel shows **No microphone**. Reconnect one and confirm it opens.
+
+Expected result: no camera or screen-capture prompt appears at any step, and the OS microphone indicator turns off after the app window closes. Record any step that differs as a failure with the observed text.
 
 ## Two-laptop protocol
 
