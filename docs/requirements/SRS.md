@@ -1,6 +1,6 @@
 # TraceMate software requirements specification
 
-**Requirements baseline 0.2.3.** [TraceMate — Features, November 30, 2026](TraceMate-Features-2026-11-30.pdf) defines product behavior. ADR 001 establishes consent-gated, independent participant microphones. The current stack uses Electron, React, TypeScript and plain CSS on the desktop, Node.js and Fastify for the API, PostgreSQL and Redis centrally, and separate Python AI workers. The source PDF's historical stack choices are recorded as such in the [architecture baseline](../architecture/overview.md). The [traceability matrix](TRACEABILITY.md) records delivery and evidence independently of requirement authority.
+**Requirements baseline 0.2.4.** [TraceMate — Features, November 30, 2026](TraceMate-Features-2026-11-30.pdf) defines product behavior. ADR 001 establishes consent-gated, independent participant microphones. The current stack uses Electron, React, TypeScript and plain CSS on the desktop, Node.js and Fastify for the API, PostgreSQL and Redis centrally, and separate Python AI workers. The source PDF's historical stack choices are recorded as such in the [architecture baseline](../architecture/overview.md). The [traceability matrix](TRACEABILITY.md) records delivery and evidence independently of requirement authority.
 
 ## Scope and operating context
 

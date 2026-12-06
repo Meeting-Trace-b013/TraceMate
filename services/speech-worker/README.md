@@ -1,6 +1,9 @@
 # Speech worker
 
-Python package `tracemate_speech`. It will hold the speech-to-text worker stages (silence removal and transcription behind a swappable interface, Task 2.19). It currently provides the speech evaluation toolkit from Task 2.16: the labelled-set format, the predeclared normalization rules and the WER/CER scoring tool used to benchmark speech models (Tasks 2.17 and 2.18).
+Python package `tracemate_speech`:
+
+- **Speech stage** (Task 2.19): silence removal with Silero VAD and transcription behind a swappable engine interface, with the Groq and Faster-Whisper fallback chain and quality guards. [ADR 013](../../docs/decisions/013-speech-stage.md)
+- **Speech evaluation toolkit** (Task 2.16): the labelled-set format, the predeclared normalization rules and the WER/CER scoring tool used to benchmark speech models (Tasks 2.17 and 2.18).
 
 ## Set up
 
@@ -15,7 +18,37 @@ ruff check .
 ruff format --check .
 ```
 
-`rapidfuzz` is optional at run time (`pip install -e ".[fast]"`). It makes alignment of long recordings fast. Without it a pure-Python aligner gives the same edit distances. CI runs the tests both with and without it.
+Optional extras:
+
+| Extra   | Adds                                                                                                                               |
+| ------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `local` | Silero VAD and local Faster-Whisper models (`pip install -e ".[dev,local]"`). A model is downloaded the first time it is used.     |
+| `fast`  | `rapidfuzz`, fast alignment of long recordings. Without it a pure-Python aligner gives the same edit distances. Included in `dev`. |
+
+Without `local`, the stage uses an energy-based speech detector and only the Groq engines.
+
+## Run the speech stage
+
+1. Copy `.env.example` to `.env` in this folder and put your Groq key in it. `.env` is ignored by Git. Never paste keys into issues, pull requests or chat.
+2. Transcribe recordings:
+
+   ```sh
+   tm-speech transcribe <recording.flac> [more files] --out <runs>/<label> --language ar --vocabulary "TraceMate, backend, Groq"
+   ```
+
+   `--language` is the project speech language: `ar` (default), `en`, `mixed` or `auto`. `--engines` overrides the chain, for example `--engines groq:whisper-large-v3` to benchmark one engine without fallbacks, or `--engines local:small`. `--engines placeholder` runs the whole stage without any model.
+
+Each recording produces `<name>.txt`, which `tm-speech-eval score` reads, and `<name>.json` with every line's track time, language, confidence and engine. The tool prints counts only. Keep the output folder outside Git because it contains transcript text.
+
+| Engine spec                   | Meaning                                                                                      |
+| ----------------------------- | -------------------------------------------------------------------------------------------- |
+| `groq:whisper-large-v3`       | Groq cloud Whisper (needs `GROQ_API_KEY`). Skipped with a warning when the key is not set    |
+| `groq:whisper-large-v3-turbo` | Faster Groq model with its own rate limits                                                   |
+| `local`                       | Best already-downloaded model of `TM_LOCAL_MODELS` (large-v3-turbo, large-v3, medium, small) |
+| `local:<model>`               | One Faster-Whisper model, downloaded if missing                                              |
+| `placeholder`                 | No model: writes `[speech 3.2s]` for every speech window                                     |
+
+The default chain is `groq:whisper-large-v3,groq:whisper-large-v3-turbo,local`. See `src/tracemate_speech/config.py` for all variables.
 
 ## Evaluate speech-to-text output
 

@@ -1,5 +1,9 @@
 # Documentation change history
 
+## 0.2.4 · 2026-12-06 · Task 2.19 speech stage
+
+Added ADR 013 for the speech stage and engine interface. FR-027 is now Implemented with synthetic and scripted-engine evidence. Real-model runs and the duplicate-pickup guard remain pending. FR-018 records the worker's language modes and vocabulary while project configuration remains Planned. Updated the implementation chapter and test strategy. [ADR 013](decisions/013-speech-stage.md) and [traceability](requirements/TRACEABILITY.md)
+
 ## 0.2.3 · 2026-12-05 · Task 2.16 speech evaluation toolkit
 
 Recorded the speech labelling rules, the `tm-norm-1` normalization and the scoring method in the test strategy and the evaluation chapter. NFR-006 is now Implemented for its speech-measurement tool. Model benchmarks and other evaluation remain pending. The implementation chapter describes the speech worker package. [Speech worker](../services/speech-worker/README.md) and [traceability](requirements/TRACEABILITY.md)

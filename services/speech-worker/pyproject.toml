@@ -4,18 +4,21 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tracemate-speech"
-version = "0.1.0"
-description = "TraceMate speech worker: speech-to-text stages and the speech evaluation toolkit"
+version = "0.2.0"
+description = "TraceMate speech worker: silence removal, transcription and the speech evaluation toolkit"
 requires-python = ">=3.11"
-dependencies = []
+dependencies = ["numpy>=1.26,<3", "soundfile>=0.12,<1", "requests>=2.31,<3"]
 
 [project.optional-dependencies]
 # rapidfuzz makes alignment of long recordings fast. Without it a pure-Python
 # aligner gives identical results, only slower.
 fast = ["rapidfuzz>=3.9,<4"]
+# Silero VAD and local Faster-Whisper models (large download on first use of a model).
+local = ["faster-whisper>=1.1,<2"]
 dev = ["pytest>=8,<10", "ruff>=0.6,<1", "rapidfuzz>=3.9,<4"]
 
 [project.scripts]
+tm-speech = "tracemate_speech.cli:main"
 tm-speech-eval = "tracemate_speech.evaluation.cli:main"
 
 [tool.setuptools.packages.find]
@@ -23,6 +26,7 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
 addopts = "-q"
 
 [tool.ruff]

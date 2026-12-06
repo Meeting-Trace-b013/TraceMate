@@ -1,0 +1,235 @@
+import numpy as np
+import pytest
+
+from tests.helpers import FixedVad, result, synthetic_track
+from tracemate_speech.audio import SAMPLE_RATE
+from tracemate_speech.engines.base import EngineUnavailable
+from tracemate_speech.engines.scripted import PlaceholderTranscriber, ScriptedTranscriber, always_unavailable
+from tracemate_speech.guards import STYLE_PROMPT
+from tracemate_speech.stage import AllEnginesUnavailable, SpeechSettings, SpeechStage, plan_windows
+from tracemate_speech.vad import EnergyVad
+
+S = SAMPLE_RATE
+
+
+def seconds(a, b):
+    return (int(a * S), int(b * S))
+
+
+class Clock:
+    def __init__(self):
+        self.now = 1000.0
+
+    def __call__(self):
+        return self.now
+
+
+def echo_engine(name="groq:whisper-large-v3", text="كلام", provider=None):
+    """One segment covering the whole window."""
+    return ScriptedTranscriber(name, lambda n, audio, *_: result((0.0, len(audio) / S, text)), provider)
+
+
+# ---- windows ----
+
+
+def test_windows_group_by_language_and_size():
+    regions = [seconds(0, 10), seconds(20, 30), seconds(40, 50), seconds(60, 70)]
+    windows = plan_windows(regions, ["ar", "ar", "en", "en"], max_window_s=300, gap_s=0.6)
+    assert [w.language for w in windows] == ["ar", "en"]
+    assert [len(w.pieces) for w in windows] == [2, 2]
+    assert [len(w.pieces) for w in plan_windows(regions, ["ar"] * 4, max_window_s=20.6, gap_s=0.6)] == [2, 2]
+    assert [len(w.pieces) for w in plan_windows(regions, ["ar"] * 4, max_window_s=20.5, gap_s=0.6)] == [1, 1, 1, 1]
+
+
+def test_windows_never_exceed_the_limit():
+    regions = [seconds(i * 30, i * 30 + 25) for i in range(30)]  # 30 regions of 25 s
+    windows = plan_windows(regions, ["ar"] * 30, max_window_s=300, gap_s=0.6)
+    assert all(w.duration_s <= 300 for w in windows)
+    assert sum(len(w.pieces) for w in windows) == 30
+    assert len(windows) == 3
+
+
+def test_window_time_maps_back_to_the_track():
+    window = plan_windows([seconds(5, 8), seconds(20, 22)], ["ar", "ar"], 300, 0.6)[0]
+    assert window.to_track_time(0.0) == pytest.approx(5.0)
+    assert window.to_track_time(2.5) == pytest.approx(7.5)
+    assert window.to_track_time(3.0 + 0.6 + 1.0) == pytest.approx(21.0)
+    assert window.to_track_time(3.3) == pytest.approx(8.0)  # inside the gap: nearest region edge
+    assert len(window.build_audio(np.zeros(30 * S, dtype=np.float32), 0.6)) == int(5.6 * S)
+
+
+# ---- stage ----
+
+
+def test_segments_land_on_the_track_timeline():
+    engine = ScriptedTranscriber(
+        "groq:whisper-large-v3",
+        lambda *_: result((0.2, 1.0, "أول جملة"), (3.8, 4.5, "تاني جملة"), model="groq:whisper-large-v3"),
+    )
+    stage = SpeechStage([engine], FixedVad([seconds(10, 13), seconds(40, 42)]))
+    out = stage.run(np.zeros(60 * S, dtype=np.float32))
+    assert [s.text for s in out.segments] == ["أول جملة", "تاني جملة"]
+    assert out.segments[0].start_s == pytest.approx(10.2)
+    assert out.segments[1].start_s == pytest.approx(40.2)  # 3.8 - 3.0 - 0.6 = 0.2 into region 2
+    assert out.segments[1].words[0].start_s == pytest.approx(40.2)
+    assert out.segments[0].engine == "groq:whisper-large-v3"
+    assert out.segments[0].confidence == pytest.approx(0.905, abs=0.001)
+    assert out.windows == 1 and out.regions == 2 and out.speech_s == pytest.approx(5.0)
+    assert engine.calls[0]["seconds"] == pytest.approx(5.6)
+
+
+def test_fixed_arabic_mode_sends_language_and_style_prompt():
+    engine = echo_engine()
+    SpeechStage([engine], FixedVad([seconds(0, 2)])).run(
+        np.zeros(3 * S, dtype=np.float32), SpeechSettings("ar", vocabulary="TraceMate")
+    )
+    assert engine.calls[0]["language"] == "ar"
+    assert engine.calls[0]["prompt"].startswith(STYLE_PROMPT) and "TraceMate" in engine.calls[0]["prompt"]
+
+
+def test_fallback_order_and_cooldown():
+    clock = Clock()
+    v3 = ScriptedTranscriber("groq:whisper-large-v3", always_unavailable("rate limit", retry_after=60))
+    turbo = echo_engine("groq:whisper-large-v3-turbo")
+    local = echo_engine("local:small", provider="local")
+    stage = SpeechStage([v3, turbo, local], FixedVad([seconds(0, 2)]), clock=clock)
+    audio = np.zeros(3 * S, dtype=np.float32)
+    first = stage.run(audio)
+    assert first.segments[0].engine == "groq:whisper-large-v3-turbo"
+    stage.run(audio)
+    assert len(v3.calls) == 1  # cooling down: not called again
+    clock.now += 61
+    stage.run(audio)
+    assert len(v3.calls) == 2
+
+
+def test_bad_key_skips_every_engine_of_that_provider():
+    v3 = ScriptedTranscriber("groq:whisper-large-v3", always_unavailable("refused", 3600, provider_wide=True))
+    turbo = echo_engine("groq:whisper-large-v3-turbo")
+    local = echo_engine("local:small", provider="local")
+    out = SpeechStage([v3, turbo, local], FixedVad([seconds(0, 2)])).run(np.zeros(3 * S, dtype=np.float32))
+    assert turbo.calls == []
+    assert out.segments[0].engine == "local:small"
+
+
+def test_all_engines_down_reports_progress_for_resume():
+    calls = {"n": 0}
+
+    def flaky(n, audio, *_):
+        calls["n"] += 1
+        if calls["n"] >= 2:
+            raise EngineUnavailable("quota", retry_after=120)
+        return result((0.0, 1.0, "أول نافذة"))
+
+    engine = ScriptedTranscriber("groq:whisper-large-v3", flaky)
+    vad = FixedVad([seconds(0, 20), seconds(30, 50)])
+    saved = {}
+    stage = SpeechStage([engine], vad, clock=Clock())
+    settings = SpeechSettings(max_window_s=25)  # forces two windows
+    with pytest.raises(AllEnginesUnavailable) as err:
+        stage.run(np.zeros(60 * S, dtype=np.float32), settings, on_window=lambda i, segs: saved.setdefault(i, segs))
+    assert err.value.window == 1 and err.value.retry_after >= 100
+    assert list(saved) == [0]
+
+    # Resume with a working engine: window 0 is reused, only window 1 is sent.
+    good = echo_engine("local:small", text="تاني نافذة", provider="local")
+    out = SpeechStage([good], vad).run(np.zeros(60 * S, dtype=np.float32), settings, completed=saved)
+    assert len(good.calls) == 1
+    assert [s.text for s in out.segments] == ["أول نافذة", "تاني نافذة"]
+
+
+def test_prompt_leak_is_redone_without_prompt():
+    def respond(n, audio, language, prompt, temperature):
+        if prompt:
+            return result((0.0, 1.0, "والمصطلحات التقنية مكتوبة بالإنجليزي backend"))
+        return result((0.0, 1.0, "هنخلص بكرة"))
+
+    engine = ScriptedTranscriber("groq:whisper-large-v3", respond)
+    out = SpeechStage([engine], FixedVad([seconds(0, 2)])).run(np.zeros(3 * S, dtype=np.float32))
+    assert [c["prompt"] is None for c in engine.calls] == [False, True]
+    assert out.segments[0].text == "هنخلص بكرة"
+
+
+def test_repetitive_output_is_retried_with_temperature():
+    def respond(n, audio, language, prompt, temperature):
+        if temperature == 0.0:
+            return result((0.0, 1.0, "quality " * 30))
+        return result((0.0, 1.0, "quality matters"))
+
+    engine = ScriptedTranscriber("groq:whisper-large-v3", respond)
+    out = SpeechStage([engine], FixedVad([seconds(0, 2)])).run(np.zeros(3 * S, dtype=np.float32))
+    assert [c["temperature"] for c in engine.calls] == [0.0, 0.3]
+    assert out.segments[0].text == "quality matters"
+
+
+def test_repetition_is_collapsed_when_the_retry_is_not_better():
+    engine = ScriptedTranscriber("groq:whisper-large-v3", lambda *_: result((0.0, 1.0, "quality, " * 30)))
+    out = SpeechStage([engine], FixedVad([seconds(0, 2)])).run(np.zeros(3 * S, dtype=np.float32))
+    assert out.segments[0].text == "quality"
+
+
+def test_hallucinations_and_silence_guesses_are_dropped():
+    def respond(*_):
+        return result((0.0, 1.0, "Thanks for watching!"), (1.0, 2.0, "كلام حقيقي"))
+
+    engine = ScriptedTranscriber("groq:whisper-large-v3", respond)
+    out = SpeechStage([engine], FixedVad([seconds(0, 3)])).run(np.zeros(4 * S, dtype=np.float32))
+    assert [s.text for s in out.segments] == ["كلام حقيقي"]
+    quiet = ScriptedTranscriber(
+        "groq:whisper-large-v3", lambda *_: result((0.0, 1.0, "مم"), avg_logprob=-1.5, no_speech_prob=0.95)
+    )
+    assert SpeechStage([quiet], FixedVad([seconds(0, 3)])).run(np.zeros(4 * S, dtype=np.float32)).segments == []
+
+
+class Detector:
+    def __init__(self, answers):
+        self.answers = list(answers)
+
+    def language_probabilities(self, audio):
+        return self.answers.pop(0)
+
+
+def test_mixed_mode_splits_windows_by_detected_language():
+    engine = echo_engine()
+    detector = Detector([[("ar", 0.6), ("en", 0.4)], [("en", 0.95)], [("ar", 0.9)]])
+    stage = SpeechStage([engine], FixedVad([seconds(0, 2), seconds(5, 7), seconds(10, 12)]), detector)
+    out = stage.run(np.zeros(15 * S, dtype=np.float32), SpeechSettings("mixed"))
+    assert [c["language"] for c in engine.calls] == ["ar", "en", "ar"]
+    assert [s.language for s in out.segments] == ["ar", "en", "ar"]
+    assert STYLE_PROMPT not in (engine.calls[1]["prompt"] or "")
+
+
+def test_missing_detector_lets_the_engine_detect_and_restricts_the_result():
+    def respond(n, audio, language, prompt, temperature):
+        return result((0.0, 1.0, "text"), language="romanian" if language is None else language)
+
+    class Broken:
+        def language_probabilities(self, audio):
+            raise RuntimeError("model missing")
+
+    engine = ScriptedTranscriber("groq:whisper-large-v3", respond)
+    out = SpeechStage([engine], FixedVad([seconds(0, 2)]), Broken()).run(
+        np.zeros(3 * S, dtype=np.float32), SpeechSettings("auto")
+    )
+    assert [c["language"] for c in engine.calls] == [None, "ar"]  # Romanian guess forced to Arabic
+    assert out.segments[0].language == "ar"
+
+
+def test_no_speech_means_no_engine_calls():
+    engine = echo_engine()
+    out = SpeechStage([engine], EnergyVad()).run(synthetic_track([("silence", 5)]))
+    assert out.segments == [] and engine.calls == []
+
+
+def test_end_to_end_with_energy_vad_and_placeholder_engine():
+    audio = synthetic_track([("silence", 1), ("speech", 2), ("silence", 3), ("speech", 1.5), ("silence", 1)])
+    out = SpeechStage([PlaceholderTranscriber()], EnergyVad()).run(audio)
+    assert out.regions == 2 and out.windows == 1
+    assert out.segments[0].text.startswith("[speech ")
+    assert out.segments[0].start_s == pytest.approx(0.75, abs=0.1)
+    assert out.vad == "energy"
+
+
+def test_stage_requires_an_engine():
+    with pytest.raises(ValueError):
+        SpeechStage([], EnergyVad())
