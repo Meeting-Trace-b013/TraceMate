@@ -188,6 +188,17 @@ export interface RecordingSession {
   captureGaps: CaptureGap[];
 }
 
+export type RecordingSessionCreate = Pick<
+  RecordingSession,
+  | 'consentId'
+  | 'startedAt'
+  | 'clockUncertaintyMs'
+  | 'mediaType'
+  | 'sampleRateHz'
+  | 'channelCount'
+  | 'muteMode'
+>;
+
 export interface AudioChunkMetadata {
   sessionId: EntityId;
   sequence: number;

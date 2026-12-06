@@ -1,4 +1,5 @@
 import { parseTcpPort } from '@tracemate/shared';
+import { isAbsolute } from 'node:path';
 import { readDatabaseConfig, type DatabaseConfig } from './database.js';
 import type { SigningKeySettings } from '../modules/auth/signing-key.js';
 
@@ -20,6 +21,7 @@ export interface ApiConfig {
   corsOrigin?: string;
   database?: DatabaseConfig;
   signingKey?: SigningKeySettings;
+  audioStorageDirectory?: string;
 }
 
 export function readApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
@@ -41,6 +43,13 @@ export function readApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     (env.NODE_ENV === 'production' ? '' : 'http://127.0.0.1:5173');
 
   const config: ApiConfig = { host, port, logLevel };
+  const audioStorageDirectory = env.API_AUDIO_STORAGE_DIRECTORY?.trim();
+  if (audioStorageDirectory) {
+    if (!isAbsolute(audioStorageDirectory)) {
+      throw new Error('API_AUDIO_STORAGE_DIRECTORY must be an absolute path.');
+    }
+    config.audioStorageDirectory = audioStorageDirectory;
+  }
   const database = readDatabaseConfig(env);
   if (database) {
     config.database = database;

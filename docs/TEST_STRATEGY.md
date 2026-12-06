@@ -104,3 +104,7 @@ For every cell, capture the OS and app or browser versions, extension version wh
 - **Release evidence.** Zero unauthorized capture/upload and zero duplicate tasks for a replayed approval are functional acceptance conditions. Quality and timing targets require a labeled baseline and team approval. A small scripted run supports the demo decision. Record the fixture size and language mix with every reported quality score.
 
 Run the current contract suite with `npm exec -- vitest run apps/api/tests/openapi.test.ts` after `npm run build:packages`. The baseline commands in the [README](../README.md) run it with all existing tests.
+
+## Audio intake verification
+
+Run the PostgreSQL suite with FFmpeg on the API host and a disposable database. The recording tests generate independent FLAC fixtures from synthetic tones. Socket HTTP covers ownership, consent, decoded format and duration limits, SHA-256 and FLAC corruption, upload conflicts, the server cutoff and simultaneous upload and withdrawal. The suite interrupts a client connection, forces storage and database failures, checks restart reconciliation and stored-file verification, and upgrades a populated Task 2.4 database. Keep media fixtures and disposable storage out of Git. Real-user deployment awaits approval of permanent deletion and backup handling for quarantined audio. [ADR 017](decisions/017-audio-chunk-intake.md)

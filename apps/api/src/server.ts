@@ -7,6 +7,7 @@ import { registerAuthentication } from './modules/auth/http.js';
 import { loadSigningKey } from './modules/auth/signing-key.js';
 import { registerMeetings } from './modules/meetings/http.js';
 import { registerProjects } from './modules/projects/http.js';
+import { registerRecordings } from './modules/recordings/http.js';
 import { registerErrorHandling } from './plugins/error-handling.js';
 import { registerHealthRoute } from './routes/health.js';
 
@@ -59,6 +60,7 @@ export function buildServer(config = readApiConfig()) {
   registerAuthentication(app, database, signingKey);
   registerProjects(app, database);
   registerMeetings(app, database, signingKey);
+  registerRecordings(app, database, config.audioStorageDirectory);
 
   return app;
 }

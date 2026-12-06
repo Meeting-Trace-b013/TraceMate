@@ -59,3 +59,7 @@ unset new_password
 ```
 
 On other shells, use a hidden input prompt and pipe the password as UTF-8 text to the same command. Success revokes all existing sessions for the account immediately. Verify with a disposable account by signing in twice, resetting its password, checking both earlier tokens receive `401`, and signing in with the replacement password. The [PostgreSQL suite](../../apps/api/tests/database.integration.ts) automates the command and these checks.
+
+### Run audio chunk intake
+
+Install FFmpeg with its native FLAC decoder and make `ffmpeg` available on the API service PATH. The database integration suite generates synthetic recordings using the same executable. Create a dedicated private directory owned by the API account on a POSIX filesystem, then set `API_AUDIO_STORAGE_DIRECTORY` to its absolute path. Run the database migrations before starting the API. Without usable storage, recording routes fail with 503. Other API modules continue to run. Keep database and volume paired and keep the volume outside served directories. Use synthetic audio until the permanent deletion policy for quarantined recordings is approved. [ADR 017](../decisions/017-audio-chunk-intake.md)

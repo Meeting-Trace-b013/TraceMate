@@ -52,3 +52,5 @@ Project settings use the existing fields: speech language (`arabic`, `english`, 
 - **Open.** Project listing order. Pages of 50 are ordered by project ID. Clients sort by creation time.
 
 [Database design](../architecture/DATABASE_DESIGN.md), [API contract](../api/CONTRACT_NOTES.md#projects-and-membership), [authorization module](../../apps/api/src/modules/projects/), [integration suite](../../apps/api/tests/projects.integration.ts)
+
+Task 2.5 adds `recordings.writeOwn` for all four project roles. Each write also checks ownership of the attendance and current matching recording consent. [ADR 017](017-audio-chunk-intake.md)

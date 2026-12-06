@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm';
 import {
+  bigint,
   check,
   foreignKey,
   index,
@@ -237,6 +238,10 @@ export const consentRecords = pgTable(
       .default(sql`clock_timestamp()`),
   },
   (table) => [
+    unique('consent_records_id_participant_unique').on(
+      table.id,
+      table.participantId,
+    ),
     unique('consent_records_participant_event_unique').on(
       table.participantId,
       table.eventNumber,
@@ -246,5 +251,92 @@ export const consentRecords = pgTable(
       'consent_records_decision_valid',
       sql`${table.decision} IN ('granted', 'declined', 'withdrawn')`,
     ),
+  ],
+);
+
+export const audioStorageIdentity = pgTable(
+  'audio_storage_identity',
+  {
+    singleton: integer().primaryKey().default(1),
+    namespace: uuid().notNull().defaultRandom(),
+  },
+  (table) => [check('audio_storage_singleton', sql`${table.singleton} = 1`)],
+);
+
+export const recordingSessions = pgTable(
+  'recording_sessions',
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    participantId: uuid('participant_id').notNull(),
+    consentId: uuid('consent_id').notNull(),
+    startedAt: timestamp('started_at', { withTimezone: true }).notNull(),
+    clockUncertaintyMs: bigint('clock_uncertainty_ms', {
+      mode: 'number',
+    }).notNull(),
+    muteMode: text('mute_mode', { enum: ['default', 'strict'] }).notNull(),
+    status: text({ enum: ['open', 'quarantined'] })
+      .notNull()
+      .default('open'),
+  },
+  (table) => [
+    foreignKey({
+      name: 'recording_sessions_consent_participant_fk',
+      columns: [table.consentId, table.participantId],
+      foreignColumns: [consentRecords.id, consentRecords.participantId],
+    }),
+    index('recording_sessions_participant_idx').on(table.participantId),
+    uniqueIndex('recording_sessions_one_open')
+      .on(table.participantId)
+      .where(sql`${table.status} = 'open'`),
+    check(
+      'recording_sessions_uncertainty_range',
+      sql`${table.clockUncertaintyMs} BETWEEN 0 AND 9007199254740991`,
+    ),
+    check(
+      'recording_sessions_status_valid',
+      sql`${table.status} IN ('open', 'quarantined')`,
+    ),
+    check(
+      'recording_sessions_mute_mode_valid',
+      sql`${table.muteMode} IN ('default', 'strict')`,
+    ),
+  ],
+);
+
+export const audioChunks = pgTable(
+  'audio_chunks',
+  {
+    sessionId: uuid('session_id')
+      .notNull()
+      .references(() => recordingSessions.id),
+    sequence: bigint({ mode: 'number' }).notNull(),
+    startOffsetMs: bigint('start_offset_ms', { mode: 'number' }).notNull(),
+    durationMs: integer('duration_ms').notNull(),
+    byteLength: integer('byte_length').notNull(),
+    sha256: text().notNull(),
+    storageKey: uuid('storage_key').notNull().unique(),
+    receivedAt: timestamp('received_at', { withTimezone: true })
+      .notNull()
+      .default(sql`clock_timestamp()`),
+  },
+  (table) => [
+    primaryKey({ columns: [table.sessionId, table.sequence] }),
+    check(
+      'audio_chunks_sequence_range',
+      sql`${table.sequence} BETWEEN 0 AND 9007199254740991`,
+    ),
+    check(
+      'audio_chunks_offset_range',
+      sql`${table.startOffsetMs} BETWEEN 0 AND 9007199254740991 - ${table.durationMs}`,
+    ),
+    check(
+      'audio_chunks_duration_range',
+      sql`${table.durationMs} BETWEEN 1 AND 30000`,
+    ),
+    check(
+      'audio_chunks_byte_length_range',
+      sql`${table.byteLength} BETWEEN 1 AND 2097152`,
+    ),
+    check('audio_chunks_sha256_valid', sql`${table.sha256} ~ '^[0-9a-f]{64}$'`),
   ],
 );

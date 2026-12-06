@@ -5,7 +5,7 @@ import type {
   ParticipantJoin,
 } from '@tracemate/contracts';
 
-function fields(
+export function fields(
   value: unknown,
   keys: string[],
 ): Record<string, unknown> | undefined {
@@ -20,7 +20,7 @@ function fields(
   }
 }
 
-function utcTimestamp(value: unknown): string | undefined {
+export function utcTimestamp(value: unknown): string | undefined {
   if (typeof value !== 'string') return;
   const match =
     /^(\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2})(?:\.(\d+))?[Zz]$/.exec(value);

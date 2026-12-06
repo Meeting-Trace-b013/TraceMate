@@ -1,5 +1,10 @@
 # Documentation change history
 
+## 0.2.10 · Task 2.5 audio chunk intake
+
+- Document server-side recording ownership, FLAC validation, upload receipts, retry behavior and the post-meeting cutoff.
+- Record private storage recovery, withdrawal quarantine and the pending deletion decision.
+
 ## 0.2.9 · 2026-12-06 · Task 2.8 microphone picker, level meter and timer
 
 Recorded the desktop microphone picker, live level meter, digital-silence value and recorded-time timer. Recorded that microphone access is no longer blanket-denied: main grants only audio-only requests from the app renderer, prompts on macOS and reports Windows privacy blocks. Added proposed ADR 016. Added desktop microphone-choice evidence to FR-006, which stays Implemented. Added level, timer and macOS permission evidence to FR-009 and FR-038, which stay Planned until recorder controls and Accessibility land. Updated the NFR-001 evidence. Added the manual microphone check to the test strategy and a Task 2.8 account to the implementation chapter. [ADR 016](decisions/016-microphone-access.md) and [traceability](requirements/TRACEABILITY.md#task-28--microphone-picker-level-meter-and-timer)
