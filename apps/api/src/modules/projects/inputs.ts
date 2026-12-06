@@ -16,6 +16,7 @@ export const maxProjectNameLength = 100;
 const speechLanguages = ['arabic', 'english', 'mixed', 'auto'] as const;
 const summaryLanguages = ['meeting_language', 'arabic', 'english'] as const;
 const controlCharacters = /\p{Cc}/u;
+const unpairedSurrogate = /\p{Surrogate}/u;
 const idempotencyKeyFormat = /^[ -~]{1,128}$/u;
 
 function asObject(value: unknown): Record<string, unknown> | undefined {
@@ -92,7 +93,10 @@ export function readAiSettings(value: unknown): AiSettingsResult {
   const entries = (vocabulary as string[]).map((entry) => entry.trim());
   if (
     entries.length > maxVocabularyEntries ||
-    entries.some((entry) => !isText(entry, maxVocabularyLength)) ||
+    entries.some(
+      (entry) =>
+        unpairedSurrogate.test(entry) || !isText(entry, maxVocabularyLength),
+    ) ||
     new Set(entries).size !== entries.length
   ) {
     return { kind: 'invalid_vocabulary' };

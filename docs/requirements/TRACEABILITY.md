@@ -1,6 +1,6 @@
 # Requirements traceability matrix
 
-**Requirements baseline 0.2.4.** [TraceMate — Features (November 30, 2026)](TraceMate-Features-2026-11-30.pdf) supplies product scope. Page links refer to the PDF's printed page numbers. Foundation entries retain their prior evidence. **Planned** means implementation or acceptance evidence is pending. **Implemented** means inspectable code exists. **Verified** means passing evidence covers the stated acceptance condition.
+**Requirements baseline 0.2.6.** [TraceMate — Features (November 30, 2026)](TraceMate-Features-2026-11-30.pdf) supplies product scope. Page links refer to the PDF's printed page numbers. Foundation entries retain their prior evidence. **Planned** means implementation or acceptance evidence is pending. **Implemented** means inspectable code exists. **Verified** means passing evidence covers the stated acceptance condition.
 
 Implementation work packages below are descriptions for planning. Replace them with issue and PR links as work lands. A passing OpenAPI schema test verifies draft shape consistency. It does not verify the proposed feature. The [test strategy](../TEST_STRATEGY.md) describes the future run conditions.
 
@@ -14,7 +14,9 @@ The v1 account API implements the server portion of FR-003. Real PostgreSQL test
 
 ## Task 2.3 · Projects, members and four roles
 
-The v1 project API implements the project, membership and settings portions of FR-004, FR-018 and NFR-002. One reusable server-side check reads the caller's current role and applies the capability matrix. Real PostgreSQL tests cover creation, the four roles, outsider 404s, escalation attempts, duplicate and concurrent membership changes, settings validation, migration upgrade and the database ownership rules. The entries stay **Implemented**. They become **Verified** when the passing CI run for the merged PR is linked here. Ownership transfer, member removal and the later meeting, review and chat permissions remain planned. [ADR 014](../decisions/014-project-authorization.md), [projects suite](../../apps/api/tests/projects.integration.ts), [unit tests](../../apps/api/tests/projects.test.ts)
+The v1 project API implements the project, membership and settings portions of FR-004, FR-018 and NFR-002. One server-side check reads the caller's current role and applies the capability matrix. The original Task 2.3 PR passed the cross-platform and PostgreSQL jobs on its final commit. This evidence covers the project API, including creation, the four roles, outsider 404s, membership changes, settings validation, migration upgrade and ownership constraints. [PR #13 CI](https://github.com/Meeting-Trace-b013/TraceMate/actions/runs/47657832147), [ADR 014](../decisions/014-project-authorization.md)
+
+The post-merge live HTTP tests reproduce UUID retry failures, malformed Unicode vocabulary acceptance and request parsing before authorization. The follow-up passed five socket-based regression tests against disposable PostgreSQL on 2026-12-06. They cover UUID casing, legacy retry records, conflicts and concurrent writes, multilingual vocabulary round trips and response ordering for scoped writes. The project API evidence is limited to these routes. Ownership transfer and member removal remain open. Worker use of stored settings and authorization for later meeting, review and chat routes remain pending. [Projects integration suite](../../apps/api/tests/projects.integration.ts), [test strategy](../TEST_STRATEGY.md#continuous-verification)
 
 ## Task 2.16 · Speech evaluation toolkit
 

@@ -1,5 +1,9 @@
 # Documentation change history
 
+## 0.2.6 · 2026-12-06 · Task 2.3 review fixes
+
+Recorded the original PR's passing CI evidence and the follow-up live HTTP regressions for canonical UUID retries, well-formed vocabulary and authorization before request parsing. Aligned the project contract, persistence notes and thesis implementation chapter. [Traceability](requirements/TRACEABILITY.md#task-23--projects-members-and-four-roles) and [ADR 014](decisions/014-project-authorization.md)
+
 ## Repository workflow · 2026-12-06 · Checklist sync
 
 Documented the GitHub merge trigger, Google Sheets setup, recovery and verification for the team checklist. [Git workflow](development/GIT_WORKFLOW.md#sync-the-shared-task-checklist) and [test strategy](TEST_STRATEGY.md#continuous-verification)

@@ -209,6 +209,325 @@ describe('projects, membership and roles', () => {
   const countRows = async (table: typeof projects | typeof projectMembers) =>
     (await database.select().from(table)).length;
 
+  describe('post-merge live HTTP regressions', () => {
+    const projectId = '83a376b2-aece-464e-8e9c-6cd355f35bf7';
+    const uppercaseId = projectId.toUpperCase();
+    const mixedCaseId = '83A376b2-Aece-464e-8e9C-6cd355F35bf7';
+    let origin: string;
+
+    beforeEach(async () => {
+      origin = await app.listen({ host: '127.0.0.1', port: 0 });
+    });
+
+    async function request(
+      actor: Actor | null,
+      method: 'GET' | 'POST' | 'PUT',
+      path: string,
+      body?: string,
+      headers: Record<string, string> = {},
+    ) {
+      const response = await fetch(origin + path, {
+        method,
+        signal: AbortSignal.timeout(3_000),
+        headers: {
+          ...(actor ? { authorization: `Bearer ${actor.token}` } : {}),
+          ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+          ...headers,
+        },
+        body,
+      });
+      const responseBody: unknown = await response.json();
+      return { status: response.status, body: responseBody };
+    }
+
+    async function createOwnerWithFixedProject() {
+      const owner = await createActor('owner');
+      await database.transaction(async (transaction) => {
+        await transaction
+          .insert(projects)
+          .values({ id: projectId, name: 'Fixed project' });
+        await transaction.insert(projectMembers).values({
+          projectId,
+          userId: owner.id,
+          roleKey: 'owner',
+        });
+      });
+      return owner;
+    }
+
+    it('replays membership per logical project regardless of UUID casing', async () => {
+      const owner = await createOwnerWithFixedProject();
+      const guest = await createActor('guest');
+      const other = await createProject(owner, 'Other project');
+      const key = withKey('cased-retry');
+      const input = JSON.stringify({ email: guest.email, roleKey: 'member' });
+      const first = await request(
+        owner,
+        'POST',
+        projectUrl(uppercaseId, '/members'),
+        input,
+        key,
+      );
+      expect(first.status).toBe(201);
+
+      for (const id of [projectId, mixedCaseId]) {
+        const replay = await request(
+          owner,
+          'POST',
+          projectUrl(id, '/members'),
+          input,
+          key,
+        );
+        expect(replay).toEqual(first);
+      }
+      const [retry] = await database
+        .select({ resource: idempotencyKeys.resource })
+        .from(idempotencyKeys)
+        .where(eq(idempotencyKeys.key, 'cased-retry'));
+      expect(retry?.resource).toBe(projectId);
+
+      const changedInput = JSON.stringify({
+        email: guest.email,
+        roleKey: 'reviewer',
+      });
+      const conflict = await request(
+        owner,
+        'POST',
+        projectUrl(uppercaseId, '/members'),
+        changedInput,
+        key,
+      );
+      expect(conflict.status).toBe(409);
+      expect(conflict.body).toMatchObject({ code: 'idempotency_key_conflict' });
+
+      const otherResult = await request(
+        owner,
+        'POST',
+        projectUrl(other, '/members'),
+        changedInput,
+        key,
+      );
+      expect(otherResult.status).toBe(201);
+      expect(otherResult.body).toMatchObject({
+        projectId: other.id,
+        roleKey: 'reviewer',
+      });
+      expect(await storedRoles(projectId)).toEqual({
+        [owner.id]: 'owner',
+        [guest.id]: 'member',
+      });
+    });
+
+    it('commits one membership for concurrent retries with mixed UUID casing', async () => {
+      const owner = await createOwnerWithFixedProject();
+      const guest = await createActor('guest');
+      const key = withKey('cased-concurrent');
+      const input = JSON.stringify({ email: guest.email, roleKey: 'member' });
+      const retries = [
+        projectId,
+        uppercaseId,
+        mixedCaseId,
+        uppercaseId,
+        projectId,
+      ];
+      const results = await Promise.all(
+        retries.map((id) =>
+          request(owner, 'POST', projectUrl(id, '/members'), input, key),
+        ),
+      );
+      expect(results.map(({ status }) => status)).toEqual(
+        retries.map(() => 201),
+      );
+      for (const result of results) {
+        expect(result.body).toEqual(results[0]?.body);
+      }
+      expect(await countRows(projectMembers)).toBe(2);
+    });
+
+    it('prefers a canonical retry record or the oldest persisted case variant', async () => {
+      const owner = await createOwnerWithFixedProject();
+      const firstGuest = await createActor('first');
+      const secondGuest = await createActor('second');
+      const input = JSON.stringify({
+        email: firstGuest.email,
+        roleKey: 'member',
+      });
+      const otherInput = JSON.stringify({
+        email: secondGuest.email,
+        roleKey: 'member',
+      });
+      const endpoint = projectUrl(projectId, '/members');
+      const first = await request(
+        owner,
+        'POST',
+        endpoint,
+        input,
+        withKey('old-key'),
+      );
+      expect(first.status).toBe(201);
+      const second = await request(
+        owner,
+        'POST',
+        endpoint,
+        otherInput,
+        withKey('other-key'),
+      );
+      expect(second.status).toBe(201);
+
+      await database
+        .update(idempotencyKeys)
+        .set({
+          resource: uppercaseId,
+          createdAt: new Date('2026-01-01T00:00:00Z'),
+        })
+        .where(eq(idempotencyKeys.key, 'old-key'));
+      await database
+        .update(idempotencyKeys)
+        .set({
+          resource: mixedCaseId,
+          key: 'old-key',
+          createdAt: new Date('2026-01-02T00:00:00Z'),
+        })
+        .where(eq(idempotencyKeys.key, 'other-key'));
+
+      expect(
+        await request(owner, 'POST', endpoint, input, withKey('old-key')),
+      ).toEqual(first);
+      const conflict = await request(
+        owner,
+        'POST',
+        projectUrl(mixedCaseId, '/members'),
+        otherInput,
+        withKey('old-key'),
+      );
+      expect(conflict.status).toBe(409);
+      expect(conflict.body).toMatchObject({ code: 'idempotency_key_conflict' });
+
+      await database
+        .update(idempotencyKeys)
+        .set({ resource: projectId })
+        .where(
+          and(
+            eq(idempotencyKeys.resource, mixedCaseId),
+            eq(idempotencyKeys.key, 'old-key'),
+          ),
+        );
+      expect(
+        await request(
+          owner,
+          'POST',
+          projectUrl(uppercaseId, '/members'),
+          otherInput,
+          withKey('old-key'),
+        ),
+      ).toEqual(second);
+      expect(await countRows(projectMembers)).toBe(3);
+    });
+
+    it('rejects malformed Unicode and duplicate vocabulary while round-tripping valid terms', async () => {
+      const owner = await createActor('owner');
+      const project = await createProject(owner);
+      const path = projectUrl(project, '/ai-settings');
+      const vocabulary = ['جامعة', 'API', 'مهندس API', '𐐷', '🧪'];
+      const settings = {
+        ...defaultSettings,
+        speechLanguage: 'mixed',
+        vocabulary,
+      };
+      const updated = await request(
+        owner,
+        'PUT',
+        path,
+        JSON.stringify(settings),
+      );
+      expect(updated).toEqual({ status: 200, body: settings });
+
+      for (const invalid of [
+        ['\ud800', '\ud801'],
+        ['\udfff'],
+        ['\udfff\ud800'],
+        ['prefix\ud800suffix'],
+        ['جامعة', '  جامعة  '],
+      ]) {
+        const response = await request(
+          owner,
+          'PUT',
+          path,
+          JSON.stringify({ ...settings, vocabulary: invalid }),
+        );
+        expect(response.status).toBe(422);
+        expect(response.body).toMatchObject({ code: 'invalid_vocabulary' });
+      }
+
+      const persisted = await request(owner, 'GET', projectUrl(project));
+      expect(persisted.status).toBe(200);
+      expect(persisted.body).toMatchObject({ aiSettings: settings });
+      const [row] = await database
+        .select({ vocabulary: projects.vocabulary })
+        .from(projects)
+        .where(eq(projects.id, project.id));
+      expect(row?.vocabulary).toEqual(vocabulary);
+    });
+
+    it('authenticates and checks project capabilities before parsing scoped write bodies', async () => {
+      const { owner, member, project } = await projectWithAllRoles();
+      const outsider = await createActor('outsider');
+      const unknown = randomUUID();
+      const routes = [
+        { method: 'POST', suffix: '/members', limit: 4_096 },
+        { method: 'PUT', suffix: `/members/${member.id}`, limit: 4_096 },
+        { method: 'PUT', suffix: '/ai-settings', limit: 131_072 },
+      ] as const;
+      for (const { method, suffix, limit } of routes) {
+        const path = projectUrl(project, suffix);
+        for (const { body, type, status, code } of [
+          {
+            body: '{',
+            type: 'application/json',
+            status: 400,
+            code: 'invalid_input',
+          },
+          {
+            body: 'plain text',
+            type: 'text/plain',
+            status: 415,
+            code: 'unsupported_media_type',
+          },
+          {
+            body: JSON.stringify('x'.repeat(limit)),
+            type: 'application/json',
+            status: 413,
+            code: 'body_too_large',
+          },
+        ]) {
+          const headers = { 'content-type': type };
+          const denied = await request(outsider, method, path, body, headers);
+          expect(denied.status).toBe(404);
+          expect(denied.body).toMatchObject({ code: 'project_not_found' });
+          expect(
+            await request(
+              outsider,
+              method,
+              projectUrl(unknown, suffix),
+              body,
+              headers,
+            ),
+          ).toEqual(denied);
+          expect(
+            (await request(member, method, path, body, headers)).status,
+          ).toBe(403);
+          expect(
+            (await request(null, method, path, body, headers)).status,
+          ).toBe(401);
+          const authorized = await request(owner, method, path, body, headers);
+          expect(authorized.status).toBe(status);
+          expect(authorized.body).toMatchObject({ code });
+        }
+      }
+      expect(await countRows(projectMembers)).toBe(4);
+    });
+  });
+
   describe('project creation and retrieval', () => {
     it('creates a project whose creator is the only owner and applies default settings', async () => {
       const owner = await createActor('owner');

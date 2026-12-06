@@ -60,7 +60,7 @@ export async function findProjectRole(
 }
 
 /**
- * Fastify preHandler for every route under /projects/:projectId.
+ * Fastify hook for every route under /projects/:projectId.
  * Run it after app.authenticate. Order of outcomes:
  * malformed project ID -> 400, outsider or unknown project -> 404,
  * member without the capability -> 403, otherwise request.projectAccess is set.
@@ -79,10 +79,13 @@ export function requireProjectCapability(
         'Project access is unavailable.',
       );
     }
-    const { projectId } = request.params as { projectId?: unknown };
-    if (!isUuid(projectId)) {
+    const { projectId: rawProjectId } = request.params as {
+      projectId?: unknown;
+    };
+    if (!isUuid(rawProjectId)) {
       return sendError(reply, 400, 'invalid_input', 'Project ID is invalid.');
     }
+    const projectId = rawProjectId.toLowerCase();
 
     let role: ProjectRoleKey | undefined;
     try {

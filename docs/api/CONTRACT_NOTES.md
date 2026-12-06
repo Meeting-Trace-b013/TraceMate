@@ -25,9 +25,11 @@ Account requests accept JSON. The server trims and lowercases emails, returns `4
 | `PUT /api/v1/projects/{projectId}/members/{userId}` | Owner       | `201` created or `200` replaced or repeated  |
 | `PUT /api/v1/projects/{projectId}/ai-settings`      | Owner       | `200` settings                               |
 
-The server reads the caller's role from PostgreSQL on every request. Non-members receive `404 project_not_found`, identical to an unknown project and returned before body validation. A member without the capability receives `403 forbidden`. A malformed ID returns `400 invalid_input`. Both creation operations require an `Idempotency-Key` header. Replays return the original status and body. A changed request under the same key returns `409 idempotency_key_conflict`. List pages hold 50 items and the `nextCursor` is opaque. Project responses use `Cache-Control: no-store`.
+The server reads the caller's role from PostgreSQL on every request. For scoped writes it authenticates and authorizes before checking the media type or parsing the request body. Non-members receive the same `404 project_not_found` as for an unknown project. A member without the capability receives `403 forbidden`. A malformed ID returns `400 invalid_input`. Authorized writes accept JSON and enforce a body limit of 4096 bytes for membership and 131072 bytes for AI settings.
 
-The owner role cannot be assigned or changed. Ownership transfer is not defined, so the API returns `422 ownership_transfer_unsupported` or `422 owner_role_immutable`. An unregistered email or unknown account returns `404 account_not_found`. A duplicate membership returns `409 already_member`. Vocabulary violations return `422 invalid_vocabulary`. [ADR 014](../decisions/014-project-authorization.md)
+Both creation operations require an `Idempotency-Key` header. Replays return the original status and body. A changed request under the same key returns `409 idempotency_key_conflict`. Uppercase, lowercase and mixed-case UUIDs identify the same project for membership retries, including records written before canonicalization. List pages hold 50 items and the `nextCursor` is opaque. Project responses use `Cache-Control: no-store`.
+
+The owner role cannot be assigned or changed. Ownership transfer is not defined, so the API returns `422 ownership_transfer_unsupported` or `422 owner_role_immutable`. An unregistered email or unknown account returns `404 account_not_found`. A duplicate membership returns `409 already_member`. Vocabulary entries must be well-formed Unicode and unique after trimming. Vocabulary violations return `422 invalid_vocabulary`. [ADR 014](../decisions/014-project-authorization.md)
 
 ## Wire vocabulary
 

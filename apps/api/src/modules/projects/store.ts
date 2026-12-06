@@ -5,7 +5,7 @@ import type {
   ProjectMember,
   ProjectRoleKey,
 } from '@tracemate/contracts';
-import { and, asc, eq, gt } from 'drizzle-orm';
+import { and, asc, eq, gt, sql } from 'drizzle-orm';
 import type { ApiDatabase } from '../../db/connection.js';
 import {
   idempotencyKeys,
@@ -19,6 +19,9 @@ import { encodeCursor, pageSize } from './inputs.js';
 type Transaction = Parameters<Parameters<ApiDatabase['transaction']>[0]>[0];
 type ProjectRow = typeof projects.$inferSelect;
 type MemberRow = typeof projectMembers.$inferSelect;
+type RetryRow = typeof idempotencyKeys.$inferSelect;
+
+const addMemberOperation = 'addProjectMemberByEmail';
 
 /** A rejected outcome. The service maps `code` to an HTTP error. */
 export interface Failure {
@@ -91,6 +94,24 @@ export type IdempotentResult<T> =
   | { kind: 'replay'; status: 200 | 201; body: T }
   | { kind: 'key_conflict' };
 
+function replayRetry<T>(
+  record: RetryRow | undefined,
+  digest: string,
+): IdempotentResult<T> {
+  if (
+    !record ||
+    record.requestDigest !== digest ||
+    record.responseStatus === null
+  ) {
+    return { kind: 'key_conflict' };
+  }
+  return {
+    kind: 'replay',
+    status: record.responseStatus as 200 | 201,
+    body: record.responseBody as T,
+  };
+}
+
 /**
  * Runs `work` once per (actor, operation, resource, key). The key row is
  * committed with the write, so concurrent retries produce a single result.
@@ -103,6 +124,38 @@ async function runIdempotent<T>(
 ): Promise<IdempotentResult<T>> {
   try {
     return await database.transaction(async (transaction) => {
+      const keyScope = and(
+        eq(idempotencyKeys.actorId, scope.actorId),
+        eq(idempotencyKeys.operation, scope.operation),
+        eq(idempotencyKeys.key, scope.key),
+      );
+      const canonicalScope = and(
+        keyScope,
+        eq(idempotencyKeys.resource, scope.resource),
+      );
+
+      if (scope.operation === addMemberOperation) {
+        // Earlier releases used the URL spelling as a text key. Keep those
+        // results readable without rewriting them. An existing canonical row
+        // takes precedence, followed by the oldest stored alias.
+        const [existing] = await transaction
+          .select()
+          .from(idempotencyKeys)
+          .where(
+            and(
+              keyScope,
+              sql`lower(${idempotencyKeys.resource}) = ${scope.resource}`,
+            ),
+          )
+          .orderBy(
+            sql`${idempotencyKeys.resource} <> ${scope.resource}`,
+            asc(idempotencyKeys.createdAt),
+            asc(idempotencyKeys.resource),
+          )
+          .limit(1);
+        if (existing) return replayRetry<T>(existing, scope.digest);
+      }
+
       const claimed = await transaction
         .insert(idempotencyKeys)
         .values({
@@ -119,26 +172,8 @@ async function runIdempotent<T>(
         const [existing] = await transaction
           .select()
           .from(idempotencyKeys)
-          .where(
-            and(
-              eq(idempotencyKeys.actorId, scope.actorId),
-              eq(idempotencyKeys.operation, scope.operation),
-              eq(idempotencyKeys.resource, scope.resource),
-              eq(idempotencyKeys.key, scope.key),
-            ),
-          );
-        if (
-          !existing ||
-          existing.requestDigest !== scope.digest ||
-          existing.responseStatus === null
-        ) {
-          return { kind: 'key_conflict' } as const;
-        }
-        return {
-          kind: 'replay',
-          status: existing.responseStatus as 200 | 201,
-          body: existing.responseBody as T,
-        } as const;
+          .where(canonicalScope);
+        return replayRetry<T>(existing, scope.digest);
       }
 
       const outcome = await work(transaction);
@@ -146,14 +181,7 @@ async function runIdempotent<T>(
       await transaction
         .update(idempotencyKeys)
         .set({ responseStatus: outcome.status, responseBody: outcome.body })
-        .where(
-          and(
-            eq(idempotencyKeys.actorId, scope.actorId),
-            eq(idempotencyKeys.operation, scope.operation),
-            eq(idempotencyKeys.resource, scope.resource),
-            eq(idempotencyKeys.key, scope.key),
-          ),
-        );
+        .where(canonicalScope);
       return outcome;
     });
   } catch (error) {
@@ -288,7 +316,7 @@ export function addMemberByEmail(
     database,
     {
       actorId,
-      operation: 'addProjectMemberByEmail',
+      operation: addMemberOperation,
       resource: projectId,
       key,
       digest: digestRequest(input),
