@@ -13,9 +13,15 @@ import {
   type Meeting,
   type MeetingParticipant,
   type MeetingRecordingCoverage,
+  type MemberAddByEmail,
+  type MemberUpsert,
   type ProcessingJob,
   type Project,
+  type ProjectAiSettings,
+  type ProjectCreate,
   type ProjectMember,
+  type ProjectMemberPage,
+  type ProjectPage,
   type RecorderPresence,
   type RecordingHeartbeat,
   type RecordingSession,
@@ -119,6 +125,36 @@ const examples = {
     roleKey: 'member',
     joinedAt: now,
   } satisfies ProjectMember,
+  ProjectCreate: { name: 'Test project' } satisfies ProjectCreate,
+  ProjectAiSettings: {
+    speechLanguage: 'mixed',
+    summaryLanguage: 'english',
+    vocabulary: ['TraceMate'],
+  } satisfies ProjectAiSettings,
+  MemberAddByEmail: {
+    email: 'member@example.test',
+    roleKey: 'leader',
+  } satisfies MemberAddByEmail,
+  MemberUpsert: { roleKey: 'reviewer' } satisfies MemberUpsert,
+  ProjectPage: {
+    items: [
+      {
+        id,
+        name: 'Test project',
+        createdAt: now,
+        aiSettings: {
+          speechLanguage: 'arabic',
+          summaryLanguage: 'meeting_language',
+          vocabulary: [],
+        },
+      },
+    ],
+    nextCursor: null,
+  } satisfies ProjectPage,
+  ProjectMemberPage: {
+    items: [{ projectId: id, userId: id, roleKey: 'member', joinedAt: now }],
+    nextCursor: 'opaque-cursor',
+  } satisfies ProjectMemberPage,
   Meeting: {
     id,
     projectId: id,
@@ -240,7 +276,7 @@ describe('v1 design contracts', () => {
     }
   });
 
-  it('declares access policies and identifies the implemented health and account routes', () => {
+  it('declares access policies and identifies the implemented health, account and project routes', () => {
     expect(api.security).toEqual([{ bearerAuth: [] }]);
     const implemented = new Set([
       'getHealth',
@@ -248,6 +284,13 @@ describe('v1 design contracts', () => {
       'signIn',
       'signOut',
       'getCurrentUser',
+      'listProjects',
+      'createProject',
+      'getProject',
+      'listMembers',
+      'addProjectMemberByEmail',
+      'setMembership',
+      'setProjectAiSettings',
     ]);
     for (const [path, resource] of Object.entries(api.paths ?? {})) {
       for (const method of ['get', 'post', 'put', 'patch', 'delete'] as const) {
@@ -270,6 +313,38 @@ describe('v1 design contracts', () => {
           if (!live) expect(operation.responses).toHaveProperty('403');
         }
       }
+    }
+  });
+
+  it('bounds project names and vocabulary like the server and documents the owner-only routes', () => {
+    expect(validate('ProjectCreate', { name: 'x'.repeat(101) })).toBe(false);
+    expect(
+      validate('ProjectAiSettings', {
+        ...examples.ProjectAiSettings,
+        vocabulary: Array.from({ length: 201 }, (_, index) => `term-${index}`),
+      }),
+    ).toBe(false);
+    expect(
+      validate('ProjectAiSettings', {
+        ...examples.ProjectAiSettings,
+        vocabulary: ['same', 'same'],
+      }),
+    ).toBe(false);
+    expect(
+      validate('MemberAddByEmail', {
+        email: 'x@example.test',
+        roleKey: 'admin',
+      }),
+    ).toBe(false);
+    for (const [path, method] of [
+      ['/projects/{projectId}/members', 'post'],
+      ['/projects/{projectId}/members/{userId}', 'put'],
+      ['/projects/{projectId}/ai-settings', 'put'],
+    ] as const) {
+      expect(api.paths?.[path]?.[method]).toMatchObject({
+        'x-authorization': 'Project owner',
+        'x-tracemate-status': 'implemented',
+      });
     }
   });
 

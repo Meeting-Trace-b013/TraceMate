@@ -44,7 +44,7 @@ The board has **To do**, **In progress**, **Blocked**, and **Completed**, with *
 - **Client.** The implemented Electron shell checks API health through a narrow preload bridge. The required recorder uses independent microphone tracks, a SQLite journal, 16 kHz mono FLAC files, and a local browser-extension boundary. Verify adapters and capture on supported platforms.
 - **API and storage.** The proposed API uses authenticated JSON, binary FLAC chunk uploads and polling. Keep original uploaded bytes and their checksums in private storage. PostgreSQL maintains durable state. Redis coordinates background processing.
 - **Workers and project chat.** Workers decode and align captured FLAC, then transcribe, extract, summarize and validate. Chat searches authorized project records with cited answers and keyword fallback. See the [system architecture](../architecture/SYSTEM_ARCHITECTURE.md).
-- **Delivery and evidence.** The health endpoint, desktop shell, local services, PostgreSQL persistence, and server account API are implemented. Project authorization and later product features are planned. Product requirements, chosen draft wire shapes, remaining policies and verification results have separate status.
+- **Delivery and evidence.** The health endpoint, desktop shell, local services, PostgreSQL persistence, server account API, and project membership with role-based authorization are implemented. Ownership transfer, member removal and later product features are planned. Product requirements, chosen draft wire shapes, remaining policies and verification results have separate status.
 
 ## Requirements and acceptance
 
