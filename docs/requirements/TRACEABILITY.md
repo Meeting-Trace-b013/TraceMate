@@ -1,6 +1,6 @@
 # Requirements traceability matrix
 
-**Requirements baseline 0.2.8.** [TraceMate — Features (November 30, 2026)](TraceMate-Features-2026-11-30.pdf) supplies product scope. Page links refer to the PDF's printed page numbers. Foundation entries retain their prior evidence. **Planned** means implementation or acceptance evidence is pending. **Implemented** means inspectable code exists. **Verified** means passing evidence covers the stated acceptance condition.
+**Requirements baseline 0.2.9.** [TraceMate — Features (November 30, 2026)](TraceMate-Features-2026-11-30.pdf) supplies product scope. Page links refer to the PDF's printed page numbers. Foundation entries retain their prior evidence. **Planned** means implementation or acceptance evidence is pending. **Implemented** means inspectable code exists. **Verified** means passing evidence covers the stated acceptance condition.
 
 Implementation work packages below are descriptions for planning. Replace them with issue and PR links as work lands. A passing OpenAPI schema test verifies draft shape consistency. It does not verify the proposed feature. The [test strategy](../TEST_STRATEGY.md) describes the future run conditions.
 
@@ -22,10 +22,11 @@ The post-merge live HTTP tests reproduce UUID retry failures, malformed Unicode 
 
 The server implements the meeting lifecycle and the attendance and consent portions of FR-005–008 and NFR-002. Live HTTP tests exercise role scope, concurrent scheduling and transitions, repeated joins, notice versioning, decision replay, participant isolation, API restart and migration upgrade. Server-side consent persists independently of attendance. Desktop notice presentation, microphone selection and capture enforcement, along with upload and withdrawal propagation, require later evidence. [ADR 015](../decisions/015-meetings-and-consent.md) and [live PostgreSQL tests](../../apps/api/tests/meetings.integration.ts)
 
+The post-merge review fixes verify that signed meeting and attendance cursors stay within their original resource scope. The follow-up tests also check schema and HTTP agreement for nonblank titles and RFC 3339 UTC scheduling input, including lowercase separators. [Live HTTP cases](../../apps/api/tests/meetings.integration.ts) and [OpenAPI schema tests](../../apps/api/tests/openapi.test.ts)
+
 ## Task 2.8 · Microphone picker, level meter and timer
 
 The desktop implements the microphone-choice portion of [FR-006](SRS.md#fr-006), the level and recorded-time portions of [FR-009](SRS.md#fr-009) and the macOS microphone prompt and Open settings portions of [FR-038](SRS.md#fr-038). Main grants only audio-only media requests from the app renderer's main frame and keeps every other permission denied, extending [NFR-001](SRS.md#nfr-001). Unit tests use fakes for `navigator.mediaDevices`, Web Audio, Electron permission requests and `systemPreferences`. They cover the level calculation, digital-silence detection, the timer with fake timers, saved-device fallback, devices being added or removed, the permission handlers and OS access. Real-hardware results are pending the [manual microphone check](../TEST_STRATEGY.md#microphone-picker-manual-check). FLAC capture, the SQLite journal, Pause, Resume, Stop and mute detection remain with Tasks 2.9–2.12. [ADR 016](../decisions/016-microphone-access.md), [permission tests](../../apps/desktop/tests/permissions.test.ts), [picker tests](../../apps/desktop/tests/microphone-picker.test.ts)
-The post-merge review fixes verify that signed meeting and attendance cursors stay within their original resource scope. The follow-up tests also check schema and HTTP agreement for nonblank titles and RFC 3339 UTC scheduling input, including lowercase separators. [Live HTTP cases](../../apps/api/tests/meetings.integration.ts) and [OpenAPI schema tests](../../apps/api/tests/openapi.test.ts)
 
 ## Task 2.16 · Speech evaluation toolkit
 
