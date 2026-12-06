@@ -35,7 +35,7 @@ If you changed the Compose defaults or ports, adjust the test URL as well. In Po
 
 ## Projects and roles
 
-After signing in, create a project with `POST /api/v1/projects` and an `Idempotency-Key` header. The caller becomes the only owner. The owner adds registered accounts with `POST /api/v1/projects/{projectId}/members` and changes roles with `PUT /api/v1/projects/{projectId}/members/{userId}`. An account outside the project receives 404 for every project route. [OpenAPI](../api/openapi.yaml) and [ADR 013](../decisions/013-project-authorization.md)
+After signing in, create a project with `POST /api/v1/projects` and an `Idempotency-Key` header. The caller becomes the only owner. The owner adds registered accounts with `POST /api/v1/projects/{projectId}/members` and changes roles with `PUT /api/v1/projects/{projectId}/members/{userId}`. An account outside the project receives 404 for every project route. [OpenAPI](../api/openapi.yaml) and [ADR 014](../decisions/014-project-authorization.md)
 
 Run the project tests with `npm test` for the unit tests and `npm run test:db` for the PostgreSQL suites. In PowerShell, set `$env:TEST_DATABASE_URL` as described above when PostgreSQL uses a non-default port. Docker Compose reads `.env` from the `infra` folder. Set `$env:POSTGRES_PORT` in the shell to change the published PostgreSQL port.
 

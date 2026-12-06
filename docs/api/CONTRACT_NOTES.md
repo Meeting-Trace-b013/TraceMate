@@ -27,7 +27,7 @@ Account requests accept JSON. The server trims and lowercases emails, returns `4
 
 The server reads the caller's role from PostgreSQL on every request. Non-members receive `404 project_not_found`, identical to an unknown project and returned before body validation. A member without the capability receives `403 forbidden`. A malformed ID returns `400 invalid_input`. Both creation operations require an `Idempotency-Key` header. Replays return the original status and body. A changed request under the same key returns `409 idempotency_key_conflict`. List pages hold 50 items and the `nextCursor` is opaque. Project responses use `Cache-Control: no-store`.
 
-The owner role cannot be assigned or changed. Ownership transfer is not defined, so the API returns `422 ownership_transfer_unsupported` or `422 owner_role_immutable`. An unregistered email or unknown account returns `404 account_not_found`. A duplicate membership returns `409 already_member`. Vocabulary violations return `422 invalid_vocabulary`. [ADR 013](../decisions/013-project-authorization.md)
+The owner role cannot be assigned or changed. Ownership transfer is not defined, so the API returns `422 ownership_transfer_unsupported` or `422 owner_role_immutable`. An unregistered email or unknown account returns `404 account_not_found`. A duplicate membership returns `409 already_member`. Vocabulary violations return `422 invalid_vocabulary`. [ADR 014](../decisions/014-project-authorization.md)
 
 ## Wire vocabulary
 

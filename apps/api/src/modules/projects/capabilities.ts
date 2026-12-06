@@ -10,7 +10,7 @@ export const projectRoles = [
 const everyRole = projectRoles;
 
 /**
- * Approved capability matrix (SRS "Actors and use cases", ADR 006 and ADR 013).
+ * Approved capability matrix (SRS "Actors and use cases", ADR 006 and ADR 014).
  * Each future task adds its own capability here when it implements the route.
  * A capability that is absent from this table is denied to every role.
  */
