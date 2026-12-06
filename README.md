@@ -9,7 +9,7 @@ TM-001 provides the desktop shell, versioned API health check, shared TypeScript
 - **Desktop** uses Electron, React, TypeScript, Vite and plain CSS. The implemented shell checks API health through a narrow preload bridge. Recording and meeting screens are planned.
 - **Main API** uses Node.js, Fastify and TypeScript. The versioned API provides health and account endpoints. Task 2.2 adds registration, sign-in, current identity, and session revocation.
 - **Infrastructure** runs PostgreSQL and Redis in local Docker Compose. PostgreSQL stores users and revocable sessions using the pooled Drizzle connection. Redis job coordination is planned.
-- **AI processing** is planned in separate Python speech and extraction workers. The directories under `services/` are reserved for them.
+- **AI processing** is planned in separate Python speech and extraction workers under `services/`. The speech worker currently provides the speech evaluation toolkit. See its [README](services/speech-worker/README.md).
 
 [TraceMate — Features, November 30, 2026](docs/requirements/TraceMate-Features-2026-11-30.pdf) is the product requirements source. Each consenting desktop captures an independent 16 kHz mono FLAC track and records local state in SQLite. Smart Mute is required in Default and Strict modes, alongside manual controls. The design excludes a recording bot. An authorized human must approve an AI suggestion before it becomes official. [Architecture baseline](docs/architecture/overview.md) and [decisions](docs/decisions/README.md)
 
@@ -123,7 +123,7 @@ apps/api/                    Fastify API, configuration, routes, and tests
 apps/desktop/                Electron main, preload, React renderer, and tests
 packages/contracts/          Versioned API contracts
 packages/shared/             Shared TypeScript utilities
-services/                    Reserved Python worker workspaces
+services/                    Python workers (speech evaluation toolkit; extraction reserved)
 infra/                       Local Docker Compose configuration
 docs/                        Architecture, API, decisions, and development notes
 scripts/                     Reserved for repository automation
