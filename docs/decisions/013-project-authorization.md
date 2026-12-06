@@ -40,7 +40,7 @@ Project settings use the existing fields: speech language (`arabic`, `english`, 
 
 ## Proposed and open decisions
 
-- **Proposed.** Every project member can read the project and its membership list. The list returns IDs, roles and join times only.
+- **Confirmed by the team leader on 2026-12-06.** Every project member can read the project and its membership list. The list returns IDs, roles and join times only.
 - **Open.** Ownership transfer, multiple owners and owner departure. Task 2.3 keeps one fixed owner.
 - **Open.** Member removal or leaving a project. No endpoint exists in the draft contract, so none was added. Historical references and an active flag need a decision first.
 - **Open.** A permission to create projects beyond holding an account. Self-review and other grants from ADR 006 remain open for the review task.
