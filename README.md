@@ -6,7 +6,7 @@ TM-001 provides the desktop shell, versioned API health check, shared TypeScript
 
 ## Architecture
 
-- **Desktop** uses Electron, React, TypeScript, Vite and plain CSS. The implemented shell checks API health through a narrow preload bridge. Recording and meeting screens are planned.
+- **Desktop** uses Electron, React, TypeScript, Vite and plain CSS. The implemented shell checks API health through a narrow preload bridge. Task 2.8 adds a microphone picker with a live input level and a recorded-time display. Electron grants only audio-only microphone requests from its own renderer. Recording and meeting screens are planned.
 - **Main API** uses Node.js, Fastify and TypeScript. The versioned API provides health, account and project endpoints. Task 2.2 adds registration, sign-in, current identity, and session revocation. Task 2.3 adds projects, membership by email and four project roles. Task 2.4 adds meeting lifecycle, attendance and versioned server-side consent.
 - **Infrastructure** runs PostgreSQL and Redis in local Docker Compose. PostgreSQL stores users and revocable sessions using the pooled Drizzle connection. Redis job coordination is planned.
 - **AI processing** is planned in separate Python speech and extraction workers under `services/`. The speech worker provides the speech stage (silence removal and transcription) and the speech evaluation toolkit. See its [README](services/speech-worker/README.md).
@@ -112,7 +112,7 @@ npm test
 npm run build
 ```
 
-Vitest covers API behavior, the desktop health client, and the OpenAPI contract. GitHub Actions runs the same checks and builds on Linux, macOS, and Windows. A separate Linux job starts PostgreSQL and Redis and runs the real PostgreSQL suite with `npm run test:db`. See the [test strategy](docs/TEST_STRATEGY.md) for test discovery and verification responsibilities. Build output goes to `apps/api/dist`, `apps/desktop/out`, and the two package `dist` directories.
+Vitest covers API behavior, the desktop health client, the microphone picker, level meter, timer and permission policy, and the OpenAPI contract. The desktop tests use fake devices, so no microphone is needed. GitHub Actions runs the same checks and builds on Linux, macOS, and Windows. A separate Linux job starts PostgreSQL and Redis and runs the real PostgreSQL suite with `npm run test:db`. See the [test strategy](docs/TEST_STRATEGY.md) for test discovery and verification responsibilities. Build output goes to `apps/api/dist`, `apps/desktop/out`, and the two package `dist` directories.
 
 After building, run `npm run start:api` to launch the compiled API. In another terminal, run `npm run start:desktop` to build and preview the desktop app in production mode.
 
@@ -132,14 +132,15 @@ scripts/                     Reserved for repository automation
 
 ## Troubleshooting
 
-| Symptom                               | Check                                                                                                              |
-| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| Desktop shows **Backend unavailable** | Start the API, verify the health URL, and click **Retry Connection**. Match `TRACEMATE_API_URL` to the API's port. |
-| API reports `EADDRINUSE`              | Release port 3000 or change both `API_PORT` and `TRACEMATE_API_URL`.                                               |
-| Vite reports a port conflict          | Release port 5173 for the desktop development server.                                                              |
-| Electron fails to download or launch  | Check network access for the first binary download and launch from a graphical desktop session.                    |
-| Docker cannot connect                 | Start Docker Engine or Docker Desktop and retry. You can still run the API and Electron shell.                     |
-| Compose reports a port conflict       | Choose available host ports using `POSTGRES_PORT` or `REDIS_PORT`.                                                 |
+| Symptom                               | Check                                                                                                                      |
+| ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| Desktop shows **Backend unavailable** | Start the API, verify the health URL, and click **Retry Connection**. Match `TRACEMATE_API_URL` to the API's port.         |
+| API reports `EADDRINUSE`              | Release port 3000 or change both `API_PORT` and `TRACEMATE_API_URL`.                                                       |
+| Vite reports a port conflict          | Release port 5173 for the desktop development server.                                                                      |
+| Electron fails to download or launch  | Check network access for the first binary download and launch from a graphical desktop session.                            |
+| Desktop shows **Microphone blocked**  | Allow microphone access for TraceMate (or Electron in development) in the OS privacy settings, then click **Check Again**. |
+| Docker cannot connect                 | Start Docker Engine or Docker Desktop and retry. You can still run the API and Electron shell.                             |
+| Compose reports a port conflict       | Choose available host ports using `POSTGRES_PORT` or `REDIS_PORT`.                                                         |
 
 See [development notes](docs/development/README.md) for workspace build order and local verification.
 
