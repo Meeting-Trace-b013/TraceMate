@@ -1,0 +1,300 @@
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import type { ApiDatabase } from '../../db/connection.js';
+import {
+  isUuid,
+  requireProjectCapability,
+  sendError,
+} from './authorization.js';
+import {
+  decodeCursor,
+  readAiSettings,
+  readIdempotencyKey,
+  readMemberAdd,
+  readMemberUpsert,
+  readProjectCreate,
+} from './inputs.js';
+import {
+  addMemberByEmail,
+  createProject,
+  getProject,
+  isProjectMember,
+  listMembers,
+  listProjects,
+  setAiSettings,
+  setMembership,
+  type IdempotentResult,
+  type Outcome,
+} from './store.js';
+
+const projectsPath = '/api/v1/projects';
+const aiSettingsBodyLimit = 131_072;
+
+function invalidInput(
+  reply: FastifyReply,
+  message = 'Project input is invalid.',
+) {
+  return sendError(reply, 400, 'invalid_input', message);
+}
+
+function sendOutcome<T>(reply: FastifyReply, outcome: Outcome<T>) {
+  if (outcome.kind === 'failure') {
+    return sendError(reply, outcome.status, outcome.code, outcome.message);
+  }
+  return reply.code(outcome.status).send(outcome.body);
+}
+
+function sendIdempotent<T>(reply: FastifyReply, result: IdempotentResult<T>) {
+  if (result.kind === 'key_conflict') {
+    return sendError(
+      reply,
+      409,
+      'idempotency_key_conflict',
+      'The Idempotency-Key was already used with a different request.',
+    );
+  }
+  if (result.kind === 'replay') {
+    return reply.code(result.status).send(result.body);
+  }
+  return sendOutcome(reply, result);
+}
+
+function requireKey(request: FastifyRequest, reply: FastifyReply) {
+  const key = readIdempotencyKey(request.headers['idempotency-key']);
+  if (!key) {
+    invalidInput(
+      reply,
+      'An Idempotency-Key header of 1 to 128 printable characters is required.',
+    );
+  }
+  return key;
+}
+
+export function registerProjects(
+  app: FastifyInstance,
+  database: ApiDatabase | null,
+): void {
+  app.decorateRequest('projectAccess', null);
+
+  const noStore = async (_request: FastifyRequest, reply: FastifyReply) => {
+    reply.header('cache-control', 'no-store');
+  };
+  const errorHandler = (
+    error: Error & { statusCode?: number },
+    request: FastifyRequest,
+    reply: FastifyReply,
+  ) => {
+    if (error.statusCode === 400) return invalidInput(reply);
+    if (error.statusCode === 413) {
+      return sendError(
+        reply,
+        413,
+        'body_too_large',
+        'Project request exceeds the size limit.',
+      );
+    }
+    if (error.statusCode === 415) {
+      return sendError(
+        reply,
+        415,
+        'unsupported_media_type',
+        'Use an application/json request body.',
+      );
+    }
+    request.log.error('Project request failed.');
+    return sendError(
+      reply,
+      500,
+      'unexpected_error',
+      'An unexpected error occurred.',
+    );
+  };
+  const readOptions = { onRequest: noStore, errorHandler };
+  const writeOptions = (bodyLimit = 4_096) => ({
+    bodyLimit,
+    errorHandler,
+    onRequest: async (request: FastifyRequest, reply: FastifyReply) => {
+      await noStore(request, reply);
+      const contentType = request.headers['content-type'];
+      if (
+        contentType &&
+        contentType.split(';', 1)[0]?.trim().toLowerCase() !==
+          'application/json'
+      ) {
+        return sendError(
+          reply,
+          415,
+          'unsupported_media_type',
+          'Use an application/json request body.',
+        );
+      }
+    },
+  });
+  const guard = (
+    capability: Parameters<typeof requireProjectCapability>[1],
+  ) => [app.authenticate, requireProjectCapability(database, capability)];
+
+  app.get(
+    projectsPath,
+    { ...readOptions, preHandler: app.authenticate },
+    async (request, reply) => {
+      if (!database || !request.identity) return invalidSession(reply);
+      const cursor = decodeCursor(
+        (request.query as { cursor?: unknown }).cursor,
+      );
+      if (cursor === undefined)
+        return invalidInput(reply, 'Cursor is invalid.');
+      return reply.send(
+        await listProjects(database, request.identity.user.id, cursor),
+      );
+    },
+  );
+
+  app.post(
+    projectsPath,
+    { ...writeOptions(), preHandler: app.authenticate },
+    async (request, reply) => {
+      if (!database || !request.identity) return invalidSession(reply);
+      const key = requireKey(request, reply);
+      if (!key) return reply;
+      const input = readProjectCreate(request.body);
+      if (!input) return invalidInput(reply);
+
+      const actorId = request.identity.user.id;
+      const result = await createProject(database, actorId, input.name, key);
+      if (
+        result.kind === 'replay' &&
+        !(await isProjectMember(database, result.body.id, actorId))
+      ) {
+        return sendError(reply, 404, 'project_not_found', 'Project not found.');
+      }
+      return sendIdempotent(reply, result);
+    },
+  );
+
+  app.get(
+    `${projectsPath}/:projectId`,
+    { ...readOptions, preHandler: guard('project.read') },
+    async (request, reply) => {
+      if (!database || !request.projectAccess) return invalidSession(reply);
+      const project = await getProject(
+        database,
+        request.projectAccess.projectId,
+      );
+      if (!project) {
+        return sendError(reply, 404, 'project_not_found', 'Project not found.');
+      }
+      return reply.send(project);
+    },
+  );
+
+  app.get(
+    `${projectsPath}/:projectId/members`,
+    { ...readOptions, preHandler: guard('members.read') },
+    async (request, reply) => {
+      if (!database || !request.projectAccess) return invalidSession(reply);
+      const cursor = decodeCursor(
+        (request.query as { cursor?: unknown }).cursor,
+      );
+      if (cursor === undefined)
+        return invalidInput(reply, 'Cursor is invalid.');
+      return reply.send(
+        await listMembers(database, request.projectAccess.projectId, cursor),
+      );
+    },
+  );
+
+  app.post(
+    `${projectsPath}/:projectId/members`,
+    { ...writeOptions(), preHandler: guard('members.manage') },
+    async (request, reply) => {
+      if (!database || !request.projectAccess) return invalidSession(reply);
+      const key = requireKey(request, reply);
+      if (!key) return reply;
+      const input = readMemberAdd(request.body);
+      if (!input) return invalidInput(reply);
+      if (input.roleKey === 'owner') return ownershipTransferUnsupported(reply);
+
+      return sendIdempotent(
+        reply,
+        await addMemberByEmail(
+          database,
+          request.projectAccess.userId,
+          request.projectAccess.projectId,
+          input,
+          key,
+        ),
+      );
+    },
+  );
+
+  app.put(
+    `${projectsPath}/:projectId/members/:userId`,
+    { ...writeOptions(), preHandler: guard('members.manage') },
+    async (request, reply) => {
+      if (!database || !request.projectAccess) return invalidSession(reply);
+      const { userId } = request.params as { userId?: unknown };
+      if (!isUuid(userId)) return invalidInput(reply, 'User ID is invalid.');
+      const input = readMemberUpsert(request.body);
+      if (!input) return invalidInput(reply);
+
+      return sendOutcome(
+        reply,
+        await setMembership(
+          database,
+          request.projectAccess.projectId,
+          userId,
+          input.roleKey,
+        ),
+      );
+    },
+  );
+
+  app.put(
+    `${projectsPath}/:projectId/ai-settings`,
+    {
+      ...writeOptions(aiSettingsBodyLimit),
+      preHandler: guard('settings.manage'),
+    },
+    async (request, reply) => {
+      if (!database || !request.projectAccess) return invalidSession(reply);
+      const input = readAiSettings(request.body);
+      if (input.kind === 'malformed') return invalidInput(reply);
+      if (input.kind === 'invalid_vocabulary') {
+        return sendError(
+          reply,
+          422,
+          'invalid_vocabulary',
+          'Vocabulary allows up to 200 unique entries of 1 to 100 characters.',
+        );
+      }
+      const settings = await setAiSettings(
+        database,
+        request.projectAccess.projectId,
+        input.settings,
+      );
+      if (!settings) {
+        return sendError(reply, 404, 'project_not_found', 'Project not found.');
+      }
+      return reply.send(settings);
+    },
+  );
+}
+
+function invalidSession(reply: FastifyReply) {
+  reply.header('www-authenticate', 'Bearer');
+  return sendError(
+    reply,
+    401,
+    'invalid_session',
+    'A valid session is required.',
+  );
+}
+
+function ownershipTransferUnsupported(reply: FastifyReply) {
+  return sendError(
+    reply,
+    422,
+    'ownership_transfer_unsupported',
+    'The owner role cannot be assigned. Ownership transfer is not defined.',
+  );
+}
