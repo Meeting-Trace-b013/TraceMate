@@ -1,5 +1,9 @@
 # Documentation change history
 
+## 0.2.10 · 2026-12-06 · Task 2.7 sign-in, projects, meetings and consent screens
+
+Recorded the desktop sign-in, registration, sign-out, project list with roles, meeting list and join screen with the recording notice and an explicit agree or decline. Recorded that main holds the session token and validates senders, arguments and responses. Added proposed ADR 017 for session storage. Added desktop evidence to FR-003, FR-006, FR-007, FR-008, NFR-001 and NFR-002, which stay Implemented. Added the manual sign-in and join check to the test strategy. The Electron window walkthrough has not been run. [ADR 017](decisions/017-desktop-sessions.md) and [traceability](requirements/TRACEABILITY.md#task-27--sign-in-projects-meetings-and-consent-screens)
+
 ## 0.2.9 · 2026-12-06 · Task 2.8 microphone picker, level meter and timer
 
 Recorded the desktop microphone picker, live level meter, digital-silence value and recorded-time timer. Recorded that microphone access is no longer blanket-denied: main grants only audio-only requests from the app renderer, prompts on macOS and reports Windows privacy blocks. Added proposed ADR 016. Added desktop microphone-choice evidence to FR-006, which stays Implemented. Added level, timer and macOS permission evidence to FR-009 and FR-038, which stay Planned until recorder controls and Accessibility land. Updated the NFR-001 evidence. Added the manual microphone check to the test strategy and a Task 2.8 account to the implementation chapter. [ADR 016](decisions/016-microphone-access.md) and [traceability](requirements/TRACEABILITY.md#task-28--microphone-picker-level-meter-and-timer)

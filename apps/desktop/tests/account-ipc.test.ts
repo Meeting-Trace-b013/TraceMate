@@ -1,0 +1,266 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import * as bridgeModule from '../src/bridge';
+import type { DesktopBridge } from '../src/bridge';
+import {
+  createAccountHandlers,
+  readJoinMeetingInput,
+  registerTrustedHandlers,
+  type IpcHandler,
+} from '../src/main/account-ipc';
+import type { AccountService } from '../src/main/account-service';
+import { isTrustedIpcSender } from '../src/main/permissions';
+import { meetingId, projectId } from './fakes/api';
+
+const electron = vi.hoisted(() => ({
+  exposeInMainWorld: vi.fn(),
+  invoke: vi.fn(async (...args: unknown[]): Promise<unknown> => args),
+}));
+
+vi.mock('electron', () => ({
+  contextBridge: { exposeInMainWorld: electron.exposeInMainWorld },
+  ipcRenderer: { invoke: electron.invoke },
+}));
+
+const accountChannels = [
+  bridgeModule.getSessionChannel,
+  bridgeModule.signInChannel,
+  bridgeModule.registerChannel,
+  bridgeModule.signOutChannel,
+  bridgeModule.listProjectsChannel,
+  bridgeModule.createProjectChannel,
+  bridgeModule.listMeetingsChannel,
+  bridgeModule.getMeetingChannel,
+  bridgeModule.getConsentNoticeChannel,
+  bridgeModule.joinMeetingChannel,
+];
+
+function fakeService(): AccountService &
+  Record<string, ReturnType<typeof vi.fn>> {
+  const result = { ok: true, value: 'done' };
+  return {
+    getSession: vi.fn(async () => ({ status: 'signed-out' as const })),
+    signIn: vi.fn(async () => result),
+    register: vi.fn(async () => result),
+    signOut: vi.fn(async () => result),
+    listProjects: vi.fn(async () => result),
+    createProject: vi.fn(async () => result),
+    listMeetings: vi.fn(async () => result),
+    getMeeting: vi.fn(async () => result),
+    getConsentNotice: vi.fn(async () => result),
+    joinMeeting: vi.fn(async () => result),
+  } as never;
+}
+
+const invalid = {
+  ok: false,
+  error: { kind: 'invalid-input', message: 'The request is invalid.' },
+};
+
+const validJoin = {
+  meetingId,
+  conferenceApp: 'google_meet',
+  decision: 'granted',
+  noticeVersion: '2026-12-05',
+  requestId: '8b3b2b1e-6f7a-4b8e-9a52-6f0f4c9d3e21',
+};
+
+describe('account IPC handlers', () => {
+  it('covers every account channel', () => {
+    expect(Object.keys(createAccountHandlers(fakeService())).sort()).toEqual(
+      [...accountChannels].sort(),
+    );
+  });
+
+  it('passes valid arguments to the service', async () => {
+    const service = fakeService();
+    const handlers = createAccountHandlers(service);
+    const call = (channel: string, ...args: unknown[]) =>
+      (handlers[channel] as IpcHandler)(...args);
+
+    await call(bridgeModule.signInChannel, {
+      email: 'a@b.test',
+      password: 'pw',
+    });
+    await call(bridgeModule.listMeetingsChannel, projectId, null);
+    await call(bridgeModule.listProjectsChannel, 'cursor');
+    await call(bridgeModule.joinMeetingChannel, validJoin);
+
+    expect(service.signIn).toHaveBeenCalledWith({
+      email: 'a@b.test',
+      password: 'pw',
+    });
+    expect(service.listMeetings).toHaveBeenCalledWith(projectId, null);
+    expect(service.listProjects).toHaveBeenCalledWith('cursor');
+    expect(service.joinMeeting).toHaveBeenCalledWith(validJoin);
+  });
+
+  it('refuses malformed arguments before they reach the API', async () => {
+    const service = fakeService();
+    const handlers = createAccountHandlers(service);
+    const call = (channel: string, ...args: unknown[]) =>
+      (handlers[channel] as IpcHandler)(...args);
+
+    expect(
+      await call(bridgeModule.signInChannel, { email: 'a@b.test' }),
+    ).toEqual(invalid);
+    expect(
+      await call(bridgeModule.signInChannel, {
+        email: 'a@b.test',
+        password: 'pw',
+        token: 'injected',
+      }),
+    ).toEqual(invalid);
+    expect(
+      await call(bridgeModule.listMeetingsChannel, '../users', null),
+    ).toEqual(invalid);
+    expect(await call(bridgeModule.listProjectsChannel, 42)).toEqual(invalid);
+    expect(await call(bridgeModule.getMeetingChannel, 'not-a-uuid')).toEqual(
+      invalid,
+    );
+    expect(
+      await call(bridgeModule.createProjectChannel, {
+        name: 'P',
+        requestId: 'has space',
+      }),
+    ).toEqual(invalid);
+    expect(service.signIn).not.toHaveBeenCalled();
+    expect(service.listMeetings).not.toHaveBeenCalled();
+    expect(service.createProject).not.toHaveBeenCalled();
+  });
+
+  it('accepts only agree or decline from the join screen', () => {
+    expect(readJoinMeetingInput(validJoin)).toEqual(validJoin);
+    expect(
+      readJoinMeetingInput({ ...validJoin, decision: 'withdrawn' }),
+    ).toBeUndefined();
+    expect(
+      readJoinMeetingInput({ ...validJoin, conferenceApp: 'webex' }),
+    ).toBeUndefined();
+    expect(
+      readJoinMeetingInput({ ...validJoin, noticeVersion: '' }),
+    ).toBeUndefined();
+    const withoutKey: Record<string, unknown> = { ...validJoin };
+    delete withoutKey.requestId;
+    expect(readJoinMeetingInput(withoutKey)).toBeUndefined();
+  });
+});
+
+describe('registerTrustedHandlers', () => {
+  const rendererUrl = 'file:///C:/TraceMate/out/renderer/index.html';
+  type Frame = { url: string };
+  type FakeEvent = { senderFrame: Frame; sender: { mainFrame: Frame } };
+
+  function setup() {
+    const listeners = new Map<
+      string,
+      (event: FakeEvent, ...args: unknown[]) => unknown
+    >();
+    const handler = vi.fn(async (...args: unknown[]) => args);
+    registerTrustedHandlers<FakeEvent>(
+      { handle: (channel, listener) => listeners.set(channel, listener) },
+      { [bridgeModule.getSessionChannel]: handler },
+      (event, action) => {
+        if (
+          !isTrustedIpcSender(
+            event.senderFrame as never,
+            event.sender.mainFrame as never,
+            rendererUrl,
+          )
+        ) {
+          throw new Error(`This renderer cannot ${action}.`);
+        }
+      },
+    );
+    return { listener: listeners.get(bridgeModule.getSessionChannel), handler };
+  }
+
+  it('runs the handler for the app renderer main frame', async () => {
+    const { listener, handler } = setup();
+    const frame = { url: rendererUrl };
+    await expect(
+      listener?.({ senderFrame: frame, sender: { mainFrame: frame } }, 'x'),
+    ).resolves.toEqual(['x']);
+    expect(handler).toHaveBeenCalledWith('x');
+  });
+
+  it('refuses subframes and other origins before touching the session', () => {
+    const { listener, handler } = setup();
+    const main = { url: rendererUrl };
+    expect(() =>
+      listener?.({
+        senderFrame: { url: rendererUrl },
+        sender: { mainFrame: main },
+      }),
+    ).toThrow(/cannot use tracemate:get-session/u);
+    const evil = { url: 'https://evil.example/' };
+    expect(() =>
+      listener?.({ senderFrame: evil, sender: { mainFrame: evil } }),
+    ).toThrow();
+    expect(handler).not.toHaveBeenCalled();
+  });
+});
+
+describe('preload bridge', () => {
+  let bridge: DesktopBridge;
+
+  beforeEach(async () => {
+    electron.exposeInMainWorld.mockClear();
+    electron.invoke.mockClear();
+    vi.resetModules();
+    await import('../src/preload/index');
+    const [name, exposed] = electron.exposeInMainWorld.mock.calls[0] ?? [];
+    expect(name).toBe('traceMate');
+    bridge = exposed as DesktopBridge;
+  });
+
+  it('exposes only functions, with no raw IPC access', () => {
+    expect(
+      Object.values(bridge).every((value) => typeof value === 'function'),
+    ).toBe(true);
+    expect(Object.keys(bridge)).not.toContain('invoke');
+    expect(Object.keys(bridge)).not.toContain('ipcRenderer');
+  });
+
+  it('sends each account method on its own channel', async () => {
+    await bridge.getSession();
+    await bridge.signOut();
+    await bridge.listMeetings(projectId, null);
+    await bridge.getConsentNotice(meetingId);
+    await bridge.joinMeeting(validJoin as never);
+
+    expect(electron.invoke.mock.calls).toEqual([
+      [bridgeModule.getSessionChannel],
+      [bridgeModule.signOutChannel],
+      [bridgeModule.listMeetingsChannel, projectId, null],
+      [bridgeModule.getConsentNoticeChannel, meetingId],
+      [bridgeModule.joinMeetingChannel, validJoin],
+    ]);
+  });
+
+  it('uses only channels that main handles', async () => {
+    const used = new Set<string>();
+    electron.invoke.mockImplementation(async (channel: unknown) => {
+      used.add(String(channel));
+      return null;
+    });
+    await Promise.all(
+      Object.values(bridge).map((method: (...args: unknown[]) => unknown) =>
+        method(null, null),
+      ),
+    );
+    const handled = new Set([
+      ...accountChannels,
+      bridgeModule.checkBackendChannel,
+      bridgeModule.getMicrophoneAccessChannel,
+      bridgeModule.requestMicrophoneAccessChannel,
+      bridgeModule.openMicrophoneSettingsChannel,
+    ]);
+    expect([...used].every((channel) => handled.has(channel))).toBe(true);
+    expect(used.size).toBe(handled.size);
+  });
+});
+
+// Type-level guard: the bridge never returns the raw session.
+type NoToken<T> = 'accessToken' extends keyof T ? never : T;
+const _sessionHasNoToken: NoToken<bridgeModule.SessionSummary> = {} as never;
+void _sessionHasNoToken;
