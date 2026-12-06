@@ -12,6 +12,8 @@ Keep deterministic JavaScript and TypeScript tests in their workspace with names
 
 CI validates the commands and assertions registered in the workflow. Task authors and active coding agents maintain coverage, documentation, acceptance evidence and CI setup. Reviewers can check that a diff and its evidence cover the intended behavior. The [Definition of done](../CONTRIBUTING.md#definition-of-done) covers those responsibilities.
 
+The [checklist sync tests](../scripts/checklist/sync.test.mjs) exercise merged PR matching, signed delivery and protected cell updates with fakes in the root Vitest suite. Follow the [live verification steps](development/GIT_WORKFLOW.md#verify-and-recover) after configuring both services.
+
 ## Extending verification as components land
 
 Use small committed synthetic fixtures and deterministic fakes for time, devices, credentials, external meeting APIs and model responses. Prefer assertions on observable outputs and failures. Keep live meetings, physical microphones, provider credentials and GPU inference for dedicated manual or integration runs outside the routine PR suite.

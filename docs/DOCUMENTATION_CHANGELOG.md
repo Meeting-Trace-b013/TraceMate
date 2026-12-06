@@ -1,5 +1,9 @@
 # Documentation change history
 
+## Repository workflow · 2026-12-06 · Checklist sync
+
+Documented the GitHub merge trigger, Google Sheets setup, recovery and verification for the team checklist. [Git workflow](development/GIT_WORKFLOW.md#sync-the-shared-task-checklist) and [test strategy](TEST_STRATEGY.md#continuous-verification)
+
 ## 0.2.5 · 2026-12-06 · Task 2.3 projects, members and roles
 
 Recorded the implemented project, membership and settings API, the project-scoped authorization check and the ownership rules enforced by PostgreSQL. Moved FR-004, FR-018 and NFR-002 to Implemented for these routes. Added ADR 014 and left ownership transfer and member removal open. [ADR 014](decisions/014-project-authorization.md) and [traceability](requirements/TRACEABILITY.md)
