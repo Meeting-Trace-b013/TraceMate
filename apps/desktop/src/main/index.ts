@@ -1,9 +1,28 @@
-import { app, BrowserWindow, ipcMain, session } from 'electron';
+import {
+  app,
+  BrowserWindow,
+  ipcMain,
+  session,
+  shell,
+  systemPreferences,
+  type IpcMainInvokeEvent,
+} from 'electron';
 import { join } from 'node:path';
 import { loadEnvFile } from 'node:process';
 import { pathToFileURL } from 'node:url';
-import { checkBackendChannel } from '../bridge';
+import {
+  checkBackendChannel,
+  getMicrophoneAccessChannel,
+  openMicrophoneSettingsChannel,
+  requestMicrophoneAccessChannel,
+} from '../bridge';
 import { checkBackendHealth } from './backend-health';
+import { createMicrophoneAccess } from './microphone-access';
+import {
+  createPermissionCheckHandler,
+  createPermissionRequestHandler,
+  isTrustedIpcSender,
+} from './permissions';
 
 const rendererFile = join(__dirname, '../renderer/index.html');
 const developmentUrl =
@@ -61,6 +80,14 @@ async function openWindow(): Promise<void> {
   }
 }
 
+function assertTrustedSender(event: IpcMainInvokeEvent, action: string): void {
+  if (
+    !isTrustedIpcSender(event.senderFrame, event.sender.mainFrame, rendererUrl)
+  ) {
+    throw new Error(`This renderer cannot ${action}.`);
+  }
+}
+
 function reportLaunchError(error: unknown): void {
   console.error('TraceMate could not launch:', error);
   app.exit(1);
@@ -69,24 +96,38 @@ function reportLaunchError(error: unknown): void {
 async function launch(): Promise<void> {
   await app.whenReady();
   loadLocalEnvironment();
-  session.defaultSession.setPermissionCheckHandler(() => false);
-  session.defaultSession.setPermissionRequestHandler(
-    (_contents, _permission, callback) => {
-      callback(false);
-    },
+  const microphoneAccess = createMicrophoneAccess({
+    platform: process.platform,
+    preferences: systemPreferences,
+    openExternal: (url) => shell.openExternal(url),
+  });
+
+  session.defaultSession.setPermissionCheckHandler(
+    createPermissionCheckHandler(rendererUrl),
   );
+  session.defaultSession.setPermissionRequestHandler(
+    createPermissionRequestHandler({
+      rendererUrl,
+      ensureMicrophoneAccess: () => microphoneAccess.ensure(),
+    }),
+  );
+  session.defaultSession.setDevicePermissionHandler(() => false);
 
   ipcMain.handle(checkBackendChannel, (event) => {
-    const frame = event.senderFrame;
-    if (
-      !frame ||
-      frame !== event.sender.mainFrame ||
-      frame.url !== rendererUrl
-    ) {
-      throw new Error('This renderer cannot check backend health.');
-    }
-
+    assertTrustedSender(event, 'check backend health');
     return checkBackendHealth();
+  });
+  ipcMain.handle(getMicrophoneAccessChannel, (event) => {
+    assertTrustedSender(event, 'read microphone access');
+    return microphoneAccess.read();
+  });
+  ipcMain.handle(requestMicrophoneAccessChannel, (event) => {
+    assertTrustedSender(event, 'request microphone access');
+    return microphoneAccess.request();
+  });
+  ipcMain.handle(openMicrophoneSettingsChannel, (event) => {
+    assertTrustedSender(event, 'open microphone settings');
+    return microphoneAccess.openSettings();
   });
 
   await openWindow();
