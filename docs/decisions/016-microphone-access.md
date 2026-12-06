@@ -1,4 +1,4 @@
-# ADR 015 · Desktop microphone access
+# ADR 016 · Desktop microphone access
 
 **Status** Proposed for Task 2.8 on 2026-12-06. The Task 2.8 brief specifies the narrowest grant described here. Team acceptance follows review of the Task 2.8 PR. [FR-006](../requirements/SRS.md#fr-006), [FR-009](../requirements/SRS.md#fr-009), [FR-038](../requirements/SRS.md#fr-038) and [NFR-001](../requirements/SRS.md#nfr-001) apply. [ADR 001](001-participant-recording.md) limits capture to the participant's own microphone.
 

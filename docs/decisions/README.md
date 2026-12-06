@@ -2,23 +2,24 @@
 
 The [November 30 Features specification](../requirements/TraceMate-Features-2026-11-30.pdf) and the approved current stack determine scope. **Accepted** records approved behavior with its source. **Proposed** records a design to validate. **Deferred** leaves a decision open. **Superseded** identifies a retired proposal and its replacement. Delivery and verification are tracked separately. The tracked register uses ADRs 001–015. The external D1–D12 identifiers were unavailable and have no inferred mapping.
 
-| ADR | Decision                                                               | Status                       |
-| --- | ---------------------------------------------------------------------- | ---------------------------- |
-| 001 | [Participant-side recording](001-participant-recording.md)             | Accepted                     |
-| 002 | [Smart Mute detection](002-mute-observations.md)                       | Accepted functional baseline |
-| 003 | [Default and Strict policies](003-unknown-mute.md)                     | Accepted functional baseline |
-| 004 | [Local SQLite and recovery](004-local-recovery.md)                     | Accepted functional baseline |
-| 005 | [Complete finalization path](005-upload-coverage.md)                   | Accepted functional baseline |
-| 006 | [Roles and approval boundary](006-reviewer-permissions.md)             | Accepted functional baseline |
-| 007 | [Normal retention stages and hold](007-retention-deletion.md)          | Accepted functional baseline |
-| 008 | [Client–server transport design](008-client-server.md)                 | Proposed                     |
-| 009 | [Overlap and echo handling design](009-speaker-overlap.md)             | Proposed                     |
-| 010 | [Clock alignment algorithm](010-clock-alignment.md)                    | Proposed                     |
-| 011 | [PostgreSQL persistence and migrations](011-postgresql-persistence.md) | Accepted for Task 2.1        |
-| 012 | [Account sessions and password reset](012-account-sessions.md)         | Accepted for Task 2.2        |
-| 013 | [Speech stage and engine interface](013-speech-stage.md)               | Accepted for Task 2.19       |
-| 014 | [Project membership and authorization](014-project-authorization.md)   | Accepted for Task 2.3        |
-| 015 | [Desktop microphone access](015-microphone-access.md)                  | Proposed for Task 2.8        |
+| ADR | Decision                                                                 | Status                       |
+| --- | ------------------------------------------------------------------------ | ---------------------------- |
+| 001 | [Participant-side recording](001-participant-recording.md)               | Accepted                     |
+| 002 | [Smart Mute detection](002-mute-observations.md)                         | Accepted functional baseline |
+| 003 | [Default and Strict policies](003-unknown-mute.md)                       | Accepted functional baseline |
+| 004 | [Local SQLite and recovery](004-local-recovery.md)                       | Accepted functional baseline |
+| 005 | [Complete finalization path](005-upload-coverage.md)                     | Accepted functional baseline |
+| 006 | [Roles and approval boundary](006-reviewer-permissions.md)               | Accepted functional baseline |
+| 007 | [Normal retention stages and hold](007-retention-deletion.md)            | Accepted functional baseline |
+| 008 | [Client–server transport design](008-client-server.md)                   | Proposed                     |
+| 009 | [Overlap and echo handling design](009-speaker-overlap.md)               | Proposed                     |
+| 010 | [Clock alignment algorithm](010-clock-alignment.md)                      | Proposed                     |
+| 011 | [PostgreSQL persistence and migrations](011-postgresql-persistence.md)   | Accepted for Task 2.1        |
+| 012 | [Account sessions and password reset](012-account-sessions.md)           | Accepted for Task 2.2        |
+| 013 | [Speech stage and engine interface](013-speech-stage.md)                 | Accepted for Task 2.19       |
+| 014 | [Project membership and authorization](014-project-authorization.md)     | Accepted for Task 2.3        |
+| 015 | [Meeting lifecycle and participant consent](015-meetings-and-consent.md) | Task 2.4 implementation      |
+| 016 | [Desktop microphone access](016-microphone-access.md)                    | Proposed for Task 2.8        |
 
 The approved source settles functional behavior. A merged draft or passing contract test supplies no evidence of working recording, model quality or desktop support. The former manual-only demo proposal, earlier WebM transport example and older leader-upload or meeting-bot PoCs are historical. The current main API uses Node.js and Fastify. [Stack and verification](../architecture/overview.md)
 

@@ -40,10 +40,31 @@ describe('project capability matrix', () => {
         'members.read',
         'members.manage',
         'settings.manage',
+        'meetings.read',
+        'meetings.manage',
+        'meetings.join',
+        'attendance.read',
       ],
-      leader: ['project.read', 'members.read'],
-      reviewer: ['project.read', 'members.read'],
-      member: ['project.read', 'members.read'],
+      leader: [
+        'project.read',
+        'members.read',
+        'meetings.read',
+        'meetings.manage',
+        'meetings.join',
+        'attendance.read',
+      ],
+      reviewer: [
+        'project.read',
+        'members.read',
+        'meetings.read',
+        'meetings.join',
+      ],
+      member: [
+        'project.read',
+        'members.read',
+        'meetings.read',
+        'meetings.join',
+      ],
     });
   });
 });

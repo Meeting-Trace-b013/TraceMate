@@ -51,7 +51,7 @@ flowchart LR
 
 ## Desktop responsibilities
 
-Each consenting desktop captures one local microphone track. A recording bot and a mixed conference stream are outside the product design. The React UI presents consent, device/app selection, active level and duration, mute checks, Pause, Resume, Stop, Open folder and saved/uploaded/waiting counts. Task 2.8 implements device selection, the active level and the recorded-time display. Main grants audio-only media to the app renderer and denies other permissions. [ADR 015](../decisions/015-microphone-access.md) Use typed IPC with sender validation for settings, restricted file and database access, and the upload manager. Electron main retains session tokens and validates the configured backend address. The local MV3 extension reports only browser-meeting mute observations to the desktop through a trusted local bridge. It takes no screenshots and webpages cannot act as a trusted sender. [Features pp. 2–4](../requirements/TraceMate-Features-2026-11-30.pdf#page=2)
+Each consenting desktop captures one local microphone track. A recording bot and a mixed conference stream are outside the product design. The React UI presents consent, device/app selection, active level and duration, mute checks, Pause, Resume, Stop, Open folder and saved/uploaded/waiting counts. Task 2.8 implements device selection, the active level and the recorded-time display. Main grants audio-only media to the app renderer and denies other permissions. [ADR 016](../decisions/016-microphone-access.md) Use typed IPC with sender validation for settings, restricted file and database access, and the upload manager. Electron main retains session tokens and validates the configured backend address. The local MV3 extension reports only browser-meeting mute observations to the desktop through a trusted local bridge. It takes no screenshots and webpages cannot act as a trusted sender. [Features pp. 2–4](../requirements/TraceMate-Features-2026-11-30.pdf#page=2)
 
 ### Smart Mute and lifecycle
 
@@ -73,6 +73,8 @@ While participating, the client reports presence every five seconds. The server 
 WebM/Opus appeared in historical draft examples. It does not satisfy the lossless capture and transport requirement. Opus compression in the server archive is a separate, later stage.
 
 ## Server responsibilities
+
+The Fastify API implements scheduling, attendance and consent decisions. PostgreSQL serializes meeting transitions and participant decisions. Each consent event records the exact notice version and a per-participant sequence. Future recording and upload handlers must recheck the current participant decision under lock. See [ADR 015](../decisions/015-meetings-and-consent.md).
 
 The leader hosts Docker services and uses a Cloudflare quick tunnel for remote participants. The login flow accepts and validates local, LAN and tunnel addresses. Features describes tunnel-only remote access in its diagram and also lists local and LAN addresses in its settings. Loopback HTTP supports development health and account testing. Use authenticated HTTPS for remote access and settle LAN transport policy before rollout. Keep the JWT signing secret and provider credentials on the server. [Features pp. 8–10](../requirements/TraceMate-Features-2026-11-30.pdf#page=8)
 

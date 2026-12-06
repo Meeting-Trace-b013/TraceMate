@@ -427,8 +427,8 @@ paths:
       tags:
         - Meetings
       summary: List meetings
-      description: List visible meetings.
-      x-tracemate-status: proposed
+      description: List project meetings by ID in pages of 50.
+      x-tracemate-status: implemented
       x-authorization: Project member with meeting read access
       parameters:
         - '$ref': '#/components/parameters/Cursor'
@@ -447,6 +447,8 @@ paths:
           '$ref': '#/components/responses/Forbidden'
         '404':
           '$ref': '#/components/responses/NotFound'
+        '503':
+          '$ref': '#/components/responses/Unavailable'
         default:
           '$ref': '#/components/responses/Unexpected'
     post:
@@ -454,8 +456,8 @@ paths:
       tags:
         - Meetings
       summary: Create meeting
-      description: Schedule a draft meeting in the project.
-      x-tracemate-status: proposed
+      description: Schedule a meeting. An identical idempotency-key replay returns the original response.
+      x-tracemate-status: implemented
       x-authorization: Project owner or leader
       parameters:
         - '$ref': '#/components/parameters/IdempotencyKey'
@@ -482,6 +484,12 @@ paths:
           '$ref': '#/components/responses/NotFound'
         '409':
           '$ref': '#/components/responses/Conflict'
+        '413':
+          '$ref': '#/components/responses/TooLarge'
+        '415':
+          '$ref': '#/components/responses/UnsupportedMediaType'
+        '503':
+          '$ref': '#/components/responses/Unavailable'
         default:
           '$ref': '#/components/responses/Unexpected'
   '/meetings/{meetingId}':
@@ -496,8 +504,8 @@ paths:
       tags:
         - Meetings
       summary: Get meeting
-      description: Read the current meeting state.
-      x-tracemate-status: proposed
+      description: Read the current meeting state, scheduled start and actual transition times.
+      x-tracemate-status: implemented
       x-authorization: Project member with meeting read access
       responses:
         '200':
@@ -514,6 +522,8 @@ paths:
           '$ref': '#/components/responses/Forbidden'
         '404':
           '$ref': '#/components/responses/NotFound'
+        '503':
+          '$ref': '#/components/responses/Unavailable'
         default:
           '$ref': '#/components/responses/Unexpected'
     patch:
@@ -525,8 +535,9 @@ paths:
         Move scheduled to in_progress or in_progress to ended. Repeating the current
         target is a no-op. Record actual startedAt and endedAt on their first
         respective transitions. startsAt is the scheduled time. Ending the meeting
-        and finalizing a recording session are separate operations.
-      x-tracemate-status: proposed
+        and finalizing a recording session are separate operations. Skipping or
+        reversing a state returns 409.
+      x-tracemate-status: implemented
       x-authorization: Project owner or leader
       requestBody:
         required: true
@@ -551,6 +562,12 @@ paths:
           '$ref': '#/components/responses/NotFound'
         '409':
           '$ref': '#/components/responses/Conflict'
+        '413':
+          '$ref': '#/components/responses/TooLarge'
+        '415':
+          '$ref': '#/components/responses/UnsupportedMediaType'
+        '503':
+          '$ref': '#/components/responses/Unavailable'
         default:
           '$ref': '#/components/responses/Unexpected'
   '/meetings/{meetingId}/participants/me':
@@ -568,8 +585,9 @@ paths:
       description: >-
         Create or return the actor’s participant record with the conferencing app
         used for the meeting. Joining leaves consent pending and does not request
-        microphone permission.
-      x-tracemate-status: proposed
+        microphone permission. First attendance requires a live meeting. A
+        retry returns the same participant and its current consent state.
+      x-tracemate-status: implemented
       x-authorization: Project member permitted to join
       responses:
         '200':
@@ -594,6 +612,12 @@ paths:
           '$ref': '#/components/responses/NotFound'
         '409':
           '$ref': '#/components/responses/Conflict'
+        '413':
+          '$ref': '#/components/responses/TooLarge'
+        '415':
+          '$ref': '#/components/responses/UnsupportedMediaType'
+        '503':
+          '$ref': '#/components/responses/Unavailable'
         default:
           '$ref': '#/components/responses/Unexpected'
       requestBody:
@@ -615,10 +639,10 @@ paths:
         - Participation
       summary: List participants
       description:
-        List participant state. Consent event history has more restrictive
-        access.
-      x-tracemate-status: proposed
-      x-authorization: Project member with attendance visibility
+        List current attendance and consent state by participant ID in pages of
+        50. The response contains no consent history. Recorder presence is null.
+      x-tracemate-status: implemented
+      x-authorization: Project owner or leader
       parameters:
         - '$ref': '#/components/parameters/Cursor'
       responses:
@@ -636,6 +660,8 @@ paths:
           '$ref': '#/components/responses/Forbidden'
         '404':
           '$ref': '#/components/responses/NotFound'
+        '503':
+          '$ref': '#/components/responses/Unavailable'
         default:
           '$ref': '#/components/responses/Unexpected'
   '/meetings/{meetingId}/consent-notice':
@@ -652,8 +678,8 @@ paths:
       summary: Get consent notice
       description:
         Return the current recording and processing notice to display before
-        requesting consent.
-      x-tracemate-status: proposed
+        requesting consent. The version identifies the immutable notice text.
+      x-tracemate-status: implemented
       x-authorization: Project member permitted to join
       responses:
         '200':
@@ -670,6 +696,8 @@ paths:
           '$ref': '#/components/responses/Forbidden'
         '404':
           '$ref': '#/components/responses/NotFound'
+        '503':
+          '$ref': '#/components/responses/Unavailable'
         default:
           '$ref': '#/components/responses/Unexpected'
   '/participants/{participantId}/consents':
@@ -686,10 +714,14 @@ paths:
       summary: Record consent
       description:
         Append an explicit grant, decline or withdrawal against the notice
-        version. Stale notices conflict. Withdrawal blocks new capture and uploads
-        and quarantines affected sessions.
-      x-tracemate-status: proposed
-      x-authorization: Participant owner only
+        version and update the participant’s current consent state atomically.
+        Stale notices conflict. Grants and declines require a live meeting.
+        A withdrawal remains effective for the attendance record and can be
+        delivered after the meeting ends. A replay returns the original
+        historical decision. Future capture and upload services must check
+        current consent before accepting audio.
+      x-tracemate-status: implemented
+      x-authorization: Participant owner with current project membership
       parameters:
         - '$ref': '#/components/parameters/IdempotencyKey'
       requestBody:
@@ -715,6 +747,12 @@ paths:
           '$ref': '#/components/responses/NotFound'
         '409':
           '$ref': '#/components/responses/Conflict'
+        '413':
+          '$ref': '#/components/responses/TooLarge'
+        '415':
+          '$ref': '#/components/responses/UnsupportedMediaType'
+        '503':
+          '$ref': '#/components/responses/Unavailable'
         default:
           '$ref': '#/components/responses/Unexpected'
   '/participants/{participantId}/recording-sessions':

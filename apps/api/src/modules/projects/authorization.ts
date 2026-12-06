@@ -71,53 +71,52 @@ export function requireProjectCapability(
   capability: Capability,
 ) {
   return async (request: FastifyRequest, reply: FastifyReply) => {
-    if (!database || !request.identity) {
-      return sendError(
-        reply,
-        503,
-        'projects_unavailable',
-        'Project access is unavailable.',
-      );
-    }
-    const { projectId: rawProjectId } = request.params as {
-      projectId?: unknown;
-    };
-    if (!isUuid(rawProjectId)) {
+    const { projectId } = request.params as { projectId?: unknown };
+    if (!isUuid(projectId)) {
       return sendError(reply, 400, 'invalid_input', 'Project ID is invalid.');
     }
-    const projectId = rawProjectId.toLowerCase();
-
-    let role: ProjectRoleKey | undefined;
-    try {
-      role = await findProjectRole(
-        database,
-        projectId,
-        request.identity.user.id,
-      );
-    } catch {
-      request.log.error('Could not verify project membership.');
-      return sendError(
-        reply,
-        503,
-        'projects_unavailable',
-        'Project access is unavailable.',
-      );
-    }
-    if (!role) {
-      return sendError(reply, 404, 'project_not_found', 'Project not found.');
-    }
-    if (!hasCapability(role, capability)) {
-      return sendError(
-        reply,
-        403,
-        'forbidden',
-        'Your project role does not allow this action.',
-      );
-    }
-    request.projectAccess = {
-      projectId,
-      userId: request.identity.user.id,
-      role,
-    };
+    return authorizeProject(database, request, reply, projectId, capability);
   };
+}
+
+export async function authorizeProject(
+  database: ApiDatabase | null,
+  request: FastifyRequest,
+  reply: FastifyReply,
+  projectId: string,
+  capability: Capability,
+  missing = { code: 'project_not_found', message: 'Project not found.' },
+) {
+  if (!database || !request.identity) {
+    return sendError(
+      reply,
+      503,
+      'projects_unavailable',
+      'Project access is unavailable.',
+    );
+  }
+
+  projectId = projectId.toLowerCase();
+  let role: ProjectRoleKey | undefined;
+  try {
+    role = await findProjectRole(database, projectId, request.identity.user.id);
+  } catch {
+    request.log.error('Could not verify project membership.');
+    return sendError(
+      reply,
+      503,
+      'projects_unavailable',
+      'Project access is unavailable.',
+    );
+  }
+  if (!role) return sendError(reply, 404, missing.code, missing.message);
+  if (!hasCapability(role, capability)) {
+    return sendError(
+      reply,
+      403,
+      'forbidden',
+      'Your project role does not allow this action.',
+    );
+  }
+  request.projectAccess = { projectId, userId: request.identity.user.id, role };
 }

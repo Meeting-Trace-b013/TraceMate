@@ -4,6 +4,7 @@ import type {
   FastifyRequest,
   onRequestHookHandler,
 } from 'fastify';
+import type { IdempotentResult, Outcome } from '../idempotency.js';
 import type { ApiDatabase } from '../../db/connection.js';
 import {
   isUuid,
@@ -27,8 +28,6 @@ import {
   listProjects,
   setAiSettings,
   setMembership,
-  type IdempotentResult,
-  type Outcome,
 } from './store.js';
 
 const projectsPath = '/api/v1/projects';
@@ -41,14 +40,17 @@ function invalidInput(
   return sendError(reply, 400, 'invalid_input', message);
 }
 
-function sendOutcome<T>(reply: FastifyReply, outcome: Outcome<T>) {
+export function sendOutcome<T>(reply: FastifyReply, outcome: Outcome<T>) {
   if (outcome.kind === 'failure') {
     return sendError(reply, outcome.status, outcome.code, outcome.message);
   }
   return reply.code(outcome.status).send(outcome.body);
 }
 
-function sendIdempotent<T>(reply: FastifyReply, result: IdempotentResult<T>) {
+export function sendIdempotent<T>(
+  reply: FastifyReply,
+  result: IdempotentResult<T>,
+) {
   if (result.kind === 'key_conflict') {
     return sendError(
       reply,
@@ -63,7 +65,7 @@ function sendIdempotent<T>(reply: FastifyReply, result: IdempotentResult<T>) {
   return sendOutcome(reply, result);
 }
 
-function requireKey(request: FastifyRequest, reply: FastifyReply) {
+export function requireKey(request: FastifyRequest, reply: FastifyReply) {
   const key = readIdempotencyKey(request.headers['idempotency-key']);
   if (!key) {
     invalidInput(
