@@ -84,3 +84,44 @@ def test_silero_vad_on_silence():
     vad = make_vad("silero")
     assert vad.name == "silero"
     assert vad.regions(synthetic_track([("silence", 3)])) == []
+
+
+def test_load_audio_file_reports_a_missing_file(tmp_path):
+    with pytest.raises(FileNotFoundError, match="audio file not found"):
+        load_audio_file(tmp_path / "missing.m4a")
+
+
+def _write_m4a(path, seconds=2.0, rate=44100):
+    """AAC in an MP4 container, stereo 44.1 kHz, like a phone or Teams recording."""
+    av = pytest.importorskip("av")
+    t = np.arange(int(seconds * rate)) / rate
+    tone = (0.3 * np.sin(2 * np.pi * 440 * t)).astype(np.float32)
+    with av.open(str(path), mode="w") as container:
+        stream = container.add_stream("aac", rate=rate)
+        stream.layout = "stereo"
+        block = 1024
+        for start in range(0, len(tone), block):
+            chunk = tone[start : start + block]
+            frame = av.AudioFrame.from_ndarray(np.stack([chunk, chunk]), format="fltp", layout="stereo")
+            frame.sample_rate = rate
+            for packet in stream.encode(frame):
+                container.mux(packet)
+        for packet in stream.encode(None):
+            container.mux(packet)
+
+
+def test_load_audio_file_decodes_m4a_with_pyav(tmp_path):
+    path = tmp_path / "meeting.m4a"
+    _write_m4a(path)
+    audio = load_audio_file(path)
+    assert audio.dtype == np.float32
+    assert abs(len(audio) / SAMPLE_RATE - 2.0) < 0.1
+    assert 0.1 < float(np.sqrt(np.mean(audio**2))) < 0.4  # the tone survived decoding
+
+
+def test_load_audio_file_rejects_garbage_with_a_clear_error(tmp_path):
+    pytest.importorskip("av")
+    path = tmp_path / "broken.m4a"
+    path.write_bytes(b"not really audio")
+    with pytest.raises(AudioFormatError, match="cannot decode broken.m4a"):
+        load_audio_file(path)
