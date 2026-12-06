@@ -1,0 +1,32 @@
+{
+  "dataset": "synthetic-example",
+  "recordings": [
+    {
+      "id": "synthetic-ar",
+      "audio": "audio/synthetic-ar.flac",
+      "reference": "references/synthetic-ar.txt",
+      "language": "ar",
+      "speakers": 2,
+      "consent": "Synthetic text written for tests; no recording exists",
+      "notes": "Shows the format only"
+    },
+    {
+      "id": "synthetic-en",
+      "audio": "audio/synthetic-en.flac",
+      "reference": "references/synthetic-en.txt",
+      "language": "en",
+      "speakers": 2,
+      "consent": "Synthetic text written for tests; no recording exists",
+      "notes": "Shows the format only"
+    },
+    {
+      "id": "synthetic-mixed",
+      "audio": "audio/synthetic-mixed.flac",
+      "reference": "references/synthetic-mixed.txt",
+      "language": "mixed",
+      "speakers": 2,
+      "consent": "Synthetic text written for tests; no recording exists",
+      "notes": "Shows the format only"
+    }
+  ]
+}

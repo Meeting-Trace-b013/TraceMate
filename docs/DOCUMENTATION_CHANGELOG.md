@@ -1,5 +1,9 @@
 # Documentation change history
 
+## 0.2.3 · 2026-12-05 · Task 2.16 speech evaluation toolkit
+
+Recorded the speech labelling rules, the `tm-norm-1` normalization and the scoring method in the test strategy and the evaluation chapter. NFR-006 is now Implemented for its speech-measurement tool. Model benchmarks and other evaluation remain pending. The implementation chapter describes the speech worker package. [Speech worker](../services/speech-worker/README.md) and [traceability](requirements/TRACEABILITY.md)
+
 ## 0.2.2 · 2026-12-05 · Task 2.2 accounts and authentication
 
 Recorded the implemented account API, revocable 24-hour JWT sessions, bcrypt credentials, and the server administrator reset procedure. Preserved FR-003 and FR-038 and recorded their verified portions without advancing project or platform permissions. [ADR 012](decisions/012-account-sessions.md) and [traceability](requirements/TRACEABILITY.md)

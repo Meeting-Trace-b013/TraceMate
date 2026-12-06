@@ -12,5 +12,11 @@ coverage/
 .venv/
 __pycache__/
 .pytest_cache/
+.ruff_cache/
+*.egg-info/
+
+# Labelled speech sets and engine transcripts are sensitive: keep them outside Git.
+services/speech-worker/data/
+services/speech-worker/runs/
 .DS_Store
 Thumbs.db
