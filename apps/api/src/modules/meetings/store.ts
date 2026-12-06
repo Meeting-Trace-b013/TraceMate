@@ -21,7 +21,7 @@ import {
   runIdempotent,
   type Outcome,
 } from '../idempotency.js';
-import { encodeCursor, pageSize } from '../projects/inputs.js';
+import { pageSize } from '../projects/inputs.js';
 
 const noticeVersion = 'recording-v1';
 
@@ -94,6 +94,7 @@ export async function listMeetings(
   database: ApiDatabase,
   projectId: string,
   after: string | null,
+  encodeNext: (id: string) => string,
 ) {
   const rows = await database
     .select()
@@ -110,7 +111,7 @@ export async function listMeetings(
   const last = items.at(-1);
   return {
     items,
-    nextCursor: rows.length > pageSize && last ? encodeCursor(last.id) : null,
+    nextCursor: rows.length > pageSize && last ? encodeNext(last.id) : null,
   };
 }
 
@@ -231,6 +232,7 @@ export async function listParticipants(
   meetingId: string,
   projectId: string,
   after: string | null,
+  encodeNext: (id: string) => string,
 ) {
   const rows = await database
     .select()
@@ -248,7 +250,7 @@ export async function listParticipants(
   const last = items.at(-1);
   return {
     items,
-    nextCursor: rows.length > pageSize && last ? encodeCursor(last.id) : null,
+    nextCursor: rows.length > pageSize && last ? encodeNext(last.id) : null,
   };
 }
 

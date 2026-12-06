@@ -1,3 +1,4 @@
+import { createHmac, timingSafeEqual } from 'node:crypto';
 import type {
   MemberAddByEmail,
   MemberUpsert,
@@ -121,4 +122,38 @@ export function decodeCursor(value: unknown): string | null | undefined {
   if (typeof value !== 'string' || value.length === 0) return undefined;
   const id = Buffer.from(value, 'base64url').toString('utf8');
   return isUuid(id) && encodeCursor(id) === value ? id : undefined;
+}
+
+type MeetingCursorScope =
+  | readonly ['meetings', projectId: string]
+  | readonly ['attendance', projectId: string, meetingId: string];
+
+export function createMeetingCursors(key: Buffer) {
+  // Domain-separate cursor authentication from JWTs signed with the same key.
+  const cursorKey = createHmac('sha256', key)
+    .update('tracemate:meeting-cursor:v1')
+    .digest();
+  return (scope: MeetingCursorScope) => {
+    const context = JSON.stringify(scope.map((part) => part.toLowerCase()));
+    function encode(id: string): string {
+      const position = encodeCursor(id.toLowerCase());
+      const signature = createHmac('sha256', cursorKey)
+        .update(context + '.' + position)
+        .digest('base64url');
+      return `v1.${position}.${signature}`;
+    }
+    function decode(value: unknown): string | null | undefined {
+      if (value === undefined) return null;
+      if (
+        typeof value !== 'string' ||
+        !/^v1\.[A-Za-z0-9_-]{48}\.[A-Za-z0-9_-]{43}$/.test(value)
+      )
+        return;
+      const id = decodeCursor(value.split('.')[1]);
+      if (id && timingSafeEqual(Buffer.from(value), Buffer.from(encode(id)))) {
+        return id.toLowerCase();
+      }
+    }
+    return { encode, decode };
+  };
 }
