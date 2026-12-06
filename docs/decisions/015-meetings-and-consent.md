@@ -24,6 +24,6 @@ The first notice describes optional local-microphone capture, upload, authorized
 
 - Pre-meeting attendance and broader visibility of attendance or decision history require an explicit role policy.
 - Re-grant after withdrawal, applying a changed notice to an existing recording, and any future grant precondition protocol require agreement.
-- Client notice presentation, microphone choice, capture gating, and offline delivery have separate acceptance work. [ADR 017](017-audio-chunk-intake.md) defines server-side upload enforcement and quarantine. Withdrawal and deletion of prior artifacts remain governed by the open policies in [ADR 005](005-upload-coverage.md) and [ADR 007](007-retention-deletion.md).
+- Client notice presentation, microphone choice, capture gating, and offline delivery have separate acceptance work. [ADR 018](018-audio-chunk-intake.md) defines server-side upload enforcement and quarantine. Withdrawal and deletion of prior artifacts remain governed by the open policies in [ADR 005](005-upload-coverage.md) and [ADR 007](007-retention-deletion.md).
 
 [OpenAPI](../api/openapi.yaml) and [live HTTP suite](../../apps/api/tests/meetings.integration.ts)

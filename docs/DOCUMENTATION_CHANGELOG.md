@@ -1,9 +1,13 @@
 # Documentation change history
 
-## 0.2.10 · Task 2.5 audio chunk intake
+## 0.2.11 · 2026-12-06 · Task 2.5 audio chunk intake
 
 - Document server-side recording ownership, FLAC validation, upload receipts, retry behavior and the post-meeting cutoff.
 - Record private storage recovery, withdrawal quarantine and the pending deletion decision.
+
+## 0.2.10 · 2026-12-06 · Task 2.7 sign-in, projects, meetings and consent screens
+
+Recorded the desktop sign-in, registration, sign-out, project list with roles, meeting list and join screen with the recording notice and an explicit agree or decline. Recorded that main holds the session token and validates senders, arguments and responses. Added proposed ADR 017 for session storage. Added desktop evidence to FR-003, FR-006, FR-007, FR-008, NFR-001 and NFR-002, which stay Implemented. Added the manual sign-in and join check to the test strategy. The Electron window walkthrough has not been run. [ADR 017](decisions/017-desktop-sessions.md) and [traceability](requirements/TRACEABILITY.md#task-27--sign-in-projects-meetings-and-consent-screens)
 
 ## 0.2.9 · 2026-12-06 · Task 2.8 microphone picker, level meter and timer
 

@@ -1,0 +1,511 @@
+import { describe, expect, it } from 'vitest';
+import {
+  createAccountService,
+  describeFailure,
+} from '../src/main/account-service';
+import {
+  apiError,
+  authSession,
+  consentRecord,
+  fakeTransport,
+  fakeVault,
+  meeting,
+  meetingId,
+  now,
+  ok,
+  otherUserId,
+  participant,
+  participantId,
+  project,
+  projectId,
+  secretToken,
+  user,
+  userId,
+} from './fakes/api';
+
+const signInPath = 'POST /api/v1/auth/sessions';
+const membersPath = `GET /api/v1/projects/${projectId}/members`;
+
+function service(
+  routes: Parameters<typeof fakeTransport>[0],
+  vault = fakeVault(),
+) {
+  const api = fakeTransport(routes);
+  return {
+    ...api,
+    vault,
+    accounts: createAccountService({
+      transport: api.transport,
+      vault,
+      now: () => now,
+    }),
+  };
+}
+
+async function signedIn(routes: Parameters<typeof fakeTransport>[0]) {
+  const setup = service({ [signInPath]: ok(authSession(), 201), ...routes });
+  const result = await setup.accounts.signIn({
+    email: user.email,
+    password: 'correct horse battery',
+  });
+  expect(result.ok).toBe(true);
+  setup.requests.length = 0;
+  return setup;
+}
+
+describe('sign-in and session state', () => {
+  it('signs in, keeps the token in main and returns only the account', async () => {
+    const { accounts, vault, requests } = service({
+      [signInPath]: ok(authSession(), 201),
+    });
+
+    const result = await accounts.signIn({
+      email: user.email,
+      password: 'correct horse battery',
+    });
+
+    expect(result).toEqual({
+      ok: true,
+      value: { user, expiresAt: '2026-12-07T12:00:00.000Z', remembered: true },
+    });
+    expect(requests[0]).toMatchObject({
+      method: 'POST',
+      body: { email: user.email, password: 'correct horse battery' },
+    });
+    expect(requests[0]?.token).toBeUndefined();
+    expect(vault.stored?.accessToken).toBe(secretToken);
+    expect(JSON.stringify(result)).not.toContain(secretToken);
+    expect(JSON.stringify(await accounts.getSession())).not.toContain(
+      secretToken,
+    );
+  });
+
+  it('reports wrong credentials, a network failure and an unavailable server', async () => {
+    const wrong = service({
+      [signInPath]: apiError(401, 'invalid_credentials'),
+    });
+    const offline = service({ [signInPath]: { kind: 'network' } });
+    const down = service({ [signInPath]: apiError(503, 'auth_unavailable') });
+    const input = { email: user.email, password: 'wrong password!' };
+
+    expect(await wrong.accounts.signIn(input)).toEqual({
+      ok: false,
+      error: {
+        kind: 'invalid-credentials',
+        message: 'The email or password is incorrect.',
+        code: 'invalid_credentials',
+      },
+    });
+    const network = await offline.accounts.signIn(input);
+    expect(!network.ok && network.error.kind).toBe('network');
+    const unavailable = await down.accounts.signIn(input);
+    expect(!unavailable.ok && unavailable.error.kind).toBe(
+      'server-unavailable',
+    );
+    expect(await wrong.accounts.getSession()).toEqual({ status: 'signed-out' });
+  });
+
+  it('rejects a malformed session response without signing in', async () => {
+    const { accounts, vault } = service({
+      [signInPath]: ok({ accessToken: secretToken, user }, 201),
+    });
+    const result = await accounts.signIn({ email: user.email, password: 'x' });
+    expect(!result.ok && result.error.kind).toBe('invalid-response');
+    expect(vault.stored).toBeNull();
+    expect(await accounts.getSession()).toEqual({ status: 'signed-out' });
+  });
+
+  it('keeps an unencrypted session for this launch only', async () => {
+    const { accounts } = service(
+      { [signInPath]: ok(authSession(), 201) },
+      fakeVault(null, false),
+    );
+    const result = await accounts.signIn({ email: user.email, password: 'x' });
+    expect(result.ok && result.value.remembered).toBe(false);
+  });
+
+  it('registers, then signs in with the same credentials', async () => {
+    const { accounts, requests } = service({
+      'POST /api/v1/auth/accounts': ok(user, 201),
+      [signInPath]: ok(authSession(), 201),
+    });
+    const result = await accounts.register({
+      email: user.email,
+      password: 'a long enough password',
+      displayName: user.displayName,
+    });
+    expect(result.ok).toBe(true);
+    expect(requests.map((request) => request.path)).toEqual([
+      '/api/v1/auth/accounts',
+      '/api/v1/auth/sessions',
+    ]);
+  });
+
+  it('explains a registered email and rejected input', async () => {
+    const taken = service({
+      'POST /api/v1/auth/accounts': apiError(409, 'email_in_use'),
+    });
+    const invalid = service({
+      'POST /api/v1/auth/accounts': apiError(400, 'invalid_input'),
+    });
+    const input = {
+      email: user.email,
+      password: 'a long enough password',
+      displayName: user.displayName,
+    };
+    const first = await taken.accounts.register(input);
+    expect(!first.ok && first.error.kind).toBe('email-in-use');
+    const second = await invalid.accounts.register(input);
+    expect(!second.ok && second.error).toMatchObject({
+      kind: 'invalid-input',
+      message: 'Server says invalid_input',
+    });
+  });
+
+  it('signs out on the server and forgets the session', async () => {
+    const { accounts, requests, vault } = await signedIn({
+      'DELETE /api/v1/auth/sessions/current': ok(null, 204),
+    });
+    expect(await accounts.signOut()).toEqual({ ok: true, value: null });
+    expect(requests[0]).toMatchObject({
+      method: 'DELETE',
+      token: secretToken,
+    });
+    expect(vault.stored).toBeNull();
+    expect(await accounts.getSession()).toEqual({ status: 'signed-out' });
+  });
+
+  it('still signs out locally when the server cannot be reached', async () => {
+    const { accounts, vault } = await signedIn({
+      'DELETE /api/v1/auth/sessions/current': { kind: 'network' },
+    });
+    expect((await accounts.signOut()).ok).toBe(true);
+    expect(vault.stored).toBeNull();
+    expect(await accounts.getSession()).toEqual({ status: 'signed-out' });
+  });
+
+  it('returns to sign-in when the server revokes the session', async () => {
+    const { accounts, vault } = await signedIn({
+      'GET /api/v1/projects': apiError(401, 'invalid_session'),
+    });
+    const result = await accounts.listProjects(null);
+    expect(!result.ok && result.error.kind).toBe('signed-out');
+    expect(vault.stored).toBeNull();
+    expect(await accounts.getSession()).toEqual({ status: 'signed-out' });
+  });
+
+  it('drops an expired session without sending its token', async () => {
+    const vault = fakeVault();
+    const api = fakeTransport({
+      [signInPath]: ok(
+        authSession({ expiresAt: '2026-12-06T12:00:30.000Z' }),
+        201,
+      ),
+    });
+    let clock = now;
+    const accounts = createAccountService({
+      transport: api.transport,
+      vault,
+      now: () => clock,
+    });
+    await accounts.signIn({ email: user.email, password: 'x' });
+    clock += 31_000;
+
+    const result = await accounts.listMeetings(projectId, null);
+    expect(!result.ok && result.error.kind).toBe('signed-out');
+    expect(api.requests).toHaveLength(1);
+    expect(vault.stored).toBeNull();
+  });
+});
+
+describe('restoring a remembered session', () => {
+  it('rechecks the stored session with the server', async () => {
+    const renamed = { ...user, displayName: 'Mona M.' };
+    const { accounts, requests } = service(
+      { 'GET /api/v1/users/me': ok(renamed) },
+      fakeVault(authSession()),
+    );
+    expect(await accounts.getSession()).toEqual({
+      status: 'signed-in',
+      session: {
+        user: renamed,
+        expiresAt: '2026-12-07T12:00:00.000Z',
+        remembered: true,
+      },
+    });
+    expect(requests[0]?.token).toBe(secretToken);
+  });
+
+  it('forgets a stored session the server revoked', async () => {
+    const vault = fakeVault(authSession());
+    const { accounts } = service(
+      { 'GET /api/v1/users/me': apiError(401, 'invalid_session') },
+      vault,
+    );
+    expect(await accounts.getSession()).toEqual({ status: 'signed-out' });
+    expect(vault.stored).toBeNull();
+  });
+
+  it('forgets an expired stored session without contacting the server', async () => {
+    const vault = fakeVault(
+      authSession({ expiresAt: '2026-12-06T11:59:59.000Z' }),
+    );
+    const { accounts, requests } = service({}, vault);
+    expect(await accounts.getSession()).toEqual({ status: 'signed-out' });
+    expect(requests).toHaveLength(0);
+    expect(vault.stored).toBeNull();
+  });
+
+  it('revokes a remembered session when another sign-in replaces it', async () => {
+    const vault = fakeVault(authSession({ accessToken: 'old-token' }));
+    const fresh = authSession({ accessToken: 'new-token' });
+    const { accounts, requests } = service(
+      {
+        'GET /api/v1/users/me': ok(user),
+        'DELETE /api/v1/auth/sessions/current': ok(null, 204),
+        [signInPath]: ok(fresh, 201),
+        'GET /api/v1/projects': ok({ items: [], nextCursor: null }),
+      },
+      vault,
+    );
+    await accounts.signIn({ email: user.email, password: 'x' });
+    await accounts.listProjects(null);
+
+    expect(
+      requests.map((request) => `${request.method} ${request.token ?? '-'}`),
+    ).toEqual(['GET old-token', 'POST -', 'DELETE old-token', 'GET new-token']);
+    expect(vault.stored).toEqual(fresh);
+  });
+
+  it('keeps the stored session while offline', async () => {
+    const { accounts } = service(
+      { 'GET /api/v1/users/me': { kind: 'network' } },
+      fakeVault(authSession()),
+    );
+    expect((await accounts.getSession()).status).toBe('signed-in');
+  });
+});
+
+describe('projects', () => {
+  it('lists projects with the caller role from the member list', async () => {
+    const second = project({
+      id: '77777777-7777-4777-8777-777777777777',
+      name: 'Second',
+    });
+    const member = (id: string, roleKey: string) => ({
+      projectId,
+      userId: id,
+      roleKey,
+      joinedAt: '2026-12-01T09:00:00.000Z',
+    });
+    const { accounts, requests } = await signedIn({
+      'GET /api/v1/projects': ok({
+        items: [project(), second],
+        nextCursor: 'next',
+      }),
+      [membersPath]: ok({
+        items: [member(otherUserId, 'owner')],
+        nextCursor: 'page 2',
+      }),
+      [`${membersPath}?cursor=page%202`]: ok({
+        items: [member(userId, 'leader')],
+        nextCursor: null,
+      }),
+      [`GET /api/v1/projects/${second.id}/members`]: apiError(
+        404,
+        'project_not_found',
+      ),
+    });
+
+    const result = await accounts.listProjects(null);
+    expect(result).toEqual({
+      ok: true,
+      value: {
+        items: [
+          { project: project(), role: 'leader' },
+          { project: second, role: null },
+        ],
+        nextCursor: 'next',
+      },
+    });
+    expect(requests.every((request) => request.token === secretToken)).toBe(
+      true,
+    );
+  });
+
+  it('passes the list cursor through', async () => {
+    const { accounts, requests } = await signedIn({
+      'GET /api/v1/projects?cursor=abc%2F%3D': ok({
+        items: [],
+        nextCursor: null,
+      }),
+    });
+    expect(await accounts.listProjects('abc/=')).toEqual({
+      ok: true,
+      value: { items: [], nextCursor: null },
+    });
+    expect(requests).toHaveLength(1);
+  });
+
+  it('rejects a project page with an unexpected shape', async () => {
+    const { accounts } = await signedIn({
+      'GET /api/v1/projects': ok({
+        items: [{ id: projectId }],
+        nextCursor: null,
+      }),
+    });
+    const result = await accounts.listProjects(null);
+    expect(!result.ok && result.error.kind).toBe('invalid-response');
+  });
+
+  it('creates a project with the submission key and makes the caller owner', async () => {
+    const { accounts, requests } = await signedIn({
+      'POST /api/v1/projects': ok(project(), 201),
+    });
+    const result = await accounts.createProject({
+      name: 'Graduation project',
+      requestId: 'request-1',
+    });
+    expect(result).toEqual({
+      ok: true,
+      value: { project: project(), role: 'owner' },
+    });
+    expect(requests[0]).toMatchObject({
+      body: { name: 'Graduation project' },
+      idempotencyKey: 'request-1',
+    });
+  });
+
+  it('shows outsiders the same not-found result as an unknown project', async () => {
+    const { accounts } = await signedIn({
+      [`GET /api/v1/projects/${projectId}/meetings`]: apiError(
+        404,
+        'project_not_found',
+      ),
+    });
+    const result = await accounts.listMeetings(projectId, null);
+    expect(!result.ok && result.error).toMatchObject({
+      kind: 'not-found',
+      code: 'project_not_found',
+    });
+  });
+});
+
+describe('meetings and joining', () => {
+  const joinPath = `PUT /api/v1/meetings/${meetingId}/participants/me`;
+  const consentPath = `POST /api/v1/participants/${participantId}/consents`;
+  const join = {
+    meetingId,
+    conferenceApp: 'zoom' as const,
+    decision: 'declined' as const,
+    noticeVersion: '2026-12-05',
+    requestId: 'decision-1',
+  };
+
+  it('lists meetings in every state', async () => {
+    const items = [
+      meeting({ status: 'scheduled', startedAt: null }),
+      meeting(),
+      meeting({ status: 'ended', endedAt: '2026-12-06T11:30:00.000Z' }),
+    ];
+    const { accounts } = await signedIn({
+      [`GET /api/v1/projects/${projectId}/meetings`]: ok({
+        items,
+        nextCursor: null,
+      }),
+    });
+    expect(await accounts.listMeetings(projectId, null)).toEqual({
+      ok: true,
+      value: { items, nextCursor: null },
+    });
+  });
+
+  it('joins and records the decision against the notice the member read', async () => {
+    const { accounts, requests } = await signedIn({
+      [joinPath]: ok(participant(), 201),
+      [consentPath]: ok(consentRecord({ decision: 'declined' }), 201),
+    });
+    const result = await accounts.joinMeeting(join);
+    expect(result).toEqual({
+      ok: true,
+      value: {
+        participant: participant({ consentState: 'declined' }),
+        consent: consentRecord({ decision: 'declined' }),
+      },
+    });
+    expect(requests[0]).toMatchObject({ body: { conferenceApp: 'zoom' } });
+    expect(requests[1]).toMatchObject({
+      body: { decision: 'declined', noticeVersion: '2026-12-05' },
+      idempotencyKey: 'decision-1',
+    });
+  });
+
+  it('keeps the existing decision on a repeat join', async () => {
+    const { accounts, requests } = await signedIn({
+      [joinPath]: ok(participant({ consentState: 'granted' })),
+    });
+    const result = await accounts.joinMeeting(join);
+    expect(result).toEqual({
+      ok: true,
+      value: {
+        participant: participant({ consentState: 'granted' }),
+        consent: null,
+      },
+    });
+    expect(requests).toHaveLength(1);
+  });
+
+  it('reports a changed notice and a meeting that is no longer live', async () => {
+    const stale = await signedIn({
+      [joinPath]: ok(participant(), 201),
+      [consentPath]: apiError(409, 'stale_consent_notice'),
+    });
+    const ended = await signedIn({
+      [joinPath]: apiError(409, 'meeting_not_live'),
+    });
+    const first = await stale.accounts.joinMeeting(join);
+    expect(!first.ok && first.error).toMatchObject({
+      kind: 'conflict',
+      code: 'stale_consent_notice',
+    });
+    const second = await ended.accounts.joinMeeting(join);
+    expect(!second.ok && second.error.message).toBe(
+      'This meeting is not live. Refresh the meeting list.',
+    );
+  });
+
+  it('validates the notice and participant responses', async () => {
+    const { accounts } = await signedIn({
+      [`GET /api/v1/meetings/${meetingId}/consent-notice`]: ok({
+        version: '1',
+      }),
+      [joinPath]: ok(participant({ consentState: 'maybe' as 'pending' })),
+    });
+    const notice = await accounts.getConsentNotice(meetingId);
+    expect(!notice.ok && notice.error.kind).toBe('invalid-response');
+    const joined = await accounts.joinMeeting(join);
+    expect(!joined.ok && joined.error.kind).toBe('invalid-response');
+  });
+});
+
+describe('describeFailure', () => {
+  it('maps transport and HTTP failures to actionable kinds', () => {
+    expect(describeFailure({ kind: 'configuration' }).kind).toBe(
+      'configuration',
+    );
+    expect(describeFailure(apiError(403, 'forbidden')).kind).toBe('forbidden');
+    expect(describeFailure(apiError(500, 'unexpected_error')).kind).toBe(
+      'server-unavailable',
+    );
+    expect(
+      describeFailure({ kind: 'error', status: 502, error: null }),
+    ).toEqual({
+      kind: 'server-unavailable',
+      message:
+        'The TraceMate server is unavailable right now. Try again in a moment.',
+    });
+    expect(describeFailure(apiError(418, 'teapot')).kind).toBe(
+      'invalid-response',
+    );
+  });
+});

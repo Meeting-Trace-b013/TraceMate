@@ -1,4 +1,4 @@
-# ADR 017 · Consent-gated audio chunk intake
+# ADR 018 · Consent-gated audio chunk intake
 
 **Status** Accepted for Task 2.5. Permanent deletion of quarantined content remains open and requires approval before real-user deployment. [Features pp. 3–5](../requirements/TraceMate-Features-2026-11-30.pdf#page=3), [ADR 005](005-upload-coverage.md), [ADR 007](007-retention-deletion.md), [ADR 015](015-meetings-and-consent.md)
 

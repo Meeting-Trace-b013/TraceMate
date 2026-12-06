@@ -1,21 +1,34 @@
 import { healthPath, isHealthResponseV1 } from '@tracemate/contracts';
 import type { BackendHealth } from '../bridge';
 
-const defaultApiOrigin = 'http://127.0.0.1:3000';
+export const defaultApiOrigin = 'http://127.0.0.1:3000';
 const loopbackHosts = ['127.0.0.1', 'localhost', '[::1]'];
 
-export async function checkBackendHealth(
+export const apiOriginMessage =
+  'Set TRACEMATE_API_URL to a local HTTP origin or an HTTPS origin, then restart.';
+
+/** The configured API origin, or null when it is not HTTPS or loopback HTTP. */
+export function resolveApiOrigin(
   origin = process.env.TRACEMATE_API_URL ?? defaultApiOrigin,
-): Promise<BackendHealth> {
+): URL | null {
   const url = URL.parse(origin);
   const secure =
     url?.protocol === 'https:' ||
     (url?.protocol === 'http:' && loopbackHosts.includes(url.hostname));
   if (!url || !secure || ![url.origin, `${url.origin}/`].includes(origin)) {
+    return null;
+  }
+  return url;
+}
+
+export async function checkBackendHealth(
+  origin = process.env.TRACEMATE_API_URL ?? defaultApiOrigin,
+): Promise<BackendHealth> {
+  const url = resolveApiOrigin(origin);
+  if (!url) {
     return {
       status: 'unavailable',
-      message:
-        'Set TRACEMATE_API_URL to a local HTTP origin or an HTTPS origin, then restart.',
+      message: apiOriginMessage,
     };
   }
 

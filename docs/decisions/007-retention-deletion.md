@@ -16,4 +16,4 @@ Remove local audio three days after a confirmed upload. By default archive serve
 
 Deletion authority, withdrawal treatment, clips, backups and restore policy still require approval for these exceptional cases. Prevent jobs and restored data from republishing purged content.
 
-[ADR 017](017-audio-chunk-intake.md) implements quarantine for raw uploaded audio. Permanent deletion and backup handling need approval before real-user deployment.
+[ADR 018](018-audio-chunk-intake.md) implements quarantine for raw uploaded audio. Permanent deletion and backup handling need approval before real-user deployment.
