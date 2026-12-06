@@ -37,6 +37,8 @@ Owners and leaders schedule, start and end meetings. Project members can list an
 
 Scheduling and consent writes require an idempotency key. Repeating a meeting's current transition target preserves its actual timestamps. Rejoining returns the original attendance record with its current consent state. A new attendee starts with pending consent. An attendee can append a decision for their own current notice and can deliver a withdrawal after the meeting ends. Withdrawal keeps the attendance record closed to grants pending a re-grant policy. A consent replay is a historical receipt. Server-side current consent and the matching event must govern future capture and upload checks. [ADR 015](../decisions/015-meetings-and-consent.md)
 
+Meeting and attendance list cursors are specific to the originating project or meeting and list type. An invalid or out-of-scope cursor returns `400 invalid_input`. Restart the list from the first page when an old unsigned meeting cursor is rejected. Scheduling accepts UTC timestamps with either case of T and Z and trims nonblank titles.
+
 ## Wire vocabulary
 
 Use existing camelCase property names, lowercase snake_case enum values, UUIDs, UTC timestamps and meeting-relative integer milliseconds.

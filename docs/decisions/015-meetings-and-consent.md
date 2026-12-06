@@ -8,6 +8,10 @@ Project owners and leaders schedule, start and end meetings. Current project mem
 
 The API locks the meeting row for transitions and accepts scheduled → live → ended. Repeating the current target returns the existing state and actual timestamps. Server time supplies the first actual start and end independently of the scheduled start. API timestamps use UTC and millisecond precision. New attendance requires a live meeting. A repeat join returns the original attendance identity, conferencing app and join time and the current consent state. It can return an existing record after the meeting ends. Meeting scheduling uses the shared transaction-backed idempotency key.
 
+Meeting and attendance list cursors are signed and scoped to the list operation and its canonical resource IDs. The API returns `400 invalid_input` for altered cursors or cursors from another list. Clients holding old unsigned meeting or attendance cursors restart from the first page.
+
+Scheduling accepts RFC 3339 UTC timestamps with uppercase or lowercase T and Z. Responses use uppercase separators and millisecond precision. The API trims surrounding whitespace from titles and requires a nonblank title.
+
 ## Consent
 
 Attendance begins with pending consent. The API serves the exact versioned notice text, and each explicit decision refers to that version. A stale notice conflicts. Within a transaction the API locks the meeting before the attendance record, appends an event with a per-participant sequence and updates the current consent state and sequence. Repeated keys replay the historical decision without rewriting current consent. Only a current grant can be considered for recording by later tasks, and the attendance row points to that decision by participant ID and event sequence.

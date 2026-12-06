@@ -431,7 +431,7 @@ paths:
       x-tracemate-status: implemented
       x-authorization: Project member with meeting read access
       parameters:
-        - '$ref': '#/components/parameters/Cursor'
+        - '$ref': '#/components/parameters/MeetingCursor'
       responses:
         '200':
           description: Success.
@@ -644,7 +644,7 @@ paths:
       x-tracemate-status: implemented
       x-authorization: Project owner or leader
       parameters:
-        - '$ref': '#/components/parameters/Cursor'
+        - '$ref': '#/components/parameters/MeetingCursor'
       responses:
         '200':
           description: Success.
@@ -2050,7 +2050,16 @@ components:
       in: query
       schema:
         '$ref': '#/components/schemas/Cursor'
-      description: Opaque cursor bound to the scope and filters.
+      description: Opaque continuation cursor. Use it with the list operation that issued it.
+    MeetingCursor:
+      name: cursor
+      in: query
+      schema:
+        '$ref': '#/components/schemas/Cursor'
+      description: >-
+        Opaque cursor bound to the meeting list's project or the attendance list's
+        meeting. Invalid, modified or out-of-scope cursors return 400. Restart
+        pagination without a cursor after an upgrade from legacy cursors.
   responses:
     BadRequest:
       description: Request validation failed or required metadata is missing.
@@ -2366,8 +2375,13 @@ components:
         title:
           type: string
           minLength: 1
+          pattern: '^\s*[^\s\p{Cc}\p{Surrogate}](?:[^\p{Cc}\p{Surrogate}]*[^\s\p{Cc}\p{Surrogate}])?\s*$'
+          description: Nonblank title. Surrounding whitespace is trimmed.
         startsAt:
-          '$ref': '#/components/schemas/UtcTimestamp'
+          type: string
+          format: date-time
+          pattern: '^(?!0000)[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt](?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:\.[0-9]+)?[Zz]$'
+          description: RFC 3339 calendar timestamp with a UTC Z designator. T and Z are case-insensitive. Fractional seconds are stored at millisecond precision.
     MeetingTransition:
       type: object
       additionalProperties: false

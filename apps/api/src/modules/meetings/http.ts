@@ -16,7 +16,7 @@ import {
 } from '../projects/authorization.js';
 import type { Capability } from '../projects/capabilities.js';
 import { requireKey, sendIdempotent, sendOutcome } from '../projects/http.js';
-import { decodeCursor } from '../projects/inputs.js';
+import { createMeetingCursors } from '../projects/inputs.js';
 import {
   readConsentWrite,
   readMeetingCreate,
@@ -77,7 +77,9 @@ type ScopedHandler = (
 export function registerMeetings(
   app: FastifyInstance,
   database: ApiDatabase | null,
+  signingKey: Buffer | undefined,
 ): void {
+  const cursors = signingKey ? createMeetingCursors(signingKey) : undefined;
   function authorizeResource(
     resource: 'meeting' | 'participant',
     capability: Capability,
@@ -168,7 +170,7 @@ export function registerMeetings(
   }
 
   const cursor = (request: FastifyRequest) =>
-    decodeCursor((request.query as { cursor?: unknown }).cursor);
+    (request.query as { cursor?: unknown }).cursor;
   const meetingId = (request: FastifyRequest) =>
     (request.params as { meetingId: string }).meetingId.toLowerCase();
 
@@ -176,9 +178,11 @@ export function registerMeetings(
     '/api/v1/projects/:projectId/meetings',
     options(requireProjectCapability(database, 'meetings.read')),
     scoped(async (db, { projectId }, request, reply) => {
-      const after = cursor(request);
+      if (!cursors) return unavailable(reply);
+      const { encode, decode } = cursors(['meetings', projectId]);
+      const after = decode(cursor(request));
       if (after === undefined) return badInput(reply, 'Cursor is invalid.');
-      return reply.send(await listMeetings(db, projectId, after));
+      return reply.send(await listMeetings(db, projectId, after, encode));
     }),
   );
 
@@ -254,10 +258,13 @@ export function registerMeetings(
     '/api/v1/meetings/:meetingId/participants',
     options(authorizeResource('meeting', 'attendance.read')),
     scoped(async (db, { projectId }, request, reply) => {
-      const after = cursor(request);
+      if (!cursors) return unavailable(reply);
+      const id = meetingId(request);
+      const { encode, decode } = cursors(['attendance', projectId, id]);
+      const after = decode(cursor(request));
       if (after === undefined) return badInput(reply, 'Cursor is invalid.');
       return reply.send(
-        await listParticipants(db, meetingId(request), projectId, after),
+        await listParticipants(db, id, projectId, after, encode),
       );
     }),
   );

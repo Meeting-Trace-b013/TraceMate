@@ -4,7 +4,6 @@ import type { AccountUser, APIError, AuthSession } from '@tracemate/contracts';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { ApiDatabase } from '../../db/connection.js';
 import { readRegistration, readSignIn } from './inputs.js';
-import { loadSigningKey, type SigningKeySettings } from './signing-key.js';
 import {
   createSession,
   getActiveUser,
@@ -100,11 +99,11 @@ function readClaims(value: unknown) {
 export function registerAuthentication(
   app: FastifyInstance,
   database: ApiDatabase | null,
-  keySettings: SigningKeySettings | undefined,
+  signingKey: Buffer | undefined,
 ): void {
-  if (database) {
+  if (signingKey) {
     void app.register(fastifyJwt, {
-      secret: loadSigningKey(keySettings),
+      secret: signingKey,
       sign: { algorithm: 'HS256', iss: issuer, aud: audience },
       verify: {
         algorithms: ['HS256'],
