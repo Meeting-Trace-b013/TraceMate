@@ -41,20 +41,48 @@ def decode_flac(data: bytes) -> np.ndarray:
 def load_audio_file(path: str | Path) -> np.ndarray:
     """Decode a local recording for evaluation or manual runs.
 
-    soundfile reads FLAC, WAV, OGG and MP3. Other formats (M4A, WebM...) are decoded with
-    PyAV through faster-whisper when the local extra is installed."""
+    soundfile reads FLAC, WAV, OGG and MP3. Other formats (M4A, WebM, MP4...) are decoded with
+    PyAV, which the local extra installs."""
+    file = Path(path)
+    if not file.is_file():
+        raise FileNotFoundError(f"audio file not found: {file}")
     try:
-        samples, rate = sf.read(str(path), dtype="float32", always_2d=True)
+        samples, rate = sf.read(str(file), dtype="float32", always_2d=True)
         return to_mono_16k(samples, rate)
     except (sf.LibsndfileError, RuntimeError) as first_error:
         try:
-            from faster_whisper import decode_audio
+            import av
         except ImportError:
             raise AudioFormatError(
-                f"cannot decode {Path(path).name}; convert it to FLAC or WAV, "
+                f"cannot decode {file.name}; convert it to FLAC or WAV, "
                 'or install the local extra (pip install -e ".[local]")'
             ) from first_error
-        return np.asarray(decode_audio(str(path), sampling_rate=SAMPLE_RATE), dtype=np.float32)
+        return _decode_with_pyav(av, file)
+
+
+def _decode_with_pyav(av, file: Path) -> np.ndarray:
+    """Decode any container FFmpeg understands to 16 kHz mono float32.
+
+    Written against PyAV's stable API instead of faster_whisper.decode_audio, which passes an
+    option that PyAV 15 and later no longer accept."""
+    resampler = av.AudioResampler(format="s16", layout="mono", rate=SAMPLE_RATE)
+    parts: list[np.ndarray] = []
+    try:
+        with av.open(str(file), mode="r") as container:
+            if not container.streams.audio:
+                raise AudioFormatError(f"{file.name} has no audio stream")
+            for frame in container.decode(audio=0):
+                for out in resampler.resample(frame):
+                    parts.append(out.to_ndarray().reshape(-1))
+            for out in resampler.resample(None):  # flush
+                parts.append(out.to_ndarray().reshape(-1))
+    except AudioFormatError:
+        raise
+    except Exception as e:  # PyAV raises its own error types per FFmpeg failure
+        raise AudioFormatError(f"cannot decode {file.name} ({type(e).__name__})") from e
+    if not parts or not sum(len(p) for p in parts):
+        raise AudioFormatError(f"cannot decode {file.name} (no audio samples)")
+    return (np.concatenate(parts).astype(np.float32) / 32768.0).astype(np.float32)
 
 
 def encode_flac(samples: np.ndarray) -> bytes:
