@@ -1,4 +1,9 @@
-import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import type {
+  FastifyInstance,
+  FastifyReply,
+  FastifyRequest,
+  onRequestHookHandler,
+} from 'fastify';
 import type { ApiDatabase } from '../../db/connection.js';
 import {
   isUuid,
@@ -109,25 +114,27 @@ export function registerProjects(
     );
   };
   const readOptions = { onRequest: noStore, errorHandler };
-  const writeOptions = (bodyLimit = 4_096) => ({
+  const requireJson = async (request: FastifyRequest, reply: FastifyReply) => {
+    const contentType = request.headers['content-type'];
+    if (
+      contentType &&
+      contentType.split(';', 1)[0]?.trim().toLowerCase() !== 'application/json'
+    ) {
+      return sendError(
+        reply,
+        415,
+        'unsupported_media_type',
+        'Use an application/json request body.',
+      );
+    }
+  };
+  const writeOptions = (
+    authorize: onRequestHookHandler[] = [],
+    bodyLimit = 4_096,
+  ) => ({
     bodyLimit,
     errorHandler,
-    onRequest: async (request: FastifyRequest, reply: FastifyReply) => {
-      await noStore(request, reply);
-      const contentType = request.headers['content-type'];
-      if (
-        contentType &&
-        contentType.split(';', 1)[0]?.trim().toLowerCase() !==
-          'application/json'
-      ) {
-        return sendError(
-          reply,
-          415,
-          'unsupported_media_type',
-          'Use an application/json request body.',
-        );
-      }
-    },
+    onRequest: [noStore, ...authorize, requireJson],
   });
   const guard = (
     capability: Parameters<typeof requireProjectCapability>[1],
@@ -205,7 +212,7 @@ export function registerProjects(
 
   app.post(
     `${projectsPath}/:projectId/members`,
-    { ...writeOptions(), preHandler: guard('members.manage') },
+    writeOptions(guard('members.manage')),
     async (request, reply) => {
       if (!database || !request.projectAccess) return invalidSession(reply);
       const key = requireKey(request, reply);
@@ -229,7 +236,7 @@ export function registerProjects(
 
   app.put(
     `${projectsPath}/:projectId/members/:userId`,
-    { ...writeOptions(), preHandler: guard('members.manage') },
+    writeOptions(guard('members.manage')),
     async (request, reply) => {
       if (!database || !request.projectAccess) return invalidSession(reply);
       const { userId } = request.params as { userId?: unknown };
@@ -251,10 +258,7 @@ export function registerProjects(
 
   app.put(
     `${projectsPath}/:projectId/ai-settings`,
-    {
-      ...writeOptions(aiSettingsBodyLimit),
-      preHandler: guard('settings.manage'),
-    },
+    writeOptions(guard('settings.manage'), aiSettingsBodyLimit),
     async (request, reply) => {
       if (!database || !request.projectAccess) return invalidSession(reply);
       const input = readAiSettings(request.body);
@@ -264,7 +268,7 @@ export function registerProjects(
           reply,
           422,
           'invalid_vocabulary',
-          'Vocabulary allows up to 200 unique entries of 1 to 100 characters.',
+          'Vocabulary allows up to 200 unique, well-formed Unicode entries of 1 to 100 characters.',
         );
       }
       const settings = await setAiSettings(

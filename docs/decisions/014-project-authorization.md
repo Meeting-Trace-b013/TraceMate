@@ -13,7 +13,7 @@ Every route below `/api/v1/projects/{projectId}` runs the authentication hook an
 | Member whose role lacks the capability                | 403 `forbidden`         |
 | Member whose role has the capability                  | The handler runs        |
 
-An outsider receives the same 404 for a hidden and an unknown project, before any body validation. Capabilities live in one table in `capabilities.ts`. A capability that is not in the table is denied to every role. Each later task adds the capabilities for its own routes.
+An outsider receives the same 404 for a hidden and an unknown project. Scoped writes run authentication and the project capability check in Fastify's `onRequest` hook before checking media type or parsing the body. Authorized callers still receive the configured media-type, body-size and validation errors. Capabilities live in one table in `capabilities.ts`. A capability that is not in the table is denied to every role. Each later task adds the capabilities for its own routes.
 
 ## Capabilities implemented in Task 2.3
 
@@ -34,9 +34,11 @@ A project has exactly one OWNER, its creator. PostgreSQL enforces this with a pa
 
 `POST /projects` and `POST /projects/{id}/members` require an `Idempotency-Key` header. The key row is stored in `idempotency_keys` under (actor, operation, resource, key) and committed with the write, so concurrent retries return one result. The same key with another request returns 409 `idempotency_key_conflict`. A failed request rolls its key back. A replayed project creation returns 404 once the caller no longer belongs to the project. Membership writes rely on the (project, user) primary key, so two simultaneous additions produce one membership and one conflict.
 
+Membership retry keys use the lowercase form of the validated project UUID. The API reads historical UUID casing variants within the same actor, operation and key. An existing lowercase record takes precedence. Otherwise the oldest stored variant supplies the response, with the stored resource string breaking timestamp ties. The lookup preserves the historical records and requires no migration.
+
 ## Settings
 
-Project settings use the existing fields: speech language (`arabic`, `english`, `mixed`, `auto`, default `arabic`), summary language (`meeting_language`, `arabic`, `english`, default `meeting_language`) and a vocabulary list. The server trims vocabulary entries and rejects more than 200 entries, blank or duplicate entries, control characters and entries longer than 100 characters (422 `invalid_vocabulary`). Project names are trimmed and limited to 1–100 characters.
+Project settings use the existing fields: speech language (`arabic`, `english`, `mixed`, `auto`, default `arabic`), summary language (`meeting_language`, `arabic`, `english`, default `meeting_language`) and a vocabulary list. The server trims vocabulary entries and rejects more than 200 entries, blank or duplicate entries, control characters, unpaired Unicode surrogates and entries longer than 100 characters (422 `invalid_vocabulary`). Valid Unicode, including supplementary characters, is stored as entered after trimming. Project names are trimmed and limited to 1–100 characters.
 
 ## Proposed and open decisions
 

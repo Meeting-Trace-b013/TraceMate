@@ -310,7 +310,9 @@ paths:
         not defined (422 `ownership_transfer_unsupported`). An unregistered
         email returns 404 `account_not_found`, and an existing member returns
         409 `already_member`. Callers outside the project receive 404 and
-        non-owner members receive 403.
+        non-owner members receive 403 before request body processing.
+        Membership retries use the same scope for every casing of the
+        project UUID. The authorized JSON body limit is 4096 bytes.
       x-tracemate-status: implemented
       x-authorization: Project owner
       parameters:
@@ -338,6 +340,10 @@ paths:
           '$ref': '#/components/responses/NotFound'
         '409':
           '$ref': '#/components/responses/Conflict'
+        '413':
+          '$ref': '#/components/responses/TooLarge'
+        '415':
+          '$ref': '#/components/responses/UnsupportedMediaType'
         '422':
           '$ref': '#/components/responses/Unprocessable'
         '503':
@@ -366,7 +372,8 @@ paths:
         repeats keep the same result and joinedAt. The owner role is never
         assigned (422 `ownership_transfer_unsupported`) and the owner's role
         cannot be changed (422 `owner_role_immutable`). An unknown account
-        returns 404 `account_not_found`.
+        returns 404 `account_not_found`. Project access is checked before
+        body processing. The authorized JSON body limit is 4096 bytes.
       x-tracemate-status: implemented
       x-authorization: Project owner
       requestBody:
@@ -398,6 +405,10 @@ paths:
           '$ref': '#/components/responses/NotFound'
         '409':
           '$ref': '#/components/responses/Conflict'
+        '413':
+          '$ref': '#/components/responses/TooLarge'
+        '415':
+          '$ref': '#/components/responses/UnsupportedMediaType'
         '422':
           '$ref': '#/components/responses/Unprocessable'
         '503':
@@ -1447,9 +1458,10 @@ paths:
       summary: Set project AI settings
       description: >-
         Replace the language and vocabulary preferences for this project.
-        Vocabulary entries are trimmed. A list with more than 200 entries, a
-        blank, control-character, duplicate or over-100-character entry returns
-        422 `invalid_vocabulary`.
+        Vocabulary entries are trimmed and must contain 1 to 100 characters.
+        Lists over 200 entries, duplicate entries, malformed Unicode and control
+        characters return 422 `invalid_vocabulary`. Project access is checked
+        before body processing. The authorized JSON body limit is 131072 bytes.
       x-tracemate-status: implemented
       x-authorization: Project owner
       requestBody:
@@ -1473,6 +1485,10 @@ paths:
           '$ref': '#/components/responses/Forbidden'
         '404':
           '$ref': '#/components/responses/NotFound'
+        '413':
+          '$ref': '#/components/responses/TooLarge'
+        '415':
+          '$ref': '#/components/responses/UnsupportedMediaType'
         '422':
           '$ref': '#/components/responses/Unprocessable'
         '503':
