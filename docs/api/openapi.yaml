@@ -4,8 +4,9 @@ info:
   title: TraceMate API
   version: 1.0.0-draft
   description: >-
-    Features-aligned v1 interface. Health and the four account operations are
-    implemented. The remaining operations are draft. IDs are opaque UUIDs and
+    Features-aligned v1 interface. Health, the four account operations and the
+    seven project and membership operations are implemented. The remaining
+    operations are draft. IDs are opaque UUIDs and
     timestamps are UTC. See CONTRACT_NOTES.md for wire mappings and unresolved
     decisions. Draft errors include a stable code. The foundation envelope uses
     error and message.
@@ -160,8 +161,10 @@ paths:
       tags:
         - Projects
       summary: List projects
-      description: List projects visible to the actor.
-      x-tracemate-status: proposed
+      description: >-
+        List the projects where the actor is a member, ordered by project ID in
+        pages of 50. Projects the actor does not belong to never appear.
+      x-tracemate-status: implemented
       x-authorization: Authenticated user
       parameters:
         - '$ref': '#/components/parameters/Cursor'
@@ -178,6 +181,8 @@ paths:
           '$ref': '#/components/responses/Unauthenticated'
         '403':
           '$ref': '#/components/responses/Forbidden'
+        '503':
+          '$ref': '#/components/responses/Unavailable'
         default:
           '$ref': '#/components/responses/Unexpected'
     post:
@@ -187,9 +192,12 @@ paths:
       summary: Create project
       description: >-
         Create a project and assign its creator the owner role in the same
-        transaction.
-      x-tracemate-status: proposed
-      x-authorization: Authenticated user with project creation permission
+        transaction. The same Idempotency-Key and body replay the original
+        response. The same key with another body returns 409
+        `idempotency_key_conflict`. A replay is hidden with 404 once the caller
+        no longer belongs to the project.
+      x-tracemate-status: implemented
+      x-authorization: Authenticated user, who becomes the project owner
       parameters:
         - '$ref': '#/components/parameters/IdempotencyKey'
       requestBody:
@@ -213,6 +221,8 @@ paths:
           '$ref': '#/components/responses/Forbidden'
         '409':
           '$ref': '#/components/responses/Conflict'
+        '503':
+          '$ref': '#/components/responses/Unavailable'
         default:
           '$ref': '#/components/responses/Unexpected'
   '/projects/{projectId}':
@@ -227,8 +237,10 @@ paths:
       tags:
         - Projects
       summary: Get project
-      description: Read one visible project.
-      x-tracemate-status: proposed
+      description: >-
+        Read one project. A caller outside the project receives 404, the same
+        as for an unknown project.
+      x-tracemate-status: implemented
       x-authorization: Project member with read access
       responses:
         '200':
@@ -245,6 +257,8 @@ paths:
           '$ref': '#/components/responses/Forbidden'
         '404':
           '$ref': '#/components/responses/NotFound'
+        '503':
+          '$ref': '#/components/responses/Unavailable'
         default:
           '$ref': '#/components/responses/Unexpected'
   '/projects/{projectId}/members':
@@ -259,9 +273,11 @@ paths:
       tags:
         - Membership
       summary: List members
-      description: List membership records.
-      x-tracemate-status: proposed
-      x-authorization: Project member with membership visibility
+      description: >-
+        List membership records ordered by user ID in pages of 50. Every member
+        can read the list. It contains IDs, roles and join times only.
+      x-tracemate-status: implemented
+      x-authorization: Any project member
       parameters:
         - '$ref': '#/components/parameters/Cursor'
       responses:
@@ -279,6 +295,8 @@ paths:
           '$ref': '#/components/responses/Forbidden'
         '404':
           '$ref': '#/components/responses/NotFound'
+        '503':
+          '$ref': '#/components/responses/Unavailable'
         default:
           '$ref': '#/components/responses/Unexpected'
     post:
@@ -287,9 +305,13 @@ paths:
         - Membership
       summary: Add project member by email
       description: >-
-        Add an existing account by email with a supported project role. Preserve
-        project isolation if the account or project is inaccessible.
-      x-tracemate-status: proposed
+        Add an existing account by email with the leader, reviewer or member
+        role. The owner role cannot be assigned because ownership transfer is
+        not defined (422 `ownership_transfer_unsupported`). An unregistered
+        email returns 404 `account_not_found`, and an existing member returns
+        409 `already_member`. Callers outside the project receive 404 and
+        non-owner members receive 403.
+      x-tracemate-status: implemented
       x-authorization: Project owner
       parameters:
         - '$ref': '#/components/parameters/IdempotencyKey'
@@ -316,6 +338,10 @@ paths:
           '$ref': '#/components/responses/NotFound'
         '409':
           '$ref': '#/components/responses/Conflict'
+        '422':
+          '$ref': '#/components/responses/Unprocessable'
+        '503':
+          '$ref': '#/components/responses/Unavailable'
         default:
           '$ref': '#/components/responses/Unexpected'
   '/projects/{projectId}/members/{userId}':
@@ -336,10 +362,12 @@ paths:
         - Membership
       summary: Set membership
       description: >-
-        Create or replace the authorized membership. Identical repeats keep the same
-        result and joinedAt. Refuse changes that violate the approved permission
-        model.
-      x-tracemate-status: proposed
+        Create or replace the membership of an existing account. Identical
+        repeats keep the same result and joinedAt. The owner role is never
+        assigned (422 `ownership_transfer_unsupported`) and the owner's role
+        cannot be changed (422 `owner_role_immutable`). An unknown account
+        returns 404 `account_not_found`.
+      x-tracemate-status: implemented
       x-authorization: Project owner
       requestBody:
         required: true
@@ -372,6 +400,8 @@ paths:
           '$ref': '#/components/responses/Conflict'
         '422':
           '$ref': '#/components/responses/Unprocessable'
+        '503':
+          '$ref': '#/components/responses/Unavailable'
         default:
           '$ref': '#/components/responses/Unexpected'
   '/projects/{projectId}/meetings':
@@ -1415,8 +1445,12 @@ paths:
       tags:
         - Projects
       summary: Set project AI settings
-      description: Set language and vocabulary preferences for this project.
-      x-tracemate-status: proposed
+      description: >-
+        Replace the language and vocabulary preferences for this project.
+        Vocabulary entries are trimmed. A list with more than 200 entries, a
+        blank, control-character, duplicate or over-100-character entry returns
+        422 `invalid_vocabulary`.
+      x-tracemate-status: implemented
       x-authorization: Project owner
       requestBody:
         required: true
@@ -1441,6 +1475,8 @@ paths:
           '$ref': '#/components/responses/NotFound'
         '422':
           '$ref': '#/components/responses/Unprocessable'
+        '503':
+          '$ref': '#/components/responses/Unavailable'
         default:
           '$ref': '#/components/responses/Unexpected'
   '/meetings/{meetingId}/participants/me/recording-presence':
@@ -2203,6 +2239,8 @@ components:
         name:
           type: string
           minLength: 1
+          maxLength: 100
+          description: Trimmed by the server. Control characters are rejected.
     ProjectMember:
       type: object
       additionalProperties: false
@@ -3521,9 +3559,12 @@ components:
             - english
         vocabulary:
           type: array
+          maxItems: 200
+          uniqueItems: true
           items:
             type: string
             minLength: 1
+            maxLength: 100
     MemberAddByEmail:
       type: object
       additionalProperties: false

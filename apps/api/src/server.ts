@@ -4,6 +4,7 @@ import Fastify from 'fastify';
 import { readApiConfig } from './config/environment.js';
 import { createDatabase, type ApiDatabase } from './db/connection.js';
 import { registerAuthentication } from './modules/auth/http.js';
+import { registerProjects } from './modules/projects/http.js';
 import { registerErrorHandling } from './plugins/error-handling.js';
 import { registerHealthRoute } from './routes/health.js';
 
@@ -48,11 +49,12 @@ export function buildServer(config = readApiConfig()) {
   if (config.corsOrigin) {
     void app.register(cors, {
       origin: [config.corsOrigin],
-      methods: ['GET', 'HEAD', 'POST', 'DELETE'],
+      methods: ['GET', 'HEAD', 'POST', 'PUT', 'DELETE'],
     });
   }
   registerHealthRoute(app, version);
   registerAuthentication(app, database, config.signingKey);
+  registerProjects(app, database);
 
   return app;
 }

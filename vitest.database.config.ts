@@ -2,6 +2,9 @@ import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
   test: {
-    include: ['apps/api/tests/database.integration.ts'],
+    include: [
+      'apps/api/tests/database.integration.ts',
+      'apps/api/tests/projects.integration.ts',
+    ],
   },
 });

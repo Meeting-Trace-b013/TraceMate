@@ -51,6 +51,29 @@ export interface ProjectMember {
   joinedAt: UtcTimestamp;
 }
 
+export interface ProjectCreate {
+  name: string;
+}
+
+export interface MemberAddByEmail {
+  email: string;
+  roleKey: ProjectRoleKey;
+}
+
+export interface MemberUpsert {
+  roleKey: ProjectRoleKey;
+}
+
+export interface ProjectPage {
+  items: Project[];
+  nextCursor: string | null;
+}
+
+export interface ProjectMemberPage {
+  items: ProjectMember[];
+  nextCursor: string | null;
+}
+
 export interface Meeting {
   id: EntityId;
   projectId: EntityId;
