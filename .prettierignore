@@ -2,3 +2,7 @@
 **/out/
 **/coverage/
 package-lock.json
+
+# Pinned third-party design references are kept verbatim.
+.agents/skills/*/references/
+.agents/skills/impeccable/NOTICE.md

@@ -34,6 +34,11 @@ Check the [SRS](docs/requirements/SRS.md), [traceability matrix](docs/requiremen
 - Keep Electron context isolation and sandboxing enabled and renderer Node integration disabled. Route privileged operations through small, typed preload methods, validate IPC senders, and grant permissions only as required by an approved capability.
 - Record significant decisions and label unresolved options as proposed. Update documentation when commands or behavior change. Describe only implemented and verified capabilities as complete.
 
+## Frontend design workflow
+
+- Use [`tracemate-design`](.agents/skills/tracemate-design/SKILL.md) for every renderer task, including design, review, copy and accessibility. Read the [desktop design system](docs/design/DESIGN_SYSTEM.md) and apply the relevant [specialist skills](docs/design/SKILLS.md#when-to-use-each-skill).
+- For visible changes, follow the [Electron visual verification workflow](docs/design/VISUAL_VERIFICATION.md) and include before/after screenshots and interaction results in the PR. Record unmet checks with the specific blocker.
+
 ## Definition of done for every implementation task
 
 Maintain the following in the same task as the functionality. These requirements apply to additions, modifications, fixes and removals without a separate request.

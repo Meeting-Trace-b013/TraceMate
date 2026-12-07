@@ -1,5 +1,8 @@
 # Documentation change history
 
+## Repository workflow · 2026-12-07 · Desktop design foundation
+
+Added the desktop design system, repository skills for Codex and Claude Code, screenshot review workflow and a macOS baseline with prioritized follow-up. ADR 021 is proposed for human review. Product requirements and their delivery status are unchanged. [ADR 021](decisions/021-desktop-design-foundation.md) and [desktop baseline](design/AUDIT.md)
 ## 0.2.16 · 2026-12-07 · Task 2.12 mute-detector interface and manual pause
 
 Recorded the Smart Mute detector interface in ADR 002 and the implemented policy evaluation, initial state and resume timing in ADR 003. Listed four proposed rules for team approval: unknown non-conferencing checks in Default, stale observations, conflicting observations and mode switching. FR-024 is Implemented. FR-023 and FR-025 gain interface evidence and stay Planned until platform detectors land. NFR-001 gains the policy IPC tests. Updated the architecture Smart Mute section, the implementation chapter and the test strategy. [ADR 003](decisions/003-unknown-mute.md#policy-evaluation-task-212) and [traceability](requirements/TRACEABILITY.md#task-212--mute-detector-interface-and-manual-pause)
