@@ -1,0 +1,56 @@
+{
+  "meetingId": "mixed-01",
+  "meetingDate": "2026-12-08",
+  "members": ["كريم", "هنا", "آدم"],
+  "items": [
+    {
+      "type": "progress",
+      "title": "خلص الـ endpoints بتاعة الـ login والـ signup مع الـ unit tests",
+      "owner": "آدم",
+      "deadline": null,
+      "evidenceLines": [2]
+    },
+    {
+      "type": "task",
+      "title": "تجهيز الـ dashboard design",
+      "owner": "هنا",
+      "deadline": "2026-12-10",
+      "evidenceLines": [3, 4]
+    },
+    {
+      "type": "problem",
+      "title": "الـ Docker build بيفشل على الـ server وموقف الـ deployment",
+      "owner": null,
+      "deadline": null,
+      "evidenceLines": [5]
+    },
+    {
+      "type": "decision",
+      "title": "استخدام Flutter للـ mobile app",
+      "owner": null,
+      "deadline": null,
+      "evidenceLines": [6, 7, 8, 9]
+    },
+    {
+      "type": "agreement",
+      "title": "كل pull request ياخد review من شخص واحد على الأقل قبل الـ merge",
+      "owner": null,
+      "deadline": null,
+      "evidenceLines": [10, 11, 12]
+    },
+    {
+      "type": "task",
+      "title": "تصليح الـ Docker build",
+      "owner": "آدم",
+      "deadline": "2026-12-09",
+      "evidenceLines": [13, 14]
+    },
+    {
+      "type": "question",
+      "title": "هل الـ client هيوافق على الـ budget الجديد (مفتوح)",
+      "owner": null,
+      "deadline": null,
+      "evidenceLines": [15, 16]
+    }
+  ]
+}

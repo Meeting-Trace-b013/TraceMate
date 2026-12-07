@@ -1,0 +1,51 @@
+[
+  {
+    "line": 1,
+    "speaker": "كريم",
+    "text": "Let's start. هنا، الـ dashboard design خلص؟"
+  },
+  { "line": 2, "speaker": "هنا", "text": "آه، خلصته وبعته للكل يوم الخميس." },
+  {
+    "line": 3,
+    "speaker": "آدم",
+    "text": "الـ Docker build لسه بيفشل، أنا stuck ومحتاج مساعدة."
+  },
+  {
+    "line": 4,
+    "speaker": "كريم",
+    "text": "هنا، ساعدي آدم في الـ Docker issue كمان يومين بالكتير."
+  },
+  { "line": 5, "speaker": "هنا", "text": "OK، أكيد." },
+  {
+    "line": 6,
+    "speaker": "كريم",
+    "text": "آدم، اكتب الـ documentation بتاعة الـ API لحد يوم 20."
+  },
+  { "line": 7, "speaker": "آدم", "text": "تمام، يوم 20 هتكون جاهزة." },
+  {
+    "line": 8,
+    "speaker": "كريم",
+    "text": "لازم نختار الـ hosting، AWS ولا DigitalOcean؟"
+  },
+  { "line": 9, "speaker": "آدم", "text": "DigitalOcean أرخص وكفاية لينا." },
+  { "line": 10, "speaker": "كريم", "text": "OK، decided، DigitalOcean." },
+  {
+    "line": 11,
+    "speaker": "كريم",
+    "text": "هنا، ضيفي الـ dark mode next Thursday، low priority."
+  },
+  { "line": 12, "speaker": "هنا", "text": "ماشي." },
+  {
+    "line": 13,
+    "speaker": "آدم",
+    "text": "إمتى الـ final presentation بالظبط؟"
+  },
+  { "line": 14, "speaker": "كريم", "text": "مش متأكد، الـ TA لسه ماقالش." },
+  {
+    "line": 15,
+    "speaker": "كريم",
+    "text": "Anyway، كلنا متفقين إننا نخلص الـ features قبل يوم 25 ومنزودش حاجة جديدة بعدها."
+  },
+  { "line": 16, "speaker": "هنا", "text": "Agreed." },
+  { "line": 17, "speaker": "آدم", "text": "متفق." }
+]

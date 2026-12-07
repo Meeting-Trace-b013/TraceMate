@@ -1,0 +1,48 @@
+[
+  {
+    "line": 1,
+    "speaker": "Sara",
+    "text": "Okay, let's start with the login page."
+  },
+  {
+    "line": 2,
+    "speaker": "Omar",
+    "text": "I finished the login page yesterday. It works on Chrome."
+  },
+  {
+    "line": 3,
+    "speaker": "Sara",
+    "text": "Great. Lina, can you write the tests for it by Thursday?"
+  },
+  {
+    "line": 4,
+    "speaker": "Lina",
+    "text": "Yes, I will write them by Thursday."
+  },
+  {
+    "line": 5,
+    "speaker": "Omar",
+    "text": "One problem, the database server keeps timing out."
+  },
+  {
+    "line": 6,
+    "speaker": "Sara",
+    "text": "We need to choose between PostgreSQL and SQLite for the demo."
+  },
+  {
+    "line": 7,
+    "speaker": "Omar",
+    "text": "PostgreSQL is safer for many users."
+  },
+  { "line": 8, "speaker": "Sara", "text": "Agreed, we will use PostgreSQL." },
+  {
+    "line": 9,
+    "speaker": "Lina",
+    "text": "Who is going to update the report?"
+  },
+  {
+    "line": 10,
+    "speaker": "Sara",
+    "text": "Let's leave that for the next meeting."
+  }
+]

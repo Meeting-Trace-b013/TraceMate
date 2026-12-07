@@ -1,0 +1,42 @@
+{
+  "meetingId": "en-01",
+  "meetingDate": "2026-12-07",
+  "members": ["Sara", "Omar", "Lina"],
+  "items": [
+    {
+      "type": "progress",
+      "title": "Login page finished and works on Chrome",
+      "owner": "Omar",
+      "deadline": null,
+      "evidenceLines": [2]
+    },
+    {
+      "type": "task",
+      "title": "Write tests for the login page",
+      "owner": "Lina",
+      "deadline": "2026-12-10",
+      "evidenceLines": [3, 4]
+    },
+    {
+      "type": "problem",
+      "title": "Database server keeps timing out",
+      "owner": null,
+      "deadline": null,
+      "evidenceLines": [5]
+    },
+    {
+      "type": "decision",
+      "title": "Use PostgreSQL for the demo",
+      "owner": null,
+      "deadline": null,
+      "evidenceLines": [6, 7, 8]
+    },
+    {
+      "type": "question",
+      "title": "Who will update the report (left open)",
+      "owner": null,
+      "deadline": null,
+      "evidenceLines": [9, 10]
+    }
+  ]
+}
