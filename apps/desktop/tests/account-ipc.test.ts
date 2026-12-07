@@ -14,11 +14,17 @@ import { meetingId, projectId } from './fakes/api';
 const electron = vi.hoisted(() => ({
   exposeInMainWorld: vi.fn(),
   invoke: vi.fn(async (...args: unknown[]): Promise<unknown> => args),
+  on: vi.fn(),
+  removeListener: vi.fn(),
 }));
 
 vi.mock('electron', () => ({
   contextBridge: { exposeInMainWorld: electron.exposeInMainWorld },
-  ipcRenderer: { invoke: electron.invoke },
+  ipcRenderer: {
+    invoke: electron.invoke,
+    on: electron.on,
+    removeListener: electron.removeListener,
+  },
 }));
 
 const accountChannels = [
@@ -243,10 +249,14 @@ describe('preload bridge', () => {
       used.add(String(channel));
       return null;
     });
+    // Event subscriptions listen on ipcRenderer.on instead of invoking.
+    const subscriptions = new Set(['onRecordingPolicyChanged']);
     await Promise.all(
-      Object.values(bridge).map((method: (...args: unknown[]) => unknown) =>
-        method(null, null),
-      ),
+      Object.entries(bridge)
+        .filter(([name]) => !subscriptions.has(name))
+        .map(([, method]: [string, (...args: unknown[]) => unknown]) =>
+          method(null, null),
+        ),
     );
     const handled = new Set([
       ...accountChannels,
@@ -254,6 +264,8 @@ describe('preload bridge', () => {
       bridgeModule.getMicrophoneAccessChannel,
       bridgeModule.requestMicrophoneAccessChannel,
       bridgeModule.openMicrophoneSettingsChannel,
+      bridgeModule.getRecordingPolicyChannel,
+      bridgeModule.recordingIntentChannel,
     ]);
     expect([...used].every((channel) => handled.has(channel))).toBe(true);
     expect(used.size).toBe(handled.size);

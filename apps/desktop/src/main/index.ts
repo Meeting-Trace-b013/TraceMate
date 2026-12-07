@@ -24,6 +24,11 @@ import { createApiTransport } from './api-client';
 import { checkBackendHealth, resolveApiOrigin } from './backend-health';
 import { createMicrophoneAccess } from './microphone-access';
 import {
+  createPolicyBroadcaster,
+  createRecordingPolicyHandlers,
+} from './mute/policy-ipc';
+import { createRecordingPolicyController } from './mute/policy-controller';
+import {
   createPermissionCheckHandler,
   createPermissionRequestHandler,
   isTrustedIpcSender,
@@ -161,6 +166,26 @@ async function launch(): Promise<void> {
     createAccountHandlers(accounts),
     assertTrustedSender,
   );
+
+  // Smart Mute policy (ADR 002, ADR 003). Consent stays pending and no
+  // detector is registered until the recorder (Task 2.11) and the platform
+  // detectors (Tasks 2.13 and 2.15) connect, so the decision is idle.
+  const recordingPolicy = createRecordingPolicyController({
+    detectors: [],
+    mode: 'default',
+  });
+  recordingPolicy.subscribe(
+    createPolicyBroadcaster(
+      () => BrowserWindow.getAllWindows().map((window) => window.webContents),
+      rendererUrl,
+    ),
+  );
+  registerTrustedHandlers(
+    ipcMain,
+    createRecordingPolicyHandlers(() => recordingPolicy),
+    assertTrustedSender,
+  );
+  await recordingPolicy.start();
 
   await openWindow();
   app.on('activate', () => {
