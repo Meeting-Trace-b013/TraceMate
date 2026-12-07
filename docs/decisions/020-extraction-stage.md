@@ -1,0 +1,28 @@
+# ADR 020 · Extraction stage and code checks
+
+**Status** Accepted for Tasks 2.21 and 2.22 on 2026-12-07. Task 2.21 requires an extraction prototype that links every item to evidence lines. Task 2.22 requires code checks for evidence, owners and relative dates. The [Features specification, p. 6](../requirements/TraceMate-Features-2026-11-30.pdf#page=6) and the [system architecture](../architecture/SYSTEM_ARCHITECTURE.md#processing-and-evidence) require six item types, evidence validated in code, deterministic dates, and the Groq, Gemini and Ollama model order. [FR-014](../requirements/SRS.md#fr-014), [FR-029](../requirements/SRS.md#fr-029) and [NFR-006](../requirements/SRS.md#nfr-006)
+
+## Model step
+
+The worker numbers transcript lines as `[line] speaker: text` and sends them with the local meeting date, its weekday and the member names. Transcripts longer than about 12,000 characters are sent in consecutive parts, as for summaries in [FR-028](../requirements/SRS.md#fr-028). The model returns JSON items with a type, a title in the meeting language, an owner copied from the member list or `null`, the deadline words exactly as spoken, and the cited line numbers. The model does no date arithmetic.
+
+Models share one OpenAI-compatible client. The default chain is Groq `openai/gpt-oss-120b`, `qwen/qwen3.8-27b`, `openai/gpt-oss-20b`, `llama-3.3-70b-versatile` and `qwen/qwen3-32b`, then Gemini 2.5 Flash and 2.0 Flash, then optional local Ollama `qwen2.5:7b`. A short rate limit is waited out. A long rate limit, a retired model or repeated invalid JSON cools that model down and the next model answers. A rejected key cools down every model of that provider. Keys never appear in errors or logs. The prompt is versioned (`tm-extract-1`) so scores name the prompt they measure.
+
+## Code checks
+
+1. Cited lines that do not exist in this meeting are removed. An item with no valid line left is `unclear`, so invalid evidence never appears verified.
+2. An owner must match a member exactly, after Arabic letter and diacritic normalization, or by a unique first name. Another name is kept as `ownerMention` for the reviewer and the owner stays empty. Decisions, agreements, problems and questions have no owner. A task without an owner is flagged.
+3. Only tasks carry a deadline. Code resolves the spoken words against the meeting's local date: today, tomorrow, the day after, a number of days or weeks, a weekday (the next one after the meeting day), a weekday next week, the end of the Egyptian work week (Thursday) and dates of the month. Vague words give no date. Words the code cannot read give no date and a flag. Words missing from the cited lines and dates before the meeting are flagged.
+4. Repeats merge only when the type, the owner and the normalized title match. The same work for two owners stays two tasks.
+
+Every item stays `proposed` or `unclear` and keeps the model's original JSON. Only a person can make an item official ([ADR 006](006-reviewer-permissions.md)).
+
+## Evaluation
+
+A predicted item matches a labelled item when both have the same type and share at least one evidence line. Each item matches at most once. Precision, recall and F1 are reported per language group and type, with a strict F1 that also requires the same owner and deadline, owner and deadline accuracy, and evidence line precision and recall. Result files hold numbers only.
+
+## Consequences
+
+Date rules, owner matching and evidence checks are testable without a model, and a new provider needs no change outside the client. The work-week convention and the Africa/Cairo date are provisional and follow the Task 2.20 labels. Same-job evidence lookup in the database, duplicate-task and progress status-change suggestions against existing board tasks, and the summary belong to pipeline integration (Task 3.11) and the review and task services. Real model quality and quotas are unverified until the evaluation runs on the labelled set.
+
+[Extraction worker](../../services/extraction-worker/README.md)

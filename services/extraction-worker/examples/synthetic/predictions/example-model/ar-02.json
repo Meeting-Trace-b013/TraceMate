@@ -1,0 +1,279 @@
+{
+  "items": [
+    {
+      "type": "progress",
+      "title": "خلصت تصميم الشاشة الرئيسية",
+      "owner": "نور",
+      "deadline": null,
+      "evidenceLines": [2],
+      "ownerMention": null,
+      "deadlineText": null,
+      "severity": null,
+      "confidence": 0.9,
+      "status": "proposed",
+      "flags": [],
+      "aiOriginal": [
+        {
+          "type": "progress",
+          "title": "خلصت تصميم الشاشة الرئيسية",
+          "owner": "نور",
+          "owner_mention": null,
+          "deadline_text": null,
+          "severity": null,
+          "evidence": [2],
+          "confidence": 0.9
+        }
+      ]
+    },
+    {
+      "type": "progress",
+      "title": "لسه شغال على السيرفر وفاضل حاجات بسيطة",
+      "owner": "يوسف",
+      "deadline": null,
+      "evidenceLines": [3],
+      "ownerMention": null,
+      "deadlineText": null,
+      "severity": null,
+      "confidence": 0.9,
+      "status": "proposed",
+      "flags": [],
+      "aiOriginal": [
+        {
+          "type": "progress",
+          "title": "لسه شغال على السيرفر وفاضل حاجات بسيطة",
+          "owner": "يوسف",
+          "owner_mention": null,
+          "deadline_text": null,
+          "severity": null,
+          "evidence": [3],
+          "confidence": 0.9
+        }
+      ]
+    },
+    {
+      "type": "task",
+      "title": "خلص السيرفر",
+      "owner": "يوسف",
+      "deadline": "2026-12-15",
+      "evidenceLines": [4, 5, 19, 20],
+      "ownerMention": null,
+      "deadlineText": "بعد بكرة",
+      "severity": null,
+      "confidence": 0.9,
+      "status": "proposed",
+      "flags": [],
+      "aiOriginal": [
+        {
+          "type": "task",
+          "title": "خلص السيرفر",
+          "owner": "يوسف",
+          "owner_mention": null,
+          "deadline_text": "بعد بكرة",
+          "severity": null,
+          "evidence": [4, 5, 19, 20],
+          "confidence": 0.9
+        }
+      ]
+    },
+    {
+      "type": "agreement",
+      "title": "كل واحد يكتب اللي عمله في الجروب كل يوم بالليل",
+      "owner": null,
+      "deadline": null,
+      "evidenceLines": [6, 7, 8],
+      "ownerMention": null,
+      "deadlineText": null,
+      "severity": null,
+      "confidence": 0.9,
+      "status": "proposed",
+      "flags": [],
+      "aiOriginal": [
+        {
+          "type": "agreement",
+          "title": "كل واحد يكتب اللي عمله في الجروب كل يوم بالليل",
+          "owner": null,
+          "owner_mention": null,
+          "deadline_text": null,
+          "severity": null,
+          "evidence": [6, 7, 8],
+          "confidence": 0.9
+        }
+      ]
+    },
+    {
+      "type": "task",
+      "title": "كتابة دليل الاستخدام",
+      "owner": "نور",
+      "deadline": "2026-12-17",
+      "evidenceLines": [9, 10],
+      "ownerMention": null,
+      "deadlineText": "آخر الأسبوع",
+      "severity": null,
+      "confidence": 0.9,
+      "status": "proposed",
+      "flags": [],
+      "aiOriginal": [
+        {
+          "type": "task",
+          "title": "كتابة دليل الاستخدام",
+          "owner": "نور",
+          "owner_mention": null,
+          "deadline_text": "آخر الأسبوع",
+          "severity": null,
+          "evidence": [9, 10],
+          "confidence": 0.9
+        }
+      ]
+    },
+    {
+      "type": "task",
+      "title": "مراجعة كود صفحة الدفع",
+      "owner": "يوسف",
+      "deadline": null,
+      "evidenceLines": [11, 12],
+      "ownerMention": null,
+      "deadlineText": null,
+      "severity": null,
+      "confidence": 0.9,
+      "status": "proposed",
+      "flags": [],
+      "aiOriginal": [
+        {
+          "type": "task",
+          "title": "مراجعة كود صفحة الدفع",
+          "owner": "يوسف",
+          "owner_mention": null,
+          "deadline_text": null,
+          "severity": null,
+          "evidence": [11, 12],
+          "confidence": 0.9
+        }
+      ]
+    },
+    {
+      "type": "task",
+      "title": "مراجعة كود صفحة الدفع",
+      "owner": "نور",
+      "deadline": "2026-12-13",
+      "evidenceLines": [13, 14],
+      "ownerMention": null,
+      "deadlineText": "النهارده",
+      "severity": null,
+      "confidence": 0.9,
+      "status": "proposed",
+      "flags": [],
+      "aiOriginal": [
+        {
+          "type": "task",
+          "title": "مراجعة كود صفحة الدفع",
+          "owner": "نور",
+          "owner_mention": null,
+          "deadline_text": "النهارده",
+          "severity": null,
+          "evidence": [13, 14],
+          "confidence": 0.9
+        }
+      ]
+    },
+    {
+      "type": "problem",
+      "title": "الاستضافة المجانية ممكن تخلص قبل التسليم",
+      "owner": null,
+      "deadline": null,
+      "evidenceLines": [15],
+      "ownerMention": null,
+      "deadlineText": null,
+      "severity": "high",
+      "confidence": 0.9,
+      "status": "proposed",
+      "flags": [],
+      "aiOriginal": [
+        {
+          "type": "problem",
+          "title": "الاستضافة المجانية ممكن تخلص قبل التسليم",
+          "owner": null,
+          "owner_mention": null,
+          "deadline_text": null,
+          "severity": "high",
+          "evidence": [15],
+          "confidence": 0.9
+        }
+      ]
+    },
+    {
+      "type": "task",
+      "title": "حضور العرض التقديمي",
+      "owner": null,
+      "deadline": null,
+      "evidenceLines": [16],
+      "ownerMention": null,
+      "deadlineText": "الأسبوع الجاي",
+      "severity": null,
+      "confidence": 0.9,
+      "status": "proposed",
+      "flags": ["owner_missing", "deadline_vague"],
+      "aiOriginal": [
+        {
+          "type": "task",
+          "title": "حضور العرض التقديمي",
+          "owner": null,
+          "owner_mention": null,
+          "deadline_text": "الأسبوع الجاي",
+          "severity": null,
+          "evidence": [16],
+          "confidence": 0.9
+        }
+      ]
+    },
+    {
+      "type": "question",
+      "title": "هنقدم المشروع بالعربي ولا بالإنجليزي (لسه مفتوح)",
+      "owner": null,
+      "deadline": null,
+      "evidenceLines": [17, 18],
+      "ownerMention": null,
+      "deadlineText": null,
+      "severity": null,
+      "confidence": 0.9,
+      "status": "proposed",
+      "flags": [],
+      "aiOriginal": [
+        {
+          "type": "question",
+          "title": "هنقدم المشروع بالعربي ولا بالإنجليزي (لسه مفتوح)",
+          "owner": null,
+          "owner_mention": null,
+          "deadline_text": null,
+          "severity": null,
+          "evidence": [17, 18],
+          "confidence": 0.9
+        }
+      ]
+    },
+    {
+      "type": "task",
+      "title": "شراء دومين جديد",
+      "owner": "مريم",
+      "deadline": null,
+      "evidenceLines": [],
+      "ownerMention": null,
+      "deadlineText": null,
+      "severity": null,
+      "confidence": 0.4,
+      "status": "unclear",
+      "flags": ["no_evidence"],
+      "aiOriginal": [
+        {
+          "type": "task",
+          "title": "شراء دومين جديد",
+          "owner": "مريم",
+          "owner_mention": null,
+          "deadline_text": null,
+          "severity": null,
+          "evidence": [],
+          "confidence": 0.4
+        }
+      ]
+    }
+  ]
+}

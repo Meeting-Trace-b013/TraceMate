@@ -1,0 +1,179 @@
+{
+  "items": [
+    {
+      "type": "progress",
+      "title": "خلص الـ endpoints بتاعة الـ login والـ signup مع الـ unit tests",
+      "owner": "آدم",
+      "deadline": null,
+      "evidenceLines": [2],
+      "ownerMention": null,
+      "deadlineText": null,
+      "severity": null,
+      "confidence": 0.9,
+      "status": "proposed",
+      "flags": [],
+      "aiOriginal": [
+        {
+          "type": "progress",
+          "title": "خلص الـ endpoints بتاعة الـ login والـ signup مع الـ unit tests",
+          "owner": "آدم",
+          "owner_mention": null,
+          "deadline_text": null,
+          "severity": null,
+          "evidence": [2],
+          "confidence": 0.9
+        }
+      ]
+    },
+    {
+      "type": "task",
+      "title": "تجهيز الـ dashboard design",
+      "owner": "هنا",
+      "deadline": "2026-12-10",
+      "evidenceLines": [3, 4],
+      "ownerMention": null,
+      "deadlineText": "by Thursday",
+      "severity": null,
+      "confidence": 0.9,
+      "status": "proposed",
+      "flags": [],
+      "aiOriginal": [
+        {
+          "type": "task",
+          "title": "تجهيز الـ dashboard design",
+          "owner": "هنا",
+          "owner_mention": null,
+          "deadline_text": "by Thursday",
+          "severity": null,
+          "evidence": [3, 4],
+          "confidence": 0.9
+        }
+      ]
+    },
+    {
+      "type": "problem",
+      "title": "الـ Docker build بيفشل على الـ server وموقف الـ deployment",
+      "owner": null,
+      "deadline": null,
+      "evidenceLines": [5],
+      "ownerMention": null,
+      "deadlineText": null,
+      "severity": "high",
+      "confidence": 0.9,
+      "status": "proposed",
+      "flags": [],
+      "aiOriginal": [
+        {
+          "type": "problem",
+          "title": "الـ Docker build بيفشل على الـ server وموقف الـ deployment",
+          "owner": "آدم",
+          "owner_mention": null,
+          "deadline_text": null,
+          "severity": "high",
+          "evidence": [5],
+          "confidence": 0.9
+        }
+      ]
+    },
+    {
+      "type": "decision",
+      "title": "استخدام Flutter للـ mobile app",
+      "owner": null,
+      "deadline": null,
+      "evidenceLines": [6, 7, 8, 9],
+      "ownerMention": null,
+      "deadlineText": null,
+      "severity": null,
+      "confidence": 0.9,
+      "status": "proposed",
+      "flags": [],
+      "aiOriginal": [
+        {
+          "type": "decision",
+          "title": "استخدام Flutter للـ mobile app",
+          "owner": null,
+          "owner_mention": null,
+          "deadline_text": null,
+          "severity": null,
+          "evidence": [6, 7, 8, 9],
+          "confidence": 0.9
+        }
+      ]
+    },
+    {
+      "type": "agreement",
+      "title": "كل pull request ياخد review من شخص واحد على الأقل قبل الـ merge",
+      "owner": null,
+      "deadline": null,
+      "evidenceLines": [10, 11, 12],
+      "ownerMention": null,
+      "deadlineText": null,
+      "severity": null,
+      "confidence": 0.9,
+      "status": "proposed",
+      "flags": [],
+      "aiOriginal": [
+        {
+          "type": "agreement",
+          "title": "كل pull request ياخد review من شخص واحد على الأقل قبل الـ merge",
+          "owner": null,
+          "owner_mention": null,
+          "deadline_text": null,
+          "severity": null,
+          "evidence": [10, 11, 12],
+          "confidence": 0.9
+        }
+      ]
+    },
+    {
+      "type": "task",
+      "title": "تصليح الـ Docker build",
+      "owner": "هنا",
+      "deadline": "2026-12-09",
+      "evidenceLines": [13, 14],
+      "ownerMention": null,
+      "deadlineText": "بكرة",
+      "severity": null,
+      "confidence": 0.9,
+      "status": "proposed",
+      "flags": [],
+      "aiOriginal": [
+        {
+          "type": "task",
+          "title": "تصليح الـ Docker build",
+          "owner": "هنا",
+          "owner_mention": null,
+          "deadline_text": "بكرة",
+          "severity": null,
+          "evidence": [13, 14],
+          "confidence": 0.9
+        }
+      ]
+    },
+    {
+      "type": "question",
+      "title": "هل الـ client هيوافق على الـ budget الجديد (مفتوح)",
+      "owner": null,
+      "deadline": null,
+      "evidenceLines": [15, 16],
+      "ownerMention": null,
+      "deadlineText": null,
+      "severity": null,
+      "confidence": 0.9,
+      "status": "proposed",
+      "flags": [],
+      "aiOriginal": [
+        {
+          "type": "question",
+          "title": "هل الـ client هيوافق على الـ budget الجديد (مفتوح)",
+          "owner": null,
+          "owner_mention": null,
+          "deadline_text": null,
+          "severity": null,
+          "evidence": [15, 16],
+          "confidence": 0.9
+        }
+      ]
+    }
+  ]
+}

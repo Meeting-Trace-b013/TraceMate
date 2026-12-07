@@ -24,6 +24,9 @@ function needs({ outputs = {}, ...results } = {}) {
     'speech-worker-platforms': {
       result: results['speech-worker-platforms'] ?? 'skipped',
     },
+    'extraction-worker': {
+      result: results['extraction-worker'] ?? 'skipped',
+    },
   };
 }
 
@@ -95,6 +98,20 @@ describe('evaluateRequiredCheck', () => {
       ).toBe(false);
     },
   );
+
+  it('requires the extraction worker job when worker changes are selected', () => {
+    const selected = { outputs: { worker: 'true' } };
+    const passing = needs({
+      ...selected,
+      'speech-worker-linux': 'success',
+      'extraction-worker': 'success',
+    });
+    expect(evaluateRequiredCheck(passing, pr).ok).toBe(true);
+    const skipped = needs({ ...selected, 'speech-worker-linux': 'success' });
+    expect(evaluateRequiredCheck(skipped, pr).problems).toEqual([
+      'extraction-worker finished with result: skipped (selected for this change)',
+    ]);
+  });
 
   it.each(['failure', 'cancelled', 'skipped'])(
     'fails when Linux verification finished as %s',

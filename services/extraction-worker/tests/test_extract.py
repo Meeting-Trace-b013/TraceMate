@@ -1,0 +1,62 @@
+import json
+
+from tests.helpers import EXAMPLE, example_predictions, meeting
+from tracemate_extraction.extract import Extractor, split_parts
+from tracemate_extraction.llm import ModelChain, ModelUnavailable, ScriptedChat
+from tracemate_extraction.prompt import system_prompt, user_prompt
+
+
+def test_split_parts_keeps_lines_whole():
+    lines = ["a" * 40, "b" * 40, "c" * 40, "d" * 200]
+    assert split_parts(lines, 100) == [["a" * 40, "b" * 40], ["c" * 40], ["d" * 200]]
+    assert split_parts([], 100) == []
+
+
+def test_prompt_gives_the_date_members_and_numbered_lines():
+    m = meeting([("Sara", "Lina, tests by Thursday?"), ("Lina", "Yes.")])
+    text = user_prompt(m, ["[1] Sara: Lina, tests by Thursday?", "[2] Lina: Yes."])
+    assert "Meeting date: 2026-12-07 (Monday)" in text
+    assert "Members: Sara, Omar, Lina" in text
+    assert "[2] Lina: Yes." in text
+    assert "part" not in text
+    assert "(part 2 of 3" in user_prompt(m, [], 2, 3)
+    assert "Egyptian Arabic" in system_prompt("ar")
+    assert "English words and technical terms" in system_prompt("mixed")
+    assert "Do not convert them to a date" in system_prompt("en")
+
+
+def test_long_transcripts_are_sent_in_parts_and_repeats_merged():
+    m = meeting([("Sara", "Lina, please write the tests by Thursday. " * 3)] * 4 + [("Lina", "Yes, by Thursday.")])
+    task = {"type": "task", "title": "Write the tests", "owner": "Lina", "deadline_text": "by Thursday"}
+    model = ScriptedChat(
+        [{"items": [dict(task, evidence=[1, 2])]}, {"items": [dict(task, evidence=[4, 5])]}, {"items": []}],
+        "groq:test",
+    )
+    result = Extractor(ModelChain([model]), chunk_chars=300).run(m)
+    assert result.parts == len(model.calls) == 3
+    assert result.proposed_by_model == 2
+    assert [(i.owner, i.deadline, i.evidence_lines) for i in result.items] == [("Lina", "2026-12-10", [1, 2, 4, 5])]
+    assert result.models == ["groq:test"]
+
+
+def test_the_models_that_answered_are_recorded():
+    m = meeting([("Sara", "Hello")])
+    chain = ModelChain(
+        [ScriptedChat([ModelUnavailable("down", 600)], "groq:a"), ScriptedChat([{"items": []}], "gemini:b")]
+    )
+    result = Extractor(chain).run(m)
+    assert result.models == ["gemini:b"]
+    assert result.to_dict()["models"] == ["gemini:b"]
+    assert result.to_dict()["prompt"] == "tm-extract-1"
+
+
+def test_the_committed_example_predictions_match_the_pipeline():
+    # examples/synthetic/predictions is the extraction stage run over model-replies: keep them in step.
+    for meeting_id, data in example_predictions().items():
+        committed = json.loads((EXAMPLE / "predictions" / "example-model" / f"{meeting_id}.json").read_text("utf-8"))
+        assert committed == data, meeting_id
+
+
+def test_example_shows_each_check():
+    flags = {f for data in example_predictions().values() for item in data["items"] for f in item["flags"]}
+    assert {"no_evidence", "evidence_lines_dropped", "owner_not_member", "owner_missing", "deadline_vague"} <= flags

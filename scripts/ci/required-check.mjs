@@ -17,6 +17,7 @@ export const gatedJobs = Object.freeze({
   'verify-platforms': 'platforms',
   'speech-worker-linux': 'worker',
   'speech-worker-platforms': 'worker_platforms',
+  'extraction-worker': 'worker',
 });
 
 /** Jobs that must always succeed. */
