@@ -30,12 +30,19 @@ from .engines.scripted import PlaceholderTranscriber
 log = logging.getLogger("tracemate.speech.config")
 
 DEFAULT_ENGINES = "groq:whisper-large-v3,groq:whisper-large-v3-turbo,local"
+DEFAULT_ENV_FILE = Path(__file__).resolve().parents[2] / ".env"  # services/speech-worker/.env
+
+# Where the last load_env_file call looked, so a missing key can name the file.
+env_file_checked: tuple[Path, bool] | None = None
 
 
 def load_env_file(path: str | Path, environ: dict | None = None) -> bool:
-    """Read KEY=VALUE lines into the environment without overriding variables already set."""
+    """Read KEY=VALUE lines into the environment without overriding variables already set.
+    A variable that exists but is empty does not hide the file's value."""
+    global env_file_checked
     env = os.environ if environ is None else environ
     file = Path(path)
+    env_file_checked = (file, file.is_file())
     if not file.is_file():
         return False
     for raw in file.read_text(encoding="utf-8-sig").splitlines():
@@ -44,7 +51,7 @@ def load_env_file(path: str | Path, environ: dict | None = None) -> bool:
             continue
         key, value = line.split("=", 1)
         key, value = key.strip().removeprefix("export ").strip(), value.strip().strip('"').strip("'")
-        if key and key not in env:
+        if key and not env.get(key):
             env[key] = value
     return True
 
@@ -82,7 +89,11 @@ def build_engines(spec: str | None = None, env: Mapping[str, str] | None = None)
         else:
             raise ValueError(f"unknown speech engine '{item}' (use groq:<model>, local, local:<model>, placeholder)")
     if skipped_groq:
-        log.warning("GROQ_API_KEY is not set; Groq speech engines are skipped")
+        where = ""
+        if env_file_checked:
+            file, found = env_file_checked
+            where = f" (looked in {file}{'' if found else ', which does not exist'})"
+        log.warning("GROQ_API_KEY is not set%s; Groq speech engines are skipped", where)
     if not engines:
         raise ValueError("no usable speech engine (set GROQ_API_KEY or add 'local')")
     return engines

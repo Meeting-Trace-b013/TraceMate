@@ -2,16 +2,25 @@
 
 tm-speech-eval init     <audio folder> --manifest <dataset>/manifest.json --name <dataset name>
 tm-speech-eval validate <dataset>/manifest.json
+tm-speech-eval transcribe <dataset>/manifest.json --engine groq:whisper-large-v3 [more engines] --runs <folder>
+                         [--language ar|en|mixed|auto] [--vocabulary "..."] [--label name]
 tm-speech-eval score    <dataset>/manifest.json --hypotheses <folder> [--out results/] [--confusions 20]
 """
 
 from __future__ import annotations
 
 import argparse
+import logging
+import os
 import sys
 from collections import Counter
 from pathlib import Path
 
+from ..config import DEFAULT_ENV_FILE, build_detector, build_engines, load_env_file
+from ..language import MODES, needs_detection, normalize_mode
+from ..stage import SpeechSettings
+from ..vad import make_vad
+from .benchmark import default_label, run_configuration
 from .dataset import DatasetError, init_manifest, load_manifest, read_text, validate
 from .normalize import load_equivalences
 from .report import markdown_table, score_dataset, write_results
@@ -77,8 +86,43 @@ def _cmd_score(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_transcribe(args: argparse.Namespace) -> int:
+    dataset = load_manifest(args.manifest)
+    errors, _ = validate(dataset, require_audio=True)
+    if errors:
+        for e in errors:
+            print(f"error: {e}")
+        print("Fix the dataset first (tm-speech-eval validate).")
+        return 1
+    if args.label and len(args.engine) > 1:
+        print("error: --label works with one --engine only")
+        return 2
+    mode = normalize_mode(args.language)
+    settings = SpeechSettings(language_mode=mode, vocabulary=args.vocabulary or "", context=args.context or "")
+    vad = make_vad(args.vad or os.environ.get("TM_VAD", "silero"))
+    detector = build_detector() if needs_detection(mode) and not args.no_detector else None
+    failed = False
+    for spec in args.engine:
+        engines = build_engines(spec)  # one engine, no fallback: every score belongs to one model
+        if len(engines) != 1:
+            print(f"error: '{spec}' must name exactly one engine")
+            return 2
+        engine = engines[0]
+        label = args.label or default_label(spec, mode, settings.vocabulary)
+        print(f"\n== {label}  (engine {engine.name}, VAD {vad.name}, language {mode})")
+        run = run_configuration(
+            dataset, engine, vad, settings, args.runs, label, detector, max_wait_s=args.max_wait, redo=args.redo
+        )
+        if run.failed:
+            failed = True
+            print(f"{label}: {len(run.failed)} recordings not finished. Run the same command again later to continue.")
+    print(f"\nNext: tm-speech-eval score {args.manifest} --hypotheses {args.runs} --out <results folder>")
+    return 1 if failed else 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="tm-speech-eval", description=__doc__.split("\n\n")[0])
+    parser.add_argument("--env-file", default=str(DEFAULT_ENV_FILE), help="KEY=VALUE file (default: worker .env)")
     sub = parser.add_subparsers(dest="command", required=True)
 
     p = sub.add_parser("init", help="create a manifest and empty references for a folder of recordings")
@@ -91,6 +135,20 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("manifest")
     p.add_argument("--allow-missing-audio", action="store_true", help="text-only check")
     p.set_defaults(func=_cmd_validate)
+
+    p = sub.add_parser("transcribe", help="run engines over every recording (benchmark, Task 2.17)")
+    p.add_argument("manifest")
+    p.add_argument("--engine", nargs="+", required=True, help="one or more engine specs, each run on its own")
+    p.add_argument("--runs", required=True, help="output folder; one sub-folder per configuration")
+    p.add_argument("--language", default="ar", choices=MODES)
+    p.add_argument("--vocabulary", help="names and technical terms, comma-separated")
+    p.add_argument("--context", help="project name, meeting title, participant names")
+    p.add_argument("--label", help="folder name for this configuration (one engine only)")
+    p.add_argument("--vad", choices=("silero", "energy"), help="default: TM_VAD or silero")
+    p.add_argument("--no-detector", action="store_true", help="mixed/auto: let the engine detect the language")
+    p.add_argument("--max-wait", type=float, default=300.0, help="wait up to this many seconds on a rate limit")
+    p.add_argument("--redo", action="store_true", help="transcribe again recordings that are already done")
+    p.set_defaults(func=_cmd_transcribe)
 
     p = sub.add_parser("score", help="score engines' transcripts against the references")
     p.add_argument("manifest")
@@ -105,7 +163,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     _configure_output()
+    logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
     args = build_parser().parse_args(argv)
+    load_env_file(args.env_file)
     try:
         return args.func(args)
     except (DatasetError, FileNotFoundError, ValueError) as e:

@@ -1,6 +1,6 @@
 # Requirements traceability matrix
 
-**Requirements baseline 0.2.11.** [TraceMate — Features (November 30, 2026)](TraceMate-Features-2026-11-30.pdf) supplies product scope. Page links refer to the PDF's printed page numbers. Foundation entries retain their prior evidence. **Planned** means implementation or acceptance evidence is pending. **Implemented** means inspectable code exists. **Verified** means passing evidence covers the stated acceptance condition.
+**Requirements baseline 0.2.13.** [TraceMate — Features (November 30, 2026)](TraceMate-Features-2026-11-30.pdf) supplies product scope. Page links refer to the PDF's printed page numbers. Foundation entries retain their prior evidence. **Planned** means implementation or acceptance evidence is pending. **Implemented** means inspectable code exists. **Verified** means passing evidence covers the stated acceptance condition.
 
 Implementation work packages below are descriptions for planning. Replace them with issue and PR links as work lands. A passing OpenAPI schema test verifies draft shape consistency. It does not verify the proposed feature. The [test strategy](../TEST_STRATEGY.md) describes the future run conditions.
 
@@ -45,6 +45,10 @@ The desktop implements the microphone-choice portion of [FR-006](SRS.md#fr-006),
 ## Task 2.16 · Speech evaluation toolkit
 
 The [speech worker package](../../services/speech-worker/README.md) implements the labelled-set manifest, the predeclared `tm-norm-1` normalization, and WER, CER, unnormalized WER and Arabic-script and Latin-script word error rates per language group for the measurement portion of [NFR-006](SRS.md#nfr-006). The [labelling rules](../../services/speech-worker/LABELLING.md) define the reference format. The [speech worker tests](../../services/speech-worker/tests/) check normalization, alignment, attribution, validation and numbers-only result files on the synthetic example, with and without the optional aligner. The consented labelled set stays outside Git. Model measurements are pending Tasks 2.17 and 2.18.
+
+## Task 2.17 · Speech model benchmark
+
+The [benchmark runner](../../services/speech-worker/README.md#benchmark-speech-models-task-217) runs each shortlisted engine alone through the same speech stage over a labelled set, resumes after rate limits and records numbers-only timing. The score table adds speed for the measurement portion of [NFR-006](SRS.md#nfr-006). The [benchmark tests](../../services/speech-worker/tests/test_benchmark.py) cover output files, resume, rate-limit waits and stops, undecodable audio and the transcribe-then-score path. Benchmark results on the consented labelled set are pending until the references from Task 2.16 are complete.
 
 ## Task 2.19 · Speech stage
 

@@ -32,6 +32,7 @@ class EngineResult:
     missing: list[str] = field(default_factory=list)
     totals: dict[str, ErrorCounts] = field(default_factory=dict)
     recordings_by_group: dict[str, int] = field(default_factory=dict)
+    speed: float | None = None  # audio seconds per second of work, from the folder's run.json
 
     @property
     def complete(self) -> bool:
@@ -75,8 +76,21 @@ def score_dataset(
                 confusions.setdefault(engine, []).extend(errors)
         result.totals = totals
         result.recordings_by_group = counts
+        result.speed = run_speed(hyp_root / engine / "run.json")
         results.append(result)
     return results
+
+
+def run_speed(run_file: Path) -> float | None:
+    """Audio seconds processed per second of work (higher is faster), from a benchmark run.json."""
+    try:
+        data = json.loads(run_file.read_text(encoding="utf-8"))
+    except (FileNotFoundError, json.JSONDecodeError):
+        return None
+    rows = [r for r in data.get("recordings", []) if r.get("status") in ("done", "skipped")]
+    audio = sum(r.get("audio_s", 0) for r in rows)
+    work = sum(r.get("processing_s", 0) for r in rows)
+    return audio / work if work > 0 else None
 
 
 def _pct(value: float | None) -> str:
@@ -105,6 +119,7 @@ def summary_rows(results: list[EngineResult]) -> list[dict[str, str | int]]:
                     "deletions": totals.deletions,
                     "insertions": totals.insertions,
                     "missing": len(result.missing),
+                    "speed_x_realtime": "" if result.speed is None else f"{result.speed:.1f}",
                 }
             )
     return rows
@@ -137,15 +152,16 @@ def recording_rows(dataset: Dataset, results: list[EngineResult]) -> list[dict[s
 def markdown_table(results: list[EngineResult]) -> str:
     header = (
         "| Engine | Language | Recordings | Ref. words | WER % | CER % | Arabic-word WER % | English-word WER % "
-        "| Unnormalized WER % |\n"
-        "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"
+        "| Unnormalized WER % | Speed × real time |\n"
+        "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"
     )
     lines = [header]
     for row in summary_rows(results):
         engine = row["engine"] + (" (incomplete)" if row["missing"] else "")
         lines.append(
             f"| {engine} | {row['language']} | {row['recordings']} | {row['ref_words']} | {row['wer_pct']} | "
-            f"{row['cer_pct']} | {row['arabic_word_wer_pct']} | {row['english_word_wer_pct']} | {row['raw_wer_pct']} |"
+            f"{row['cer_pct']} | {row['arabic_word_wer_pct']} | {row['english_word_wer_pct']} | {row['raw_wer_pct']} | "
+            f"{row['speed_x_realtime']} |"
         )
     return "\n".join(lines) + "\n"
 
@@ -166,6 +182,7 @@ def run_metadata(dataset: Dataset, results: list[EngineResult], equivalences_use
             "aggregation": "micro-average: total errors / total reference words (or characters)",
             "cer": "character edit distance with spaces removed",
             "raw_wer": "unnormalized: whitespace split only, labelling markup in [brackets] removed",
+            "speed": "audio seconds per second of processing, from the engine folder's run.json",
             "script_wer": "substitutions and deletions count against the reference word's script, "
             "insertions against the inserted word's script",
         },

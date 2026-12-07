@@ -50,6 +50,27 @@ Each recording produces `<name>.txt`, which `tm-speech-eval score` reads, and `<
 
 The default chain is `groq:whisper-large-v3,groq:whisper-large-v3-turbo,local`. See `src/tracemate_speech/config.py` for all variables.
 
+## Benchmark speech models (Task 2.17)
+
+`tm-speech-eval transcribe` runs each engine on its own, with no fallback, over every recording of a labelled set. Every configuration goes through the same speech stage: the same VAD, windows and guards. The shortlist from Task 1.10, in Arabic mode:
+
+```sh
+tm-speech-eval transcribe <set>/manifest.json --runs <runs> --language ar --engine groq:whisper-large-v3 groq:whisper-large-v3-turbo local:large-v3-turbo local:small
+tm-speech-eval score <set>/manifest.json --hypotheses <runs> --out <results> --confusions 20
+```
+
+Each configuration gets a folder named after the engine, language and vocabulary, for example `groq-whisper-large-v3@ar` or `groq-whisper-large-v3@mixed+vocab`. The folder holds the `.txt` and `.json` transcripts and a numbers-only `run.json` with the engine, settings, audio and processing seconds per recording and any failure. Finished recordings are skipped when the command runs again, so a Groq quota or a closed laptop costs only the recordings that are left. A rate limit shorter than `--max-wait` (default 300 s) is waited out. A longer one stops the configuration and marks the remaining recordings as not attempted. `--redo` transcribes everything again.
+
+The score table then adds **Speed × real time**: audio seconds processed per second of work, so 30 means one hour of audio in two minutes. Speed depends on the computer and the network, so record both with the results.
+
+Benchmark protocol:
+
+1. Validate the set and record its size per language in the results.
+2. Run every configuration on the same set, the same day if possible, with the same `--language`, vocabulary and VAD.
+3. Score once without and once with any agreed equivalence list.
+4. Report WER, CER, the Arabic-word and English-word WER, the unnormalized WER and speed, the dataset name, the package version from `run.json` and the computer used. Mark incomplete configurations.
+5. Keep transcripts outside Git. Only the numbers-only result files may be shared.
+
 ## Evaluate speech-to-text output
 
 Keep every labelled set **outside the repository**. Recordings and transcripts are sensitive (NFR-003). Write the references by hand by following [LABELLING.md](LABELLING.md).
