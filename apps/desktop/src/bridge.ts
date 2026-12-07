@@ -10,6 +10,7 @@ import type {
   ProjectRoleKey,
   UtcTimestamp,
 } from '@tracemate/contracts';
+import type { ManualIntent, RecordingPolicySnapshot } from './recording-policy';
 
 export const checkBackendChannel = 'tracemate:check-backend';
 export const getMicrophoneAccessChannel = 'tracemate:get-microphone-access';
@@ -37,11 +38,30 @@ export interface MicrophoneAccess {
   canOpenSettings: boolean;
 }
 
-export interface DesktopBridge extends AccountBridge {
+export interface DesktopBridge extends AccountBridge, RecordingPolicyBridge {
   checkBackend(): Promise<BackendHealth>;
   getMicrophoneAccess(): Promise<MicrophoneAccess>;
   requestMicrophoneAccess(): Promise<MicrophoneAccess>;
   openMicrophoneSettings(): Promise<boolean>;
+}
+
+export const getRecordingPolicyChannel = 'tracemate:get-recording-policy';
+export const recordingIntentChannel = 'tracemate:recording-intent';
+/** Main to renderer only: a new recording-policy snapshot. */
+export const recordingPolicyChangedChannel =
+  'tracemate:recording-policy-changed';
+
+/** Smart Mute decision and manual Pause, Resume and Stop (Task 2.12). */
+export interface RecordingPolicyBridge {
+  getRecordingPolicy(): Promise<RecordingPolicySnapshot>;
+  /** Stop is final. Resume clears only a manual Pause. */
+  requestRecordingIntent(
+    intent: ManualIntent,
+  ): Promise<DesktopResult<RecordingPolicySnapshot>>;
+  /** Calls the listener with each changed snapshot. Returns an unsubscribe. */
+  onRecordingPolicyChanged(
+    listener: (snapshot: RecordingPolicySnapshot) => void,
+  ): () => void;
 }
 
 export const getSessionChannel = 'tracemate:get-session';

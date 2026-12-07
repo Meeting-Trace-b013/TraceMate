@@ -31,6 +31,12 @@ Each cell tracks one required combination for FR-023. **Planned** means the adap
 
 Use the [platform test protocol](../TEST_STRATEGY.md#smart-mute-platform-verification). Default and Strict must satisfy their [separate mute policies](003-unknown-mute.md) on each required combination.
 
+## Detector interface (Task 2.12)
+
+Task 2.12 implements the shared interface in the desktop main process. Platform detection is still **Planned**. Every check is a `MuteDetector` in [detector.ts](../../apps/desktop/src/main/mute/detector.ts) with a stable id, one of four kinds (`system-microphone`, `digital-silence`, `desktop-meeting-app`, `browser-meeting-app`), a label, `start`, `stop` and an event subscription. A detector reports `muted`, `unmuted` or `unknown` with a short reason, the time of the reading and, where it reads a control, the exact control text. It can also report `unavailable` or `error`. Main validates every event. An error, an unavailable source, a failed start, a malformed report, a detector that is stopped and a check that has not reported yet all become `unknown`. None of them counts as unmuted. Error details are not kept, because they may contain raw platform output. Control text is shown only in the local recorder and is never sent to the server. A reading older than the check's current reading is ignored.
+
+The Windows system-mute detector (Task 2.13), the unknown-state flow (Task 2.14) and the browser extension (Task 2.15) implement this interface without changing it. Each detector runs the shared [conformance suite](../../apps/desktop/tests/mute/detector-conformance.ts). A scripted detector drives the tests and demos. [Policy evaluation](003-unknown-mute.md#policy-evaluation-task-212)
+
 ## Risks and open details
 
 Windows Core Audio and UI Automation, macOS input volume and Accessibility, and the MV3 bridge need feasibility evidence for each supported combination. Aim for roughly half a second where feasible. Teams and Discord on macOS may take about two seconds per Features. Device silence is a hardware signal, never proof of conferencing mute.

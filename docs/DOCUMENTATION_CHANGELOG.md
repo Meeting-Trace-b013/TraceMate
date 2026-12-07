@@ -1,5 +1,9 @@
 # Documentation change history
 
+## 0.2.16 · 2026-12-07 · Task 2.12 mute-detector interface and manual pause
+
+Recorded the Smart Mute detector interface in ADR 002 and the implemented policy evaluation, initial state and resume timing in ADR 003. Listed four proposed rules for team approval: unknown non-conferencing checks in Default, stale observations, conflicting observations and mode switching. FR-024 is Implemented. FR-023 and FR-025 gain interface evidence and stay Planned until platform detectors land. NFR-001 gains the policy IPC tests. Updated the architecture Smart Mute section, the implementation chapter and the test strategy. [ADR 003](decisions/003-unknown-mute.md#policy-evaluation-task-212) and [traceability](requirements/TRACEABILITY.md#task-212--mute-detector-interface-and-manual-pause)
+
 ## 0.2.15 · 2026-12-07 · Task 2.21 extraction follow-up
 
 Recorded in ADR 020 that Gemini 2.0 Flash is no longer offered and that a new key received 404 for 2.5 Flash, so the chain adds Google's current Flash aliases and records the model that answered. Recorded the Gemini free-tier privacy decision still needed before real transcripts (NFR-003) and the prompt version `tm-extract-3`. [ADR 020](decisions/020-extraction-stage.md)

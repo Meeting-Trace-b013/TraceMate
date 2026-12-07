@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
 import {
   checkBackendChannel,
   createProjectChannel,
@@ -14,8 +14,12 @@ import {
   getMicrophoneAccessChannel,
   openMicrophoneSettingsChannel,
   requestMicrophoneAccessChannel,
+  getRecordingPolicyChannel,
+  recordingIntentChannel,
+  recordingPolicyChangedChannel,
   type DesktopBridge,
 } from '../bridge';
+import type { RecordingPolicySnapshot } from '../recording-policy';
 
 const bridge: DesktopBridge = {
   checkBackend: () => ipcRenderer.invoke(checkBackendChannel),
@@ -36,6 +40,23 @@ const bridge: DesktopBridge = {
   getConsentNotice: (meetingId) =>
     ipcRenderer.invoke(getConsentNoticeChannel, meetingId),
   joinMeeting: (input) => ipcRenderer.invoke(joinMeetingChannel, input),
+  getRecordingPolicy: () => ipcRenderer.invoke(getRecordingPolicyChannel),
+  requestRecordingIntent: (intent) =>
+    ipcRenderer.invoke(recordingIntentChannel, intent),
+  onRecordingPolicyChanged: (listener) => {
+    if (typeof listener !== 'function') {
+      throw new TypeError('A listener function is required.');
+    }
+    // Pass only the snapshot. The renderer never sees the IPC event object.
+    const forward = (
+      _event: IpcRendererEvent,
+      snapshot: RecordingPolicySnapshot,
+    ) => listener(snapshot);
+    ipcRenderer.on(recordingPolicyChangedChannel, forward);
+    return () => {
+      ipcRenderer.removeListener(recordingPolicyChangedChannel, forward);
+    };
+  },
 };
 
 contextBridge.exposeInMainWorld('traceMate', bridge);
