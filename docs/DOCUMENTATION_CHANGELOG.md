@@ -1,5 +1,9 @@
 # Documentation change history
 
+## Repository workflow · 2026-12-06 · CI usage reduction
+
+Documented the path-selected CI jobs, the single pull request run per commit, cancellation of superseded runs, the manual full cross-platform workflow and the release-source check. Required local checks before pull requests and Windows and macOS evidence for microphone capture, Smart Mute, native integrations and packaging. [Test strategy](TEST_STRATEGY.md#continuous-verification) and [Git workflow](development/GIT_WORKFLOW.md)
+
 ## 0.2.12 · 2026-12-07 · Task 2.6 server deployment
 
 Added the Docker deployment and Cloudflare Tunnel guide and ADR 019. Recorded the Compose profiles, volumes, security decisions, CI evidence and what is not verified or not built (second device, stable tunnel, rate limits, backups, desktop address field). [Deployment guide](development/DEPLOYMENT.md), [ADR 019](decisions/019-leader-hosted-deployment.md) and [traceability](requirements/TRACEABILITY.md#task-26--server-deployment-and-remote-access)
