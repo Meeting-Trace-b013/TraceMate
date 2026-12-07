@@ -104,6 +104,22 @@ describe('CI workflow', () => {
     }
   });
 
+  it('retains the audio runtime and the Docker deployment smoke steps', () => {
+    expect(ciJobs.database).toContain('command -v ffmpeg');
+    for (const command of [
+      'deploy.mjs init',
+      'deploy.mjs up',
+      'smoke.mjs seed',
+      'smoke.mjs verify',
+      'deploy.mjs compose stop redis',
+      'deploy.mjs compose stop postgres',
+      'deploy.mjs compose stop api',
+      'deploy.mjs compose down --volumes',
+    ]) {
+      expect(ciJobs.deployment, command).toContain(command);
+    }
+  });
+
   it('keeps every existing verification command', () => {
     for (const command of [
       'npm run lint',

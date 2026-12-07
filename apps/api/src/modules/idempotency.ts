@@ -3,13 +3,15 @@ import { and, asc, eq, sql } from 'drizzle-orm';
 import type { ApiDatabase } from '../db/connection.js';
 import { idempotencyKeys } from '../db/schema.js';
 
-type Transaction = Parameters<Parameters<ApiDatabase['transaction']>[0]>[0];
+export type Transaction = Parameters<
+  Parameters<ApiDatabase['transaction']>[0]
+>[0];
 type RetryRow = typeof idempotencyKeys.$inferSelect;
 
 /** A rejected outcome. The service maps `code` to an HTTP error. */
 export interface Failure {
   kind: 'failure';
-  status: 404 | 409 | 422;
+  status: 403 | 404 | 409 | 422 | 503;
   code: string;
   message: string;
 }
@@ -79,9 +81,12 @@ export async function runIdempotent<T>(
   database: ApiDatabase,
   scope: IdempotencyScope,
   work: (transaction: Transaction) => Promise<Outcome<T>>,
+  authorize?: (transaction: Transaction) => Promise<Failure | undefined>,
 ): Promise<IdempotentResult<T>> {
   try {
     return await database.transaction(async (transaction) => {
+      const denied = await authorize?.(transaction);
+      if (denied) return denied;
       const keyScope = and(
         eq(idempotencyKeys.actorId, scope.actorId),
         eq(idempotencyKeys.operation, scope.operation),

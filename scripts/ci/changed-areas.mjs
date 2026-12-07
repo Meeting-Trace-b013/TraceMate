@@ -15,7 +15,7 @@ import { appendFileSync, readFileSync } from 'node:fs';
 import process from 'node:process';
 import { pathToFileURL } from 'node:url';
 
-const all = Object.freeze(['database', 'platforms', 'worker']);
+const all = Object.freeze(['database', 'deployment', 'platforms', 'worker']);
 
 /**
  * First matching rule wins. `areas: 'full'` selects every job, including the
@@ -35,12 +35,16 @@ export const rules = Object.freeze([
   // Platform-specific server code (POSIX file modes on the signing key).
   {
     pattern: /^apps\/api\/src\/modules\/auth\/signing-key\.ts$/,
-    areas: ['database', 'platforms'],
+    areas: ['database', 'deployment', 'platforms'],
   },
-  { pattern: /^apps\/api\//, areas: ['database'] },
+  // API tests need PostgreSQL. Server code, migrations and build inputs also need the Docker smoke test.
+  { pattern: /^apps\/api\/tests\//, areas: ['database'] },
+  { pattern: /^apps\/api\//, areas: ['database', 'deployment'] },
   { pattern: /^apps\/desktop\//, areas: ['platforms'] },
-  { pattern: /^packages\//, areas: ['database', 'platforms'] },
-  { pattern: /^infra\//, areas: ['database'] },
+  { pattern: /^packages\//, areas: ['database', 'deployment', 'platforms'] },
+  { pattern: /^infra\//, areas: ['database', 'deployment'] },
+  { pattern: /^scripts\/deploy\//, areas: ['deployment'] },
+  { pattern: /^\.dockerignore$/, areas: ['deployment'] },
   { pattern: /^vitest\.database\.config\.ts$/, areas: ['database'] },
   { pattern: /^services\//, areas: ['worker'] },
 
@@ -48,7 +52,7 @@ export const rules = Object.freeze([
   {
     pattern:
       /^(package\.json|package-lock\.json|\.nvmrc|tsconfig\.base\.json)$/,
-    areas: ['database', 'platforms'],
+    areas: ['database', 'deployment', 'platforms'],
   },
   { pattern: /^\.gitattributes$/, areas: [...all] },
   { pattern: /^\.env\.example$/, areas: ['database'] },
@@ -66,6 +70,7 @@ export function emptySelection() {
   return {
     full: false,
     database: false,
+    deployment: false,
     platforms: false,
     worker: false,
     workerPlatforms: false,
@@ -78,6 +83,7 @@ export function fullSelection(reason) {
   return {
     full: true,
     database: true,
+    deployment: true,
     platforms: true,
     worker: true,
     workerPlatforms: true,
@@ -154,6 +160,7 @@ export function toOutputs(selection) {
   return [
     `full=${selection.full}`,
     `database=${selection.database}`,
+    `deployment=${selection.deployment}`,
     `platforms=${selection.platforms}`,
     `worker=${selection.worker}`,
     `worker_platforms=${selection.workerPlatforms}`,
@@ -185,6 +192,7 @@ function main() {
         '| --- | --- |',
         '| Linux verification | always |',
         `| PostgreSQL integration | ${selection.database} |`,
+        `| Server deployment (Docker) | ${selection.deployment} |`,
         `| Windows and macOS verification | ${selection.platforms} |`,
         `| Speech worker (Linux) | ${selection.worker} |`,
         `| Speech worker (Windows and macOS) | ${selection.workerPlatforms} |`,

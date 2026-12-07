@@ -143,7 +143,7 @@ describe('PostgreSQL persistence', () => {
       .values(accountRow)
       .returning();
     expect(accounts).toEqual([{ ...accountRow, id: expect.any(String) }]);
-    expect((await knownMigrations()).rowCount).toBe(4);
+    expect((await knownMigrations()).rowCount).toBe(6);
 
     await expect(
       database.insert(users).values(accountRow),
@@ -165,7 +165,7 @@ describe('PostgreSQL persistence', () => {
       .returning();
     await applyMigrations(config);
     expect(await database.select().from(users)).toEqual([original]);
-    expect((await knownMigrations()).rowCount).toBe(4);
+    expect((await knownMigrations()).rowCount).toBe(6);
   });
 
   it('upgrades the Task 2.1 schema without modifying existing accounts', async () => {
@@ -198,7 +198,7 @@ describe('PostgreSQL persistence', () => {
       await applyMigrations(config);
       expect(await database.select().from(users)).toEqual([original]);
       expect(await database.select().from(authSessions)).toEqual([]);
-      expect((await knownMigrations()).rowCount).toBe(4);
+      expect((await knownMigrations()).rowCount).toBe(6);
     } finally {
       await rm(folder, { recursive: true, force: true });
     }
@@ -249,7 +249,7 @@ describe('PostgreSQL persistence', () => {
     }
 
     await applyMigrations(migrationConfig);
-    expect((await knownMigrations()).rowCount).toBe(4);
+    expect((await knownMigrations()).rowCount).toBe(6);
   }, 15_000);
 
   it('rolls back a failed migration and allows the checked-in migration to run afterward', async () => {
@@ -287,7 +287,7 @@ describe('PostgreSQL persistence', () => {
       expect((await knownMigrations()).rowCount).toBe(0);
 
       await applyMigrations(config);
-      expect((await knownMigrations()).rowCount).toBe(4);
+      expect((await knownMigrations()).rowCount).toBe(6);
     } finally {
       await rm(folder, { recursive: true, force: true });
     }

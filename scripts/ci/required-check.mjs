@@ -13,6 +13,7 @@ import { pathToFileURL } from 'node:url';
 /** Jobs gated by a classifier output, keyed by job ID. */
 export const gatedJobs = Object.freeze({
   database: 'database',
+  deployment: 'deployment',
   'verify-platforms': 'platforms',
   'speech-worker-linux': 'worker',
   'speech-worker-platforms': 'worker_platforms',
@@ -42,7 +43,7 @@ export function evaluateRequiredCheck(needs, context = {}) {
     if (result === 'success') continue;
     if (
       result === 'skipped' &&
-      !selected &&
+      outputs[flag] === 'false' &&
       needs.changes?.result === 'success'
     ) {
       continue;

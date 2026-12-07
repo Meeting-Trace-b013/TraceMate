@@ -7,6 +7,7 @@ function needs({ outputs = {}, ...results } = {}) {
       result: results.changes ?? 'success',
       outputs: {
         database: 'false',
+        deployment: 'false',
         platforms: 'false',
         worker: 'false',
         worker_platforms: 'false',
@@ -16,6 +17,7 @@ function needs({ outputs = {}, ...results } = {}) {
     'verify-linux': { result: results['verify-linux'] ?? 'success' },
     'verify-platforms': { result: results['verify-platforms'] ?? 'skipped' },
     database: { result: results.database ?? 'skipped' },
+    deployment: { result: results.deployment ?? 'skipped' },
     'speech-worker-linux': {
       result: results['speech-worker-linux'] ?? 'skipped',
     },
@@ -66,6 +68,24 @@ describe('evaluateRequiredCheck', () => {
       ]);
     },
   );
+
+  it('fails if selected deployment coverage is skipped', () => {
+    const result = evaluateRequiredCheck(
+      needs({ outputs: { deployment: 'true' } }),
+      pr,
+    );
+    expect(result.problems).toEqual([
+      'deployment finished with result: skipped (selected for this change)',
+    ]);
+  });
+
+  it('fails if a skipped deployment has no selection output', () => {
+    const results = needs();
+    delete results.changes.outputs.deployment;
+    expect(evaluateRequiredCheck(results, pr).problems).toEqual([
+      'deployment finished with result: skipped',
+    ]);
+  });
 
   it.each(['failure', 'cancelled'])(
     'fails when an unselected job reports %s',

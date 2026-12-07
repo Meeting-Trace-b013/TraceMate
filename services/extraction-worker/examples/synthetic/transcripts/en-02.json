@@ -1,0 +1,97 @@
+[
+  {
+    "line": 1,
+    "speaker": "Sara",
+    "text": "Let's start with what we agreed on Monday."
+  },
+  {
+    "line": 2,
+    "speaker": "Lina",
+    "text": "I finished the login tests. They all pass now."
+  },
+  {
+    "line": 3,
+    "speaker": "Omar",
+    "text": "The database timeouts are still there. It's urgent, the demo depends on it."
+  },
+  {
+    "line": 4,
+    "speaker": "Sara",
+    "text": "Omar, please fix the timeouts by tomorrow."
+  },
+  {
+    "line": 5,
+    "speaker": "Omar",
+    "text": "Okay, I'll fix them by tomorrow."
+  },
+  {
+    "line": 6,
+    "speaker": "Sara",
+    "text": "Also, the CI pipeline is getting slow. It might become a problem before the demo."
+  },
+  {
+    "line": 7,
+    "speaker": "Sara",
+    "text": "I opened the pull request for the profile page. Lina, can you review it?"
+  },
+  {
+    "line": 8,
+    "speaker": "Lina",
+    "text": "Sure."
+  },
+  {
+    "line": 9,
+    "speaker": "Sara",
+    "text": "Omar, you review the profile page pull request too, since you know the API."
+  },
+  {
+    "line": 10,
+    "speaker": "Omar",
+    "text": "Okay, I'll look at it today."
+  },
+  {
+    "line": 11,
+    "speaker": "Sara",
+    "text": "One more thing. From now on, everyone pushes code regularly with clear commit messages."
+  },
+  {
+    "line": 12,
+    "speaker": "Omar",
+    "text": "Agreed."
+  },
+  {
+    "line": 13,
+    "speaker": "Lina",
+    "text": "Yes, agreed."
+  },
+  {
+    "line": 14,
+    "speaker": "Lina",
+    "text": "I'll update the report by Sunday."
+  },
+  {
+    "line": 15,
+    "speaker": "Omar",
+    "text": "Should we deploy locally or in the cloud for the demo?"
+  },
+  {
+    "line": 16,
+    "speaker": "Sara",
+    "text": "I'm not sure yet. Let's think about it."
+  },
+  {
+    "line": 17,
+    "speaker": "Sara",
+    "text": "Someone also needs to book the demo room next week."
+  },
+  {
+    "line": 18,
+    "speaker": "Lina",
+    "text": "So to confirm, I'll have the report done by Sunday."
+  },
+  {
+    "line": 19,
+    "speaker": "Sara",
+    "text": "Thanks, everyone."
+  }
+]

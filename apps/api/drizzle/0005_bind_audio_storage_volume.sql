@@ -1,0 +1,1 @@
+ALTER TABLE "audio_storage_identity" ADD COLUMN "volume_id" uuid;

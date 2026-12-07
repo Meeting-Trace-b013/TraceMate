@@ -156,13 +156,70 @@ describe('Fastify server', () => {
   });
 });
 
+describe('API behind a tunnel', () => {
+  it('ignores forwarded headers and allows no browser origin when CORS is empty', async () => {
+    const app = buildServer(
+      readApiConfig({
+        API_LOG_LEVEL: 'silent',
+        API_CORS_ORIGIN: '',
+      }),
+    );
+    app.get('/test/client', async (request) => ({
+      ip: request.ip,
+      host: request.host,
+      protocol: request.protocol,
+    }));
+
+    try {
+      const response = await app.inject({
+        method: 'GET',
+        url: '/test/client',
+        remoteAddress: '172.18.0.5',
+        headers: {
+          host: 'api:3000',
+          origin: rendererOrigin,
+          'x-forwarded-for': '203.0.113.9',
+          'x-forwarded-host': 'evil.example.com',
+          'x-forwarded-proto': 'https',
+        },
+      });
+
+      expect(response.json()).toEqual({
+        ip: '172.18.0.5',
+        host: 'api:3000',
+        protocol: 'http',
+      });
+      expect(response.headers['access-control-allow-origin']).toBeUndefined();
+    } finally {
+      await app.close();
+    }
+  });
+});
+
 describe('API configuration', () => {
   it('defaults to loopback and disables default CORS in production', () => {
-    expect(readApiConfig({ NODE_ENV: 'production' })).toEqual({
+    const config = readApiConfig({
+      NODE_ENV: 'production',
+      DATABASE_URL: 'postgresql://user:pw@db:5432/tracemate',
+      API_AUDIO_STORAGE_DIRECTORY: '/var/lib/tracemate/audio',
+    });
+
+    expect(config).toMatchObject({
       host: '127.0.0.1',
       port: 3000,
       logLevel: 'info',
     });
+    expect(config.corsOrigin).toBeUndefined();
+  });
+
+  it('requires the database and audio directory in production', () => {
+    const database = 'postgresql://user:pw@db:5432/tracemate';
+    expect(() => readApiConfig({ NODE_ENV: 'production' })).toThrow(
+      'NODE_ENV=production',
+    );
+    expect(() =>
+      readApiConfig({ NODE_ENV: 'production', DATABASE_URL: database }),
+    ).toThrow('API_AUDIO_STORAGE_DIRECTORY');
   });
 
   it.each(['0', '65536', '12x', '3.5'])(
@@ -178,6 +235,24 @@ describe('API configuration', () => {
     ).toThrow('API_CORS_ORIGIN');
     expect(() => readApiConfig({ API_LOG_LEVEL: 'verbose' })).toThrow(
       'API_LOG_LEVEL',
+    );
+  });
+
+  it('validates bounded audio upload concurrency and body deadlines', () => {
+    expect(
+      readApiConfig({
+        API_AUDIO_UPLOAD_SLOTS: '7',
+        API_AUDIO_BODY_TIMEOUT_MS: '15000',
+      }),
+    ).toMatchObject({
+      audioUploadSlots: 7,
+      audioBodyTimeoutMs: 15000,
+    });
+    expect(() => readApiConfig({ API_AUDIO_UPLOAD_SLOTS: '33' })).toThrow(
+      'API_AUDIO_UPLOAD_SLOTS',
+    );
+    expect(() => readApiConfig({ API_AUDIO_BODY_TIMEOUT_MS: '0' })).toThrow(
+      'API_AUDIO_BODY_TIMEOUT_MS',
     );
   });
 

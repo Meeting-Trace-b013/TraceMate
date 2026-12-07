@@ -2,13 +2,29 @@ import { describe, expect, it } from 'vitest';
 import { classifyChanges, linuxOnly, toOutputs } from './changed-areas.mjs';
 
 const selected = (paths) => {
-  const { database, platforms, worker, workerPlatforms, full, docsOnly } =
-    classifyChanges(paths);
-  return { database, platforms, worker, workerPlatforms, full, docsOnly };
+  const {
+    database,
+    deployment,
+    platforms,
+    worker,
+    workerPlatforms,
+    full,
+    docsOnly,
+  } = classifyChanges(paths);
+  return {
+    database,
+    deployment,
+    platforms,
+    worker,
+    workerPlatforms,
+    full,
+    docsOnly,
+  };
 };
 
 const none = {
   database: false,
+  deployment: false,
   platforms: false,
   worker: false,
   workerPlatforms: false,
@@ -37,12 +53,35 @@ describe('classifyChanges', () => {
     });
   });
 
-  it('runs PostgreSQL for API, infrastructure and database config changes', () => {
+  it('runs PostgreSQL and deployment for API runtime, migrations and infrastructure changes', () => {
     for (const path of [
       'apps/api/src/modules/meetings/store.ts',
       'apps/api/drizzle/0004_example.sql',
-      'apps/api/tests/projects.integration.ts',
       'infra/docker-compose.yml',
+      'apps/api/Dockerfile',
+    ]) {
+      expect(selected([path]), path).toEqual({
+        ...none,
+        database: true,
+        deployment: true,
+        docsOnly: false,
+      });
+    }
+  });
+
+  it('selects deployment scripts and build context without unrelated jobs', () => {
+    for (const path of ['scripts/deploy/smoke.mjs', '.dockerignore']) {
+      expect(selected([path]), path).toEqual({
+        ...none,
+        deployment: true,
+        docsOnly: false,
+      });
+    }
+  });
+
+  it('runs PostgreSQL without a Docker deployment for database test-only changes', () => {
+    for (const path of [
+      'apps/api/tests/projects.integration.ts',
       'vitest.database.config.ts',
       '.env.example',
     ]) {
@@ -58,6 +97,7 @@ describe('classifyChanges', () => {
     expect(selected(['apps/api/src/modules/auth/signing-key.ts'])).toEqual({
       ...none,
       database: true,
+      deployment: true,
       platforms: true,
       docsOnly: false,
     });
@@ -75,6 +115,7 @@ describe('classifyChanges', () => {
       expect(selected([path]), path).toEqual({
         ...none,
         database: true,
+        deployment: true,
         platforms: true,
         docsOnly: false,
       });
@@ -114,6 +155,7 @@ describe('classifyChanges', () => {
     ).toEqual({
       ...none,
       database: true,
+      deployment: true,
       platforms: true,
       worker: true,
       docsOnly: false,
@@ -127,6 +169,7 @@ describe('classifyChanges', () => {
     ]) {
       expect(selected(['docs/README.md', path]), path).toEqual({
         database: true,
+        deployment: true,
         platforms: true,
         worker: true,
         workerPlatforms: true,
@@ -154,7 +197,10 @@ describe('classifyChanges', () => {
     expect(
       classifyChanges(['apps/api/src/server.ts', 'apps/api/src/config.ts'])
         .reasons,
-    ).toEqual(['database: apps/api/src/server.ts']);
+    ).toEqual([
+      'database: apps/api/src/server.ts',
+      'deployment: apps/api/src/server.ts',
+    ]);
   });
 });
 
@@ -163,6 +209,7 @@ describe('toOutputs', () => {
     expect(toOutputs(classifyChanges(['apps/desktop/src/bridge.ts']))).toEqual([
       'full=false',
       'database=false',
+      'deployment=false',
       'platforms=true',
       'worker=false',
       'worker_platforms=false',
@@ -176,6 +223,7 @@ describe('linuxOnly', () => {
     const selection = linuxOnly(classifyChanges(['.github/workflows/ci.yml']));
     expect(selection).toMatchObject({
       database: true,
+      deployment: true,
       worker: true,
       platforms: false,
       workerPlatforms: false,

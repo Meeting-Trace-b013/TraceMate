@@ -1,0 +1,325 @@
+import type {
+  AudioChunkMetadata,
+  RecordingSession,
+  RecordingSessionCreate,
+} from '@tracemate/contracts';
+import { and, eq, sql } from 'drizzle-orm';
+import type { ApiDatabase } from '../../db/connection.js';
+import {
+  audioChunks,
+  consentRecords,
+  meetings,
+  participants,
+  recordingSessions,
+} from '../../db/schema.js';
+import {
+  digestRequest,
+  failure,
+  runIdempotent,
+  type Failure,
+  type Outcome,
+  type Transaction,
+} from '../idempotency.js';
+import { meetingScope } from '../meetings/store.js';
+import { lateUploadWindowMs, type ChunkInput } from './inputs.js';
+import { lockAudioWrite, type AudioStorage } from './storage.js';
+
+interface OwnerScope {
+  participantId: string;
+  projectId: string;
+  userId: string;
+}
+
+export const recordingMissing = {
+  code: 'recording_not_found',
+  message: 'Recording session not found.',
+};
+const noConsent = () =>
+  failure(
+    403,
+    'recording_consent_required',
+    'Current matching recording consent is required.',
+  );
+const unavailable = () =>
+  failure(503, 'audio_storage_unavailable', 'Audio storage is unavailable.');
+
+async function lockOwner(tx: Transaction, scope: OwnerScope) {
+  const owner = and(
+    eq(participants.id, scope.participantId),
+    eq(participants.projectId, scope.projectId),
+    eq(participants.userId, scope.userId),
+  );
+  const [attendance] = await tx
+    .select({ meetingId: participants.meetingId })
+    .from(participants)
+    .where(owner);
+  if (!attendance) return;
+  // Match meeting consent writes: take the meeting lock before the participant lock.
+  const [meeting] = await tx
+    .select()
+    .from(meetings)
+    .where(meetingScope(attendance.meetingId, scope.projectId))
+    .for('share');
+  if (!meeting) return;
+  const [participant] = await tx
+    .select()
+    .from(participants)
+    .where(owner)
+    .for('update');
+  if (!participant) return;
+  const [grant] = await tx
+    .select()
+    .from(consentRecords)
+    .where(
+      and(
+        eq(consentRecords.participantId, scope.participantId),
+        eq(consentRecords.eventNumber, participant.consentEventNumber),
+        eq(consentRecords.decision, 'granted'),
+      ),
+    );
+  return {
+    meeting,
+    grant: participant.consentState === 'granted' ? grant : undefined,
+  };
+}
+
+async function serverTime(tx: Transaction) {
+  const result = await tx.execute<{ now: number }>(
+    sql`SELECT extract(epoch FROM clock_timestamp())::double precision * 1000 AS now`,
+  );
+  return result.rows[0]!.now;
+}
+
+function sessionResponse(
+  session: typeof recordingSessions.$inferSelect,
+): RecordingSession {
+  return {
+    ...session,
+    startedAt: session.startedAt.toISOString(),
+    mediaType: 'audio/flac',
+    sampleRateHz: 16_000,
+    channelCount: 1,
+    expectedChunkCount: null,
+    captureGaps: [],
+  };
+}
+
+function receipt(row: typeof audioChunks.$inferSelect): AudioChunkMetadata {
+  const {
+    sessionId,
+    sequence,
+    startOffsetMs,
+    durationMs,
+    byteLength,
+    sha256,
+    receivedAt,
+  } = row;
+  return {
+    sessionId,
+    sequence,
+    startOffsetMs,
+    durationMs,
+    byteLength,
+    sha256,
+    receivedAt: receivedAt.toISOString(),
+  };
+}
+
+function invalidTiming() {
+  return failure(
+    422,
+    'invalid_recording_timing',
+    'Recording timestamps fall outside the allowed capture interval.',
+  );
+}
+
+function captureLowerBound(
+  meeting: typeof meetings.$inferSelect,
+  grant: typeof consentRecords.$inferSelect,
+) {
+  return Math.max(
+    meeting.startedAt?.getTime() ?? Infinity,
+    grant.recordedAt.getTime(),
+  );
+}
+
+export function openRecordingSession(
+  database: ApiDatabase,
+  storage: AudioStorage,
+  scope: OwnerScope,
+  input: RecordingSessionCreate,
+  key: string,
+) {
+  let locked: Awaited<ReturnType<typeof lockOwner>>;
+  return runIdempotent<RecordingSession>(
+    database,
+    {
+      actorId: scope.userId,
+      operation: 'openRecordingSession',
+      resource: scope.participantId,
+      key,
+      digest: digestRequest(input),
+    },
+    async (tx) => {
+      if (!locked?.grant) return noConsent();
+      if (locked.meeting.status !== 'in_progress')
+        return failure(
+          409,
+          'meeting_not_live',
+          'The meeting must be live to open a recording session.',
+        );
+      const start = Date.parse(input.startedAt);
+      if (
+        start - input.clockUncertaintyMs <
+          captureLowerBound(locked.meeting, locked.grant) ||
+        start > (await serverTime(tx))
+      )
+        return invalidTiming();
+      const [row] = await tx
+        .insert(recordingSessions)
+        .values({
+          participantId: scope.participantId,
+          consentId: input.consentId,
+          startedAt: new Date(input.startedAt),
+          clockUncertaintyMs: input.clockUncertaintyMs,
+          muteMode: input.muteMode,
+        })
+        .onConflictDoNothing()
+        .returning();
+      if (!row)
+        return failure(
+          409,
+          'recording_already_open',
+          'This participant already has an open recording session.',
+        );
+      return { kind: 'success', status: 201, body: sessionResponse(row) };
+    },
+    async (tx): Promise<Failure | undefined> => {
+      await tx.execute(sql`SET LOCAL lock_timeout = '5s'`);
+      await tx.execute(lockAudioWrite);
+      await storage.assertOwned(tx);
+      locked = await lockOwner(tx, scope);
+      if (locked?.grant?.id !== input.consentId) return noConsent();
+    },
+  );
+}
+
+export async function storeChunk(
+  database: ApiDatabase,
+  storage: AudioStorage,
+  scope: OwnerScope,
+  sessionId: string,
+  input: ChunkInput,
+  bytes: Buffer,
+  exactDurationMs: number,
+): Promise<Outcome<AudioChunkMetadata>> {
+  return database.transaction(async (tx) => {
+    await tx.execute(sql`SET LOCAL lock_timeout = '5s'`);
+    await tx.execute(sql`SET LOCAL statement_timeout = '10s'`);
+    await tx.execute(lockAudioWrite);
+    await storage.assertOwned(tx);
+    await tx.execute(sql`SET LOCAL synchronous_commit = on`);
+    const locked = await lockOwner(tx, scope);
+    if (!locked)
+      return failure(404, recordingMissing.code, recordingMissing.message);
+    const [session] = await tx
+      .select()
+      .from(recordingSessions)
+      .where(
+        and(
+          eq(recordingSessions.id, sessionId),
+          eq(recordingSessions.participantId, scope.participantId),
+        ),
+      );
+    if (!session)
+      return failure(404, recordingMissing.code, recordingMissing.message);
+    if (session.status !== 'open' || locked.grant?.id !== session.consentId)
+      return noConsent();
+
+    const { meeting, grant } = locked;
+    const now = await serverTime(tx);
+    const end = meeting.endedAt?.getTime();
+    if (
+      meeting.status === 'scheduled' ||
+      (end !== undefined && now > end + lateUploadWindowMs)
+    )
+      return failure(
+        409,
+        'upload_window_closed',
+        'The recording upload window is closed.',
+      );
+    const start = session.startedAt.getTime() + input.startOffsetMs;
+    if (
+      start - session.clockUncertaintyMs < captureLowerBound(meeting, grant) ||
+      start + exactDurationMs > Math.min(now, end ?? Infinity)
+    )
+      return invalidTiming();
+
+    const [existing] = await tx
+      .select()
+      .from(audioChunks)
+      .where(
+        and(
+          eq(audioChunks.sessionId, sessionId),
+          eq(audioChunks.sequence, input.sequence),
+        ),
+      );
+    if (existing) {
+      if (
+        existing.sha256 !== input.sha256 ||
+        existing.byteLength !== bytes.length ||
+        existing.startOffsetMs !== input.startOffsetMs ||
+        existing.durationMs !== input.durationMs
+      )
+        return failure(
+          409,
+          'chunk_conflict',
+          'This sequence already has a different upload receipt.',
+        );
+      try {
+        await storage.verify(existing.storageKey, bytes.length, input.sha256);
+        await storage.assertOwned(tx);
+      } catch {
+        return unavailable();
+      }
+      return { kind: 'success', status: 200, body: receipt(existing) };
+    }
+
+    let storageKey: string;
+    try {
+      storageKey = await storage.save(bytes);
+    } catch {
+      return unavailable();
+    }
+    try {
+      await storage.assertOwned(tx);
+      if (
+        end !== undefined &&
+        (await serverTime(tx)) > end + lateUploadWindowMs
+      ) {
+        await storage.discard(storageKey);
+        return failure(
+          409,
+          'upload_window_closed',
+          'The recording upload window is closed.',
+        );
+      }
+      const [row] = await tx
+        .insert(audioChunks)
+        .values({
+          ...input,
+          sessionId,
+          storageKey,
+          byteLength: bytes.length,
+        })
+        .returning();
+      if (!row) throw new Error('Audio receipt insert returned no row.');
+      await storage.assertOwned(tx);
+      return { kind: 'success', status: 201, body: receipt(row) };
+    } catch (error) {
+      // COMMIT has not been sent, so this transaction cannot publish a receipt.
+      await storage.discard(storageKey).catch(() => {});
+      throw error;
+    }
+  });
+}

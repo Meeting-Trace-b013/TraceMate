@@ -29,6 +29,20 @@
       "when": 1796569584030,
       "tag": "0003_meetings_and_consent",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796575091179,
+      "tag": "0004_audio_chunk_intake",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796577913852,
+      "tag": "0005_bind_audio_storage_volume",
+      "breakpoints": true
     }
   ]
 }

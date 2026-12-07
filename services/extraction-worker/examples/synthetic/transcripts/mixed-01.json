@@ -1,0 +1,50 @@
+[
+  {
+    "line": 1,
+    "speaker": "كريم",
+    "text": "OK يا جماعة، نبدأ الـ meeting. آدم، إيه أخبار الـ API؟"
+  },
+  {
+    "line": 2,
+    "speaker": "آدم",
+    "text": "خلصت الـ endpoints بتاعة الـ login والـ signup، وعملت لهم unit tests."
+  },
+  {
+    "line": 3,
+    "speaker": "كريم",
+    "text": "Great. هنا، محتاجين الـ dashboard design يكون جاهز by Thursday."
+  },
+  { "line": 4, "speaker": "هنا", "text": "Sure، هبعته يوم الخميس." },
+  {
+    "line": 5,
+    "speaker": "آدم",
+    "text": "عندنا issue في الـ deployment، الـ Docker build بيفشل على الـ server وده blocking لينا."
+  },
+  {
+    "line": 6,
+    "speaker": "كريم",
+    "text": "لازم نقرر، هنستخدم React Native ولا Flutter للـ mobile app؟"
+  },
+  { "line": 7, "speaker": "هنا", "text": "أنا شايفة Flutter أسهل لينا." },
+  { "line": 8, "speaker": "آدم", "text": "Agreed." },
+  { "line": 9, "speaker": "كريم", "text": "Final decision، هنمشي بـ Flutter." },
+  {
+    "line": 10,
+    "speaker": "كريم",
+    "text": "وكمان، كل pull request لازم ياخد review من شخص واحد على الأقل قبل الـ merge."
+  },
+  { "line": 11, "speaker": "هنا", "text": "تمام، متفقين." },
+  { "line": 12, "speaker": "آدم", "text": "Yes، متفقين." },
+  {
+    "line": 13,
+    "speaker": "كريم",
+    "text": "آدم، صلح الـ Docker build بكرة، it's urgent."
+  },
+  { "line": 14, "speaker": "آدم", "text": "OK، هخلصه بكرة." },
+  {
+    "line": 15,
+    "speaker": "هنا",
+    "text": "هو الـ client هيوافق على الـ budget الجديد ولا لأ؟"
+  },
+  { "line": 16, "speaker": "كريم", "text": "لسه مفيش رد منه، نستنى ونشوف." }
+]

@@ -44,6 +44,7 @@ describe('project capability matrix', () => {
         'meetings.manage',
         'meetings.join',
         'attendance.read',
+        'recordings.writeOwn',
       ],
       leader: [
         'project.read',
@@ -52,18 +53,21 @@ describe('project capability matrix', () => {
         'meetings.manage',
         'meetings.join',
         'attendance.read',
+        'recordings.writeOwn',
       ],
       reviewer: [
         'project.read',
         'members.read',
         'meetings.read',
         'meetings.join',
+        'recordings.writeOwn',
       ],
       member: [
         'project.read',
         'members.read',
         'meetings.read',
         'meetings.join',
+        'recordings.writeOwn',
       ],
     });
   });

@@ -1,0 +1,16 @@
+**/node_modules
+**/dist
+**/out
+**/coverage
+**/*.tsbuildinfo
+.git
+.github
+.env
+.env.*
+infra/.env
+infra/.env.*
+docs
+services
+apps/desktop/*
+!apps/desktop/package.json
+**/.venv

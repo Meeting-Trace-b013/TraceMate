@@ -770,9 +770,9 @@ paths:
       description:
         Open a track for an in_progress meeting with a current participant grant.
         Start time is the estimated server UTC epoch of the first sample.
-        Use one open session per participant.
+        Use one open session per participant. A replay requires current matching consent.
         Unsupported formats return 422.
-      x-tracemate-status: proposed
+      x-tracemate-status: implemented
       x-authorization: Participant owner with current matching consent
       parameters:
         - '$ref': '#/components/parameters/IdempotencyKey'
@@ -801,6 +801,12 @@ paths:
           '$ref': '#/components/responses/Conflict'
         '422':
           '$ref': '#/components/responses/Unprocessable'
+        '413':
+          '$ref': '#/components/responses/TooLarge'
+        '415':
+          '$ref': '#/components/responses/UnsupportedMediaType'
+        '503':
+          '$ref': '#/components/responses/Unavailable'
         default:
           '$ref': '#/components/responses/Unexpected'
   '/recording-sessions/{sessionId}':
@@ -862,11 +868,14 @@ paths:
         - Audio
       summary: Upload audio chunk
       description: >-
-        Store one immutable zero-indexed chunk, even after finalization if listed in the manifest and
-        upload cutoff permits it. Same checksum, length and timing returns the existing receipt. A
-        change returns 409. Validate bytes and timing, then acknowledge only after durable storage and
-        metadata commit. The session media type is audio/flac, carried as application/octet-stream.
-      x-tracemate-status: proposed
+        Store an immutable zero-indexed chunk for an open session with current
+        matching consent. New uploads and retries close 24 hours after meeting
+        end using server time. A duplicate with identical bytes and timing
+        returns the original verified receipt. An incompatible use of the same
+        sequence returns 409. The API verifies FLAC content, duration and SHA-256,
+        and acknowledges only after durable file and PostgreSQL receipt commits.
+        Reported timing is checked against the meeting and consent interval.
+      x-tracemate-status: implemented
       x-authorization: Participant owner with current matching consent
       responses:
         '200':
@@ -889,6 +898,12 @@ paths:
           '$ref': '#/components/responses/Forbidden'
         '404':
           '$ref': '#/components/responses/NotFound'
+        '408':
+          description: The admitted upload body did not finish before the reception deadline. Retry the same sequence and payload.
+          content:
+            application/json:
+              schema:
+                '$ref': '#/components/schemas/APIError'
         '409':
           '$ref': '#/components/responses/Conflict'
         '413':
@@ -898,7 +913,16 @@ paths:
         '422':
           '$ref': '#/components/responses/Unprocessable'
         '429':
-          '$ref': '#/components/responses/RateLimited'
+          description: Upload admission or FLAC decoder capacity is full. Retry the same sequence and payload.
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+                example: 1
+          content:
+            application/json:
+              schema:
+                '$ref': '#/components/schemas/APIError'
         '503':
           '$ref': '#/components/responses/Unavailable'
         default:
@@ -924,14 +948,14 @@ paths:
           schema:
             type: integer
             minimum: 1
-            maximum: 9007199254740991
-          description: Duration in milliseconds.
+            maximum: 30000
+          description: Decoded duration rounded up to whole milliseconds. Maximum 30000.
       requestBody:
         required: true
         description: >-
-          Send one independent, lossless 16 kHz mono FLAC chunk. The HTTP envelope is
-          application/octet-stream. Verify checksum, timing and format before issuing a durable
-          receipt.
+          Send one independent, lossless 16 kHz mono FLAC chunk as application/octet-stream.
+          Maximum request body 2097152 bytes and maximum decoded duration 30 seconds.
+          The default body reception deadline is 20 seconds from admission.
         content:
           application/octet-stream: {}
   '/recording-sessions/{sessionId}/finalization':
@@ -2577,7 +2601,10 @@ components:
         consentId:
           '$ref': '#/components/schemas/EntityId'
         startedAt:
-          '$ref': '#/components/schemas/UtcTimestamp'
+          type: string
+          format: date-time
+          pattern: '^(?!0000)[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt](?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:\.[0-9]+)?[Zz]$'
+          description: UTC estimate of the first sample, using the client clock alignment available at capture.
         clockUncertaintyMs:
           type: integer
           minimum: 0
@@ -2834,11 +2861,11 @@ components:
         durationMs:
           type: integer
           minimum: 1
-          maximum: 9007199254740991
+          maximum: 30000
         byteLength:
           type: integer
           minimum: 1
-          maximum: 9007199254740991
+          maximum: 2097152
         sha256:
           '$ref': '#/components/schemas/Sha256'
         receivedAt:
