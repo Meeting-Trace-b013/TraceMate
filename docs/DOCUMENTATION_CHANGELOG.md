@@ -1,5 +1,9 @@
 # Documentation change history
 
+## 0.2.14 · 2026-12-07 · Tasks 2.21 and 2.22 extraction prototype and code checks
+
+Added the extraction worker guide and ADR 020: model chain, evidence-line prompt, code checks for evidence, owners and deadlines, same-owner merging and extraction scoring against the Task 2.20 labels. Added worker evidence to FR-014, FR-029 and NFR-006, which keep their delivery status until review, board suggestions and model results land. Added the extraction matching rule to the test strategy and the evaluation chapter and an extraction account to the implementation chapter. [ADR 020](decisions/020-extraction-stage.md) and [traceability](requirements/TRACEABILITY.md#task-221--extraction-prototype)
+
 ## 0.2.13 · 2026-12-07 · Task 2.17 speech benchmark runner
 
 Recorded the benchmark protocol and shortlisted configurations in the evaluation chapter, the test strategy and the speech worker guide. NFR-006 gains the benchmark runner and speed measurement. Results remain pending until the labelled references are complete. [Traceability](requirements/TRACEABILITY.md#task-217--speech-model-benchmark)

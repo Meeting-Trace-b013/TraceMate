@@ -1,0 +1,124 @@
+{
+  "items": [
+    {
+      "type": "progress",
+      "title": "Login tests finished and passing",
+      "owner": "Lina",
+      "owner_mention": null,
+      "deadline_text": null,
+      "severity": null,
+      "evidence": ["L2"],
+      "confidence": 0.9
+    },
+    {
+      "type": "problem",
+      "title": "Database timeouts still happening and put the demo at risk",
+      "owner": null,
+      "owner_mention": null,
+      "deadline_text": null,
+      "severity": "high",
+      "evidence": [3],
+      "confidence": 0.9
+    },
+    {
+      "type": "task",
+      "title": "Fix the database timeouts",
+      "owner": "Omar",
+      "owner_mention": null,
+      "deadline_text": "by tomorrow",
+      "severity": null,
+      "evidence": [3, 4, 5],
+      "confidence": 0.9
+    },
+    {
+      "type": "problem",
+      "title": "CI pipeline is slow and may become a problem before the demo",
+      "owner": null,
+      "owner_mention": null,
+      "deadline_text": null,
+      "severity": "high",
+      "evidence": [6],
+      "confidence": 0.9
+    },
+    {
+      "type": "progress",
+      "title": "Opened the profile page pull request",
+      "owner": "Sara",
+      "owner_mention": null,
+      "deadline_text": null,
+      "severity": null,
+      "evidence": [7],
+      "confidence": 0.9
+    },
+    {
+      "type": "task",
+      "title": "Review the profile page pull request",
+      "owner": "Lina",
+      "owner_mention": null,
+      "deadline_text": null,
+      "severity": null,
+      "evidence": [7, 8],
+      "confidence": 0.9
+    },
+    {
+      "type": "task",
+      "title": "Review the profile page pull request",
+      "owner": "Omar",
+      "owner_mention": null,
+      "deadline_text": "today",
+      "severity": null,
+      "evidence": [9, 10],
+      "confidence": 0.9
+    },
+    {
+      "type": "agreement",
+      "title": "Push code regularly with clear commit messages",
+      "owner": null,
+      "owner_mention": null,
+      "deadline_text": null,
+      "severity": null,
+      "evidence": [11, 12, 13],
+      "confidence": 0.9
+    },
+    {
+      "type": "task",
+      "title": "Update the report",
+      "owner": "Lina",
+      "owner_mention": null,
+      "deadline_text": "by Sunday",
+      "severity": null,
+      "evidence": [14],
+      "confidence": 0.9
+    },
+    {
+      "type": "question",
+      "title": "Deploy locally or in the cloud for the demo (left open)",
+      "owner": null,
+      "owner_mention": null,
+      "deadline_text": null,
+      "severity": null,
+      "evidence": [15, 16],
+      "confidence": 0.9
+    },
+    {
+      "type": "task",
+      "title": "Book the demo room",
+      "owner": null,
+      "owner_mention": null,
+      "deadline_text": "next week",
+      "severity": null,
+      "evidence": [17],
+      "confidence": 0.9
+    },
+    {
+      "type": "task",
+      "title": "Update the report",
+      "owner": "Lina",
+      "owner_mention": null,
+      "deadline_text": null,
+      "severity": null,
+      "evidence": [18],
+      "confidence": 0.9
+    }
+  ]
+}

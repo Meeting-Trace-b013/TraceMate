@@ -1,0 +1,254 @@
+{
+  "items": [
+    {
+      "type": "progress",
+      "title": "خلصت الـ dashboard design وبعتته للكل",
+      "owner": "هنا",
+      "deadline": null,
+      "evidenceLines": [2],
+      "ownerMention": null,
+      "deadlineText": null,
+      "severity": null,
+      "confidence": 0.9,
+      "status": "proposed",
+      "flags": [],
+      "aiOriginal": [
+        {
+          "type": "progress",
+          "title": "خلصت الـ dashboard design وبعتته للكل",
+          "owner": "هنا",
+          "owner_mention": null,
+          "deadline_text": null,
+          "severity": null,
+          "evidence": [2],
+          "confidence": 0.9
+        }
+      ]
+    },
+    {
+      "type": "progress",
+      "title": "الـ Docker build لسه بيفشل وآدم stuck",
+      "owner": "آدم",
+      "deadline": null,
+      "evidenceLines": [3],
+      "ownerMention": null,
+      "deadlineText": null,
+      "severity": null,
+      "confidence": 0.9,
+      "status": "proposed",
+      "flags": [],
+      "aiOriginal": [
+        {
+          "type": "progress",
+          "title": "الـ Docker build لسه بيفشل وآدم stuck",
+          "owner": "آدم",
+          "owner_mention": null,
+          "deadline_text": null,
+          "severity": null,
+          "evidence": [3],
+          "confidence": 0.9
+        }
+      ]
+    },
+    {
+      "type": "problem",
+      "title": "الـ Docker build لسه بيفشل",
+      "owner": null,
+      "deadline": null,
+      "evidenceLines": [3],
+      "ownerMention": null,
+      "deadlineText": null,
+      "severity": "high",
+      "confidence": 0.9,
+      "status": "proposed",
+      "flags": [],
+      "aiOriginal": [
+        {
+          "type": "problem",
+          "title": "الـ Docker build لسه بيفشل",
+          "owner": null,
+          "owner_mention": null,
+          "deadline_text": null,
+          "severity": "high",
+          "evidence": [3],
+          "confidence": 0.9
+        }
+      ]
+    },
+    {
+      "type": "task",
+      "title": "مساعدة آدم في مشكلة الـ Docker build",
+      "owner": "هنا",
+      "deadline": "2026-12-17",
+      "evidenceLines": [4, 5],
+      "ownerMention": null,
+      "deadlineText": "كمان يومين بالكتير",
+      "severity": null,
+      "confidence": 0.9,
+      "status": "proposed",
+      "flags": [],
+      "aiOriginal": [
+        {
+          "type": "task",
+          "title": "مساعدة آدم في مشكلة الـ Docker build",
+          "owner": "هنا",
+          "owner_mention": null,
+          "deadline_text": "كمان يومين بالكتير",
+          "severity": null,
+          "evidence": [4, 5],
+          "confidence": 0.9
+        }
+      ]
+    },
+    {
+      "type": "task",
+      "title": "كتابة الـ documentation بتاعة الـ API",
+      "owner": "آدم",
+      "deadline": "2026-12-20",
+      "evidenceLines": [6, 7],
+      "ownerMention": null,
+      "deadlineText": "لحد يوم 20",
+      "severity": null,
+      "confidence": 0.9,
+      "status": "proposed",
+      "flags": [],
+      "aiOriginal": [
+        {
+          "type": "task",
+          "title": "كتابة الـ documentation بتاعة الـ API",
+          "owner": "آدم",
+          "owner_mention": null,
+          "deadline_text": "لحد يوم 20",
+          "severity": null,
+          "evidence": [6, 7],
+          "confidence": 0.9
+        }
+      ]
+    },
+    {
+      "type": "decision",
+      "title": "استخدام DigitalOcean للـ hosting",
+      "owner": null,
+      "deadline": null,
+      "evidenceLines": [8, 9, 10],
+      "ownerMention": null,
+      "deadlineText": null,
+      "severity": null,
+      "confidence": 0.9,
+      "status": "proposed",
+      "flags": [],
+      "aiOriginal": [
+        {
+          "type": "decision",
+          "title": "استخدام DigitalOcean للـ hosting",
+          "owner": null,
+          "owner_mention": null,
+          "deadline_text": null,
+          "severity": null,
+          "evidence": [8, 9, 10],
+          "confidence": 0.9
+        }
+      ]
+    },
+    {
+      "type": "task",
+      "title": "إضافة الـ dark mode",
+      "owner": "هنا",
+      "deadline": "2026-12-17",
+      "evidenceLines": [11, 12],
+      "ownerMention": null,
+      "deadlineText": "next Thursday",
+      "severity": null,
+      "confidence": 0.9,
+      "status": "proposed",
+      "flags": [],
+      "aiOriginal": [
+        {
+          "type": "task",
+          "title": "إضافة الـ dark mode",
+          "owner": "هنا",
+          "owner_mention": null,
+          "deadline_text": "next Thursday",
+          "severity": null,
+          "evidence": [11, 12],
+          "confidence": 0.9
+        }
+      ]
+    },
+    {
+      "type": "question",
+      "title": "إمتى الـ final presentation بالظبط (مفتوح)",
+      "owner": null,
+      "deadline": null,
+      "evidenceLines": [13, 14],
+      "ownerMention": null,
+      "deadlineText": null,
+      "severity": null,
+      "confidence": 0.9,
+      "status": "proposed",
+      "flags": [],
+      "aiOriginal": [
+        {
+          "type": "question",
+          "title": "إمتى الـ final presentation بالظبط (مفتوح)",
+          "owner": null,
+          "owner_mention": null,
+          "deadline_text": null,
+          "severity": null,
+          "evidence": [13, 14],
+          "confidence": 0.9
+        }
+      ]
+    },
+    {
+      "type": "agreement",
+      "title": "خلاص الـ features قبل يوم 25 ومفيش features جديدة بعدها",
+      "owner": null,
+      "deadline": null,
+      "evidenceLines": [15, 16, 17],
+      "ownerMention": null,
+      "deadlineText": null,
+      "severity": null,
+      "confidence": 0.9,
+      "status": "proposed",
+      "flags": [],
+      "aiOriginal": [
+        {
+          "type": "agreement",
+          "title": "خلاص الـ features قبل يوم 25 ومفيش features جديدة بعدها",
+          "owner": null,
+          "owner_mention": null,
+          "deadline_text": null,
+          "severity": null,
+          "evidence": [15, 16, 17],
+          "confidence": 0.9
+        }
+      ]
+    },
+    {
+      "type": "task",
+      "title": "تحديد ميعاد الـ final presentation",
+      "owner": null,
+      "deadline": null,
+      "evidenceLines": [13, 14],
+      "ownerMention": "الـ TA",
+      "deadlineText": null,
+      "severity": null,
+      "confidence": 0.5,
+      "status": "proposed",
+      "flags": ["owner_not_member"],
+      "aiOriginal": [
+        {
+          "type": "task",
+          "title": "تحديد ميعاد الـ final presentation",
+          "owner": null,
+          "owner_mention": "الـ TA",
+          "deadline_text": null,
+          "severity": null,
+          "evidence": [13, 14],
+          "confidence": 0.5
+        }
+      ]
+    }
+  ]
+}

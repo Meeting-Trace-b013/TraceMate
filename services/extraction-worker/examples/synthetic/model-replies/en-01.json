@@ -1,0 +1,44 @@
+{
+  "items": [
+    {
+      "type": "progress",
+      "title": "Login page finished and works on Chrome",
+      "owner": "Omar",
+      "owner_mention": null,
+      "deadline_text": null,
+      "severity": null,
+      "evidence": [2],
+      "confidence": 0.9
+    },
+    {
+      "type": "task",
+      "title": "Write tests for the login page",
+      "owner": "Lina",
+      "owner_mention": null,
+      "deadline_text": "by Thursday",
+      "severity": null,
+      "evidence": [3, 4],
+      "confidence": 0.9
+    },
+    {
+      "type": "problem",
+      "title": "Database server keeps timing out",
+      "owner": null,
+      "owner_mention": null,
+      "deadline_text": null,
+      "severity": "high",
+      "evidence": [5],
+      "confidence": 0.9
+    },
+    {
+      "type": "decision",
+      "title": "Use PostgreSQL for the demo",
+      "owner": null,
+      "owner_mention": null,
+      "deadline_text": null,
+      "severity": null,
+      "evidence": [6, 7, 8],
+      "confidence": 0.9
+    }
+  ]
+}

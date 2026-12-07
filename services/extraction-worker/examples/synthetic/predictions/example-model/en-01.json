@@ -1,0 +1,104 @@
+{
+  "items": [
+    {
+      "type": "progress",
+      "title": "Login page finished and works on Chrome",
+      "owner": "Omar",
+      "deadline": null,
+      "evidenceLines": [2],
+      "ownerMention": null,
+      "deadlineText": null,
+      "severity": null,
+      "confidence": 0.9,
+      "status": "proposed",
+      "flags": [],
+      "aiOriginal": [
+        {
+          "type": "progress",
+          "title": "Login page finished and works on Chrome",
+          "owner": "Omar",
+          "owner_mention": null,
+          "deadline_text": null,
+          "severity": null,
+          "evidence": [2],
+          "confidence": 0.9
+        }
+      ]
+    },
+    {
+      "type": "task",
+      "title": "Write tests for the login page",
+      "owner": "Lina",
+      "deadline": "2026-12-10",
+      "evidenceLines": [3, 4],
+      "ownerMention": null,
+      "deadlineText": "by Thursday",
+      "severity": null,
+      "confidence": 0.9,
+      "status": "proposed",
+      "flags": [],
+      "aiOriginal": [
+        {
+          "type": "task",
+          "title": "Write tests for the login page",
+          "owner": "Lina",
+          "owner_mention": null,
+          "deadline_text": "by Thursday",
+          "severity": null,
+          "evidence": [3, 4],
+          "confidence": 0.9
+        }
+      ]
+    },
+    {
+      "type": "problem",
+      "title": "Database server keeps timing out",
+      "owner": null,
+      "deadline": null,
+      "evidenceLines": [5],
+      "ownerMention": null,
+      "deadlineText": null,
+      "severity": "high",
+      "confidence": 0.9,
+      "status": "proposed",
+      "flags": [],
+      "aiOriginal": [
+        {
+          "type": "problem",
+          "title": "Database server keeps timing out",
+          "owner": null,
+          "owner_mention": null,
+          "deadline_text": null,
+          "severity": "high",
+          "evidence": [5],
+          "confidence": 0.9
+        }
+      ]
+    },
+    {
+      "type": "decision",
+      "title": "Use PostgreSQL for the demo",
+      "owner": null,
+      "deadline": null,
+      "evidenceLines": [6, 7, 8],
+      "ownerMention": null,
+      "deadlineText": null,
+      "severity": null,
+      "confidence": 0.9,
+      "status": "proposed",
+      "flags": [],
+      "aiOriginal": [
+        {
+          "type": "decision",
+          "title": "Use PostgreSQL for the demo",
+          "owner": null,
+          "owner_mention": null,
+          "deadline_text": null,
+          "severity": null,
+          "evidence": [6, 7, 8],
+          "confidence": 0.9
+        }
+      ]
+    }
+  ]
+}

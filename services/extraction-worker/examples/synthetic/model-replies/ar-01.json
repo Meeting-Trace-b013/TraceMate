@@ -1,0 +1,64 @@
+{
+  "items": [
+    {
+      "type": "progress",
+      "title": "خلص صفحة التسجيل وشغالة",
+      "owner": "يوسف",
+      "owner_mention": null,
+      "deadline_text": null,
+      "severity": null,
+      "evidence": [2],
+      "confidence": 0.9
+    },
+    {
+      "type": "task",
+      "title": "تصميم الشاشة الرئيسية",
+      "owner": "نور",
+      "owner_mention": null,
+      "deadline_text": "بكرة",
+      "severity": null,
+      "evidence": [3, 4, 99],
+      "confidence": 0.9
+    },
+    {
+      "type": "problem",
+      "title": "السيرفر بيقع كل شوية وموقف الشغل",
+      "owner": null,
+      "owner_mention": null,
+      "deadline_text": null,
+      "severity": "high",
+      "evidence": [5],
+      "confidence": 0.9
+    },
+    {
+      "type": "decision",
+      "title": "عمل سيرفر خاص بدل خدمة جاهزة",
+      "owner": null,
+      "owner_mention": null,
+      "deadline_text": null,
+      "severity": null,
+      "evidence": [6, 7, 8, 9],
+      "confidence": 0.9
+    },
+    {
+      "type": "task",
+      "title": "ظبط السيرفر",
+      "owner": "Youssef",
+      "owner_mention": null,
+      "deadline_text": "يوم الخميس",
+      "severity": null,
+      "evidence": [10, 11],
+      "confidence": 0.9
+    },
+    {
+      "type": "question",
+      "title": "مين هيكلم الدكتور المشرف بخصوص ميعاد التسليم (لسه مفتوح)",
+      "owner": null,
+      "owner_mention": null,
+      "deadline_text": null,
+      "severity": null,
+      "evidence": [12, 13],
+      "confidence": 0.9
+    }
+  ]
+}

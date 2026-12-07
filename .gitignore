@@ -18,5 +18,7 @@ __pycache__/
 # Labelled speech sets and engine transcripts are sensitive: keep them outside Git.
 services/speech-worker/data/
 services/speech-worker/runs/
+services/extraction-worker/data/
+services/extraction-worker/runs/
 .DS_Store
 Thumbs.db

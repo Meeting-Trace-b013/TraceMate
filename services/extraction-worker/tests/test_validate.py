@@ -1,0 +1,142 @@
+from tests.helpers import MANIFEST, meeting
+from tracemate_extraction.meeting import load_manifest
+from tracemate_extraction.validate import Draft, check, check_all, check_labels, drafts_from, match_member
+
+LINES = [
+    ("Sara", "Lina, can you write the tests by Thursday?"),
+    ("Lina", "Yes, I will write them by Thursday."),
+    ("Omar", "The database keeps timing out."),
+    ("Sara", "Someone needs to book the demo room next week."),
+]
+
+
+def test_evidence_lines_must_exist_in_the_transcript():
+    item = check(Draft("task", "Write tests", owner="Lina", evidence=[1, 2, 40]), meeting(LINES))
+    assert item.evidence_lines == [1, 2]
+    assert "evidence_lines_dropped" in item.flags
+    assert item.status == "proposed"
+
+
+def test_an_item_without_valid_evidence_is_unclear():
+    item = check(Draft("decision", "Use PostgreSQL", evidence=[99]), meeting(LINES))
+    assert item.evidence_lines == []
+    assert "no_evidence" in item.flags
+    assert item.status == "unclear"
+    assert check(Draft("decision", "Use PostgreSQL"), meeting(LINES)).status == "unclear"
+
+
+def test_owner_matches_members_with_spelling_variants_and_first_names():
+    members = ["نور", "Sara Ali", "يوسف"]
+    assert match_member("نُور", members) == "نور"
+    assert match_member("sara", members) == "Sara Ali"
+    assert match_member("Sara Ali", members) == "Sara Ali"
+    assert match_member("Omar", members) is None
+    assert match_member("", members) is None
+    assert match_member("Sara", ["Sara Ali", "Sara Omar"]) is None  # ambiguous first name
+
+
+def test_an_owner_who_is_not_a_member_is_kept_as_a_mention_for_review():
+    item = check(Draft("task", "Design the logo", owner="the designer", evidence=[1]), meeting(LINES))
+    assert item.owner is None
+    assert item.owner_mention == "the designer"
+    assert "owner_not_member" in item.flags
+    assert "owner_missing" not in item.flags
+
+
+def test_a_mention_that_is_a_member_becomes_the_owner():
+    item = check(Draft("task", "Write tests", owner_mention="lina", evidence=[1, 2]), meeting(LINES))
+    assert (item.owner, item.owner_mention, item.flags) == ("Lina", None, [])
+
+
+def test_a_task_without_owner_is_flagged():
+    item = check(Draft("task", "Book the demo room", deadline_text="next week", evidence=[4]), meeting(LINES))
+    assert item.owner is None
+    assert item.deadline is None
+    assert item.flags == ["owner_missing", "deadline_vague"]
+
+
+def test_group_items_have_no_owner_or_deadline():
+    item = check(
+        Draft("problem", "Database timeouts", owner="Omar", deadline_text="by Thursday", severity="high", evidence=[3]),
+        meeting(LINES),
+    )
+    assert (item.owner, item.deadline, item.deadline_text, item.severity) == (None, None, None, "high")
+    assert item.flags == []
+
+
+def test_deadline_is_computed_in_code_from_the_spoken_words():
+    item = check(
+        Draft("task", "Write tests", owner="Lina", deadline_text="by Thursday", evidence=[1, 2]), meeting(LINES)
+    )
+    assert item.deadline == "2026-12-10"  # the meeting is on Monday 2026-12-07
+    assert item.flags == []
+
+
+def test_deadline_flags():
+    m = meeting(LINES)
+    unresolved = check(Draft("task", "Tests", owner="Lina", deadline_text="whenever", evidence=[1]), m)
+    assert unresolved.deadline is None
+    assert "deadline_unresolved" in unresolved.flags
+    assert "deadline_not_in_evidence" in unresolved.flags
+    past = check(Draft("task", "Tests", owner="Lina", deadline_text="2026-12-01", evidence=[1]), m)
+    assert past.deadline == "2026-12-01"
+    assert "deadline_in_past" in past.flags
+
+
+def test_repeats_merge_only_for_the_same_type_and_owner():
+    drafts = [
+        Draft("task", "Review the pull request", owner="Lina", evidence=[1]),
+        Draft("task", "Review the pull request", owner="Omar", evidence=[2]),
+        Draft("task", "Review the pull request.", owner="Lina", deadline_text="by Thursday", evidence=[2]),
+        Draft("problem", "Review the pull request", evidence=[3]),
+    ]
+    items = check_all(drafts, meeting(LINES))
+    assert [(i.type, i.owner, i.evidence_lines) for i in items] == [
+        ("task", "Lina", [1, 2]),
+        ("task", "Omar", [2]),
+        ("problem", None, [3]),
+    ]
+    assert items[0].deadline == "2026-12-10"  # taken from the repeat
+
+
+def test_model_json_is_read_defensively():
+    drafts = drafts_from(
+        {
+            "items": [
+                {
+                    "type": "TASK",
+                    "title": "Write tests",
+                    "owner": "null",
+                    "evidence": ["L1", "line 2"],
+                    "confidence": 3,
+                },
+                {"type": "meeting", "title": "Not a type"},
+                {"type": "decision", "title": "  "},
+                "not an object",
+                {"type": "problem", "title": "Timeouts", "severity": "HIGH", "evidence": 3, "confidence": 0.7},
+            ]
+        }
+    )
+    assert [(d.type, d.owner, d.evidence, d.confidence) for d in drafts] == [
+        ("task", None, [1, 2], 1.0),
+        ("problem", None, [3], 0.7),
+    ]
+    assert drafts[1].severity == "high"
+    assert drafts_from({}) == []
+
+
+def test_the_synthetic_labels_pass_the_same_checks():
+    for ref in load_manifest(MANIFEST).meetings:
+        assert check_labels(ref.expected(), ref.load()) == [], ref.id
+
+
+def test_label_problems_are_reported():
+    m = meeting(LINES)
+    items = [
+        {"type": "task", "title": "x", "owner": "Mona", "deadline": "2026-12-01", "evidenceLines": [9]},
+        {"type": "idea", "title": "", "owner": None, "deadline": "Thursday", "evidenceLines": []},
+    ]
+    problems = check_labels(items, m)
+    assert len(problems) == 7
+    assert any("Mona" in p for p in problems)
+    assert any("before the meeting" in p for p in problems)

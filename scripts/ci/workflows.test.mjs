@@ -132,6 +132,8 @@ describe('CI workflow', () => {
       'ruff format --check .',
       'python -m pytest',
       'tm-speech-eval score',
+      'tm-extract validate',
+      'tm-extract score',
     ]) {
       expect(ci, command).toContain(command);
     }
