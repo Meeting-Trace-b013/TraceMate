@@ -19,12 +19,10 @@ from pathlib import Path
 
 from . import __version__
 from .audio import load_audio_file
-from .config import build_detector, build_engines, load_env_file
+from .config import DEFAULT_ENV_FILE, build_detector, build_engines, load_env_file
 from .language import MODES, needs_detection, normalize_mode
 from .stage import AllEnginesUnavailable, SpeechSettings, SpeechStage
 from .vad import make_vad
-
-DEFAULT_ENV_FILE = Path(__file__).resolve().parents[2] / ".env"  # services/speech-worker/.env
 
 
 def _transcribe(args: argparse.Namespace) -> int:

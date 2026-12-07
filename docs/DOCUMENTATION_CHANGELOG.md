@@ -1,5 +1,9 @@
 # Documentation change history
 
+## 0.2.13 · 2026-12-07 · Task 2.17 speech benchmark runner
+
+Recorded the benchmark protocol and shortlisted configurations in the evaluation chapter, the test strategy and the speech worker guide. NFR-006 gains the benchmark runner and speed measurement. Results remain pending until the labelled references are complete. [Traceability](requirements/TRACEABILITY.md#task-217--speech-model-benchmark)
+
 ## Repository workflow · 2026-12-06 · CI usage reduction
 
 Documented the path-selected CI jobs, the single pull request run per commit, cancellation of superseded runs, the manual full cross-platform workflow and the release-source check. Required local checks before pull requests and Windows and macOS evidence for microphone capture, Smart Mute, native integrations and packaging. [Test strategy](TEST_STRATEGY.md#continuous-verification) and [Git workflow](development/GIT_WORKFLOW.md)
