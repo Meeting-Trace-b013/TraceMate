@@ -73,6 +73,20 @@ def parse_json(text: str) -> dict:
     return data
 
 
+def _detail(response, key: str) -> str:
+    """A short reason from the provider's error body, with the key removed if it was echoed back."""
+    try:
+        data = response.json()
+        err = data[0] if isinstance(data, list) and data else data
+        message = (err.get("error") or {}).get("message") if isinstance(err, dict) else None
+    except (ValueError, AttributeError, TypeError):
+        message = None
+    text = " ".join(str(message or getattr(response, "text", "") or "").split())
+    if key:
+        text = text.replace(key, "[key]")
+    return f": {text[:200]}" if text else ""
+
+
 def _retry_after(response) -> float:
     for header in ("retry-after", "x-ratelimit-reset-requests", "x-ratelimit-reset-tokens"):
         value = response.headers.get(header)
@@ -94,7 +108,7 @@ class OpenAICompatibleChat:
         base_url: str | None = None,
         max_wait_s: float = 30.0,
         max_tokens: int = 8000,
-        timeout_s: float = 180.0,
+        timeout_s: float = 120.0,
         post: Callable[..., object] = requests.post,
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
@@ -108,6 +122,7 @@ class OpenAICompatibleChat:
         self.timeout_s = timeout_s
         self._post = post
         self._sleep = sleep
+        self.served_model = self.name
 
     def _request(self, messages: list[dict]):
         headers = {"Authorization": f"Bearer {self._key}"} if self._key else {}
@@ -137,13 +152,20 @@ class OpenAICompatibleChat:
                 self._sleep(wait)
                 continue
             if status in (401, 403):
-                raise ModelUnavailable(f"key rejected ({status})", RETIRED_COOLDOWN_S, provider_wide=True)
+                raise ModelUnavailable(
+                    f"key rejected ({status}){_detail(response, self._key)}", RETIRED_COOLDOWN_S, provider_wide=True
+                )
             if status in (400, 404) and "model" in response.text.lower():
-                raise ModelUnavailable(f"model not available ({status})", RETIRED_COOLDOWN_S)
-            if status >= 500 and attempt < 2:
-                self._sleep(5.0)
-                continue
-            raise ModelUnavailable(f"request failed ({status})", 120.0)
+                raise ModelUnavailable(
+                    f"model not available ({status}){_detail(response, self._key)}", RETIRED_COOLDOWN_S
+                )
+            if status >= 500:
+                # Overloaded or failing provider: retry twice, then let the next model answer for a minute.
+                if attempt < 2:
+                    self._sleep(5.0 * (attempt + 1))
+                    continue
+                raise ModelUnavailable(f"provider error ({status}){_detail(response, self._key)}", 60.0)
+            raise ModelUnavailable(f"request failed ({status}){_detail(response, self._key)}", 120.0)
         raise ModelUnavailable("request failed", 120.0)  # pragma: no cover
 
     def chat_json(self, system: str, user: str) -> dict:
@@ -151,9 +173,13 @@ class OpenAICompatibleChat:
         for _ in range(2):
             response = self._request(messages)
             try:
-                content = response.json()["choices"][0]["message"]["content"] or ""
+                body = response.json()
+                content = body["choices"][0]["message"]["content"] or ""
             except (ValueError, KeyError, IndexError, TypeError):
-                content = ""
+                body, content = {}, ""
+            served = body.get("model") if isinstance(body, dict) else None
+            # An alias such as gemini-flash-latest names a different model over time: record the one that answered.
+            self.served_model = f"{self.provider}:{served.removeprefix('models/')}" if served else self.name
             try:
                 return parse_json(content)
             except ValueError as e:
@@ -192,13 +218,15 @@ class ModelChain:
             if now < self.cooldown.get(model.name, 0.0):
                 continue
             try:
-                return ChainReply(model.chat_json(system, user), model.name)
+                data = model.chat_json(system, user)
+                return ChainReply(data, getattr(model, "served_model", model.name))
             except ModelUnavailable as e:
                 log.warning("%s unavailable: %s", model.name, e)
                 reasons.append(f"{model.name}: {e}")
                 targets = [m for m in self.models if m.provider == model.provider] if e.provider_wide else [model]
+                until = self._clock() + e.retry_after  # from the failure: a slow request must not shorten the wait
                 for target in targets:
-                    self.cooldown[target.name] = max(self.cooldown.get(target.name, 0.0), now + e.retry_after)
+                    self.cooldown[target.name] = max(self.cooldown.get(target.name, 0.0), until)
         waits = [t - self._clock() for t in self.cooldown.values()]
         raise AllModelsUnavailable(max(1.0, min(waits, default=60.0)), reasons)
 

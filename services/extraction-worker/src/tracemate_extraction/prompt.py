@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from .meeting import Line, Meeting
 
-PROMPT_VERSION = "tm-extract-1"
+PROMPT_VERSION = "tm-extract-3"
 
 LANGUAGE_NAMES = {
     "en": "English",
@@ -37,12 +37,17 @@ Rules:
    owner_mention: a responsible person or role who is NOT in the member list (for example "the
    designer"), copied as spoken; otherwise null.
 5. deadline_text: tasks only. Copy the deadline words exactly as spoken in the transcript ("by
-   Thursday", "بكرة", "يوم 20", "next week"). Do not convert them to a date; TraceMate does that.
-   No deadline: null.
+   Thursday", "بكرة", "يوم 20", "next week"). The deadline is often said by the owner when accepting
+   ("OK, I'll send it tonight", "هخلصها بكرة"): use those words too, and cite that line. Do not convert
+   them to a date; TraceMate does that. No deadline: null.
 6. A rule for everyone ("everyone pushes code regularly") is an agreement, not a task. Work that
    someone must do but nobody is named ("someone needs to book the room") is a task with owner null.
-7. When a person reports that their own work is blocked, give both a progress item and a problem.
-8. A question that is answered in the meeting is not an item.
+7. Report every progress update, even one said in the same line as a request ("I finished the
+   design, can you build it?" is a progress item for the speaker and a task for the other person).
+   When a person reports that their own work is blocked or stuck, give both a progress item for that
+   person and a problem.
+8. A question that is answered in the meeting is not an item. A question that is postponed ("we'll
+   come back to it", "نأجلها للمرة الجاية") is still open: it is a question, not a decision.
 9. Write each title in {language}, at most about ten words. Keep names and technical terms as spoken.
 10. severity: problems only, "low", "medium" or "high"; otherwise null.
 
