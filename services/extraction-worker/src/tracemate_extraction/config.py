@@ -25,7 +25,7 @@ log = logging.getLogger("tracemate.extraction.config")
 
 DEFAULT_CHAIN = (
     "groq:openai/gpt-oss-120b,groq:qwen/qwen3.8-27b,groq:openai/gpt-oss-20b,groq:llama-3.3-70b-versatile,"
-    "groq:qwen/qwen3-32b,gemini:gemini-2.5-flash,gemini:gemini-2.0-flash"
+    "groq:qwen/qwen3-32b,gemini:gemini-2.5-flash,gemini:gemini-flash-latest,gemini:gemini-flash-lite-latest"
 )
 OLLAMA_MODEL = "ollama:qwen2.5:7b"
 DEFAULT_ENV_FILE = Path(__file__).resolve().parents[2] / ".env"  # services/extraction-worker/.env

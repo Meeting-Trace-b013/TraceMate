@@ -15,14 +15,19 @@ KEY = "gsk_test_secret_value"
 
 
 class Response:
-    def __init__(self, status=200, content='{"items": []}', headers=None, text=""):
+    def __init__(self, status=200, content='{"items": []}', headers=None, text="", model=None, body=None):
         self.status_code = status
         self._content = content
         self.headers = headers or {}
         self.text = text
+        self._model = model
+        self._body = body
 
     def json(self):
-        return {"choices": [{"message": {"content": self._content}}]}
+        if self._body is not None:
+            return self._body
+        reply = {"choices": [{"message": {"content": self._content}}]}
+        return reply | ({"model": self._model} if self._model else {})
 
 
 def client(responses, **kwargs):
@@ -78,12 +83,31 @@ def test_rejected_key_is_provider_wide_and_never_shown():
     assert KEY not in str(e.value)
 
 
+def test_provider_error_reasons_are_shown_without_the_key():
+    body = [{"error": {"message": f"This model is no longer available to new users. key={KEY}"}}]
+    chat, _, _ = client([Response(404, text="model", body=body)])
+    with pytest.raises(ModelUnavailable) as e:
+        chat.chat_json("s", "u")
+    assert "no longer available to new users" in str(e.value)
+    assert KEY not in str(e.value)
+
+
+def test_the_model_that_answered_an_alias_is_recorded():
+    chat, _, _ = client([Response(model="models/gemini-3.8-flash")])
+    chain = ModelChain([chat])
+    assert chain.chat_json("s", "u").model == "groq:gemini-3.8-flash"
+
+
 def test_retired_model_server_errors_and_network_errors():
     chat, _, _ = client([Response(404, text="The model does not exist")])
     with pytest.raises(ModelUnavailable, match="model not available"):
         chat.chat_json("s", "u")
     chat, _, sleeps = client([Response(503), Response()])
     assert chat.chat_json("s", "u") == {"items": []}
+    chat, _, sleeps = client([Response(503, body={"error": {"message": "The model is overloaded."}})] * 3)
+    with pytest.raises(ModelUnavailable, match="provider error \\(503\\): The model is overloaded") as e:
+        chat.chat_json("s", "u")
+    assert (sleeps, e.value.retry_after) == ([5.0, 10.0], 60.0)
     chat, _, _ = client([requests.ConnectionError(KEY)] * 3)
     with pytest.raises(ModelUnavailable) as e:
         chat.chat_json("s", "u")
@@ -117,6 +141,20 @@ def test_rejected_key_skips_every_model_of_the_provider():
     assert (reply.model, b.calls) == ("gemini:c", [])
 
 
+def test_cooldown_starts_when_a_slow_request_fails():
+    now = [0.0]
+
+    class Slow(ScriptedChat):
+        def chat_json(self, system, user):
+            now[0] += 50  # the provider took 50 s to fail
+            return super().chat_json(system, user)
+
+    chain = ModelChain([Slow([ModelUnavailable("overloaded", 60)], "gemini:a")], clock=lambda: now[0])
+    with pytest.raises(AllModelsUnavailable) as e:
+        chain.chat_json("s", "u")
+    assert e.value.retry_after == 60
+
+
 def test_chain_reports_the_shortest_wait_when_every_model_is_unavailable():
     now = [100.0]
     chain = ModelChain(
@@ -137,7 +175,12 @@ def test_build_chain_follows_the_architecture_order_and_skips_missing_keys(caplo
     assert all(n.startswith("groq:") for n in chain.names)
     assert "GEMINI_API_KEY is not set" in caplog.text
     both = config.build_chain(env={"GROQ_API_KEY": KEY, "GEMINI_API_KEY": "g", "TM_LLM_OLLAMA": "1"})
-    assert both.names[-3:] == ["gemini:gemini-2.5-flash", "gemini:gemini-2.0-flash", "ollama:qwen2.5:7b"]
+    assert both.names[-4:] == [
+        "gemini:gemini-2.5-flash",
+        "gemini:gemini-flash-latest",
+        "gemini:gemini-flash-lite-latest",
+        "ollama:qwen2.5:7b",
+    ]
     assert KEY not in caplog.text
 
 
