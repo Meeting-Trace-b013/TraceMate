@@ -72,6 +72,10 @@ Add a separate integration or manually dispatched workflow when a component has 
 | Project chat                               | Ask a supported bilingual question, a follow-up, an unsupported question and a question about another project. Disable embedding retrieval and retry the supported question.          | Evidence opens with project authorization, pending items do not appear, unsupported facts prompt abstention, and keyword search still works. Two accounts cannot read or clear each other's histories.                                                                                                                                                   |
 | Retention                                  | Advance a fake clock across local cleanup, server archive and full audio deletion. Repeat the server run with pending review.                                                         | Unconfirmed local files survive. Pending review prevents both server transitions. Eligible archives use speech-only Opus, and cited clips remain playable after full audio deletion.                                                                                                                                                                     |
 
+## Desktop visual review
+
+For visible renderer changes, compare before and after screenshots from the running Electron app and record the viewport, state and keyboard results in the PR. Use the [visual verification workflow](design/VISUAL_VERIFICATION.md) and the [desktop audit baseline](design/AUDIT.md). Visual evidence supplements behavior and platform checks.
+
 ## Desktop sign-in and join manual check
 
 Routine CI exercises the desktop account service, IPC checks and screens with a scripted API. Run this check against a real local API before reporting the Electron flow as verified. Record the OS version, TraceMate revision and date. Prerequisites: `npm run infra:up`, `npm run db:migrate` and a graphical desktop session.

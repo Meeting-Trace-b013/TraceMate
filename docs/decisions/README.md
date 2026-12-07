@@ -24,6 +24,7 @@ The [November 30 Features specification](../requirements/TraceMate-Features-2026
 | 018 | [Consent-gated audio chunk intake](018-audio-chunk-intake.md)            | Accepted for Task 2.5        |
 | 019 | [Leader-hosted Docker deployment](019-leader-hosted-deployment.md)       | Accepted for Task 2.6        |
 | 020 | [Extraction stage and code checks](020-extraction-stage.md)              | Accepted for Tasks 2.21–2.22 |
+| 021 | [Desktop design foundation](021-desktop-design-foundation.md)            | Proposed for PR review       |
 
 The approved source settles functional behavior. A merged draft or passing contract test supplies no evidence of working recording, model quality or desktop support. The former manual-only demo proposal, earlier WebM transport example and older leader-upload or meeting-bot PoCs are historical. The current main API uses Node.js and Fastify. [Stack and verification](../architecture/overview.md)
 

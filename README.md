@@ -152,4 +152,6 @@ See [development notes](docs/development/README.md) for workspace build order an
 
 ## Contributing
 
+For renderer work, use the [desktop design system](docs/design/DESIGN_SYSTEM.md), [repository skills](docs/design/SKILLS.md) and [Electron screenshot workflow](docs/design/VISUAL_VERIFICATION.md). The [baseline audit](docs/design/AUDIT.md) records the current UI and follow-up priorities.
+
 Use a task branch and open a pull request to `dev`. See [CONTRIBUTING.md](CONTRIBUTING.md) for local checks and [the Git workflow](docs/development/GIT_WORKFLOW.md) for branch conventions, release promotion, and repository setup.

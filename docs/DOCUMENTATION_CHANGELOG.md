@@ -1,5 +1,9 @@
 # Documentation change history
 
+## Repository workflow · 2026-12-07 · Desktop design foundation
+
+Added the desktop design system, repository skills for Codex and Claude Code, screenshot review workflow and a macOS baseline with prioritized follow-up. ADR 021 is proposed for human review. Product requirements and their delivery status are unchanged. [ADR 021](decisions/021-desktop-design-foundation.md) and [desktop baseline](design/AUDIT.md)
+
 ## 0.2.15 · 2026-12-07 · Task 2.21 extraction follow-up
 
 Recorded in ADR 020 that Gemini 2.0 Flash is no longer offered and that a new key received 404 for 2.5 Flash, so the chain adds Google's current Flash aliases and records the model that answered. Recorded the Gemini free-tier privacy decision still needed before real transcripts (NFR-003) and the prompt version `tm-extract-3`. [ADR 020](decisions/020-extraction-stage.md)

@@ -18,3 +18,4 @@
 
 <!-- Give commands, outcomes and the CI link. Explain inapplicable, skipped or failed checks. -->
 <!-- For manual verification, give the environment, reproducible steps, expected result and observed result if run. -->
+<!-- For visible desktop changes, link before and after Electron screenshots and include the viewport, app state and keyboard results. See docs/design/VISUAL_VERIFICATION.md. -->
