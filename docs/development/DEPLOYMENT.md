@@ -148,14 +148,20 @@ Python workers are not services yet: the speech worker is a library and command-
 
 ## Verification status
 
-| Behavior                                                                                                                                                            | Status                                                                                                    |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| Compose file validates (`docker compose config`)                                                                                                                    | Verified locally on 2026-12-07                                                                            |
-| Image build, migrations, API health, auth, project isolation, restart and `down`/`up` persistence, PostgreSQL outage recovery, graceful stop, invalid configuration | Implemented in the `Server deployment (Docker)` CI job. Verified only when that job passes on the PR head |
-| Temporary tunnel over HTTPS from a CI runner                                                                                                                        | Best-effort CI step (needs internet)                                                                      |
-| Access from a second device on another network                                                                                                                      | Externally dependent: manual check below                                                                  |
-| Stable named tunnel                                                                                                                                                 | Externally dependent: needs Cloudflare account and domain                                                 |
-| Backups, restore and one-command launcher                                                                                                                           | Planned (Task 4.17)                                                                                       |
+Evidence below was produced on 2026-12-07 on the team leader's Windows laptop with Docker Desktop, and on Linux in Docker for the database suites. GitHub Actions could not run for the pull request (usage limit), so the CI job is implemented but its result is not part of this evidence.
+
+| Behavior                                                                                                                                                            | Status                                                                          |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| Lint, formatting, type-check, build and unit tests                                                                                                                  | Verified locally (`verify-local.ps1`)                                           |
+| Image build, migrations before the API, API health, accounts, protected routes, project isolation, no secrets in logs                                               | Verified locally (`verify-local.ps1`, `deploy:smoke`)                           |
+| API restart, `down` then `up` with data and JWT key kept, Redis down, PostgreSQL down then API restart, graceful stop (exit code 0), invalid `DATABASE_URL` refused | Verified locally (`verify-local.ps1`)                                           |
+| Temporary tunnel over HTTPS, reached from a phone on mobile data, full smoke test through the tunnel, new address after restart                                     | Verified manually                                                               |
+| Tasks 2.1–2.5 database suites (87 tests)                                                                                                                            | Verified on Linux in Docker. Windows cannot run the audio tests (POSIX storage) |
+| `Server deployment (Docker)` CI job                                                                                                                                 | Implemented. Not run (Actions limit)                                            |
+| Desktop app sign-in through the tunnel                                                                                                                              | Not verified                                                                    |
+| Stable named tunnel                                                                                                                                                 | Externally dependent: needs a Cloudflare account and a domain                   |
+| Login rate limits                                                                                                                                                   | Not built (Task 4.3)                                                            |
+| Backups, restore and one-command launcher                                                                                                                           | Planned (Task 4.17)                                                             |
 
 ## Manual check from a second device
 
