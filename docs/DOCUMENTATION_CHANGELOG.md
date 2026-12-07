@@ -1,5 +1,9 @@
 # Documentation change history
 
+## 0.2.12 · 2026-12-07 · Task 2.6 server deployment
+
+Added the Docker deployment and Cloudflare Tunnel guide and ADR 019. Recorded the Compose profiles, volumes, security decisions, CI evidence and what is not verified or not built (second device, stable tunnel, rate limits, backups, desktop address field). [Deployment guide](development/DEPLOYMENT.md), [ADR 019](decisions/019-leader-hosted-deployment.md) and [traceability](requirements/TRACEABILITY.md#task-26--server-deployment-and-remote-access)
+
 ## 0.2.11 · 2026-12-06 · Task 2.5 audio chunk intake
 
 - Document server-side recording ownership, FLAC validation, upload receipts, retry behavior and the post-meeting cutoff.

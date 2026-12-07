@@ -67,3 +67,7 @@ Install FFmpeg with its native FLAC decoder and make `ffmpeg` available on the A
 For the upgrade, stop audio intake, apply migration 0005, and start one API instance against the original volume. The first startup verifies all legacy receipts against the original files before creating the binding. Keep `.tracemate-audio-volume` with the namespace directory. If startup rejects identity or missing files, leave the database and volume intact and locate the original matching volume. Do not regenerate the marker or clear the database binding. Task 2.6 should use this same pairing and the API-owned storage lease.
 
 `API_AUDIO_UPLOAD_SLOTS` defaults to 8 and accepts 1–32. `API_AUDIO_BODY_TIMEOUT_MS` defaults to 20000 and accepts 100–120000. The defaults cover seven team members plus a spare upload slot. Each admitted request may buffer up to 2 MiB of audio. Increase the deadline for a slower tunnel before raising concurrency. A 408 or 429 is retryable with the same sequence and payload. FFmpeg keeps its independent four-decoder limit.
+
+## Server deployment
+
+To run the API, migrations, PostgreSQL and Redis in Docker and share the API through a Cloudflare tunnel, follow the [deployment guide](DEPLOYMENT.md). `npm run deploy:smoke` checks a running server with disposable accounts. `npm run infra:up` still starts PostgreSQL and Redis only.
