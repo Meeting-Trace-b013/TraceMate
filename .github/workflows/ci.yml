@@ -118,10 +118,99 @@ jobs:
       - name: Score the synthetic example
         run: tm-speech-eval score examples/synthetic/manifest.json --hypotheses examples/synthetic/hypotheses
 
+  deployment:
+    name: Server deployment (Docker)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      ORIGIN: http://127.0.0.1:3000
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+      - name: Refuse to start without a private configuration
+        run: |
+          if node scripts/deploy/deploy.mjs up; then
+            echo 'deploy:up must refuse to start without infra/.env.server'
+            exit 1
+          fi
+      - name: Create a private configuration
+        run: node scripts/deploy/deploy.mjs init
+      - name: Build the image and start PostgreSQL, Redis, migrations and the API
+        run: node scripts/deploy/deploy.mjs up
+      - name: Check isolated accounts, authentication and project isolation
+        run: node scripts/deploy/smoke.mjs seed "$ORIGIN" "$RUNNER_TEMP/smoke.json"
+      - name: Check that no password or token appears in the logs
+        run: node scripts/deploy/deploy.mjs smoke "$ORIGIN"
+      - name: Restart the API and keep the data
+        run: |
+          node scripts/deploy/deploy.mjs compose restart api
+          for attempt in $(seq 1 30); do
+            node scripts/deploy/smoke.mjs verify "$ORIGIN" "$RUNNER_TEMP/smoke.json" && exit 0
+            sleep 2
+          done
+          exit 1
+      - name: Stop everything, start again and keep the data
+        run: |
+          node scripts/deploy/deploy.mjs down
+          node scripts/deploy/deploy.mjs up
+          node scripts/deploy/smoke.mjs verify "$ORIGIN" "$RUNNER_TEMP/smoke.json"
+      - name: Keep the API running while Redis is down
+        run: |
+          node scripts/deploy/deploy.mjs compose stop redis
+          curl --fail --silent "$ORIGIN/api/v1/health"
+          node scripts/deploy/smoke.mjs verify "$ORIGIN" "$RUNNER_TEMP/smoke.json"
+          node scripts/deploy/deploy.mjs compose up -d redis
+      - name: Keep the API running while PostgreSQL is down and recover afterwards
+        run: |
+          node scripts/deploy/deploy.mjs compose stop postgres
+          curl --fail --silent "$ORIGIN/api/v1/health"
+          node scripts/deploy/deploy.mjs compose start postgres
+          # Restart the API so it takes the audio ownership lock again (see the deployment guide).
+          node scripts/deploy/deploy.mjs compose restart api
+          for attempt in $(seq 1 30); do
+            node scripts/deploy/smoke.mjs verify "$ORIGIN" "$RUNNER_TEMP/smoke.json" && exit 0
+            sleep 2
+          done
+          exit 1
+      - name: Stop the API gracefully
+        run: |
+          node scripts/deploy/deploy.mjs compose stop api
+          test "$(docker inspect -f '{{.State.ExitCode}}' tracemate-server-api-1)" = 0
+      - name: Reject an invalid database URL
+        run: |
+          if docker run --rm -e DATABASE_URL=not-a-url tracemate-api:local; then
+            exit 1
+          fi
+      - name: Try a temporary Cloudflare tunnel (best effort, needs internet)
+        continue-on-error: true
+        run: |
+          node scripts/deploy/deploy.mjs up
+          node scripts/deploy/deploy.mjs tunnel quick
+          for attempt in $(seq 1 30); do
+            url="$(node scripts/deploy/deploy.mjs url 2>/dev/null)" && break
+            sleep 2
+          done
+          test -n "$url"
+          for attempt in $(seq 1 30); do
+            node scripts/deploy/deploy.mjs check "$url" && exit 0
+            sleep 3
+          done
+          exit 1
+      - name: Show service diagnostics
+        if: ${{ failure() }}
+        run: node scripts/deploy/deploy.mjs compose logs --no-color
+      - name: Remove containers and volumes
+        if: ${{ always() }}
+        run: node scripts/deploy/deploy.mjs compose down --volumes
+
   required:
     name: TraceMate CI
     if: ${{ always() }}
-    needs: [verify, infrastructure, speech-worker]
+    needs: [verify, infrastructure, deployment, speech-worker]
     runs-on: ubuntu-latest
     permissions: {}
     steps:
@@ -129,6 +218,7 @@ jobs:
         env:
           VERIFY_RESULT: ${{ needs.verify.result }}
           INFRASTRUCTURE_RESULT: ${{ needs.infrastructure.result }}
+          DEPLOYMENT_RESULT: ${{ needs.deployment.result }}
           SPEECH_WORKER_RESULT: ${{ needs.speech-worker.result }}
           EVENT_NAME: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
@@ -150,6 +240,11 @@ jobs:
 
           if [[ "$INFRASTRUCTURE_RESULT" != 'success' ]]; then
             echo "The infrastructure integration checks finished with result: $INFRASTRUCTURE_RESULT"
+            exit 1
+          fi
+
+          if [[ "$DEPLOYMENT_RESULT" != 'success' ]]; then
+            echo "The server deployment checks finished with result: $DEPLOYMENT_RESULT"
             exit 1
           fi
 

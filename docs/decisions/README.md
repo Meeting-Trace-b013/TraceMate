@@ -1,6 +1,6 @@
 # Design decisions
 
-The [November 30 Features specification](../requirements/TraceMate-Features-2026-11-30.pdf) and the approved current stack determine scope. **Accepted** records approved behavior with its source. **Proposed** records a design to validate. **Deferred** leaves a decision open. **Superseded** identifies a retired proposal and its replacement. Delivery and verification are tracked separately. The tracked register uses ADRs 001–018. The external D1–D12 identifiers were unavailable and have no inferred mapping.
+The [November 30 Features specification](../requirements/TraceMate-Features-2026-11-30.pdf) and the approved current stack determine scope. **Accepted** records approved behavior with its source. **Proposed** records a design to validate. **Deferred** leaves a decision open. **Superseded** identifies a retired proposal and its replacement. Delivery and verification are tracked separately. The tracked register uses ADRs 001–019. The external D1–D12 identifiers were unavailable and have no inferred mapping.
 
 | ADR | Decision                                                                 | Status                       |
 | --- | ------------------------------------------------------------------------ | ---------------------------- |
@@ -22,6 +22,7 @@ The [November 30 Features specification](../requirements/TraceMate-Features-2026
 | 016 | [Desktop microphone access](016-microphone-access.md)                    | Proposed for Task 2.8        |
 | 017 | [Desktop session storage](017-desktop-sessions.md)                       | Proposed for Task 2.7        |
 | 018 | [Consent-gated audio chunk intake](018-audio-chunk-intake.md)            | Accepted for Task 2.5        |
+| 019 | [Leader-hosted Docker deployment](019-leader-hosted-deployment.md)       | Accepted for Task 2.6        |
 
 The approved source settles functional behavior. A merged draft or passing contract test supplies no evidence of working recording, model quality or desktop support. The former manual-only demo proposal, earlier WebM transport example and older leader-upload or meeting-bot PoCs are historical. The current main API uses Node.js and Fastify. [Stack and verification](../architecture/overview.md)
 

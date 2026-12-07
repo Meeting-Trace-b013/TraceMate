@@ -104,6 +104,8 @@ Both services publish their ports on loopback. Use `npm run infra:down` to stop 
 
 With `DATABASE_URL` set in the shell or root `.env`, apply the checked-in schema with `npm run db:migrate`. Running the command again keeps previously applied migrations and rows intact. API liveness works with `DATABASE_URL` unset or PostgreSQL stopped. See the [migration and integration test instructions](docs/development/README.md#postgresql-and-migrations).
 
+See [Server deployment and remote access](docs/development/DEPLOYMENT.md) to run the API in Docker and share it through a Cloudflare tunnel (`npm run deploy:init`, `deploy:up`, `deploy:tunnel`, `deploy:url`, `deploy:down`).
+
 ## Testing and builds
 
 ```sh

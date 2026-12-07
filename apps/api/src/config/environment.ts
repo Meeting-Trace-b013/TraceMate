@@ -84,6 +84,11 @@ export function readApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     config.audioStorageDirectory = audioStorageDirectory;
   }
   const database = readDatabaseConfig(env);
+  if (env.NODE_ENV === 'production' && (!database || !audioStorageDirectory)) {
+    throw new Error(
+      'DATABASE_URL and API_AUDIO_STORAGE_DIRECTORY are required when NODE_ENV=production.',
+    );
+  }
   if (database) {
     config.database = database;
     config.signingKey = {

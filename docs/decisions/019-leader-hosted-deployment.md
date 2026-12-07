@@ -1,0 +1,23 @@
+# ADR 019 · Leader-hosted Docker deployment and Cloudflare Tunnel
+
+**Status** Accepted for Task 2.6 (deployment foundation). Stable-address operation and backups remain open. [Features p. 9](../requirements/TraceMate-Features-2026-11-30.pdf#page=9), [ADR 011](011-postgresql-persistence.md), [ADR 018](018-audio-chunk-intake.md), [deployment guide](../development/DEPLOYMENT.md)
+
+## Decision
+
+The leader's laptop runs PostgreSQL, Redis, a one-shot migration and the Fastify API with Docker Compose. Members reach only the API, over HTTPS, through Cloudflare Tunnel. No paid cloud service is used.
+
+- **One image, two commands.** `apps/api/Dockerfile` builds the API once. `migrate` runs `node dist/db/migrate-cli.js` and the API runs `node dist/index.js`. The API waits for `migrate` to finish successfully and for PostgreSQL and Redis to be healthy.
+- **Profiles keep development unchanged.** `npm run infra:up` still starts PostgreSQL and Redis only. The `server`, `quick` and `stable` profiles add the API and a tunnel.
+- **Persistent state.** Named volumes hold PostgreSQL, Redis (append-only), the private audio directory and the JWT key file. The audio volume keeps ADR 018's single-owner, identity-bound layout unchanged.
+- **Private by default.** PostgreSQL, Redis and the API publish only on `127.0.0.1`. The tunnel reaches `api:3000` on the Docker network.
+- **No trusted proxy.** `trustProxy` stays off. Forwarded headers are ignored until a rate-limiting design (Task 4.3) trusts one named header from the tunnel network only.
+- **Secrets.** The database password is generated into the ignored `infra/.env.server`. The JWT key is generated into a volume. Neither is in the image or in Git.
+- **Temporary versus stable.** The quick tunnel needs no account and gives a random address that changes on restart. A named tunnel with a domain on Cloudflare gives a stable address and needs a Cloudflare account and a token. Both use `cloudflare/cloudflared` pinned to a tag.
+
+## Not decided or not built
+
+- Login rate limiting (Task 4.3) is absent. Real participants' data must not be exposed through a public address until it exists.
+- Backups, restore and the one-command launcher belong to Task 4.17. Audio and PostgreSQL must be backed up together.
+- The desktop has no sign-in field for the server address. It reads `TRACEMATE_API_URL` (FR-037 follow-up).
+- A PostgreSQL restart invalidates the audio ownership lock, so the API must be restarted after one.
+- Python workers are not services. A future worker joins the private network and receives provider keys from the server environment only.
