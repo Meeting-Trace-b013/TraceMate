@@ -170,7 +170,7 @@ async function waitForHealth(origin, seconds) {
 }
 
 function tunnelUrl(service = 'tunnel-quick') {
-  const logs = compose(['--profile', 'quick', 'logs', '--no-color', service], {
+  const logs = compose([...allProfiles, 'logs', '--no-color', service], {
     capture: true,
     allowFailure: true,
   });
