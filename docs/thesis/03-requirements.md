@@ -1,7 +1,0 @@
-# 3. Requirements
-
-The November 30 Features specification defines the product behavior. Independent consent allows a teammate to attend without recording. For a consented track, Smart Mute governs automatic pause and resume. Default prioritizes capture continuity if the conferencing signal is unavailable, with a disclosed risk of locally capturing unheard speech. Strict prioritizes the conferencing privacy boundary by pausing in that case. Manual controls remain available in both policies. [Features pp. 3–4](../requirements/TraceMate-Features-2026-11-30.pdf#page=3) and [SRS](../requirements/SRS.md)
-
-Human review establishes a second boundary. A correct transcript can still lead to an unsupported assignment. The planned workflow preserves the AI suggestion, its evidence and the human decision. The four project roles distinguish membership management, meeting and task operation, review, and ordinary participation. The six extraction types feed review, and only a qualifying approval publishes an AI task. The project chatbot provides scoped access to evidence or abstains. [Features pp. 6–8](../requirements/TraceMate-Features-2026-11-30.pdf#page=6) and [traceability matrix](../requirements/TRACEABILITY.md)
-
-The SRS keeps requirement IDs stable and attaches acceptance criteria. The traceability matrix records implementation and verification separately. Exceptional withdrawal, reviewer edge cases and measurable release tolerances remain open in the [decision register](../decisions/README.md#open-decisions-and-implementation-follow-up).
