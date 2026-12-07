@@ -1,7 +1,7 @@
 # Build from the repository root: docker build -f apps/api/Dockerfile .
 # syntax=docker/dockerfile:1
 
-FROM node:24-bookworm-slim AS build
+FROM node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f AS build
 WORKDIR /app
 COPY package.json package-lock.json tsconfig.base.json ./
 COPY apps/api/package.json apps/api/
@@ -13,7 +13,7 @@ COPY packages packages
 COPY apps/api apps/api
 RUN npx tsc -b apps/api
 
-FROM node:24-bookworm-slim AS runtime
+FROM node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f AS runtime
 ENV NODE_ENV=production
 # FFmpeg validates every uploaded FLAC chunk (ADR 018).
 RUN apt-get update \

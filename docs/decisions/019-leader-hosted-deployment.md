@@ -12,7 +12,7 @@ The leader's laptop runs PostgreSQL, Redis, a one-shot migration and the Fastify
 - **Private by default.** PostgreSQL, Redis and the API publish only on `127.0.0.1`. The tunnel reaches `api:3000` on the Docker network.
 - **No trusted proxy.** `trustProxy` stays off. Forwarded headers are ignored until a rate-limiting design (Task 4.3) trusts one named header from the tunnel network only.
 - **Secrets.** The database password is generated into the ignored `infra/.env.server`. The JWT key is generated into a volume. Neither is in the image or in Git.
-- **Temporary versus stable.** The quick tunnel needs no account and gives a random address that changes on restart. A named tunnel with a domain on Cloudflare gives a stable address and needs a Cloudflare account and a token. Both use `cloudflare/cloudflared` pinned to a tag.
+- **Temporary versus stable.** The quick tunnel needs no account and gives a random address that changes on restart. A named tunnel with a domain on Cloudflare gives a stable address and needs a Cloudflare account and a token. Both use `cloudflare/cloudflared` pinned to a tag. The Node, PostgreSQL and Redis base images are pinned by digest (checked 2026-12-07) for reproducible builds. Refresh the digests deliberately when updating images.
 
 ## Not decided or not built
 
