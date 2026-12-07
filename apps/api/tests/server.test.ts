@@ -162,7 +162,6 @@ describe('API behind a tunnel', () => {
       readApiConfig({
         API_LOG_LEVEL: 'silent',
         API_CORS_ORIGIN: '',
-        NODE_ENV: 'production',
       }),
     );
     app.get('/test/client', async (request) => ({

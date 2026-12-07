@@ -1,4 +1,4 @@
-/* global AbortSignal, console, fetch, URL */
+/* global AbortSignal, console, fetch, setTimeout, URL */
 
 // Small cross-platform helper for the leader-hosted server (Task 2.6, ADR 019).
 // It wraps Docker Compose. The backup, restore and one-command launcher stay with Task 4.17.
