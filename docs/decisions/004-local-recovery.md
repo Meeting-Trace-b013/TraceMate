@@ -12,6 +12,8 @@ Network loss and crashes can sever the link between encoded files, local journal
 
 Journal sessions, chunk metadata, receipts and pause/resume events in per-account SQLite. Store FLAC bytes privately. A proposal uses temporary writes, atomic rename and reconciliation of files and rows. Seal the open chunk on orderly quit. A crashed session is Interrupted, retaining saved chunks for retries without silently restarting the mic. Revalidate identity and consent before retrying.
 
+Task 2.10 implements session and chunk journaling, file publication and integrity reconciliation in [ADR 023](023-recording-persistence.md). The desktop keeps one profile database with explicit account and API-origin scope.
+
 ## Risks and open details
 
 Validate durability order, disk quotas, SQLite recovery and encryption. Block queued sends immediately on withdrawal. Apply local cleanup three days after confirmed upload.

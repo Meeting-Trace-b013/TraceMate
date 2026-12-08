@@ -29,6 +29,11 @@ import type { SessionVault } from './session-vault';
 /** The account operations main performs for the renderer. */
 export type AccountService = AccountBridge;
 
+export interface RecordingAccount {
+  userId: string;
+  isCurrent(): boolean;
+}
+
 export interface AccountServiceOptions {
   transport: ApiTransport;
   vault: SessionVault;
@@ -128,7 +133,9 @@ export function createAccountService({
   transport,
   vault,
   now = Date.now,
-}: AccountServiceOptions): AccountService {
+}: AccountServiceOptions): AccountService & {
+  getRecordingAccount(): Promise<RecordingAccount | null>;
+} {
   let current: AuthSession | null = null;
   let remembered = false;
   let restoring: Promise<void> | null = null;
@@ -304,6 +311,15 @@ export function createAccountService({
 
   return {
     getOwnAttendance,
+    async getRecordingAccount() {
+      const session = await activeSession();
+      return session
+        ? {
+            userId: session.user.id,
+            isCurrent: () => current === session && !isExpired(session),
+          }
+        : null;
+    },
     async getSession(): Promise<SessionState> {
       const session = await activeSession();
       return session

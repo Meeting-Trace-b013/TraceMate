@@ -138,6 +138,15 @@ describe('CI workflow', () => {
       expect(ci, command).toContain(command);
     }
   });
+
+  it('smokes the SQLite journal from a packaged Electron app on both desktop platforms', () => {
+    expect(ciJobs['verify-platforms']).toContain(
+      'os: [windows-latest, macos-latest]',
+    );
+    expect(ciJobs['verify-platforms']).toMatch(
+      /run: npm run build\s+- name: Verify SQLite from a packaged Electron runtime\s+run: npm run test:package -w @tracemate\/desktop/u,
+    );
+  });
 });
 
 describe('manual full workflow', () => {

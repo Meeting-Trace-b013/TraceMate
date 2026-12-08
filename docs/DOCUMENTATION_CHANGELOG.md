@@ -1,5 +1,9 @@
 # Documentation change history
 
+## 0.2.21 · 2026-12-08 · Task 2.10 local recording persistence
+
+Recorded SQLite session and chunk journaling, scoped FLAC storage, and integrity checks for FR-022. Updated the desktop architecture, database layout, thesis and acceptance procedures. ADR 023 is proposed for review. Hardware verification and the remaining FR-022 recovery and event work are pending. [ADR 023](decisions/023-recording-persistence.md) and [traceability](requirements/TRACEABILITY.md#task-210--local-database-and-recording-persistence)
+
 ## 0.2.20 · 2026-12-08 · Separate development and secure staging deployment
 
 Added a separate Docker project and configuration for the disposable Quick Tunnel. Secure staging remains the default and retains the named-tunnel Access checks and encrypted nightly backups. Added an isolation check in the deployment workflow and documented teammate setup with separate desktop profiles. Named-host acceptance remains pending. [Deployment guide](development/DEPLOYMENT.md) · [ADR 019](decisions/019-leader-hosted-deployment.md)

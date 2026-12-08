@@ -1,5 +1,9 @@
 import type { DesktopResult, RecordingScope } from '../../bridge';
-import type { AccountService } from '../account-service';
+import type {
+  createAccountService,
+  RecordingAccount,
+} from '../account-service';
+import type { RecordingIdentity } from './recording-store';
 
 export const authorizationCheckIntervalMs = 1_000;
 const authorizationLeaseMs = 2_500;
@@ -8,19 +12,24 @@ const unavailable =
 const consentRequired =
   'Recording requires current consent for this live meeting.';
 
-function refusal(message: string): DesktopResult<null> {
+function refusal(message: string): DesktopResult<never> {
   return { ok: false, error: { kind: 'forbidden', message } };
 }
 
 interface Lease {
   scope: RecordingScope;
   expiresAt: number;
-  authorized: boolean;
-  request: Promise<DesktopResult<null>> | null;
+  account: RecordingAccount | null;
+  identity: RecordingIdentity | null;
+  request: Promise<DesktopResult<RecordingIdentity>> | null;
 }
 
 export function createRecordingAuthorization(
-  service: Pick<AccountService, 'getOwnAttendance' | 'getSession'>,
+  service: Pick<
+    ReturnType<typeof createAccountService>,
+    'getOwnAttendance' | 'getRecordingAccount'
+  >,
+  apiOrigin: string | null,
   onLost: (message: string) => void,
   now = () => performance.now(),
 ) {
@@ -32,19 +41,35 @@ export function createRecordingAuthorization(
     if (message && previous) onLost(message);
   }
 
-  function valid(participantId?: string): boolean {
-    if (!lease || lease.expiresAt <= now()) return false;
-    return (
-      participantId === undefined ||
-      lease.scope.participantId === participantId.toLowerCase()
-    );
+  function currentIdentity(participantId?: string): RecordingIdentity | null {
+    if (
+      !lease?.account?.isCurrent() ||
+      lease.expiresAt <= now() ||
+      (participantId !== undefined &&
+        lease.scope.participantId !== participantId.toLowerCase())
+    )
+      return null;
+    return lease.identity;
   }
 
-  async function verify(target: Lease): Promise<DesktopResult<null>> {
-    // Bind the response to the active lease and to the account that made the request.
-    const before = await service.getSession();
+  async function verify(
+    target: Lease,
+  ): Promise<DesktopResult<RecordingIdentity>> {
+    const account = target.account ?? (await service.getRecordingAccount());
+    if (lease !== target) return refusal(consentRequired);
+    if (!account) {
+      clear(consentRequired);
+      return {
+        ok: false,
+        error: { kind: 'signed-out', message: 'Sign in to record.' },
+      };
+    }
+    if (!apiOrigin || !account.isCurrent()) {
+      clear(consentRequired);
+      return refusal(consentRequired);
+    }
+
     const result = await service.getOwnAttendance(target.scope.meetingId);
-    const after = await service.getSession();
     if (lease !== target) return refusal(consentRequired);
     if (!result.ok || target.expiresAt <= now()) {
       clear(unavailable);
@@ -58,22 +83,26 @@ export function createRecordingAuthorization(
       return refusal(message);
     }
     if (
-      before.status !== 'signed-in' ||
-      after.status !== 'signed-in' ||
-      before.session.user.id !== after.session.user.id ||
-      participant?.id !== target.scope.participantId ||
-      participant.userId !== after.session.user.id ||
+      !account.isCurrent() ||
+      participant?.meetingId !== target.scope.meetingId ||
+      participant.id !== target.scope.participantId ||
+      participant.userId !== account.userId ||
       participant.consentState !== 'granted'
     ) {
       clear(consentRequired);
       return refusal(consentRequired);
     }
-    target.authorized = true;
+    target.account = account;
+    target.identity ??= Object.freeze({
+      ...target.scope,
+      accountId: account.userId,
+      apiOrigin,
+    });
     target.expiresAt = now() + authorizationLeaseMs;
-    return { ok: true, value: null };
+    return { ok: true, value: target.identity };
   }
 
-  function check(target: Lease): Promise<DesktopResult<null>> {
+  function check(target: Lease): Promise<DesktopResult<RecordingIdentity>> {
     target.request ??= verify(target)
       .catch(() => {
         if (lease === target) clear(unavailable);
@@ -85,51 +114,50 @@ export function createRecordingAuthorization(
     return target.request;
   }
 
+  async function refresh(
+    participantId?: string,
+  ): Promise<DesktopResult<RecordingIdentity>> {
+    if (
+      !lease ||
+      (participantId !== undefined &&
+        lease.scope.participantId !== participantId.toLowerCase())
+    )
+      return refusal(consentRequired);
+    if (lease.expiresAt <= now()) {
+      clear(unavailable);
+      return refusal(unavailable);
+    }
+    return check(lease);
+  }
+
   return {
     async enable(scope: RecordingScope): Promise<DesktopResult<null>> {
       if (lease)
         return refusal(
           'Turn off the current microphone before enabling another.',
         );
-      // The initial check has a deadline but no active permission.
       const target: Lease = {
         scope: {
           meetingId: scope.meetingId.toLowerCase(),
           participantId: scope.participantId.toLowerCase(),
         },
         expiresAt: now() + authorizationLeaseMs,
-        authorized: false,
+        account: null,
+        identity: null,
         request: null,
       };
       lease = target;
       const result = await check(target);
-      return lease === target
-        ? result
-        : result.ok
-          ? refusal(consentRequired)
-          : result;
+      if (!result.ok) return result;
+      return lease === target && currentIdentity() === result.value
+        ? { ok: true, value: null }
+        : refusal(consentRequired);
     },
-    async refresh(participantId?: string): Promise<DesktopResult<null>> {
-      if (
-        !lease ||
-        (participantId !== undefined &&
-          lease.scope.participantId !== participantId.toLowerCase())
-      ) {
-        return refusal(consentRequired);
-      }
-      if (lease.expiresAt <= now()) {
-        clear(unavailable);
-        return refusal(unavailable);
-      }
-      return check(lease);
-    },
-    valid(participantId?: string): boolean {
-      return (
-        lease !== null && lease.authorized === true && valid(participantId)
-      );
-    },
+    refresh,
+    currentIdentity,
+    valid: () => currentIdentity() !== null,
     poll(): void {
-      if (lease) void this.refresh();
+      if (lease) void refresh();
     },
     disable(scope: RecordingScope): boolean {
       if (
