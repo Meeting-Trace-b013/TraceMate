@@ -10,4 +10,6 @@ Baseline `fb021fd` and candidate `ca142f4` used the same storage failure fixture
 | Candidate storage failure                        | [900 × 608](after.png)         |
 | Candidate storage failure at minimum window size | [360 × 408](after-compact.png) |
 
-Run the [manual persistence check](../../TEST_STRATEGY.md#recording-persistence-manual-check) on physical Windows and macOS devices. Windows runtime and hardware checks remain pending. The screenshot review exercised Enter on the focused Start control and wrapping. Tab traversal, 200% zoom and screen reader testing remain pending.
+The separate macOS physical-microphone run verified SQLite and FLAC persistence across restarts, including after `SIGKILL` during recording. Its reported results and remaining manual checks are in the test strategy. [Task 2.10 manual acceptance results](../../TEST_STRATEGY.md#task-210-manual-acceptance-results)
+
+The screenshot review exercised Enter on the focused Start control and wrapping. Tab traversal, 200% zoom and screen reader testing remain pending.
