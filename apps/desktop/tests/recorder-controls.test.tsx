@@ -60,6 +60,8 @@ function render(state: RecorderViewState, canStart = true) {
       canStart={canStart}
       onStart={vi.fn()}
       onStop={vi.fn()}
+      onPause={vi.fn()}
+      onResume={vi.fn()}
     />,
   );
 }
@@ -127,6 +129,8 @@ describe('recorder controls', () => {
           canStart: true,
           onStart,
           onStop,
+          onPause: vi.fn(),
+          onResume: vi.fn(),
         }),
       );
     expect(button(view('starting'))?.props.onClick).toBeUndefined();
@@ -138,6 +142,33 @@ describe('recorder controls', () => {
       button(view('recording', { status: 'recording', session }))?.props
         .onClick,
     ).toBe(onStop);
+  });
+
+  it('offers Resume for manual pauses and lets the participant hold a Smart Mute pause', () => {
+    const manual = render(
+      view('paused', {
+        status: 'paused',
+        session,
+        pauseReason: 'manual',
+        chunksSaved: 1,
+      }),
+    );
+    expect(manual).toContain('Recording paused');
+    expect(manual).toContain('Paused by you.');
+    expect(manual).toContain('>Resume</button>');
+    expect(manual).toContain('>Stop recording</button>');
+    expect(manual).toContain('>Open folder</button>');
+    const strict = render(
+      view('paused', {
+        status: 'paused',
+        session,
+        pauseReason: 'mute_unavailable',
+      }),
+    );
+    expect(strict).toContain('Strict mode is waiting for mute detection.');
+    expect(strict).toContain('>Keep paused</button>');
+    expect(strict).not.toContain('>Resume</button>');
+    expect(strict).not.toContain('>Open folder</button>');
   });
 
   it('reports a stop and keeps the saved count', () => {

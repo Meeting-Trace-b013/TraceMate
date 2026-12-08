@@ -119,7 +119,9 @@ export async function openCapture<
   deviceId: string,
   environment: CaptureEnvironment<Context, Node>,
   handlers: CaptureHandlers,
+  signal?: AbortSignal,
 ): Promise<Capture> {
+  signal?.throwIfAborted();
   const stream = await environment.getUserMedia(captureConstraints(deviceId));
   const tracks = stream.getAudioTracks();
   let context: Context | null = null;
@@ -153,10 +155,21 @@ export async function openCapture<
     handlers.onEnded(reason);
   }
 
+  const abort = () => void release();
+  signal?.addEventListener('abort', abort, { once: true });
+  removeListeners.push(() => signal?.removeEventListener('abort', abort));
+
   try {
+    signal?.throwIfAborted();
     if (tracks.length === 0) throw new Error('The stream has no audio track.');
+    for (const track of tracks) {
+      const onEnded = () => end('device-lost');
+      track.addEventListener('ended', onEnded);
+      removeListeners.push(() => track.removeEventListener('ended', onEnded));
+    }
     context = environment.createContext();
     await context.audioWorklet.addModule(environment.workletUrl);
+    signal?.throwIfAborted();
     source = context.createMediaStreamSource(stream);
     node = environment.createNode(context, captureProcessorName, {
       numberOfInputs: 1,
@@ -179,15 +192,10 @@ export async function openCapture<
     node.onprocessorerror = () => end('capture-failed');
     source.connect(node);
     if (context.state === 'suspended') await context.resume();
+    signal?.throwIfAborted();
   } catch (error) {
     await release();
     throw error;
-  }
-
-  for (const track of tracks) {
-    const onEnded = () => end('device-lost');
-    track.addEventListener('ended', onEnded);
-    removeListeners.push(() => track.removeEventListener('ended', onEnded));
   }
 
   const inputRate = context.sampleRate;

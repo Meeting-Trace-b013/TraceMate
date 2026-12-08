@@ -7,7 +7,7 @@ describe('recording database migrations', () => {
     using db = new DatabaseSync(':memory:');
     migrateRecordingDatabase(db);
     expect(db.prepare('PRAGMA user_version').get()).toEqual({
-      user_version: 1,
+      user_version: 2,
     });
     expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
     expect(db.prepare('PRAGMA foreign_keys').get()).toEqual({
@@ -24,7 +24,7 @@ describe('recording database migrations', () => {
 
     migrateRecordingDatabase(db);
     expect(db.prepare('PRAGMA user_version').get()).toEqual({
-      user_version: 1,
+      user_version: 2,
     });
   });
 

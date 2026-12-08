@@ -9,6 +9,10 @@ export const authorizationCheckIntervalMs = 1_000;
 const authorizationLeaseMs = 2_500;
 const unavailable =
   'Recording authorization could not be verified. Reconnect and enable the microphone again.';
+const expired =
+  'The recording authorization check expired. Reconnect and enable the microphone again.';
+const unreachable =
+  'TraceMate could not reach the server to verify recording consent. Reconnect and enable the microphone again.';
 const consentRequired =
   'Recording requires current consent for this live meeting.';
 
@@ -71,9 +75,15 @@ export function createRecordingAuthorization(
 
     const result = await service.getOwnAttendance(target.scope.meetingId);
     if (lease !== target) return refusal(consentRequired);
-    if (!result.ok || target.expiresAt <= now()) {
-      clear(unavailable);
-      return refusal(unavailable);
+    if (target.expiresAt <= now()) {
+      clear(expired);
+      return refusal(expired);
+    }
+    if (!result.ok) {
+      const message =
+        result.error.kind === 'network' ? unreachable : unavailable;
+      clear(message);
+      return refusal(message);
     }
     const { participant, meetingStatus } = result.value;
     if (meetingStatus !== 'in_progress') {
@@ -124,8 +134,8 @@ export function createRecordingAuthorization(
     )
       return refusal(consentRequired);
     if (lease.expiresAt <= now()) {
-      clear(unavailable);
-      return refusal(unavailable);
+      clear(expired);
+      return refusal(expired);
     }
     return check(lease);
   }

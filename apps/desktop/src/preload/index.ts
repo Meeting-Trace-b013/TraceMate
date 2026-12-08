@@ -25,6 +25,8 @@ import {
   startRecordingChannel,
   appendRecordingAudioChannel,
   stopRecordingChannel,
+  getInterruptedRecordingsChannel,
+  openRecordingFolderChannel,
   recorderStateChangedChannel,
   recordingChunkSavedChannel,
   type DesktopBridge,
@@ -73,8 +75,8 @@ const bridge: DesktopBridge = {
     ipcRenderer.invoke(getConsentNoticeChannel, meetingId),
   joinMeeting: (input) => ipcRenderer.invoke(joinMeetingChannel, input),
   getRecordingPolicy: () => ipcRenderer.invoke(getRecordingPolicyChannel),
-  requestRecordingIntent: (intent) =>
-    ipcRenderer.invoke(recordingIntentChannel, intent),
+  requestRecordingIntent: (sessionId, intent) =>
+    ipcRenderer.invoke(recordingIntentChannel, sessionId, intent),
   onRecordingPolicyChanged: (listener) => {
     if (typeof listener !== 'function') {
       throw new TypeError('A listener function is required.');
@@ -105,9 +107,18 @@ const bridge: DesktopBridge = {
     subscribe<string>(microphoneAuthorizationLostChannel, listener),
   getRecorderState: () => ipcRenderer.invoke(getRecorderStateChannel),
   startRecording: (input) => ipcRenderer.invoke(startRecordingChannel, input),
-  appendRecordingAudio: (sessionId, samples) =>
-    ipcRenderer.invoke(appendRecordingAudioChannel, sessionId, samples),
+  appendRecordingAudio: (sessionId, captureGeneration, samples) =>
+    ipcRenderer.invoke(
+      appendRecordingAudioChannel,
+      sessionId,
+      captureGeneration,
+      samples,
+    ),
   stopRecording: (input) => ipcRenderer.invoke(stopRecordingChannel, input),
+  getInterruptedRecordings: (scope) =>
+    ipcRenderer.invoke(getInterruptedRecordingsChannel, scope),
+  openRecordingFolder: (sessionId) =>
+    ipcRenderer.invoke(openRecordingFolderChannel, sessionId),
   onRecorderStateChanged: (listener) =>
     subscribe<RecorderSnapshot>(recorderStateChangedChannel, listener),
   onRecordingChunkSaved: (listener) =>

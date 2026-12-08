@@ -98,13 +98,17 @@ describe('microphone authorization', () => {
       if (scenario === 'account') accountChanged();
       authorization.poll();
       await vi.waitFor(() => expect(onLost).toHaveBeenCalledTimes(1));
+      if (scenario === 'network')
+        expect(onLost).toHaveBeenCalledWith(
+          expect.stringContaining('could not reach the server'),
+        );
       expect(authorization.valid()).toBe(false);
       expect((await authorization.refresh(participantId)).ok).toBe(false);
     },
   );
 
   it('cannot resurrect authorization when a response arrives after expiry or cleanup', async () => {
-    const { authorization, getOwnAttendance, advance } = setup();
+    const { authorization, getOwnAttendance, advance, onLost } = setup();
     const matching = {
       ok: true,
       value: {
@@ -123,6 +127,9 @@ describe('microphone authorization', () => {
     expect(authorization.valid()).toBe(false);
     resolveLate(matching);
     expect((await check).ok).toBe(false);
+    expect(onLost).toHaveBeenCalledWith(
+      expect.stringContaining('check expired'),
+    );
     const reopening = authorization.enable(scope);
     expect(authorization.disable(scope)).toBe(true);
     expect((await reopening).ok).toBe(false);

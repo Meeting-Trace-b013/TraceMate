@@ -277,6 +277,8 @@ describe('preload bridge', () => {
       bridgeModule.startRecordingChannel,
       bridgeModule.appendRecordingAudioChannel,
       bridgeModule.stopRecordingChannel,
+      bridgeModule.getInterruptedRecordingsChannel,
+      bridgeModule.openRecordingFolderChannel,
       bridgeModule.enableMicrophoneChannel,
       bridgeModule.disableMicrophoneChannel,
     ]);

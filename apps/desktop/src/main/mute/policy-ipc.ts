@@ -11,7 +11,8 @@ import {
 } from '../../recording-policy';
 import type { IpcHandler } from '../account-ipc';
 import { isTrustedRendererUrl } from '../permissions';
-import type { RecordingPolicyController } from './policy-controller';
+import { isRecordingSessionId } from '../recorder/recorder-ipc';
+import type { IntentResult } from './policy-controller';
 
 export function isManualIntent(value: unknown): value is ManualIntent {
   return (
@@ -23,33 +24,34 @@ export function isManualIntent(value: unknown): value is ManualIntent {
 /**
  * Renderer access to the policy: read the snapshot and send Pause, Resume or
  * Stop. The renderer cannot set consent, mode or observations. Register these
- * with `registerTrustedHandlers`, which checks the sender first. `current`
- * lets Task 2.11 replace the controller for each recording session.
+ * with `registerTrustedHandlers`, which checks the sender first.
  */
 export function createRecordingPolicyHandlers(
-  current: () => RecordingPolicyController,
+  snapshot: () => RecordingPolicySnapshot,
+  applyIntent: (sessionId: string, intent: ManualIntent) => IntentResult | null,
 ): Record<string, IpcHandler> {
   return {
-    [getRecordingPolicyChannel]: async () => current().snapshot(),
+    [getRecordingPolicyChannel]: async () => snapshot(),
     [recordingIntentChannel]: async (
+      sessionId,
       intent,
     ): Promise<DesktopResult<RecordingPolicySnapshot>> => {
-      if (!isManualIntent(intent)) {
+      if (!isRecordingSessionId(sessionId) || !isManualIntent(intent)) {
         return {
           ok: false,
           error: { kind: 'invalid-input', message: 'The request is invalid.' },
         };
       }
-      const result = current().applyIntent(intent);
-      return result.accepted
+      const result = applyIntent(sessionId, intent);
+      return result?.accepted
         ? { ok: true, value: result.snapshot }
         : {
             ok: false,
             error: {
               kind: 'conflict',
               message:
-                result.snapshot.manual === 'stopped'
-                  ? 'Recording has stopped for this meeting.'
+                !result || result.snapshot.manual === 'stopped'
+                  ? 'This recording session has ended.'
                   : 'Recording is already in that state.',
             },
           };

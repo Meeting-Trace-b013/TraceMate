@@ -25,8 +25,8 @@ export function useRecorder() {
     const environment = browserCaptureEnvironment();
     const controller = createRecorderController({
       bridge,
-      openCapture: (deviceId, handlers) =>
-        openCapture(deviceId, environment, handlers),
+      openCapture: (deviceId, handlers, signal) =>
+        openCapture(deviceId, environment, handlers, signal),
     });
     controllerRef.current = controller;
     const unsubscribe = controller.subscribe(() =>
@@ -51,6 +51,8 @@ export function useRecorder() {
     () => ({
       start: (participantId: string, deviceId: string) =>
         void controllerRef.current?.start(participantId, deviceId),
+      pause: () => void controllerRef.current?.pause(),
+      resume: () => void controllerRef.current?.resume(),
       stop: () => void controllerRef.current?.stop(),
     }),
     [],

@@ -26,7 +26,7 @@ A pure function in [policy.ts](../../apps/desktop/src/main/mute/policy.ts) decid
 | No desktop or browser meeting-app check registered | Records                  | Paused (`mute_unavailable`) |
 | Every check unmuted                                | Records                  | Records                     |
 
-The reported pause reason favors a manual Pause, then a detected mute, then unavailable detection. Resume clears only a manual Pause. It cannot override consent or a detected mute. Stop is final, and ending the session acts as Stop. Observations never change consent, Pause or Stop, so clearing a mute cannot restart recording the participant paused. The renderer can send Pause, Resume and Stop. Main sets consent and mode.
+The reported pause reason favors a manual Pause, then a detected mute, then unavailable detection. Resume clears only a manual Pause. It cannot override consent or a detected mute. Stop is final, and ending the session acts as Stop. Observations never change consent, Pause or Stop, so clearing a mute cannot restart recording the participant paused. The renderer can send Pause, Resume and Stop for the current session ID. Main sets consent and mode. Task 2.11 applies these decisions to the recorder and requires fresh authorization before issuing a resumed capture generation. [ADR 024](024-recording-lifecycle.md)
 
 Task 2.12 settles these timing and initial-state details as implementation choices within the accepted rules:
 

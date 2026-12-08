@@ -96,6 +96,9 @@ describe('local recording persistence', () => {
       clock_uncertainty_ms: 50,
       ended_at: endedAt,
       stop_reason: 'user',
+      status: 'closed',
+      interrupted_at: null,
+      elapsed_ms: null,
     });
     expect(read.prepare('SELECT * FROM recording_chunks').get()).toEqual({
       session_id: sessionId,
@@ -117,6 +120,118 @@ describe('local recording persistence', () => {
       expect((await fs.stat(journal)).mode & 0o777).toBe(0o600);
       expect((await fs.stat(saved.path)).mode & 0o777).toBe(0o600);
     }
+  });
+
+  it('upgrades a Task 2.10 v1 journal in place and preserves both closed and interrupted recordings', async () => {
+    const closedId = 'aabbccdd-1122-4334-8566-778899001122';
+    await fs.mkdir(join(root, 'v1'), { recursive: true });
+    {
+      using legacy = db();
+      legacy.exec(
+        await fs.readFile(
+          new URL('./fakes/recording-journal-v1.sql', import.meta.url),
+          'utf8',
+        ),
+      );
+      for (const id of [sessionId, closedId]) {
+        const file = relativePath({ ...input, id });
+        const target = join(root, 'v1', 'audio', file);
+        await fs.mkdir(join(target, '..'), { recursive: true });
+        await fs.writeFile(target, bytes);
+        legacy
+          .prepare(
+            `INSERT INTO recording_sessions
+             (id, api_origin, account_id, meeting_id, participant_id, opened_at,
+             chunk_duration_ms, started_at, clock_uncertainty_ms, ended_at, stop_reason)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          )
+          .run(
+            id,
+            apiOrigin,
+            userId,
+            meetingId,
+            participantId,
+            openedAt,
+            1_000,
+            openedAt,
+            50,
+            id === closedId ? endedAt : null,
+            id === closedId ? 'user' : null,
+          );
+        legacy
+          .prepare(
+            `INSERT INTO recording_chunks VALUES (?, 0, 0, 1000, 16000, ?, ?, ?, ?, ?, 'available', 'uploaded')`,
+          )
+          .run(id, openedAt, endedAt, file, bytes.length, sha256(bytes));
+      }
+      legacy
+        .prepare('INSERT INTO recording_orphans VALUES (?, ?)')
+        .run(relativePath(input, '000023.flac'), endedAt);
+    }
+
+    await store.initialize();
+    expect(await store.interrupted(input)).toEqual([
+      {
+        sessionId,
+        openedAt,
+        interruptedAt: expect.any(String),
+        lastKnownElapsedMs: null,
+        recordedMs: 1_000,
+        chunksSaved: 1,
+        unavailableChunks: 0,
+      },
+    ]);
+    using read = db();
+    expect(read.prepare('PRAGMA user_version').get()).toEqual({
+      user_version: 2,
+    });
+    expect(read.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+    expect(
+      read
+        .prepare(
+          'SELECT id, status, started_at, clock_uncertainty_ms FROM recording_sessions ORDER BY id',
+        )
+        .all(),
+    ).toEqual([
+      {
+        id: closedId,
+        status: 'closed',
+        started_at: openedAt,
+        clock_uncertainty_ms: 50,
+      },
+      {
+        id: sessionId,
+        status: 'interrupted',
+        started_at: openedAt,
+        clock_uncertainty_ms: 50,
+      },
+    ]);
+    const saved = read
+      .prepare(
+        'SELECT relative_path, sha256, upload_state FROM recording_chunks',
+      )
+      .all();
+    expect(saved).toHaveLength(2);
+    for (const row of saved) {
+      expect(row).toMatchObject({
+        sha256: sha256(bytes),
+        upload_state: 'uploaded',
+      });
+      expect(
+        new Uint8Array(
+          await fs.readFile(
+            join(root, 'v1', 'audio', String(row.relative_path)),
+          ),
+        ),
+      ).toEqual(bytes);
+    }
+    expect(read.prepare('SELECT * FROM recording_orphans').all()).toEqual([
+      {
+        relative_path: relativePath(input, '000023.flac'),
+        discovered_at: endedAt,
+      },
+    ]);
+    expect(read.prepare('SELECT * FROM recording_events').all()).toEqual([]);
   });
 
   it('rejects session ID reuse and keeps the same chunk sequence separate by session, account and origin', async () => {

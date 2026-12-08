@@ -1,3 +1,5 @@
+import type { PauseReason } from '@tracemate/contracts';
+
 /**
  * Recorder types and constants shared by main, preload and renderer. This
  * file holds types and constants only, so the renderer can import it without
@@ -25,7 +27,8 @@ export const maxAudioBatchSamples = recordingSampleRate;
  * Where the recorder is. `starting` covers opening the session folder;
  * `stopping` covers sealing the final chunk.
  */
-export type RecorderStatus = 'idle' | 'starting' | 'recording' | 'stopping';
+export type RecorderStatus =
+  'idle' | 'starting' | 'recording' | 'paused' | 'stopping';
 
 /** Why a recording session ended. */
 export type RecorderStopReason =
@@ -90,6 +93,11 @@ export interface RecorderSnapshot {
   chunksSaved: number;
   /** Captured audio in the session, from the sample count. */
   recordedMs: number;
+  /** Monotonic time since the session opened, including pauses. */
+  elapsedMs: number;
+  /** Only the current capture generation can deliver audio. */
+  captureGeneration: number | null;
+  pauseReason: PauseReason | null;
   /** Why the session is stopping or ended. */
   stopReason: RecorderStopReason | null;
   error: RecorderError | null;
@@ -105,11 +113,24 @@ export interface RecordingStarted {
   sessionId: string;
   sampleRate: typeof recordingSampleRate;
   chunkDurationMs: number;
+  snapshot: RecorderSnapshot;
 }
 
 export interface StopRecordingInput {
   sessionId: string;
   reason: RendererStopReason;
+  /** Capture failures only apply to the stream that reported them. */
+  captureGeneration?: number;
+}
+
+export interface InterruptedRecording {
+  sessionId: string;
+  openedAt: string;
+  interruptedAt: string;
+  lastKnownElapsedMs: number | null;
+  chunksSaved: number;
+  recordedMs: number;
+  unavailableChunks: number;
 }
 
 export const idleRecorderSnapshot: RecorderSnapshot = {
@@ -117,6 +138,9 @@ export const idleRecorderSnapshot: RecorderSnapshot = {
   session: null,
   chunksSaved: 0,
   recordedMs: 0,
+  elapsedMs: 0,
+  captureGeneration: null,
+  pauseReason: null,
   stopReason: null,
   error: null,
 };

@@ -1,3 +1,4 @@
+import { deferred } from './fakes/deferred';
 import { describe, expect, it, vi } from 'vitest';
 import type { RecorderSnapshot } from '../src/recorder';
 import { idleRecorderSnapshot } from '../src/recorder';
@@ -220,23 +221,47 @@ describe('recording capture', () => {
   });
 });
 
+const activeSnapshot: RecorderSnapshot = {
+  ...idleRecorderSnapshot,
+  status: 'recording',
+  captureGeneration: 1,
+  session: {
+    sessionId,
+    participantId,
+    startedAt: null,
+    clockUncertaintyMs: null,
+    chunkDurationMs: 10_000,
+  },
+};
+
 function fakeBridge() {
   let listener: ((snapshot: RecorderSnapshot) => void) | null = null;
   const appended: Int16Array[] = [];
+  let state = idleRecorderSnapshot;
   const bridge = {
-    getRecorderState: vi.fn(async () => idleRecorderSnapshot),
-    startRecording: vi.fn(async () => ({
-      ok: true as const,
-      value: {
-        sessionId,
-        sampleRate: 16_000 as const,
-        chunkDurationMs: 10_000,
-      },
+    getRecorderState: vi.fn(async () => state),
+    requestRecordingIntent: vi.fn(async () => ({
+      ok: false as const,
+      error: { kind: 'conflict' as const, message: 'Already set.' },
     })),
-    appendRecordingAudio: vi.fn(async (_id: string, samples: Int16Array) => {
-      appended.push(samples);
-      return true;
+    startRecording: vi.fn(async () => {
+      state = activeSnapshot;
+      return {
+        ok: true as const,
+        value: {
+          sessionId,
+          sampleRate: 16_000 as const,
+          chunkDurationMs: 10_000,
+          snapshot: state,
+        },
+      };
     }),
+    appendRecordingAudio: vi.fn(
+      async (_id: string, _generation: number, samples: Int16Array) => {
+        appended.push(samples);
+        return true;
+      },
+    ),
     stopRecording: vi.fn(async () => ({
       ok: true as const,
       value: {
@@ -257,7 +282,10 @@ function fakeBridge() {
   return {
     bridge,
     appended,
-    push: (snapshot: RecorderSnapshot) => listener?.(snapshot),
+    push: (snapshot: RecorderSnapshot) => {
+      state = snapshot;
+      listener?.(snapshot);
+    },
   };
 }
 
@@ -265,8 +293,9 @@ describe('renderer recorder controller', () => {
   function setup(failure: Error | null = null) {
     const media = environment(failure);
     const fake = fakeBridge();
-    const openCaptureSpy = vi.fn((deviceId: string, handlers) =>
-      openCapture(deviceId, media.env, handlers),
+    const openCaptureSpy = vi.fn(
+      (deviceId: string, handlers, signal: AbortSignal) =>
+        openCapture(deviceId, media.env, handlers, signal),
     );
     const controller = createRecorderController({
       bridge: fake.bridge,
@@ -306,13 +335,11 @@ describe('renderer recorder controller', () => {
 
     nodes[0]!.emit({ type: 'samples', samples: Int16Array.from([1]) });
     nodes[0]!.emit({ type: 'samples', samples: Int16Array.from([2]) });
+    await vi.waitFor(() =>
+      expect(appended).toEqual([Int16Array.from([1]), Int16Array.from([2])]),
+    );
     await controller.stop();
-
-    expect(appended).toEqual([
-      Int16Array.from([1]),
-      Int16Array.from([2]),
-      Int16Array.from([7, 8, 9]),
-    ]);
+    expect(appended).toHaveLength(2);
     expect(bridge.stopRecording).toHaveBeenCalledWith({
       sessionId,
       reason: 'user',
@@ -352,6 +379,7 @@ describe('renderer recorder controller', () => {
       expect(bridge.stopRecording).toHaveBeenCalledWith({
         sessionId,
         reason: 'audio-delivery-failed',
+        captureGeneration: 1,
       });
       expect(controller.getState().error).toMatch(/could not be delivered/u);
     },
@@ -366,6 +394,79 @@ describe('renderer recorder controller', () => {
     expect(bridge.appendRecordingAudio).not.toHaveBeenCalled();
   });
 
+  it('discards old worklet callbacks and a late rejection across a pause', async () => {
+    const { controller, bridge, push, openCaptureSpy, track } = setup();
+    const delivery = deferred<boolean>();
+    bridge.appendRecordingAudio.mockReturnValueOnce(delivery.promise);
+    await controller.start(participantId, 'usb');
+    const before = openCaptureSpy.mock.calls[0]![1];
+    before.onSamples(Int16Array.from([1]));
+    await vi.waitFor(() =>
+      expect(bridge.appendRecordingAudio).toHaveBeenCalledOnce(),
+    );
+    before.onSamples(Int16Array.from([2]));
+    await controller.pause();
+    expect(bridge.requestRecordingIntent).toHaveBeenCalledWith(
+      sessionId,
+      'pause',
+    );
+    push({
+      ...activeSnapshot,
+      status: 'paused',
+      captureGeneration: null,
+      pauseReason: 'manual',
+    });
+    expect(track.stopped).toBe(true);
+    expect(controller.getState().phase).toBe('paused');
+    before.onSamples(Int16Array.from([3]));
+    await controller.resume();
+    expect(bridge.requestRecordingIntent).toHaveBeenLastCalledWith(
+      sessionId,
+      'resume',
+    );
+    push({ ...activeSnapshot, captureGeneration: 2 });
+    delivery.resolve(false);
+    await vi.waitFor(() => expect(openCaptureSpy).toHaveBeenCalledTimes(2));
+    before.onEnded('device-lost');
+    const after = openCaptureSpy.mock.calls[1]![1];
+    after.onSamples(Int16Array.from([4]));
+    await vi.waitFor(() =>
+      expect(bridge.appendRecordingAudio.mock.calls).toEqual([
+        [sessionId, 1, Int16Array.from([1])],
+        [sessionId, 2, Int16Array.from([4])],
+      ]),
+    );
+    expect(bridge.stopRecording).not.toHaveBeenCalled();
+    await controller.dispose();
+  });
+
+  it('sends terminal Stop even when an outdated device failure is awaiting its response', async () => {
+    const { controller, bridge, push, openCaptureSpy } = setup();
+    const failure =
+      deferred<Awaited<ReturnType<typeof bridge.stopRecording>>>();
+    bridge.stopRecording.mockReturnValueOnce(failure.promise);
+    await controller.start(participantId, 'usb');
+    openCaptureSpy.mock.calls[0]![1].onEnded('device-lost');
+    push({
+      ...activeSnapshot,
+      status: 'paused',
+      captureGeneration: null,
+      pauseReason: 'mute_detected',
+    });
+    push({ ...activeSnapshot, captureGeneration: 2 });
+    await vi.waitFor(() => expect(openCaptureSpy).toHaveBeenCalledTimes(2));
+    await controller.stop();
+    failure.resolve({
+      ok: true,
+      value: { ...idleRecorderSnapshot, chunksSaved: 2, stopReason: 'user' },
+    });
+    expect(bridge.stopRecording.mock.calls).toEqual([
+      [{ sessionId, reason: 'device-lost', captureGeneration: 1 }],
+      [{ sessionId, reason: 'user' }],
+    ]);
+    expect(controller.getState().phase).toBe('idle');
+  });
+
   it('stops with device-lost when the microphone is unplugged', async () => {
     const { controller, bridge, track } = setup();
     await controller.start(participantId, 'usb');
@@ -374,6 +475,7 @@ describe('renderer recorder controller', () => {
     expect(bridge.stopRecording).toHaveBeenCalledWith({
       sessionId,
       reason: 'device-lost',
+      captureGeneration: 1,
     });
   });
 
@@ -386,6 +488,7 @@ describe('renderer recorder controller', () => {
     expect(bridge.stopRecording).toHaveBeenCalledWith({
       sessionId,
       reason: 'capture-failed',
+      captureGeneration: 1,
     });
     expect(controller.getState().phase).toBe('idle');
     expect(controller.getState().error).toMatch(/blocked/u);

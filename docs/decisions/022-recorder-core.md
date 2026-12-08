@@ -23,7 +23,7 @@ Main encodes each chunk with the in-house native FLAC encoder in `@tracemate/sha
 ## Chunking and timing
 
 - **Length.** Chunks last 10 seconds by default. `TRACEMATE_RECORDER_CHUNK_MS` accepts whole milliseconds from 1,000 to 25,000. An invalid value disables recording with a clear message. The upper bound keeps every chunk well below the API's 30-second and 2 MiB limits, even for full-scale noise.
-- **Offsets.** The sample clock is the monotonic clock. A chunk's start offset is its first sample index divided by 16, and its duration is `ceil(samples / 16)` milliseconds, which matches the API rule. Chunks are contiguous: each starts where the previous one ended. Sequence numbers start at zero.
+- **Offsets.** The sample clock is the monotonic clock. A chunk's start offset is its first sample index divided by 16, and its duration is `ceil(samples / 16)` milliseconds, which matches the API rule. Chunks are contiguous within each uninterrupted stretch. Sequence numbers start at zero and continue across pauses. Task 2.11 places each resumed stretch on the session timeline with a new monotonic offset. [ADR 024](024-recording-lifecycle.md)
 - **Wall-clock estimate.** When the first batch arrives, main estimates the UTC time of the first sample as arrival time minus the batch length minus half of an assumed 100 ms delivery latency. The uncertainty is half that latency, 50 ms. The session summary keeps both values for the API's recording-session request. Task 3.7 replaces this estimate with measured clock synchronization.
 - **Metadata.** Each saved chunk reports session, sequence, start offset, duration, sample count, byte length and the SHA-256 of the exact bytes on disk.
 
@@ -41,7 +41,7 @@ After the user chooses Enable microphone, main verifies the account, participant
 
 `stop` seals the partial chunk, waits for queued writes and returns to idle. Main stops with a reason when the user selects Stop, the device disappears, the worklet fails, a write fails, the user signs out, the window closes or navigates, the renderer process exits, or the app quits. An orderly quit waits for the last chunk. A disconnected device stops recording with "The microphone was disconnected, so recording stopped. Audio saved before then is kept." After a storage failure, main skips later chunks and keeps those already saved. State and chunk-saved events reach only the trusted renderer and omit file paths.
 
-Stop closes the preview and capture streams. Rejected, failed, or stalled PCM delivery terminates the recording and surfaces an error. The main process also checks for capture gaps. A missing first batch gets up to four seconds after session open. After the first batch, a 1.5-second delivery gap or elapsed-versus-sample deficit stops the session rather than joining across a known gap. Valid data already accepted can seal; the recorder does not request unaccepted audio on a privacy stop. Captured time uses accepted sample count. Elapsed time is a separate monotonic display.
+Stop closes the preview and capture streams. Rejected, failed, or stalled PCM delivery terminates the recording and surfaces an error. The main process also checks for capture gaps. A missing first batch gets up to four seconds after each capture generation is enabled. The audio-gap watchdog is suspended while paused. After the first batch, a 1.5-second delivery gap or elapsed-versus-sample deficit stops the session rather than joining across a known gap. Valid data already accepted can seal; the recorder does not request unaccepted audio on a privacy stop. Captured time uses accepted sample count. Elapsed time is a separate monotonic display.
 
 ## Alternatives
 
@@ -52,8 +52,7 @@ Stop closes the preview and capture streams. Rejected, failed, or stalled PCM de
 
 ## Risks and open details
 
-- Task 2.10 adds the SQLite journal and file reconciliation. Pause, Resume and interrupted-session handling are later tasks. Samples buffered only in memory may be lost on a forced exit.
+- Task 2.10 adds the SQLite journal and file reconciliation. Task 2.11 adds Pause, Resume and interrupted-session handling. Samples buffered only in memory may be lost on a forced exit. [ADR 024](024-recording-lifecycle.md)
 - Task 3.6 uploads saved chunks. Local session IDs are not API recording-session IDs, so the upload step must open an API session with the stored estimate and map the sequences.
 - Local encryption, storage quotas and deletion after upload remain open.
-- Smart Mute (Task 3.9) does not yet pause this recorder.
-- macOS capture has not been verified on hardware.
+- The recorder is connected to the Smart Mute policy. Native detector and cross-platform hardware acceptance are tracked separately. [Manual acceptance](../TEST_STRATEGY.md#recording-lifecycle-manual-check)

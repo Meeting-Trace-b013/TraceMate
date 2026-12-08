@@ -65,14 +65,29 @@ function isRendererStopReason(value: unknown): value is RendererStopReason {
 export function readStopRecordingInput(
   value: unknown,
 ): StopRecordingInput | undefined {
-  const input = exactFields(value, ['sessionId', 'reason']);
+  const input =
+    exactFields(value, ['sessionId', 'reason']) ??
+    exactFields(value, ['sessionId', 'reason', 'captureGeneration']);
   if (
     input &&
     isRecordingSessionId(input.sessionId) &&
-    isRendererStopReason(input.reason)
+    isRendererStopReason(input.reason) &&
+    (input.reason === 'user'
+      ? input.captureGeneration === undefined
+      : isCaptureGeneration(input.captureGeneration))
   ) {
-    return { sessionId: input.sessionId, reason: input.reason };
+    return {
+      sessionId: input.sessionId,
+      reason: input.reason,
+      ...(isCaptureGeneration(input.captureGeneration)
+        ? { captureGeneration: input.captureGeneration }
+        : {}),
+    };
   }
+}
+
+function isCaptureGeneration(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
 }
 
 /** One to `maxAudioBatchSamples` signed 16-bit samples, copied. */
@@ -100,28 +115,32 @@ function invalidInput(): DesktopResult<never> {
  */
 export function createRecorderHandlers(
   recorder: RecorderService,
+  readSnapshot: () =>
+    RecorderSnapshot | Promise<RecorderSnapshot> = recorder.snapshot,
 ): Record<string, IpcHandler> {
   return {
-    [getRecorderStateChannel]: async () => recorder.snapshot(),
+    [getRecorderStateChannel]: async () => readSnapshot(),
     [startRecordingChannel]: async (value) => {
       const input = readStartRecordingInput(value);
       return input ? recorder.start(input) : invalidInput();
     },
-    [appendRecordingAudioChannel]: async (id, samples) => {
+    [appendRecordingAudioChannel]: async (id, generation, samples) => {
+      if (!isRecordingSessionId(id) || !isCaptureGeneration(generation))
+        return false;
       const batch = readAudioBatch(samples);
-      return isRecordingSessionId(id) && batch !== undefined
-        ? recorder.append(id, batch)
-        : false;
+      return batch !== undefined && recorder.append(id, generation, batch);
     },
     [stopRecordingChannel]: async (
       value,
     ): Promise<DesktopResult<RecorderSnapshot>> => {
       const input = readStopRecordingInput(value);
       if (!input) return invalidInput();
-      return {
-        ok: true,
-        value: await recorder.stop(input.reason, input.sessionId),
-      };
+      await recorder.stop(
+        input.reason,
+        input.sessionId,
+        input.captureGeneration,
+      );
+      return { ok: true, value: await readSnapshot() };
     },
   };
 }

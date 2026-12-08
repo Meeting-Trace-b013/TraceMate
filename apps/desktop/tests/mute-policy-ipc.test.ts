@@ -29,6 +29,7 @@ vi.mock('electron', () => ({
   },
 }));
 
+const sessionId = '9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d';
 const rendererUrl = 'file:///app/out/renderer/index.html';
 
 async function grantedController() {
@@ -49,7 +50,11 @@ async function grantedController() {
 describe('recording policy handlers', () => {
   it('returns the current snapshot', async () => {
     const { controller } = await grantedController();
-    const handlers = createRecordingPolicyHandlers(() => controller);
+    const handlers = createRecordingPolicyHandlers(
+      () => controller.snapshot(),
+      (id, intent) =>
+        id === sessionId ? controller.applyIntent(intent) : null,
+    );
     await expect(
       handlers[bridgeModule.getRecordingPolicyChannel]?.(),
     ).resolves.toBe(controller.snapshot());
@@ -57,27 +62,31 @@ describe('recording policy handlers', () => {
 
   it('applies Pause, Resume and Stop and refuses intents after Stop', async () => {
     const { controller } = await grantedController();
-    const intent = createRecordingPolicyHandlers(() => controller)[
-      bridgeModule.recordingIntentChannel
-    ];
+    const intent = createRecordingPolicyHandlers(
+      () => controller.snapshot(),
+      (id, intent) =>
+        id === sessionId ? controller.applyIntent(intent) : null,
+    )[bridgeModule.recordingIntentChannel];
 
-    const paused = (await intent?.('pause')) as {
+    const paused = (await intent?.(sessionId, 'pause')) as {
       ok: true;
       value: RecordingPolicySnapshot;
     };
     expect(paused.ok).toBe(true);
     expect(paused.value.decision.pauseReason).toBe('manual');
 
-    await expect(intent?.('pause')).resolves.toMatchObject({
+    await expect(intent?.(sessionId, 'pause')).resolves.toMatchObject({
       ok: false,
       error: { kind: 'conflict' },
     });
-    await expect(intent?.('stop')).resolves.toMatchObject({ ok: true });
-    await expect(intent?.('resume')).resolves.toEqual({
+    await expect(intent?.(sessionId, 'stop')).resolves.toMatchObject({
+      ok: true,
+    });
+    await expect(intent?.(sessionId, 'resume')).resolves.toEqual({
       ok: false,
       error: {
         kind: 'conflict',
-        message: 'Recording has stopped for this meeting.',
+        message: 'This recording session has ended.',
       },
     });
     expect(controller.snapshot().decision.state).toBe('idle');
@@ -88,10 +97,12 @@ describe('recording policy handlers', () => {
     async (value) => {
       const { controller } = await grantedController();
       const applyIntent = vi.spyOn(controller, 'applyIntent');
-      const intent = createRecordingPolicyHandlers(() => controller)[
-        bridgeModule.recordingIntentChannel
-      ];
-      await expect(intent?.(value)).resolves.toMatchObject({
+      const intent = createRecordingPolicyHandlers(
+        () => controller.snapshot(),
+        (id, intent) =>
+          id === sessionId ? controller.applyIntent(intent) : null,
+      )[bridgeModule.recordingIntentChannel];
+      await expect(intent?.(sessionId, value)).resolves.toMatchObject({
         ok: false,
         error: { kind: 'invalid-input' },
       });
@@ -103,7 +114,13 @@ describe('recording policy handlers', () => {
   it('offers no channel that sets consent, mode or observations', async () => {
     const { controller } = await grantedController();
     expect(
-      Object.keys(createRecordingPolicyHandlers(() => controller)),
+      Object.keys(
+        createRecordingPolicyHandlers(
+          () => controller.snapshot(),
+          (id, intent) =>
+            id === sessionId ? controller.applyIntent(intent) : null,
+        ),
+      ),
     ).toEqual([
       bridgeModule.getRecordingPolicyChannel,
       bridgeModule.recordingIntentChannel,
@@ -125,7 +142,11 @@ describe('recording policy sender validation', () => {
     >();
     registerTrustedHandlers<FakeEvent>(
       { handle: (channel, listener) => listeners.set(channel, listener) },
-      createRecordingPolicyHandlers(() => controller),
+      createRecordingPolicyHandlers(
+        () => controller.snapshot(),
+        (id, intent) =>
+          id === sessionId ? controller.applyIntent(intent) : null,
+      ),
       (event, action) => {
         if (
           !isTrustedIpcSender(
@@ -147,6 +168,7 @@ describe('recording policy sender validation', () => {
     await expect(
       listeners.get(bridgeModule.recordingIntentChannel)?.(
         { senderFrame: frame, sender: { mainFrame: frame } },
+        sessionId,
         'pause',
       ),
     ).resolves.toMatchObject({ ok: true });
@@ -219,10 +241,10 @@ describe('recording policy preload methods', () => {
 
   it('invokes the policy channels', async () => {
     await bridge.getRecordingPolicy();
-    await bridge.requestRecordingIntent('pause');
+    await bridge.requestRecordingIntent(sessionId, 'pause');
     expect(electron.invoke.mock.calls).toEqual([
       [bridgeModule.getRecordingPolicyChannel],
-      [bridgeModule.recordingIntentChannel, 'pause'],
+      [bridgeModule.recordingIntentChannel, sessionId, 'pause'],
     ]);
   });
 

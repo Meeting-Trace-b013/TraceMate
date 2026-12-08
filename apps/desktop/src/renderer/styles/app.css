@@ -555,7 +555,7 @@ button.link:hover:not(:disabled) {
   background: transparent;
 }
 
-/* Task 2.9: recording controls inside the microphone panel */
+/* Recording controls inside the microphone panel */
 
 .field .detail {
   margin-top: 0;
@@ -598,8 +598,17 @@ button.link:hover:not(:disabled) {
   background: var(--status-recording);
 }
 
-[data-status='recorder-interrupted'] .status-dot {
+[data-status='recorder-interrupted'] .status-dot,
+[data-status='recorder-paused'] .status-dot {
   background: var(--status-warning);
+}
+
+.interrupted-recordings {
+  padding-inline-start: 1.25rem;
+}
+
+.interrupted-recordings li + li {
+  margin-block-start: 0.75rem;
 }
 
 [data-status='recorder-ready'] .status-dot,
