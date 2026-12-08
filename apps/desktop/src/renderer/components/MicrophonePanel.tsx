@@ -1,8 +1,10 @@
-import type { CSSProperties } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import type { LevelReading } from '../audio/level-meter';
 import type { PickerState } from '../audio/microphone-picker';
-import { useMicrophonePicker } from '../hooks/useMicrophonePicker';
+import type { useMicrophonePicker } from '../hooks/useMicrophonePicker';
 import { RecordedTime } from './RecordedTime';
+
+export type MicrophonePickerView = ReturnType<typeof useMicrophonePicker>;
 
 const statusLabels: Record<PickerState['status'], string> = {
   checking: 'Checking microphone access',
@@ -46,12 +48,23 @@ function LevelMeter({ reading }: { reading: LevelReading }) {
 }
 
 /**
- * Self-contained microphone picker with a live input level. Recorded time is
- * supplied by the recorder, which owns the timer.
+ * Microphone picker with a live input level. The caller owns the picker and
+ * the recorder: recorded time comes from the recorder's timer, `locked`
+ * keeps the device fixed while recording, and `children` holds the recording
+ * controls.
  */
-export function MicrophonePanel({ recordedMs = 0 }: { recordedMs?: number }) {
-  const { state, select, requestAccess, checkAgain, openSettings } =
-    useMicrophonePicker();
+export function MicrophonePanel({
+  picker,
+  recordedMs = 0,
+  locked = false,
+  children,
+}: {
+  picker: MicrophonePickerView;
+  recordedMs?: number;
+  locked?: boolean;
+  children?: ReactNode;
+}) {
+  const { state, select, requestAccess, checkAgain, openSettings } = picker;
   const { status, devices, selectedId, error, notice, access } = state;
   const showPicker = devices.length > 0 && status !== 'blocked';
   const showMeter = status === 'live' || status === 'opening';
@@ -84,7 +97,8 @@ export function MicrophonePanel({ recordedMs = 0 }: { recordedMs?: number }) {
             id="microphone-select"
             value={selectedId ?? ''}
             onChange={(event) => select(event.target.value)}
-            disabled={status === 'checking'}
+            disabled={status === 'checking' || locked}
+            aria-describedby={locked ? 'microphone-locked' : undefined}
           >
             {selectedId === null && (
               <option value="">Choose a microphone</option>
@@ -95,10 +109,17 @@ export function MicrophonePanel({ recordedMs = 0 }: { recordedMs?: number }) {
               </option>
             ))}
           </select>
+          {locked && (
+            <p id="microphone-locked" className="detail">
+              Stop recording to change the microphone.
+            </p>
+          )}
         </div>
       )}
 
       {showMeter && <LevelMeter reading={state.reading} />}
+
+      {children}
 
       <div className="actions">
         {status === 'needs-access' && (

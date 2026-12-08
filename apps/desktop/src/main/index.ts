@@ -16,6 +16,8 @@ import {
   checkBackendChannel,
   getMicrophoneAccessChannel,
   openMicrophoneSettingsChannel,
+  recorderStateChangedChannel,
+  recordingChunkSavedChannel,
   requestMicrophoneAccessChannel,
 } from '../bridge';
 import { createAccountHandlers, registerTrustedHandlers } from './account-ipc';
@@ -33,6 +35,21 @@ import {
   createPermissionRequestHandler,
   isTrustedIpcSender,
 } from './permissions';
+import { createChunkStore } from './recorder/chunk-store';
+import { readChunkDurationMs } from './recorder/config';
+import {
+  createConsentGate,
+  withConsentTracking,
+} from './recorder/consent-gate';
+import {
+  createRecorderHandlers,
+  createRendererBroadcaster,
+  toRendererChunk,
+} from './recorder/recorder-ipc';
+import {
+  createRecorderService,
+  type RecorderService,
+} from './recorder/recorder-service';
 import {
   canEncryptSessions,
   createEncryptedVault,
@@ -67,7 +84,7 @@ function loadLocalEnvironment(): void {
   }
 }
 
-async function openWindow(): Promise<void> {
+async function openWindow(recorder: RecorderService): Promise<void> {
   const window = new BrowserWindow({
     title: 'TraceMate',
     width: 900,
@@ -86,6 +103,14 @@ async function openWindow(): Promise<void> {
 
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', (event) => event.preventDefault());
+  // Capture lives in this renderer, so a session cannot outlive it. Stopping
+  // seals the open chunk and keeps every saved one (ADR 022).
+  const stopRecording = () => void recorder.stop('window-closed');
+  window.on('closed', stopRecording);
+  window.webContents.on('render-process-gone', stopRecording);
+  window.webContents.on('did-start-navigation', (details) => {
+    if (details.isMainFrame && !details.isSameDocument) stopRecording();
+  });
   window.once('ready-to-show', () => window.show());
 
   if (rendererDevUrl) {
@@ -157,10 +182,33 @@ async function launch(): Promise<void> {
         },
       })
     : createMemoryVault();
-  const accounts = createAccountService({
+  const signedInAccounts = createAccountService({
     transport: createApiTransport({ origin: () => resolveApiOrigin() }),
     vault,
   });
+
+  // Recorder core (Task 2.9, ADR 022). Main starts a session only for a
+  // participant whose granted consent it read from the API in this run.
+  const consentGate = createConsentGate();
+  const recorder = createRecorderService({
+    store: createChunkStore({
+      root: join(app.getPath('userData'), 'recordings'),
+      platform: process.platform,
+    }),
+    consent: consentGate,
+    currentUserId: async () => {
+      const state = await signedInAccounts.getSession();
+      return state.status === 'signed-in' ? state.session.user.id : null;
+    },
+    chunkDuration: readChunkDurationMs(process.env.TRACEMATE_RECORDER_CHUNK_MS),
+  });
+  const accounts = withConsentTracking(
+    signedInAccounts,
+    consentGate,
+    async () => {
+      await recorder.stop('signed-out');
+    },
+  );
   registerTrustedHandlers(
     ipcMain,
     createAccountHandlers(accounts),
@@ -187,10 +235,35 @@ async function launch(): Promise<void> {
   );
   await recordingPolicy.start();
 
-  await openWindow();
+  const broadcast = createRendererBroadcaster(
+    () => BrowserWindow.getAllWindows().map((window) => window.webContents),
+    rendererUrl,
+  );
+  recorder.subscribe((snapshot) =>
+    broadcast(recorderStateChangedChannel, snapshot),
+  );
+  recorder.onChunkSaved((chunk) =>
+    broadcast(recordingChunkSavedChannel, toRendererChunk(chunk)),
+  );
+  registerTrustedHandlers(
+    ipcMain,
+    createRecorderHandlers(recorder),
+    assertTrustedSender,
+  );
+
+  // An orderly quit waits for the open chunk to be sealed.
+  let sealedForQuit = false;
+  app.on('before-quit', (event) => {
+    if (sealedForQuit || recorder.snapshot().status === 'idle') return;
+    event.preventDefault();
+    sealedForQuit = true;
+    void recorder.stop('app-quit').finally(() => app.quit());
+  });
+
+  await openWindow(recorder);
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
-      void openWindow().catch(reportLaunchError);
+      void openWindow(recorder).catch(reportLaunchError);
     }
   });
 }

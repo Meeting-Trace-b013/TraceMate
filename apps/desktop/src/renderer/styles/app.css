@@ -5,6 +5,9 @@
   color-scheme: dark;
   --border: #303d51;
   --muted: #a9b6c9;
+  /* Design-system status roles (docs/design/DESIGN_SYSTEM.md). */
+  --status-recording: #ff9386;
+  --status-warning: #e8bd79;
 }
 
 * {
@@ -229,6 +232,11 @@ select {
   color: #edf2f9;
   font: inherit;
   font-size: 0.9rem;
+}
+
+select:disabled {
+  opacity: 0.7;
+  cursor: default;
 }
 
 select:focus-visible {
@@ -545,4 +553,56 @@ button.link:hover:not(:disabled) {
   border-style: dashed;
   box-shadow: none;
   background: transparent;
+}
+
+/* Task 2.9: recording controls inside the microphone panel */
+
+.field .detail {
+  margin-top: 0;
+}
+
+.recorder {
+  margin-top: 1rem;
+  border-top: 1px solid var(--border);
+  padding-top: 1rem;
+}
+
+.recorder .detail {
+  margin-top: 0.35rem;
+}
+
+.recorder .actions {
+  margin-top: 0.85rem;
+}
+
+.recorder .form-error {
+  margin-block: 0.5rem 0;
+}
+
+/* Unavailable during a transition but still focusable. */
+.recorder button[aria-disabled='true'] {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.recorder button[aria-disabled='true']:hover {
+  background: #253750;
+}
+
+.recorder button.primary[aria-disabled='true']:hover {
+  background: #2f5f99;
+}
+
+/* Reserved for verified active local capture. */
+[data-status='recorder-recording'] .status-dot {
+  background: var(--status-recording);
+}
+
+[data-status='recorder-interrupted'] .status-dot {
+  background: var(--status-warning);
+}
+
+[data-status='recorder-ready'] .status-dot,
+[data-status='recorder-stopped'] .status-dot {
+  background: var(--muted);
 }

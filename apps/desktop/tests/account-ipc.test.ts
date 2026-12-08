@@ -250,7 +250,11 @@ describe('preload bridge', () => {
       return null;
     });
     // Event subscriptions listen on ipcRenderer.on instead of invoking.
-    const subscriptions = new Set(['onRecordingPolicyChanged']);
+    const subscriptions = new Set([
+      'onRecordingPolicyChanged',
+      'onRecorderStateChanged',
+      'onRecordingChunkSaved',
+    ]);
     await Promise.all(
       Object.entries(bridge)
         .filter(([name]) => !subscriptions.has(name))
@@ -266,6 +270,10 @@ describe('preload bridge', () => {
       bridgeModule.openMicrophoneSettingsChannel,
       bridgeModule.getRecordingPolicyChannel,
       bridgeModule.recordingIntentChannel,
+      bridgeModule.getRecorderStateChannel,
+      bridgeModule.startRecordingChannel,
+      bridgeModule.appendRecordingAudioChannel,
+      bridgeModule.stopRecordingChannel,
     ]);
     expect([...used].every((channel) => handled.has(channel))).toBe(true);
     expect(used.size).toBe(handled.size);

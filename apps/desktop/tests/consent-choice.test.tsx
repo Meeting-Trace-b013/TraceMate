@@ -147,10 +147,10 @@ describe('JoinOutcome', () => {
     expect(markup).toContain('data-consent="declined"');
   });
 
-  it('says that agreeing does not start recording yet', () => {
+  it('says that agreeing does not start recording by itself', () => {
     const markup = renderToStaticMarkup(
       <JoinOutcome participant={participant({ consentState: 'granted' })} />,
     );
-    expect(markup).toContain('nothing is being recorded yet');
+    expect(markup).toContain('then select Start recording when you are ready');
   });
 });

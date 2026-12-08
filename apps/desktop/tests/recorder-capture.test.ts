@@ -1,0 +1,385 @@
+import { describe, expect, it, vi } from 'vitest';
+import type { RecorderSnapshot } from '../src/recorder';
+import { idleRecorderSnapshot } from '../src/recorder';
+import {
+  captureConstraints,
+  flushTimeoutMs,
+  openCapture,
+  type CaptureContextLike,
+  type CaptureEnvironment,
+  type CaptureNodeLike,
+} from '../src/renderer/audio/capture';
+import {
+  createRecorderController,
+  type RecorderControllerBridge,
+} from '../src/renderer/audio/recorder-controller';
+import { FakeTrack, fakeStream } from './fakes/media';
+
+const participantId = '55555555-5555-4555-8555-555555555555';
+const sessionId = '9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d';
+
+class FakeNode implements CaptureNodeLike {
+  readonly commands: unknown[] = [];
+  disconnected = false;
+  /** Samples the fake worklet returns when flushed. */
+  tail: Int16Array[] = [Int16Array.from([7, 8, 9])];
+  answerFlush = true;
+  onprocessorerror: ((event: ErrorEvent) => void) | null = null;
+  readonly port = {
+    onmessage: null as ((event: MessageEvent<unknown>) => void) | null,
+    postMessage: (message: unknown) => {
+      this.commands.push(message);
+      if (!this.answerFlush) return;
+      queueMicrotask(() => {
+        for (const samples of this.tail)
+          this.emit({ type: 'samples', samples });
+        this.emit({ type: 'flushed' });
+      });
+    },
+  };
+
+  constructor(readonly options: AudioWorkletNodeOptions) {}
+
+  emit(data: unknown): void {
+    this.port.onmessage?.({ data } as MessageEvent<unknown>);
+  }
+
+  disconnect(): void {
+    this.disconnected = true;
+  }
+}
+
+class FakeContext implements CaptureContextLike<FakeNode> {
+  state = 'running';
+  readonly modules: string[] = [];
+  connected: FakeNode | null = null;
+  sourceDisconnected = false;
+  failModule = false;
+
+  constructor(readonly sampleRate = 48_000) {}
+
+  readonly audioWorklet = {
+    addModule: async (url: string) => {
+      if (this.failModule) throw new Error('module failed');
+      this.modules.push(url);
+    },
+  };
+
+  createMediaStreamSource() {
+    return {
+      connect: (node: FakeNode) => {
+        this.connected = node;
+      },
+      disconnect: () => {
+        this.sourceDisconnected = true;
+      },
+    };
+  }
+
+  async resume() {
+    this.state = 'running';
+  }
+
+  async close() {
+    this.state = 'closed';
+  }
+}
+
+function environment(failure: Error | null = null) {
+  const track = new FakeTrack('usb');
+  const requests: MediaStreamConstraints[] = [];
+  const contexts: FakeContext[] = [];
+  const nodes: FakeNode[] = [];
+  const env: CaptureEnvironment<FakeContext, FakeNode> = {
+    getUserMedia: async (constraints) => {
+      requests.push(constraints);
+      if (failure) throw failure;
+      return fakeStream(track);
+    },
+    createContext: () => {
+      const context = new FakeContext();
+      contexts.push(context);
+      return context;
+    },
+    createNode: (_context, name, options) => {
+      expect(name).toBe('tracemate-capture');
+      const node = new FakeNode(options);
+      nodes.push(node);
+      return node;
+    },
+    workletUrl: '/assets/capture.worklet.js',
+    setTimeout: (callback, ms) => setTimeout(callback, ms),
+    clearTimeout: (handle) => clearTimeout(handle as NodeJS.Timeout),
+  };
+  return { env, track, requests, contexts, nodes };
+}
+
+describe('recording capture', () => {
+  it('asks for the chosen device only, audio only, with processing off', () => {
+    expect(captureConstraints('usb')).toEqual({
+      audio: {
+        deviceId: { exact: 'usb' },
+        echoCancellation: false,
+        noiseSuppression: false,
+        autoGainControl: false,
+        channelCount: { ideal: 1 },
+      },
+      video: false,
+    });
+  });
+
+  it('streams worklet batches and delivers the tail before a flushed stop', async () => {
+    const { env, track, requests, contexts, nodes } = environment();
+    const samples: Int16Array[] = [];
+    const capture = await openCapture('usb', env, {
+      onSamples: (batch) => samples.push(batch),
+      onEnded: vi.fn(),
+    });
+
+    expect(requests).toEqual([captureConstraints('usb')]);
+    expect(contexts[0]?.modules).toEqual(['/assets/capture.worklet.js']);
+    expect(nodes[0]?.options).toMatchObject({
+      numberOfOutputs: 0,
+      channelCount: 1,
+      channelCountMode: 'explicit',
+      processorOptions: { inputRate: 48_000, batchSamples: 1_600 },
+    });
+    expect(contexts[0]?.connected).toBe(nodes[0]);
+    expect(capture.inputRate).toBe(48_000);
+
+    nodes[0]!.emit({ type: 'samples', samples: Int16Array.from([1, 2]) });
+    nodes[0]!.emit({ type: 'samples', samples: [3] });
+    nodes[0]!.emit('noise');
+    await capture.stop({ flush: true });
+
+    expect(samples).toEqual([
+      Int16Array.from([1, 2]),
+      Int16Array.from([7, 8, 9]),
+    ]);
+    expect(nodes[0]?.commands).toEqual([{ type: 'flush' }]);
+    expect(track.stopped).toBe(true);
+    expect(nodes[0]?.disconnected).toBe(true);
+    expect(contexts[0]?.state).toBe('closed');
+  });
+
+  it('gives up waiting for a silent worklet after the flush timeout', async () => {
+    vi.useFakeTimers();
+    try {
+      const { env, nodes, track } = environment();
+      const capture = await openCapture('usb', env, {
+        onSamples: vi.fn(),
+        onEnded: vi.fn(),
+      });
+      nodes[0]!.answerFlush = false;
+      const stopping = capture.stop({ flush: true });
+      await vi.advanceTimersByTimeAsync(flushTimeoutMs);
+      await stopping;
+      expect(track.stopped).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('reports an unplugged device once and not after a stop', async () => {
+    const { env, track } = environment();
+    const onEnded = vi.fn();
+    const capture = await openCapture('usb', env, {
+      onSamples: vi.fn(),
+      onEnded,
+    });
+    track.end();
+    expect(onEnded).toHaveBeenCalledExactlyOnceWith('device-lost');
+    await capture.stop();
+    track.end();
+    expect(onEnded).toHaveBeenCalledOnce();
+  });
+
+  it('reports a worklet failure as a capture failure', async () => {
+    const { env, nodes } = environment();
+    const onEnded = vi.fn();
+    await openCapture('usb', env, { onSamples: vi.fn(), onEnded });
+    nodes[0]!.onprocessorerror?.({} as ErrorEvent);
+    expect(onEnded).toHaveBeenCalledWith('capture-failed');
+  });
+
+  it('releases the microphone when the worklet cannot load', async () => {
+    const { env, track, contexts } = environment();
+    const createContext = env.createContext;
+    env.createContext = () => {
+      const context = createContext();
+      context.failModule = true;
+      return context;
+    };
+    await expect(
+      openCapture('usb', env, { onSamples: vi.fn(), onEnded: vi.fn() }),
+    ).rejects.toThrow('module failed');
+    expect(track.stopped).toBe(true);
+    expect(contexts[0]?.state).toBe('closed');
+  });
+});
+
+function fakeBridge() {
+  let listener: ((snapshot: RecorderSnapshot) => void) | null = null;
+  const appended: Int16Array[] = [];
+  const bridge = {
+    getRecorderState: vi.fn(async () => idleRecorderSnapshot),
+    startRecording: vi.fn(async () => ({
+      ok: true as const,
+      value: {
+        sessionId,
+        sampleRate: 16_000 as const,
+        chunkDurationMs: 10_000,
+      },
+    })),
+    appendRecordingAudio: vi.fn(async (_id: string, samples: Int16Array) => {
+      appended.push(samples);
+      return true;
+    }),
+    stopRecording: vi.fn(async () => ({
+      ok: true as const,
+      value: {
+        ...idleRecorderSnapshot,
+        chunksSaved: 2,
+        stopReason: 'user' as const,
+      },
+    })),
+    onRecorderStateChanged: vi.fn(
+      (next: (snapshot: RecorderSnapshot) => void) => {
+        listener = next;
+        return () => {
+          listener = null;
+        };
+      },
+    ),
+  } satisfies RecorderControllerBridge;
+  return {
+    bridge,
+    appended,
+    push: (snapshot: RecorderSnapshot) => listener?.(snapshot),
+  };
+}
+
+describe('renderer recorder controller', () => {
+  function setup(failure: Error | null = null) {
+    const media = environment(failure);
+    const fake = fakeBridge();
+    const openCaptureSpy = vi.fn((deviceId: string, handlers) =>
+      openCapture(deviceId, media.env, handlers),
+    );
+    const controller = createRecorderController({
+      bridge: fake.bridge,
+      openCapture: openCaptureSpy,
+    });
+    return { ...media, ...fake, controller, openCaptureSpy };
+  }
+
+  it('opens the microphone only after main accepts the session', async () => {
+    const { controller, bridge, requests, openCaptureSpy } = setup();
+    bridge.startRecording.mockResolvedValueOnce({
+      ok: false,
+      error: {
+        kind: 'forbidden',
+        message:
+          'TraceMate records only after you agree to recording for this meeting.',
+      },
+    } as never);
+    await controller.start(participantId, 'usb');
+    expect(openCaptureSpy).not.toHaveBeenCalled();
+    expect(requests).toEqual([]);
+    expect(controller.getState()).toMatchObject({
+      phase: 'idle',
+      error:
+        'TraceMate records only after you agree to recording for this meeting.',
+    });
+  });
+
+  it('forwards samples in order and seals the session on Stop', async () => {
+    const { controller, bridge, nodes, appended, track } = setup();
+    await controller.start(participantId, 'usb');
+    expect(bridge.startRecording).toHaveBeenCalledWith({
+      participantId,
+      deviceId: 'usb',
+    });
+    expect(controller.getState().phase).toBe('recording');
+
+    nodes[0]!.emit({ type: 'samples', samples: Int16Array.from([1]) });
+    nodes[0]!.emit({ type: 'samples', samples: Int16Array.from([2]) });
+    await controller.stop();
+
+    expect(appended).toEqual([
+      Int16Array.from([1]),
+      Int16Array.from([2]),
+      Int16Array.from([7, 8, 9]),
+    ]);
+    expect(bridge.stopRecording).toHaveBeenCalledWith({
+      sessionId,
+      reason: 'user',
+    });
+    expect(
+      bridge.appendRecordingAudio.mock.invocationCallOrder.at(-1),
+    ).toBeLessThan(bridge.stopRecording.mock.invocationCallOrder[0]!);
+    expect(track.stopped).toBe(true);
+    expect(controller.getState()).toMatchObject({
+      phase: 'idle',
+      snapshot: { chunksSaved: 2 },
+    });
+  });
+
+  it('stops with device-lost when the microphone is unplugged', async () => {
+    const { controller, bridge, track } = setup();
+    await controller.start(participantId, 'usb');
+    track.end();
+    await vi.waitFor(() => expect(controller.getState().phase).toBe('idle'));
+    expect(bridge.stopRecording).toHaveBeenCalledWith({
+      sessionId,
+      reason: 'device-lost',
+    });
+  });
+
+  it('closes the main session when the device cannot open', async () => {
+    const denied = Object.assign(new Error('denied'), {
+      name: 'NotAllowedError',
+    });
+    const { controller, bridge } = setup(denied);
+    await controller.start(participantId, 'usb');
+    expect(bridge.stopRecording).toHaveBeenCalledWith({
+      sessionId,
+      reason: 'capture-failed',
+    });
+    expect(controller.getState().phase).toBe('idle');
+    expect(controller.getState().error).toMatch(/blocked/u);
+  });
+
+  it('releases the microphone when main ends the session on its own', async () => {
+    const { controller, bridge, push, track } = setup();
+    await controller.start(participantId, 'usb');
+    push({
+      ...idleRecorderSnapshot,
+      session: {
+        sessionId,
+        participantId,
+        startedAt: null,
+        clockUncertaintyMs: null,
+        chunkDurationMs: 10_000,
+      },
+      stopReason: 'storage-failed',
+      error: { kind: 'storage', message: 'disk' },
+    });
+    await vi.waitFor(() => expect(controller.getState().phase).toBe('idle'));
+    expect(track.stopped).toBe(true);
+    expect(bridge.stopRecording).not.toHaveBeenCalled();
+  });
+
+  it('stops recording and releases the microphone on dispose', async () => {
+    const { controller, bridge, track } = setup();
+    await controller.start(participantId, 'usb');
+    await controller.dispose();
+    expect(track.stopped).toBe(true);
+    expect(bridge.stopRecording).toHaveBeenCalledWith({
+      sessionId,
+      reason: 'user',
+    });
+    await controller.start(participantId, 'usb');
+    expect(bridge.startRecording).toHaveBeenCalledOnce();
+  });
+});

@@ -8,6 +8,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { ProjectSummary } from '../../bridge';
 import type { AuthController } from '../auth/auth-controller';
 import { ConsentChoice, JoinOutcome } from '../components/ConsentChoice';
+import { ParticipantRecorder } from '../components/RecordingPanel';
 import { meetingStatusLabels, meetingTimeLabel } from '../meetings/labels';
 import { newRequestId } from '../services/request-id';
 
@@ -26,8 +27,8 @@ interface Submission {
 }
 
 /**
- * Placeholder for Task 2.8's microphone picker. It stays empty until the
- * recorder (Task 2.9) is wired, so this screen never opens the microphone.
+ * Where the microphone picker appears once the member agrees. Before then
+ * this screen never opens the microphone.
  */
 function MicrophoneSlot() {
   return (
@@ -38,8 +39,8 @@ function MicrophoneSlot() {
     >
       <h2 id="microphone-slot-title">Microphone</h2>
       <p className="detail">
-        Microphone choice appears here when recording is available. TraceMate
-        does not open your microphone on this screen.
+        After you agree to recording, choose your microphone here. TraceMate
+        does not open your microphone before you agree.
       </p>
     </section>
   );
@@ -131,6 +132,10 @@ export function JoinPage({
   }
 
   const meeting = load.status === 'ready' ? load.meeting : listed;
+  const deciding =
+    load.status === 'ready' &&
+    !participant &&
+    load.meeting.status === 'in_progress';
 
   return (
     <>
@@ -175,19 +180,18 @@ export function JoinPage({
       </section>
 
       {participant && <JoinOutcome participant={participant} />}
-      {load.status === 'ready' &&
-        !participant &&
-        load.meeting.status === 'in_progress' && (
-          <ConsentChoice
-            notice={load.notice}
-            conferenceApp={conferenceApp}
-            busy={busy}
-            onConferenceAppChange={setConferenceApp}
-            onAgree={() => void choose('granted')}
-            onDecline={() => void choose('declined')}
-          />
-        )}
-      <MicrophoneSlot />
+      {participant && <ParticipantRecorder participant={participant} />}
+      {deciding && (
+        <ConsentChoice
+          notice={load.notice}
+          conferenceApp={conferenceApp}
+          busy={busy}
+          onConferenceAppChange={setConferenceApp}
+          onAgree={() => void choose('granted')}
+          onDecline={() => void choose('declined')}
+        />
+      )}
+      {deciding && <MicrophoneSlot />}
     </>
   );
 }

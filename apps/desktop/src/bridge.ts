@@ -10,6 +10,13 @@ import type {
   ProjectRoleKey,
   UtcTimestamp,
 } from '@tracemate/contracts';
+import type {
+  RecorderSnapshot,
+  RecordingChunk,
+  RecordingStarted,
+  StartRecordingInput,
+  StopRecordingInput,
+} from './recorder';
 import type { ManualIntent, RecordingPolicySnapshot } from './recording-policy';
 
 export const checkBackendChannel = 'tracemate:check-backend';
@@ -38,7 +45,8 @@ export interface MicrophoneAccess {
   canOpenSettings: boolean;
 }
 
-export interface DesktopBridge extends AccountBridge, RecordingPolicyBridge {
+export interface DesktopBridge
+  extends AccountBridge, RecordingPolicyBridge, RecorderBridge {
   checkBackend(): Promise<BackendHealth>;
   getMicrophoneAccess(): Promise<MicrophoneAccess>;
   requestMicrophoneAccess(): Promise<MicrophoneAccess>;
@@ -62,6 +70,44 @@ export interface RecordingPolicyBridge {
   onRecordingPolicyChanged(
     listener: (snapshot: RecordingPolicySnapshot) => void,
   ): () => void;
+}
+
+export const getRecorderStateChannel = 'tracemate:get-recorder-state';
+export const startRecordingChannel = 'tracemate:start-recording';
+export const appendRecordingAudioChannel = 'tracemate:append-recording-audio';
+export const stopRecordingChannel = 'tracemate:stop-recording';
+/** Main to renderer only: a new recorder snapshot. */
+export const recorderStateChangedChannel = 'tracemate:recorder-state-changed';
+/** Main to renderer only: a chunk was saved. Never carries a file path. */
+export const recordingChunkSavedChannel = 'tracemate:recording-chunk-saved';
+
+/**
+ * Recorder core (Task 2.9). The renderer captures and resamples the
+ * microphone; main chunks, encodes and saves. The renderer never receives a
+ * file path or filesystem access.
+ */
+export interface RecorderBridge {
+  getRecorderState(): Promise<RecorderSnapshot>;
+  /** Main refuses unless it has seen this participant's consent granted. */
+  startRecording(
+    input: StartRecordingInput,
+  ): Promise<DesktopResult<RecordingStarted>>;
+  /**
+   * Sends up to one second of 16 kHz mono samples. Resolves false when main
+   * dropped the batch because the session is not open.
+   */
+  appendRecordingAudio(
+    sessionId: string,
+    samples: Int16Array,
+  ): Promise<boolean>;
+  /** Seals the partial chunk and closes the session. */
+  stopRecording(
+    input: StopRecordingInput,
+  ): Promise<DesktopResult<RecorderSnapshot>>;
+  onRecorderStateChanged(
+    listener: (snapshot: RecorderSnapshot) => void,
+  ): () => void;
+  onRecordingChunkSaved(listener: (chunk: RecordingChunk) => void): () => void;
 }
 
 export const getSessionChannel = 'tracemate:get-session';
@@ -90,7 +136,8 @@ export type DesktopErrorKind =
   | 'network'
   | 'server-unavailable'
   | 'invalid-response'
-  | 'configuration';
+  | 'configuration'
+  | 'storage';
 
 export interface DesktopError {
   kind: DesktopErrorKind;
