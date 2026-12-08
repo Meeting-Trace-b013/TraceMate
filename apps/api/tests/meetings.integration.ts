@@ -174,6 +174,82 @@ describe('meeting and consent HTTP API', () => {
       key,
     );
 
+  it('reads only the caller attendance and current meeting status without creating attendance', async () => {
+    const owner = await account('owner');
+    const member = await account('member');
+    const outsider = await account('outsider');
+    const projects = await project(owner.token);
+    const user = await request<{ email: string }>(
+      'GET',
+      '/api/v1/users/me',
+      member.token,
+    );
+    expect(
+      (
+        await request(
+          'POST',
+          projects + '/members',
+          owner.token,
+          { email: user.body.email, roleKey: 'member' },
+          randomUUID(),
+        )
+      ).status,
+    ).toBe(201);
+    const scheduled = await schedule(projects, owner.token);
+    const path = meetingPath(scheduled.body);
+    const own = path + '/participants/me';
+    expect(await request('GET', own, member.token)).toMatchObject({
+      status: 200,
+      body: { meetingStatus: 'scheduled', participant: null },
+      cache: 'no-store',
+    });
+    expect((await request('GET', own, outsider.token)).status).toBe(404);
+    expect((await request('GET', own)).status).toBe(401);
+    expect((await transition(path, owner.token, 'in_progress')).status).toBe(
+      200,
+    );
+    expect((await attend(path, owner.token)).status).toBe(201);
+    expect((await request('GET', own, member.token)).body).toEqual({
+      meetingStatus: 'in_progress',
+      participant: null,
+    });
+    const joined = await attend(path, member.token);
+    expect(joined.status).toBe(201);
+    const notice = await request<{ version: string }>(
+      'GET',
+      path + '/consent-notice',
+      member.token,
+    );
+    expect(
+      (
+        await consent(
+          joined.body.id,
+          member.token,
+          'granted',
+          notice.body.version,
+        )
+      ).status,
+    ).toBe(201);
+    expect((await request('GET', own, member.token)).body).toMatchObject({
+      participant: { id: joined.body.id, consentState: 'granted' },
+    });
+    expect((await transition(path, owner.token, 'ended')).status).toBe(200);
+    expect(
+      (
+        await consent(
+          joined.body.id,
+          member.token,
+          'withdrawn',
+          notice.body.version,
+        )
+      ).status,
+    ).toBe(201);
+    expect((await request('GET', own, member.token)).body).toMatchObject({
+      meetingStatus: 'ended',
+      participant: { id: joined.body.id, consentState: 'withdrawn' },
+    });
+  });
+
   it('binds live HTTP pagination to its original resource and scope', async () => {
     const { token } = await account('owner');
     const first = await project(token);

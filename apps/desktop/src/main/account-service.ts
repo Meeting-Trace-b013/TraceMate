@@ -1,4 +1,8 @@
-import type { AuthSession, ProjectRoleKey } from '@tracemate/contracts';
+import type {
+  AuthSession,
+  OwnAttendance,
+  ProjectRoleKey,
+} from '@tracemate/contracts';
 import type {
   AccountBridge,
   DesktopError,
@@ -276,7 +280,30 @@ export function createAccountService({
     await forget(session);
   }
 
+  function getOwnAttendance(meetingId: string) {
+    return authed(
+      {
+        method: 'GET',
+        path: `/api/v1/meetings/${encodeURIComponent(meetingId)}/participants/me`,
+        timeoutMs: 1_500,
+      },
+      (value): value is OwnAttendance => {
+        if (!value || typeof value !== 'object') return false;
+        const { meetingStatus, participant } = value as Partial<OwnAttendance>;
+        return (
+          (meetingStatus === 'scheduled' ||
+            meetingStatus === 'in_progress' ||
+            meetingStatus === 'ended') &&
+          (participant === null ||
+            (isMeetingParticipant(participant) &&
+              participant.meetingId === meetingId.toLowerCase()))
+        );
+      },
+    );
+  }
+
   return {
+    getOwnAttendance,
     async getSession(): Promise<SessionState> {
       const session = await activeSession();
       return session
@@ -393,18 +420,37 @@ export function createAccountService({
     },
 
     async joinMeeting(input) {
-      const joined = await authed(
-        {
-          method: 'PUT',
-          path: `/api/v1/meetings/${encodeURIComponent(input.meetingId)}/participants/me`,
-          body: { conferenceApp: input.conferenceApp },
-        },
-        isMeetingParticipant,
-      );
-      if (!joined.ok) return joined;
-      const participant = joined.value;
-      // A repeat join keeps the decision already recorded for this attendance.
-      if (participant.consentState !== 'pending') {
+      const account = await activeSession();
+      if (!account) return fail('signed-out', signedOutMessage);
+      const attendance = await getOwnAttendance(input.meetingId);
+      if (!attendance.ok) return attendance;
+      let participant = attendance.value.participant;
+      if (!participant) {
+        if (input.decision === 'withdrawn')
+          return fail(
+            'not-found',
+            'Join the meeting before withdrawing consent.',
+          );
+        const joined = await authed(
+          {
+            method: 'PUT',
+            path: `/api/v1/meetings/${encodeURIComponent(input.meetingId)}/participants/me`,
+            body: { conferenceApp: input.conferenceApp },
+          },
+          isMeetingParticipant,
+        );
+        if (!joined.ok) return joined;
+        participant = joined.value;
+      }
+      if (
+        participant.userId !== account.user.id ||
+        participant.meetingId !== input.meetingId.toLowerCase()
+      )
+        return invalidResponse();
+      if (
+        participant.consentState === input.decision ||
+        participant.consentState === 'withdrawn'
+      ) {
         return { ok: true, value: { participant, consent: null } };
       }
 
@@ -421,12 +467,28 @@ export function createAccountService({
         isConsentRecord,
       );
       if (!consent.ok) return consent;
+      // An idempotent response can describe an older event. Show current state.
+      const latest = await getOwnAttendance(input.meetingId);
+      if (!latest.ok) return latest;
+      const confirmed = latest.value.participant;
+      if (
+        !confirmed ||
+        confirmed.id !== participant.id ||
+        confirmed.userId !== account.user.id
+      )
+        return invalidResponse();
+      if (
+        input.decision !== 'granted' &&
+        confirmed.consentState === 'granted'
+      ) {
+        return fail(
+          'conflict',
+          'Your choice could not be confirmed. The microphone is off. Try again.',
+        );
+      }
       return {
         ok: true,
-        value: {
-          participant: { ...participant, consentState: consent.value.decision },
-          consent: consent.value,
-        },
+        value: { participant: confirmed, consent: consent.value },
       };
     },
   };

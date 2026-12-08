@@ -220,14 +220,13 @@ describe('microphone panel while recording', () => {
 
   it('locks the device choice and explains why', () => {
     const locked = renderToStaticMarkup(
-      <MicrophonePanel picker={picker} recordedMs={65_000} locked>
+      <MicrophonePanel picker={picker} locked>
         <p>controls</p>
       </MicrophonePanel>,
     );
     expect(locked).toMatch(/<select[^>]*disabled=""/u);
     expect(locked).toContain('aria-describedby="microphone-locked"');
     expect(locked).toContain('Stop recording to change the microphone.');
-    expect(locked).toContain('00:01:05');
     expect(locked).toContain('<p>controls</p>');
 
     const open = renderToStaticMarkup(<MicrophonePanel picker={picker} />);
@@ -248,13 +247,16 @@ describe('participant recorder', () => {
     },
   );
 
-  it('mounts the microphone panel and Start once consent is granted', () => {
+  it('requires deliberate microphone enablement after a grant', () => {
     const markup = renderToStaticMarkup(
       <ParticipantRecorder
         participant={participant({ consentState: 'granted' })}
       />,
     );
-    expect(markup).toContain('id="microphone-title"');
+    expect(markup).not.toContain('id="microphone-title"');
+    expect(markup).toContain('Enable microphone');
+    expect(markup).toContain('Captured');
+    expect(markup).toContain('Elapsed');
     expect(markup).toContain('Start recording');
   });
 });

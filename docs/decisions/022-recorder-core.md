@@ -12,7 +12,7 @@ The renderer opens the picker's device with `getUserMedia`: audio only, `deviceI
 
 ## Resampling and transfer
 
-An AudioWorklet (`tracemate-capture`) receives the device stream at the AudioContext rate. It downmixes, resamples to 16 kHz with a Kaiser-windowed sinc filter (24 zero crossings, β = 8, cutoff 0.9 × the lower Nyquist rate), converts to signed 16-bit and posts 100 ms batches (1,600 samples) to the page. The resampler tracks its position with integers, so output length equals `ceil(input × 16000 / inputRate)` with no drift. Equal rates pass samples through. A silent or empty render quantum counts as silence, so the sample clock stays contiguous. The worklet has no outputs and writes nothing to the speakers.
+An AudioWorklet (`tracemate-capture`) receives the device stream at the AudioContext rate. It downmixes, resamples to 16 kHz with a Kaiser-windowed sinc filter (24 zero crossings, β = 8, cutoff 0.9 × the lower Nyquist rate), converts to signed 16-bit and posts 100 ms batches (1,600 samples) to the page. The resampler tracks its position with integers, so output length equals `ceil(input × 16000 / inputRate)` with no drift. Equal rates pass samples through. Captured silence stays in the recording. A quantum with no input contributes no accepted samples. The worklet has no outputs and writes nothing to the speakers.
 
 The page sends each batch to main through a typed, sender-validated preload method. A batch holds 1 to 16,000 samples. Main copies it before use. The renderer never receives a file path or filesystem access.
 
@@ -33,11 +33,15 @@ Main writes chunks under `userData/recordings/<account-id>/<session-id>/` as `00
 
 ## Consent gate
 
-Main records the participant from each successful `joinMeeting` result in that run. `start` succeeds only when that participant's consent is `granted` and belongs to the signed-in user. Sign-out stops the recorder, then clears the gate. The join screen shows the picker and recorder only after the participant agrees, and main ignores audio for any session it did not start. No capture, encoding or file write happens for a participant who declined or has not decided.
+The desktop reads the caller's own attendance and current meeting status together. An existing decision appears on reopening. An explicit decline reaches the consent API even if an older grant exists. A withdrawal remains terminal under ADR 015. The desktop can withdraw an existing grant, including after the meeting ends. It reads current attendance after writing so a replayed event cannot provide authorization.
+
+After the user chooses Enable microphone, main verifies the account, participant, granted consent and live meeting with the API before opening the preview. It rechecks before recording and polls every second while the microphone is enabled. An authorization expires 2.5 seconds after the last successful check. A read failure, revoked session, changed consent or ended meeting disables microphone access and stops capture. Preview and recording stop on lost authorization, leaving the window, or signing out. Restarting is deliberate. Offline authorization, renewal receipts and per-sample server validation are outside this scope.
 
 ## Stopping and failure
 
 `stop` seals the partial chunk, waits for queued writes and returns to idle. Main stops with a reason when the user selects Stop, the device disappears, the worklet fails, a write fails, the user signs out, the window closes or navigates, the renderer process exits, or the app quits. An orderly quit waits for the last chunk. A disconnected device stops recording with "The microphone was disconnected, so recording stopped. Audio saved before then is kept." After a storage failure, main skips later chunks and keeps those already saved. State and chunk-saved events reach only the trusted renderer and omit file paths.
+
+Stop closes the preview and capture streams. Rejected, failed, or stalled PCM delivery terminates the recording and surfaces an error. The main process also checks for capture gaps. A missing first batch gets up to four seconds after session open. After the first batch, a 1.5-second delivery gap or elapsed-versus-sample deficit stops the session rather than joining across a known gap. Valid data already accepted can seal; the recorder does not request unaccepted audio on a privacy stop. Captured time uses accepted sample count. Elapsed time is a separate monotonic display.
 
 ## Alternatives
 

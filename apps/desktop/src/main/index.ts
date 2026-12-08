@@ -14,13 +14,20 @@ import { loadEnvFile } from 'node:process';
 import { pathToFileURL } from 'node:url';
 import {
   checkBackendChannel,
+  disableMicrophoneChannel,
+  enableMicrophoneChannel,
+  microphoneAuthorizationLostChannel,
   getMicrophoneAccessChannel,
   openMicrophoneSettingsChannel,
   recorderStateChangedChannel,
   recordingChunkSavedChannel,
   requestMicrophoneAccessChannel,
 } from '../bridge';
-import { createAccountHandlers, registerTrustedHandlers } from './account-ipc';
+import {
+  createAccountHandlers,
+  isEntityId,
+  registerTrustedHandlers,
+} from './account-ipc';
 import { createAccountService } from './account-service';
 import { createApiTransport } from './api-client';
 import { checkBackendHealth, resolveApiOrigin } from './backend-health';
@@ -38,8 +45,8 @@ import {
 import { createChunkStore } from './recorder/chunk-store';
 import { readChunkDurationMs } from './recorder/config';
 import {
-  createConsentGate,
-  withConsentTracking,
+  authorizationCheckIntervalMs,
+  createRecordingAuthorization,
 } from './recorder/consent-gate';
 import {
   createRecorderHandlers,
@@ -84,7 +91,10 @@ function loadLocalEnvironment(): void {
   }
 }
 
-async function openWindow(recorder: RecorderService): Promise<void> {
+async function openWindow(
+  recorder: RecorderService,
+  closeMicrophone: () => void,
+): Promise<void> {
   const window = new BrowserWindow({
     title: 'TraceMate',
     width: 900,
@@ -105,7 +115,10 @@ async function openWindow(recorder: RecorderService): Promise<void> {
   window.webContents.on('will-navigate', (event) => event.preventDefault());
   // Capture lives in this renderer, so a session cannot outlive it. Stopping
   // seals the open chunk and keeps every saved one (ADR 022).
-  const stopRecording = () => void recorder.stop('window-closed');
+  const stopRecording = () => {
+    closeMicrophone();
+    void recorder.stop('window-closed');
+  };
   window.on('closed', stopRecording);
   window.webContents.on('render-process-gone', stopRecording);
   window.webContents.on('did-start-navigation', (details) => {
@@ -142,15 +155,6 @@ async function launch(): Promise<void> {
     openExternal: (url) => shell.openExternal(url),
   });
 
-  session.defaultSession.setPermissionCheckHandler(
-    createPermissionCheckHandler(rendererUrl),
-  );
-  session.defaultSession.setPermissionRequestHandler(
-    createPermissionRequestHandler({
-      rendererUrl,
-      ensureMicrophoneAccess: () => microphoneAccess.ensure(),
-    }),
-  );
   session.defaultSession.setDevicePermissionHandler(() => false);
 
   ipcMain.handle(checkBackendChannel, (event) => {
@@ -161,10 +165,7 @@ async function launch(): Promise<void> {
     assertTrustedSender(event, 'read microphone access');
     return microphoneAccess.read();
   });
-  ipcMain.handle(requestMicrophoneAccessChannel, (event) => {
-    assertTrustedSender(event, 'request microphone access');
-    return microphoneAccess.request();
-  });
+
   ipcMain.handle(openMicrophoneSettingsChannel, (event) => {
     assertTrustedSender(event, 'open microphone settings');
     return microphoneAccess.openSettings();
@@ -187,33 +188,107 @@ async function launch(): Promise<void> {
     vault,
   });
 
-  // Recorder core (Task 2.9, ADR 022). Main starts a session only for a
-  // participant whose granted consent it read from the API in this run.
-  const consentGate = createConsentGate();
+  const broadcast = createRendererBroadcaster(
+    () => BrowserWindow.getAllWindows().map((window) => window.webContents),
+    rendererUrl,
+  );
+  const authorization = createRecordingAuthorization(
+    signedInAccounts,
+    (message) => {
+      broadcast(microphoneAuthorizationLostChannel, message);
+      void recorder.stop('authorization-lost');
+    },
+  );
   const recorder = createRecorderService({
     store: createChunkStore({
       root: join(app.getPath('userData'), 'recordings'),
       platform: process.platform,
     }),
-    consent: consentGate,
+    authorization,
     currentUserId: async () => {
       const state = await signedInAccounts.getSession();
       return state.status === 'signed-in' ? state.session.user.id : null;
     },
     chunkDuration: readChunkDurationMs(process.env.TRACEMATE_RECORDER_CHUNK_MS),
   });
-  const accounts = withConsentTracking(
-    signedInAccounts,
-    consentGate,
-    async () => {
-      await recorder.stop('signed-out');
-    },
+
+  const checkMedia = createPermissionCheckHandler(rendererUrl);
+  session.defaultSession.setPermissionCheckHandler(
+    (...args) => authorization.valid() && checkMedia(...args),
   );
+  session.defaultSession.setPermissionRequestHandler(
+    createPermissionRequestHandler({
+      rendererUrl,
+      ensureMicrophoneAccess: async () => {
+        if (!authorization.valid() || !(await authorization.refresh()).ok)
+          return false;
+        const allowed = await microphoneAccess.ensure();
+        return allowed && authorization.valid();
+      },
+    }),
+  );
+  ipcMain.handle(requestMicrophoneAccessChannel, async (event) => {
+    assertTrustedSender(event, 'request microphone access');
+    if (!authorization.valid() || !(await authorization.refresh()).ok)
+      return microphoneAccess.read();
+    return microphoneAccess.request();
+  });
+
+  function scope(meetingId: unknown, participantId: unknown) {
+    return isEntityId(meetingId) && isEntityId(participantId)
+      ? { meetingId, participantId }
+      : null;
+  }
+
   registerTrustedHandlers(
     ipcMain,
-    createAccountHandlers(accounts),
+    {
+      [enableMicrophoneChannel]: async (meetingId, participantId) => {
+        const input = scope(meetingId, participantId);
+        return input
+          ? authorization.enable(input)
+          : {
+              ok: false,
+              error: {
+                kind: 'invalid-input',
+                message: 'The request is invalid.',
+              },
+            };
+      },
+      [disableMicrophoneChannel]: async (meetingId, participantId) => {
+        const input = scope(meetingId, participantId);
+        if (input && authorization.disable(input)) await recorder.stop('user');
+      },
+      ...createAccountHandlers({
+        ...signedInAccounts,
+        async joinMeeting(input) {
+          if (input.decision !== 'granted') {
+            authorization.clear(
+              'The microphone was turned off for your consent decision.',
+            );
+            await recorder.stop('authorization-lost');
+          }
+          return signedInAccounts.joinMeeting(input);
+        },
+        async signOut() {
+          authorization.clear();
+          broadcast(
+            microphoneAuthorizationLostChannel,
+            'You signed out. The microphone was turned off.',
+          );
+          await recorder.stop('signed-out');
+          return signedInAccounts.signOut();
+        },
+      }),
+    },
     assertTrustedSender,
   );
+
+  const monitor = setInterval(() => {
+    authorization.poll();
+    recorder.checkCaptureGap();
+  }, authorizationCheckIntervalMs);
+  app.once('will-quit', () => clearInterval(monitor));
 
   // Smart Mute policy (ADR 002, ADR 003). Consent stays pending and no
   // detector is registered until the recorder (Task 2.11) and the platform
@@ -235,13 +310,10 @@ async function launch(): Promise<void> {
   );
   await recordingPolicy.start();
 
-  const broadcast = createRendererBroadcaster(
-    () => BrowserWindow.getAllWindows().map((window) => window.webContents),
-    rendererUrl,
-  );
-  recorder.subscribe((snapshot) =>
-    broadcast(recorderStateChangedChannel, snapshot),
-  );
+  recorder.subscribe((snapshot) => {
+    if (snapshot.status === 'stopping') authorization.clear();
+    broadcast(recorderStateChangedChannel, snapshot);
+  });
   recorder.onChunkSaved((chunk) =>
     broadcast(recordingChunkSavedChannel, toRendererChunk(chunk)),
   );
@@ -254,16 +326,17 @@ async function launch(): Promise<void> {
   // An orderly quit waits for the open chunk to be sealed.
   let sealedForQuit = false;
   app.on('before-quit', (event) => {
+    authorization.clear();
     if (sealedForQuit || recorder.snapshot().status === 'idle') return;
     event.preventDefault();
     sealedForQuit = true;
     void recorder.stop('app-quit').finally(() => app.quit());
   });
 
-  await openWindow(recorder);
+  await openWindow(recorder, authorization.clear);
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
-      void openWindow(recorder).catch(reportLaunchError);
+      void openWindow(recorder, authorization.clear).catch(reportLaunchError);
     }
   });
 }

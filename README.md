@@ -61,7 +61,7 @@ curl http://127.0.0.1:3000/api/v1/health
 
 In PowerShell, you can also use `Invoke-RestMethod http://127.0.0.1:3000/api/v1/health`. The [health endpoint reference](docs/api/health.md) documents the response.
 
-Accounts, projects and meetings need PostgreSQL. Run `npm run infra:up` and `npm run db:migrate` before `npm run dev`. In the desktop, select **Create an account**, then create a project. Project owners and leaders schedule and start meetings through the API until the leader controls land. A live meeting shows **Join**. After you agree to recording, choose a microphone and select **Start recording**. The desktop saves a chunk every 10 seconds under `recordings/` in its user data folder until you select **Stop recording**. The desktop remembers your sign-in across restarts only when the operating system can encrypt it. Otherwise, sign in after each launch.
+Accounts, projects and meetings need PostgreSQL. Run `npm run infra:up` and `npm run db:migrate` before `npm run dev`. In the desktop, select **Create an account**, then create a project. Project owners and leaders schedule and start meetings through the API until the leader controls land. A live meeting shows **Join**. After you agree to recording, select **Enable microphone**, choose a microphone and select **Start recording**. The desktop saves a chunk every 10 seconds under `recordings/` in its user data folder until you select **Stop recording**. The desktop remembers your sign-in across restarts only when the operating system can encrypt it. Otherwise, sign in after each launch.
 
 ## Environment
 

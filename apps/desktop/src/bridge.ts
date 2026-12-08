@@ -6,6 +6,7 @@ import type {
   Meeting,
   MeetingPage,
   MeetingParticipant,
+  OwnAttendance,
   Project,
   ProjectRoleKey,
   UtcTimestamp,
@@ -72,6 +73,16 @@ export interface RecordingPolicyBridge {
   ): () => void;
 }
 
+export interface RecordingScope {
+  meetingId: string;
+  participantId: string;
+}
+
+export const enableMicrophoneChannel = 'tracemate:enable-meeting-microphone';
+export const disableMicrophoneChannel = 'tracemate:disable-meeting-microphone';
+export const microphoneAuthorizationLostChannel =
+  'tracemate:microphone-authorization-lost';
+
 export const getRecorderStateChannel = 'tracemate:get-recorder-state';
 export const startRecordingChannel = 'tracemate:start-recording';
 export const appendRecordingAudioChannel = 'tracemate:append-recording-audio';
@@ -87,6 +98,11 @@ export const recordingChunkSavedChannel = 'tracemate:recording-chunk-saved';
  * file path or filesystem access.
  */
 export interface RecorderBridge {
+  enableMicrophone(scope: RecordingScope): Promise<DesktopResult<null>>;
+  disableMicrophone(scope: RecordingScope): Promise<void>;
+  onMicrophoneAuthorizationLost(
+    listener: (message: string) => void,
+  ): () => void;
   getRecorderState(): Promise<RecorderSnapshot>;
   /** Main refuses unless it has seen this participant's consent granted. */
   startRecording(
@@ -117,6 +133,7 @@ export const signOutChannel = 'tracemate:sign-out';
 export const listProjectsChannel = 'tracemate:list-projects';
 export const createProjectChannel = 'tracemate:create-project';
 export const listMeetingsChannel = 'tracemate:list-meetings';
+export const getOwnAttendanceChannel = 'tracemate:get-own-attendance';
 export const getMeetingChannel = 'tracemate:get-meeting';
 export const getConsentNoticeChannel = 'tracemate:get-consent-notice';
 export const joinMeetingChannel = 'tracemate:join-meeting';
@@ -189,7 +206,7 @@ export interface CreateProjectInput {
 export interface JoinMeetingInput {
   meetingId: string;
   conferenceApp: ConferenceApp;
-  decision: 'granted' | 'declined';
+  decision: ConsentRecord['decision'];
   /** The notice version the member read. */
   noticeVersion: string;
   /** Reused for retries of the same decision (Idempotency-Key). */
@@ -218,6 +235,7 @@ export interface AccountBridge {
     cursor: string | null,
   ): Promise<DesktopResult<MeetingPage>>;
   getMeeting(meetingId: string): Promise<DesktopResult<Meeting>>;
+  getOwnAttendance(meetingId: string): Promise<DesktopResult<OwnAttendance>>;
   getConsentNotice(meetingId: string): Promise<DesktopResult<ConsentNotice>>;
   joinMeeting(
     input: JoinMeetingInput,

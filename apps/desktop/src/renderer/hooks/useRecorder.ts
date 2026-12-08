@@ -32,12 +32,16 @@ export function useRecorder() {
     const unsubscribe = controller.subscribe(() =>
       setState(controller.getState()),
     );
+    const unsubscribeAuthorization = bridge.onMicrophoneAuthorizationLost(() =>
+      controller.interrupt(),
+    );
     const release = () => void controller.dispose();
     window.addEventListener('pagehide', release);
 
     return () => {
       window.removeEventListener('pagehide', release);
       unsubscribe();
+      unsubscribeAuthorization();
       controllerRef.current = null;
       void controller.dispose();
     };

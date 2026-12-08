@@ -58,13 +58,10 @@ export class CaptureProcessorCore {
     this.batch = new Int16Array(batchSamples);
   }
 
-  /**
-   * Handles one render quantum. A quantum with no channels (an input with
-   * nothing connected) counts as silence so the sample clock keeps pace.
-   * Returns false once flushed.
-   */
+  /** Passes through captured silence and ignores a quantum without input. */
   process(channels: readonly Float32Array[], frames: number): boolean {
     if (this.ended) return false;
+    if (!channels[0]?.length) return true;
     this.push(floatToInt16(this.resampler.process(downmix(channels, frames))));
     return true;
   }

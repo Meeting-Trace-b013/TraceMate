@@ -1,5 +1,9 @@
 # Documentation change history
 
+## 0.2.18 · 2026-12-08 · Desktop recording consent and reliability
+
+Updated the desktop workflow and its verification evidence for FR-006 through FR-009 and FR-021. Added a read-only own-attendance API, fail-closed microphone authorization, cleanup on Stop, delivery and gap errors, and separate capture and elapsed durations. The approved functional requirements and database schema are unchanged. The [corrective checks](TEST_STRATEGY.md#desktop-recording-corrective-checks) describe pending physical-device verification. [ADR 022](decisions/022-recorder-core.md)
+
 ## 0.2.17 · 2026-12-08 · Task 2.9 recorder core
 
 Added proposed ADR 022 for the recorder core: capture constraints, AudioWorklet resampling, the in-house FLAC encoder, 10-second contiguous chunks, the first-sample estimate, atomic private storage, the consent gate and stop reasons. ADR 016 now points to it for capture constraints. FR-021 gains desktop encoder and recorder evidence and stays Implemented. FR-009 gains Start, Stop and device-loss evidence and stays Planned until Pause, Resume and Open folder land. FR-006 and NFR-001 gain the join-screen picker and recorder IPC evidence. Updated the SRS client and delivery bullets, the system architecture capture section, the architecture overview, the local storage section of the database design, the implementation chapter, the README and `.env.example`. Added recorder automated checks and a recorder manual hardware check to the test strategy. The README's duplicated test paragraph is merged. ADR 016 records that renderer checks ignore the case of a Windows drive letter. A partial Windows 10 hardware check passed with synthetic API data. The headset unplug and spoken-marker steps and macOS verification are pending. [ADR 022](decisions/022-recorder-core.md) and [traceability](requirements/TRACEABILITY.md#task-29--recorder-core)

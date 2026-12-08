@@ -17,33 +17,13 @@ type LoadState =
   | { status: 'error'; message: string }
   | { status: 'ready'; meeting: Meeting; notice: ConsentNotice };
 
-type Decision = 'granted' | 'declined';
+type Decision = 'granted' | 'declined' | 'withdrawn';
 
 interface Submission {
   decision: Decision;
   conferenceApp: ConferenceApp;
   noticeVersion: string;
   requestId: string;
-}
-
-/**
- * Where the microphone picker appears once the member agrees. Before then
- * this screen never opens the microphone.
- */
-function MicrophoneSlot() {
-  return (
-    <section
-      className="panel slot"
-      data-slot="microphone-picker"
-      aria-labelledby="microphone-slot-title"
-    >
-      <h2 id="microphone-slot-title">Microphone</h2>
-      <p className="detail">
-        After you agree to recording, choose your microphone here. TraceMate
-        does not open your microphone before you agree.
-      </p>
-    </section>
-  );
 }
 
 export function JoinPage({
@@ -62,6 +42,12 @@ export function JoinPage({
   const [conferenceApp, setConferenceApp] = useState<ConferenceApp | null>(
     null,
   );
+  const [authorizationNotice, setAuthorizationNotice] = useState<string | null>(
+    null,
+  );
+  const consentRevision = useRef(0);
+  const [localConsentBlocked, setLocalConsentBlocked] = useState(false);
+  const [reviewDecision, setReviewDecision] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [participant, setParticipant] = useState<MeetingParticipant | null>(
@@ -75,16 +61,20 @@ export function JoinPage({
     void Promise.all([
       controller.run((bridge) => bridge.getMeeting(listed.id)),
       controller.run((bridge) => bridge.getConsentNotice(listed.id)),
-    ]).then(([meeting, notice]) => {
+      controller.run((bridge) => bridge.getOwnAttendance(listed.id)),
+    ]).then(([meeting, notice, attendance]) => {
       if (!active) return;
       if (!meeting.ok) {
         setLoad({ status: 'error', message: meeting.error.message });
       } else if (!notice.ok) {
         setLoad({ status: 'error', message: notice.error.message });
+      } else if (!attendance.ok) {
+        setLoad({ status: 'error', message: attendance.error.message });
       } else {
+        setParticipant(attendance.value.participant);
         setLoad({
           status: 'ready',
-          meeting: meeting.value,
+          meeting: { ...meeting.value, status: attendance.value.meetingStatus },
           notice: notice.value,
         });
       }
@@ -94,36 +84,70 @@ export function JoinPage({
     };
   }, [controller, listed.id, attempt]);
 
+  useEffect(() => {
+    let active = true;
+    const unsubscribe = window.traceMate?.onMicrophoneAuthorizationLost(
+      (message) => {
+        const revision = consentRevision.current;
+        setAuthorizationNotice(message);
+        void controller
+          .run((bridge) => bridge.getOwnAttendance(listed.id))
+          .then((result) => {
+            if (!active || revision !== consentRevision.current || !result.ok)
+              return;
+            setParticipant(result.value.participant);
+            const status = result.value.meetingStatus;
+            setLoad((current) =>
+              current.status === 'ready'
+                ? { ...current, meeting: { ...current.meeting, status } }
+                : current,
+            );
+          });
+      },
+    );
+    return () => {
+      active = false;
+      unsubscribe?.();
+    };
+  }, [controller, listed.id]);
+
   function reload(): void {
     setLoad({ status: 'loading' });
     setAttempt((previous) => previous + 1);
   }
 
   async function choose(decision: Decision): Promise<void> {
-    if (load.status !== 'ready' || !conferenceApp) return;
+    if (load.status !== 'ready' || busy) return;
+    const chosenApp = conferenceApp ?? participant?.conferenceApp;
+    if (!chosenApp) return;
     const previous = lastSubmission.current;
     const submission: Submission =
       previous &&
       previous.decision === decision &&
-      previous.conferenceApp === conferenceApp &&
+      previous.conferenceApp === chosenApp &&
       previous.noticeVersion === load.notice.version
         ? previous
         : {
             decision,
-            conferenceApp,
+            conferenceApp: chosenApp,
             noticeVersion: load.notice.version,
             requestId: newRequestId(),
           };
     lastSubmission.current = submission;
 
+    consentRevision.current += 1;
+    if (decision !== 'granted') setLocalConsentBlocked(true);
     setBusy(true);
     setError(null);
     const result = await controller.run((bridge) =>
       bridge.joinMeeting({ meetingId: listed.id, ...submission }),
     );
+    consentRevision.current += 1;
     setBusy(false);
     if (result.ok) {
       setParticipant(result.value.participant);
+      setReviewDecision(false);
+      if (decision === 'granted') setLocalConsentBlocked(false);
       return;
     }
     setError(result.error.message);
@@ -134,7 +158,9 @@ export function JoinPage({
   const meeting = load.status === 'ready' ? load.meeting : listed;
   const deciding =
     load.status === 'ready' &&
-    !participant &&
+    (!participant ||
+      participant.consentState === 'pending' ||
+      reviewDecision) &&
     load.meeting.status === 'in_progress';
 
   return (
@@ -168,30 +194,55 @@ export function JoinPage({
             {error}
           </p>
         )}
-        {load.status === 'ready' &&
-          !participant &&
-          load.meeting.status !== 'in_progress' && (
-            <p className="detail">
-              {load.meeting.status === 'scheduled'
-                ? 'This meeting has not started. You can join when it is live.'
-                : 'This meeting has ended.'}
-            </p>
-          )}
+        {load.status === 'ready' && load.meeting.status !== 'in_progress' && (
+          <p className="detail">
+            {load.meeting.status === 'scheduled'
+              ? 'This meeting has not started. You can join when it is live.'
+              : 'This meeting has ended.'}
+          </p>
+        )}
       </section>
 
-      {participant && <JoinOutcome participant={participant} />}
-      {participant && <ParticipantRecorder participant={participant} />}
+      {authorizationNotice && (
+        <p className="form-error" role="alert">
+          {authorizationNotice}
+        </p>
+      )}
+      {participant && (
+        <JoinOutcome participant={participant}>
+          {participant.consentState === 'granted' && (
+            <button
+              type="button"
+              disabled={busy || load.status !== 'ready'}
+              onClick={() => void choose('withdrawn')}
+            >
+              Withdraw recording consent
+            </button>
+          )}
+          {participant.consentState === 'declined' &&
+            meeting.status === 'in_progress' &&
+            !reviewDecision && (
+              <button type="button" onClick={() => setReviewDecision(true)}>
+                Review recording consent
+              </button>
+            )}
+        </JoinOutcome>
+      )}
+      {participant?.consentState === 'granted' &&
+        meeting.status === 'in_progress' &&
+        !localConsentBlocked && (
+          <ParticipantRecorder participant={participant} />
+        )}
       {deciding && (
         <ConsentChoice
           notice={load.notice}
-          conferenceApp={conferenceApp}
+          conferenceApp={conferenceApp ?? participant?.conferenceApp ?? null}
           busy={busy}
           onConferenceAppChange={setConferenceApp}
           onAgree={() => void choose('granted')}
           onDecline={() => void choose('declined')}
         />
       )}
-      {deciding && <MicrophoneSlot />}
     </>
   );
 }

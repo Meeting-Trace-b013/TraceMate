@@ -4,6 +4,10 @@ import {
   createProjectChannel,
   getConsentNoticeChannel,
   getMeetingChannel,
+  getOwnAttendanceChannel,
+  enableMicrophoneChannel,
+  disableMicrophoneChannel,
+  microphoneAuthorizationLostChannel,
   getSessionChannel,
   joinMeetingChannel,
   listMeetingsChannel,
@@ -63,6 +67,8 @@ const bridge: DesktopBridge = {
   listMeetings: (projectId, cursor) =>
     ipcRenderer.invoke(listMeetingsChannel, projectId, cursor),
   getMeeting: (meetingId) => ipcRenderer.invoke(getMeetingChannel, meetingId),
+  getOwnAttendance: (meetingId) =>
+    ipcRenderer.invoke(getOwnAttendanceChannel, meetingId),
   getConsentNotice: (meetingId) =>
     ipcRenderer.invoke(getConsentNoticeChannel, meetingId),
   joinMeeting: (input) => ipcRenderer.invoke(joinMeetingChannel, input),
@@ -83,6 +89,20 @@ const bridge: DesktopBridge = {
       ipcRenderer.removeListener(recordingPolicyChangedChannel, forward);
     };
   },
+  enableMicrophone: (scope) =>
+    ipcRenderer.invoke(
+      enableMicrophoneChannel,
+      scope.meetingId,
+      scope.participantId,
+    ),
+  disableMicrophone: (scope) =>
+    ipcRenderer.invoke(
+      disableMicrophoneChannel,
+      scope.meetingId,
+      scope.participantId,
+    ),
+  onMicrophoneAuthorizationLost: (listener) =>
+    subscribe<string>(microphoneAuthorizationLostChannel, listener),
   getRecorderState: () => ipcRenderer.invoke(getRecorderStateChannel),
   startRecording: (input) => ipcRenderer.invoke(startRecordingChannel, input),
   appendRecordingAudio: (sessionId, samples) =>

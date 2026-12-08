@@ -33,6 +33,9 @@ export type RecorderStopReason =
   | 'device-lost'
   | 'capture-failed'
   | 'storage-failed'
+  | 'authorization-lost'
+  | 'audio-delivery-failed'
+  | 'audio-gap'
   | 'signed-out'
   | 'window-closed'
   | 'app-quit';
@@ -42,10 +45,12 @@ export const rendererStopReasons = [
   'user',
   'device-lost',
   'capture-failed',
+  'audio-delivery-failed',
 ] as const satisfies readonly RecorderStopReason[];
 export type RendererStopReason = (typeof rendererStopReasons)[number];
 
-export type RecorderErrorKind = 'device-lost' | 'capture' | 'storage';
+export type RecorderErrorKind =
+  'device-lost' | 'capture' | 'storage' | 'authorization';
 
 export interface RecorderError {
   kind: RecorderErrorKind;
@@ -85,7 +90,7 @@ export interface RecorderSnapshot {
   chunksSaved: number;
   /** Captured audio in the session, from the sample count. */
   recordedMs: number;
-  /** Why the last session ended. Null while one is open or before the first. */
+  /** Why the session is stopping or ended. */
   stopReason: RecorderStopReason | null;
   error: RecorderError | null;
 }

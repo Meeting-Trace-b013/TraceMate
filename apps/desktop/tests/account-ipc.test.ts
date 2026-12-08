@@ -36,6 +36,7 @@ const accountChannels = [
   bridgeModule.createProjectChannel,
   bridgeModule.listMeetingsChannel,
   bridgeModule.getMeetingChannel,
+  bridgeModule.getOwnAttendanceChannel,
   bridgeModule.getConsentNoticeChannel,
   bridgeModule.joinMeetingChannel,
 ];
@@ -52,6 +53,7 @@ function fakeService(): AccountService &
     createProject: vi.fn(async () => result),
     listMeetings: vi.fn(async () => result),
     getMeeting: vi.fn(async () => result),
+    getOwnAttendance: vi.fn(async () => result),
     getConsentNotice: vi.fn(async () => result),
     joinMeeting: vi.fn(async () => result),
   } as never;
@@ -134,11 +136,11 @@ describe('account IPC handlers', () => {
     expect(service.createProject).not.toHaveBeenCalled();
   });
 
-  it('accepts only agree or decline from the join screen', () => {
+  it('validates grant, decline and withdrawal from the join screen', () => {
     expect(readJoinMeetingInput(validJoin)).toEqual(validJoin);
     expect(
       readJoinMeetingInput({ ...validJoin, decision: 'withdrawn' }),
-    ).toBeUndefined();
+    ).toMatchObject({ decision: 'withdrawn' });
     expect(
       readJoinMeetingInput({ ...validJoin, conferenceApp: 'webex' }),
     ).toBeUndefined();
@@ -254,12 +256,13 @@ describe('preload bridge', () => {
       'onRecordingPolicyChanged',
       'onRecorderStateChanged',
       'onRecordingChunkSaved',
+      'onMicrophoneAuthorizationLost',
     ]);
     await Promise.all(
       Object.entries(bridge)
         .filter(([name]) => !subscriptions.has(name))
         .map(([, method]: [string, (...args: unknown[]) => unknown]) =>
-          method(null, null),
+          method({ meetingId, participantId: meetingId }, null),
         ),
     );
     const handled = new Set([
@@ -274,6 +277,8 @@ describe('preload bridge', () => {
       bridgeModule.startRecordingChannel,
       bridgeModule.appendRecordingAudioChannel,
       bridgeModule.stopRecordingChannel,
+      bridgeModule.enableMicrophoneChannel,
+      bridgeModule.disableMicrophoneChannel,
     ]);
     expect([...used].every((channel) => handled.has(channel))).toBe(true);
     expect(used.size).toBe(handled.size);

@@ -10,7 +10,7 @@ import {
   type ChunkStore,
 } from '../src/main/recorder/chunk-store';
 import { readChunkDurationMs } from '../src/main/recorder/config';
-import { createConsentGate } from '../src/main/recorder/consent-gate';
+
 import {
   createRecorderService,
   encodeRecordingChunk,
@@ -18,7 +18,7 @@ import {
   type SavedRecordingChunk,
 } from '../src/main/recorder/recorder-service';
 import type { RecorderSnapshot } from '../src/recorder';
-import { otherUserId, participant, participantId, userId } from './fakes/api';
+import { otherUserId, participantId, userId } from './fakes/api';
 import { tone } from './fakes/audio';
 
 const sessionId = '9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d';
@@ -41,14 +41,32 @@ describe('recorder service', () => {
     overrides: Partial<RecorderServiceOptions> = {},
     consent: 'granted' | 'declined' | 'pending' | 'withdrawn' = 'granted',
   ) {
-    const gate = createConsentGate();
-    gate.record(participant({ consentState: consent }));
+    let authorized = consent === 'granted';
+    const gate = {
+      clear: () => {
+        authorized = false;
+      },
+    };
+    const currentUserId = overrides.currentUserId ?? (async () => userId);
+    const authorization: RecorderServiceOptions['authorization'] = {
+      async refresh(id) {
+        return authorized &&
+          id === participantId &&
+          (await currentUserId()) === userId
+          ? { ok: true, value: null }
+          : {
+              ok: false,
+              error: { kind: 'forbidden', message: 'Consent required.' },
+            };
+      },
+      valid: () => authorized,
+    };
     const store =
       overrides.store ?? createChunkStore({ root, platform: process.platform });
     const openSession = vi.spyOn(store, 'openSession');
     const recorder = createRecorderService({
       store,
-      consent: gate,
+      authorization,
       currentUserId: async () => userId,
       chunkDuration: { ok: true, value: 1_000 },
       now: () => clock,
@@ -108,6 +126,47 @@ describe('recorder service', () => {
       signedOut.recorder.start({ participantId, deviceId: 'default' }),
     ).resolves.toMatchObject({ ok: false, error: { kind: 'signed-out' } });
     expect(await readdir(root)).toEqual([]);
+  });
+
+  it('reports accepted audio before a complete chunk and stops at a capture gap', async () => {
+    let time = 0;
+    const { recorder, chunks } = setup({ monotonicNow: () => time });
+    await recorder.start({ participantId, deviceId: 'default' });
+    expect(recorder.append(sessionId, tone(1_600, 440))).toBe(true);
+    expect(recorder.snapshot()).toMatchObject({
+      recordedMs: 100,
+      chunksSaved: 0,
+    });
+    time = 1_600;
+    expect(recorder.append(sessionId, tone(1_600, 440))).toBe(false);
+    const result = await recorder.stop('user');
+    expect(result).toMatchObject({
+      stopReason: 'audio-gap',
+      recordedMs: 100,
+      chunksSaved: 1,
+    });
+    expect(chunks[0]?.sampleCount).toBe(1_600);
+  });
+
+  it('stops on the watchdog when samples cease or the authorization expires', async () => {
+    let time = 0;
+    const gap = setup({ monotonicNow: () => time });
+    await gap.recorder.start({ participantId, deviceId: 'default' });
+    time = 4_100;
+    gap.recorder.checkCaptureGap();
+    expect(await gap.recorder.stop('user')).toMatchObject({
+      stopReason: 'audio-gap',
+    });
+
+    const auth = setup({
+      newSessionId: () => '33333333-3333-4333-8333-333333333333',
+    });
+    await auth.recorder.start({ participantId, deviceId: 'default' });
+    auth.gate.clear();
+    auth.recorder.checkCaptureGap();
+    expect(await auth.recorder.stop('user')).toMatchObject({
+      stopReason: 'authorization-lost',
+    });
   });
 
   it('records contiguous chunks, seals the partial one on stop and keeps them on disk', async () => {
@@ -341,12 +400,13 @@ describe.skipIf(!hasFfmpeg)('recorder chunks decoded by FFmpeg', () => {
   it('decodes every saved chunk on its own back to the captured samples', async () => {
     const root = await mkdtemp(join(tmpdir(), 'tracemate-recorder-ffmpeg-'));
     try {
-      const gate = createConsentGate();
-      gate.record(participant({ consentState: 'granted' }));
       const chunks: SavedRecordingChunk[] = [];
       const recorder = createRecorderService({
         store: createChunkStore({ root, platform: process.platform }),
-        consent: gate,
+        authorization: {
+          refresh: async () => ({ ok: true, value: null }),
+          valid: () => true,
+        },
         currentUserId: async () => userId,
         chunkDuration: { ok: true, value: 2_000 },
         newSessionId: () => sessionId,

@@ -20,6 +20,8 @@ Grants and declines require a live meeting. Withdrawal can be recorded after the
 
 The first notice describes optional local-microphone capture, upload, authorized project use and withdrawal. The migration seeds its text. Deploy a new text version by inserting a new notice and updating the API's active version. The database preserves the old text and decision rows.
 
+The own-attendance read uses the existing `meetings.join` capability and exposes only the caller's attendance. It returns meeting status with a null participant before attendance exists. Desktop microphone authorization uses that read without creating attendance or changing consent.
+
 ## Open decisions and dependencies
 
 - Pre-meeting attendance and broader visibility of attendance or decision history require an explicit role policy.

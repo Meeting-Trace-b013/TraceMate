@@ -606,3 +606,7 @@ button.link:hover:not(:disabled) {
 [data-status='recorder-stopped'] .status-dot {
   background: var(--muted);
 }
+
+.microphone {
+  margin-block: 1rem;
+}

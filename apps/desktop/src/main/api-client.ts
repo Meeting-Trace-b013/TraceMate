@@ -2,6 +2,7 @@ import type { APIError } from '@tracemate/contracts';
 import { isApiError } from './api-validation';
 
 export interface ApiRequest {
+  timeoutMs?: number;
   method: 'GET' | 'POST' | 'PUT' | 'DELETE';
   /** A path below the API origin, such as `/api/v1/projects`. */
   path: string;
@@ -44,7 +45,14 @@ export function createApiTransport({
   fetch = globalThis.fetch,
   timeoutMs = 10_000,
 }: ApiTransportOptions): ApiTransport {
-  return async ({ method, path, token, body, idempotencyKey }) => {
+  return async ({
+    method,
+    path,
+    token,
+    body,
+    idempotencyKey,
+    timeoutMs: requestTimeoutMs,
+  }) => {
     const base = origin();
     if (!base) return { kind: 'configuration' };
 
@@ -60,7 +68,7 @@ export function createApiTransport({
         headers,
         body: body === undefined ? undefined : JSON.stringify(body),
         redirect: 'error',
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: AbortSignal.timeout(requestTimeoutMs ?? timeoutMs),
       });
     } catch {
       return { kind: 'network' };

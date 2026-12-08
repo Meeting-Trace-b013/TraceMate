@@ -2,6 +2,7 @@ import {
   createProjectChannel,
   getConsentNoticeChannel,
   getMeetingChannel,
+  getOwnAttendanceChannel,
   getSessionChannel,
   joinMeetingChannel,
   listMeetingsChannel,
@@ -108,7 +109,9 @@ export function readJoinMeetingInput(
     input &&
     isEntityId(input.meetingId) &&
     isConferenceApp(input.conferenceApp) &&
-    (input.decision === 'granted' || input.decision === 'declined') &&
+    (input.decision === 'granted' ||
+      input.decision === 'declined' ||
+      input.decision === 'withdrawn') &&
     typeof input.noticeVersion === 'string' &&
     input.noticeVersion.length > 0 &&
     input.noticeVersion.length <= 128 &&
@@ -164,6 +167,10 @@ export function createAccountHandlers(
         : invalidInput(),
     [getMeetingChannel]: async (meetingId) =>
       isEntityId(meetingId) ? service.getMeeting(meetingId) : invalidInput(),
+    [getOwnAttendanceChannel]: async (meetingId) =>
+      isEntityId(meetingId)
+        ? service.getOwnAttendance(meetingId)
+        : invalidInput(),
     [getConsentNoticeChannel]: async (meetingId) =>
       isEntityId(meetingId)
         ? service.getConsentNotice(meetingId)

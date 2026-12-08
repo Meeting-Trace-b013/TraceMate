@@ -6,6 +6,7 @@ import type {
   MeetingCreate,
   MeetingParticipant,
   MeetingTransition,
+  OwnAttendance,
 } from '@tracemate/contracts';
 import { and, asc, eq, gt, sql } from 'drizzle-orm';
 import type { ApiDatabase } from '../../db/connection.js';
@@ -89,6 +90,31 @@ export async function getMeeting(
     .from(meetings)
     .where(meetingScope(id, projectId));
   return row ? toMeeting(row) : undefined;
+}
+
+export async function getOwnAttendance(
+  database: ApiDatabase,
+  id: string,
+  projectId: string,
+  userId: string,
+): Promise<OwnAttendance | undefined> {
+  const [row] = await database
+    .select({ meetingStatus: meetings.status, participant: participants })
+    .from(meetings)
+    .leftJoin(
+      participants,
+      and(
+        eq(participants.meetingId, meetings.id),
+        eq(participants.projectId, meetings.projectId),
+        eq(participants.userId, userId),
+      ),
+    )
+    .where(meetingScope(id, projectId));
+  if (!row) return undefined;
+  return {
+    meetingStatus: row.meetingStatus,
+    participant: row.participant ? toParticipant(row.participant) : null,
+  };
 }
 
 export async function listMeetings(
