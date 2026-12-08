@@ -20,15 +20,18 @@ Member laptops  ──HTTPS──▶  Cloudflare Tunnel  ──▶  Leader's lap
 | `redis`         | Reserved for worker queues. The API does not use it yet                  | `infra:up`, `deploy:up`   |
 | `migrate`       | One-shot `node dist/db/migrate-cli.js`. The API starts only if it passes | `deploy:up`               |
 | `api`           | Fastify API with FFmpeg for FLAC validation                              | `deploy:up`               |
-| `tunnel-quick`  | Temporary `https://<random>.trycloudflare.com` address                   | `deploy:tunnel -- quick`  |
+| `tunnel-quick`  | Temporary `https://<random>.trycloudflare.com` address                   | `deploy:quick -- tunnel`  |
 | `tunnel-stable` | Stable address through a named tunnel (needs a domain)                   | `deploy:tunnel -- stable` |
 | Python workers  | **Not deployed.** See [Worker boundary](#worker-boundary)                | —                         |
 
-Only `127.0.0.1` ports are published: PostgreSQL, Redis and the API (for local checks). The tunnel connects to `api:3000` on the private Docker network, so no port is opened to your network or the internet.
+| Mode                     | Compose project       | Local API on the host             | Remote access                                                            |
+| ------------------------ | --------------------- | --------------------------------- | ------------------------------------------------------------------------ |
+| Secure staging (default) | `tracemate-server`    | Mac staging uses `127.0.0.1:3217` | Named Tunnel gated by Cloudflare Access. Loopback-only until configured. |
+| Disposable development   | `tracemate-quick-dev` | `127.0.0.1:3227` by default       | Temporary Quick Tunnel, started explicitly.                              |
 
-The server stack is its own Compose project (`tracemate-server`) with its own volumes and password file (`infra/.env.server`). It does not touch the development database that `npm run infra:up` starts. Both publish the same loopback ports, so run only one at a time: `npm run infra:down` or `npm run deploy:down` first.
+The modes use separate Docker networks, database credentials, PostgreSQL, Redis, audio and JWT key volumes, and API image tags. The development overlay gives its API the `quick-api` network alias and publishes no PostgreSQL or Redis ports. Secure staging retains its existing loopback PostgreSQL and Redis ports (15479 and 16479 on the Mac). The Quick Tunnel service exists only in the development overlay. Nightly backups still target the secure staging project. Keep using the dedicated staging checkout to operate the Mac deployment.
 
-## First-time setup (Windows PowerShell)
+## Start secure staging (default)
 
 1. Install and start Docker Desktop (WSL 2 backend). Check `docker version`.
 2. In the repository root:
@@ -56,57 +59,119 @@ This builds the image, waits for PostgreSQL, applies migrations, then starts the
 Invoke-RestMethod http://127.0.0.1:3000/api/v1/health
 ```
 
-## Remote access with a temporary tunnel (no account)
+## Development mode without a domain
 
-```powershell
-npm run deploy:tunnel -- quick
-npm run deploy:url
+Start Docker Desktop. Use Docker Compose 2.24.4 or later for the development overlay. On macOS or PowerShell, from the checkout with both modes:
+
+```sh
+npm run deploy:quick -- up
+npm run deploy:quick -- tunnel
+npm run deploy:quick -- url
 ```
 
-`deploy:url` prints an address like `https://random-words.trycloudflare.com`. Check it, then give it to members:
+`up` creates an ignored `infra/.env.quick` with a generated password, starts the isolated stack, and checks it on loopback. Keep this file with the checkout you use for development mode so its password stays aligned with its volumes. Set `API_PORT` in the file if port 3227 is occupied. `tunnel` publishes only the development API. If the URL is still being issued, rerun `url` in a few seconds. Verify HTTPS before sharing the address:
 
-```powershell
+```sh
 npm run deploy:check -- https://random-words.trycloudflare.com
 ```
 
-A member sets the address before starting the desktop app (the app accepts an HTTPS or a loopback HTTP origin only, with no path):
+Use disposable credentials and synthetic test data. The temporary address allows public access to the development API and changes when its connector restarts. A Quick Tunnel needs no domain or Cloudflare account. [Cloudflare Quick Tunnel limits](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/)
 
-```powershell
-$env:TRACEMATE_API_URL = "https://random-words.trycloudflare.com"
-npm run dev:desktop
+Run `npm run deploy:quick -- status` to see only development services. Run `npm run deploy:quick -- down` when the rehearsal ends. This closes the tunnel and stops the development stack. Its disposable volumes are kept for the next session, and secure staging continues independently.
+
+### Connect teammates on macOS or Windows
+
+Use the same TraceMate revision as the host. Run `npm ci` and `npm run build` once from the checkout. Substitute the HTTPS origin you were given. Use a separate Electron profile per hostname so switching servers keeps existing session tokens in their original profile. For secure staging, connect the enrolled Cloudflare One Client first.
+
+**macOS**
+
+```sh
+./node_modules/.bin/install-electron
+export TRACEMATE_API_URL=https://random-words.trycloudflare.com
+profile="$HOME/Library/Application Support/TraceMate Remote/${TRACEMATE_API_URL#https://}"
+mkdir -p -m 700 "$profile"
+env -u ELECTRON_RUN_AS_NODE ./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron \
+  ./apps/desktop "--user-data-dir=$profile"
 ```
 
-A sign-in screen field for the address is not built yet (FR-037 desktop part, follow-up).
+**Windows PowerShell**
 
-### Limits of the temporary address
+```powershell
+.\node_modules\.bin\install-electron.cmd
+$env:TRACEMATE_API_URL = 'https://random-words.trycloudflare.com'
+Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
+$profile = Join-Path $env:LOCALAPPDATA "TraceMate Remote\$(([uri]$env:TRACEMATE_API_URL).Host)"
+New-Item -ItemType Directory -Force -Path $profile | Out-Null
+.\node_modules\electron\dist\electron.exe .\apps\desktop "--user-data-dir=$profile"
+```
 
-- The address changes every time `tunnel-quick` restarts, including after a laptop restart. Run `npm run deploy:url` again and send the new address to members. They restart the app with the new `TRACEMATE_API_URL`. Accounts, projects and sessions are unaffected because they live in the API and database, not in the address.
-- Cloudflare gives quick tunnels no uptime guarantee. Use them for development and rehearsals.
-- Do not put real participants' data behind it yet. Login rate limiting (Task 4.3) is not implemented, so the address must carry test data only until it is.
+Register a disposable account in the development app. For a shared project, give its owner the test account email so they can add it on the same server. Sign in again with a fresh profile after a Quick Tunnel hostname change.
 
-## Stable address (needs a Cloudflare account and a domain)
+## Stable HTTPS with team-only Cloudflare Access
 
-The stable address keeps the same name across restarts. It needs a free Cloudflare account and a domain whose DNS is managed in Cloudflare. Cloudflare's menu names change, so follow the current [Cloudflare Tunnel guide](https://developers.cloudflare.com/tunnel/setup/) if a label differs.
+Use the existing `stable` Compose profile. The owner needs a Cloudflare account with a DNS zone for the domain and administrative access to Zero Trust. The Mac must stay connected and Docker Desktop must run. Keep the secure staging connector stopped while configuring the route.
 
-1. In the Cloudflare dashboard open **Zero Trust → Networks → Tunnels** and create a **Cloudflared** tunnel named `tracemate`.
-2. Copy the tunnel token it shows. Do not share it or commit it.
-3. In `infra/.env.server` set `TUNNEL_TOKEN=<token>`.
-4. In the tunnel's **Public hostname** tab add `api.<your-domain>` with service **HTTP** and URL `api:3000`.
-5. Start it: `npm run deploy:tunnel -- stable`.
-6. Check it: `npm run deploy:check -- https://api.<your-domain>`.
+1. In Cloudflare Zero Trust, create a **self-hosted Access application** for the exact HTTPS hostname, covering every path. Add an Allow policy for the seven approved identities using your identity provider or individual email addresses. Restrict device enrollment to the same approved identities and enable **Authenticate with Cloudflare One Client** for the application so Electron can call the API without a browser login redirect. Keep the operator Mac unenrolled while it runs the anonymous startup check. Leave out Bypass, Everyone and shared service credentials. Record the Access team name and application audience (AUD).
+2. Create a remotely managed Cloudflared tunnel. Publish that hostname with service **HTTP** at `api:3000`. In the route's origin settings enable **Protect with Access** and set the Access team and AUD. Verify the saved route requires Access JWT validation at the connector. Publish no other route to the API, PostgreSQL or Redis. [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/) · [Identity-gated tunnel](https://developers.cloudflare.com/reference-architecture/design-guides/identity-gated-edge/)
+3. Set `TUNNEL_TOKEN`, `TUNNEL_HOSTNAME` (hostname only), and `TUNNEL_ACCESS_TEAM` (the organization slug) in the staging checkout's private `infra/.env.server`. Enter the token directly into that file. Keep file permissions at 0600 on macOS and keep the token out of chat, logs and Git.
+4. Run `npm run deploy:tunnel -- stable` from the staging checkout. The command checks anonymous denial before and after starting the named connector. A failed post-start check stops the connector. The HTTP check verifies denial of anonymous health requests. The manually reviewed Access rules and connector AUD settings cover the full hostname.
+5. From an unenrolled connection, request `/api/v1/health` and `/api/v1/auth/accounts`; verify Access denies the API or redirects to the configured Access team login. An HTTPS health response from TraceMate is a failed acceptance check. From an enrolled laptop using an unapproved identity, verify that Access denies it. From approved Windows and macOS laptops, connect Cloudflare One Client and set `TRACEMATE_API_URL=https://<hostname>` with a new Electron profile. Verify HTTPS health, disposable TraceMate sign-in and project access. Confirm `deploy:status` shows only the named tunnel. Check the same hostname after a connector restart.
 
-Members use `https://api.<your-domain>` as `TRACEMATE_API_URL`. Stop `tunnel-quick` first if both are running. This path is documented but **not verified**: it needs credentials that the implementation environment did not have.
+If a denial check fails, stop the named connector with `npm run deploy:compose -- stop tunnel-stable`, correct Access and repeat. The host can still check the local API. Use of real participant data requires successful Access acceptance, Task 4.3 authentication limits, origin-bound desktop sessions, and approved withdrawal, retention and backup deletion behavior. Cloudflare Access controls who can reach staging. TraceMate still authenticates each account and enforces project membership.
+
+## Nightly PostgreSQL and audio backups
+
+The host backup command uses Docker and [age](https://age-encryption.org/). Install age on the Mac with `brew install age`. CI uses an isolated Linux Docker runner. Native Windows scheduling is outside this workflow. Use absolute paths in a private directory outside Git.
+
+```sh
+umask 077
+mkdir -p "$HOME/Library/Application Support/TraceMate Backup Key"
+identity="$HOME/Library/Application Support/TraceMate Backup Key/staging.age-key"
+age-keygen -o "$identity"
+export TRACEMATE_BACKUP_RECIPIENT="$(age-keygen -y "$identity")"
+backups="$HOME/Library/Application Support/TraceMate Staging/Backups"
+node scripts/deploy/backup.mjs create "$backups"
+```
+
+Generate an identity once. Keep the private key in approved recovery storage separately from the backup copies. The scheduled job uses its public recipient only. age 1.4 defaults to post-quantum recipients, which need age 1.4 or later for recovery. Use a trusted recovery host and a private identity file. The backup directory must be user-owned and private.
+
+The command gracefully stops the API, the stack's sole writer, before reading PostgreSQL and the ADR 018 audio volume. Schedule around meetings. The API resumes and must become healthy before the bundle is published. PostgreSQL and Redis stay up. Backups stream an encrypted PostgreSQL custom dump and an encrypted audio archive containing the volume identity and private file modes. A manifest binds the ordered ciphertext checksums. Backups only publish after both files complete, and a failed run removes its partial bundle. Use one publisher and protect access to the backup directory, including the manifest. The bundle omits the Redis queue, deployment credentials and JWT signing key. Recovery uses a fresh signing key and users sign in again.
+
+On the Mac, copy [the LaunchAgent example](../../scripts/deploy/org.tracemate.staging-backup.plist.example) to `~/Library/LaunchAgents/org.tracemate.staging-backup.plist`. Fill in the absolute Node and staging checkout paths, backup and log locations, and the public age recipient. Use absolute paths to Docker and age via the agent's `PATH`. Under the staging host user's login:
+
+```sh
+job="$HOME/Library/LaunchAgents/org.tracemate.staging-backup.plist"
+plutil -lint "$job"
+launchctl bootstrap "gui/$(id -u)" "$job"
+launchctl kickstart "gui/$(id -u)/org.tracemate.staging-backup"
+launchctl print "gui/$(id -u)/org.tracemate.staging-backup"
+```
+
+The example schedules 02:30 in the Mac's local time. Leave the user logged in and Docker Desktop running. A powered-off or logged-out Mac can miss the window. Inspect the last exit status, the private log and the age of the newest verified bundle. Copy complete bundles to an approved off-Mac location with restricted access and protected history. Keep a separate recovery copy of the identity. This workflow leaves retention and off-Mac synchronization to the operator. Confirm disk monitoring, alerts and an approved expiration policy before storing real recordings.
+
+If the Mac loses power or the backup process is forcibly killed while the API is down, confirm the job has stopped, inspect and remove its unique `tracemate-server-backup` container if it remains, and run `npm run deploy:compose -- start api`. Ignore `.pending-*` directories left by abrupt termination. Resume nightly backups only after the API is healthy.
+
+## Verify a restore in isolation
+
+Pass a specific completed backup folder and the private recovery identity:
+
+```sh
+node scripts/deploy/backup.mjs verify "/absolute/path/to/Backups/backup-TIMESTAMP-ID" "$identity"
+```
+
+The command checks both ciphertext hashes, decrypts into a fresh PostgreSQL 17 instance and a fresh audio volume, and verifies the schema, database-to-volume identity, audio file privacy, and size and SHA-256 for every database receipt, including quarantined audio. Its PostgreSQL container has no network or published ports. The default cleans up the temporary container and volumes. For recovery investigation, add `--keep` to retain a verified result. The command prints its generated names. Inspect it with `docker exec` and remove only those named drill resources when finished. Never point the tunnel at a drill. Bringing a restore into service requires a separately reviewed cutover and replay of applicable deletion or withdrawal decisions. The current policy and evidence use synthetic data only.
 
 ## Check that it works
 
 ```powershell
 npm run deploy:smoke
-npm run deploy:smoke -- https://random-words.trycloudflare.com
+# From an authorized client after named-host acceptance
+npm run deploy:smoke -- https://staging.your-domain.example
 ```
 
-The check registers two disposable accounts, signs in, rejects a missing token, creates a project, confirms an outsider gets 404, confirms the sign-in and database survive, and confirms no password or token appears in the service logs. It works against the local address or the tunnel address.
+The staging smoke check registers two disposable accounts, signs in, rejects a missing token, creates a project, confirms an outsider gets 404 and checks for passwords and tokens in service logs. Use the staging loopback address or an authorized named-tunnel connection. The CI job also runs the account smoke against the disposable stack on its own loopback port.
 
-## Stop and restart
+## Stop and restart secure staging
 
 ```powershell
 npm run deploy:status   # what is running
@@ -128,7 +193,7 @@ npm run deploy:up       # start again with the same data
 
 ## Verify without GitHub Actions
 
-When Actions is unavailable, `scripts/deploy/verify-local.ps1` runs the same checks as the CI deployment job on your own machine, plus lint, formatting, type-check, tests and build. It prints a PASS or FAIL table.
+When Actions is unavailable, run `scripts/deploy/verify-local.ps1` on a disposable Docker host for the original server smoke and restart checks, plus lint, formatting, type-check, tests and build. Follow the development and isolated restore checks in this guide for the newer coverage. It prints a PASS or FAIL table.
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/deploy/verify-local.ps1
@@ -161,11 +226,13 @@ Evidence below was produced on 2026-12-07 on the team leader's Windows laptop wi
 | Desktop app through the tunnel: create account, sign in, create a project, role shown as owner                                                                      | Verified manually on 2026-12-07                                                 |
 | Stable named tunnel                                                                                                                                                 | Externally dependent: needs a Cloudflare account and a domain                   |
 | Login rate limits                                                                                                                                                   | Not built (Task 4.3)                                                            |
-| Backups, restore and one-command launcher                                                                                                                           | Planned (Task 4.17)                                                             |
+| Encrypted backup and isolated restore                                                                                                                               | Implemented in Task 2.6. See the restore smoke check in the test strategy.      |
+| Installer and one-command startup/restart testing                                                                                                                   | Tasks 4.17 and 4.18 respectively.                                               |
 
-## Manual check from a second device
+## Manual development check from a second device
 
-1. Leader: run the steps above and `npm run deploy:url`.
-2. Member (another network, such as a phone hotspot): open `<address>/api/v1/health` in a browser. Expect `{"status":"ok",...}` and a lock icon.
-3. Member: set `TRACEMATE_API_URL`, start the desktop app, register a test account and sign in. Join no real meeting.
-4. Leader: run `npm run deploy:down`, then `deploy:up` and `deploy:tunnel -- quick`. The address changes. Member: confirm the old address fails, set the new one and sign in again with the same account.
+1. Start development mode and share the HTTPS URL from `npm run deploy:quick -- url`.
+2. From another network, open its `/api/v1/health` endpoint. Expect a valid TLS connection and `status: ok`.
+3. Launch the desktop using a profile for that hostname, register a disposable account and sign in.
+4. Run `npm run deploy:quick -- down` and confirm the old URL stops reaching TraceMate. Restart the development stack and tunnel, then sign in at the new hostname.
+5. Confirm the secure staging API status and its existing volumes are unaffected.

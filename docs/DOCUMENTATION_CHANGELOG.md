@@ -1,5 +1,13 @@
 # Documentation change history
 
+## 0.2.20 · 2026-12-08 · Separate development and secure staging deployment
+
+Added a separate Docker project and configuration for the disposable Quick Tunnel. Secure staging remains the default and retains the named-tunnel Access checks and encrypted nightly backups. Added an isolation check in the deployment workflow and documented teammate setup with separate desktop profiles. Named-host acceptance remains pending. [Deployment guide](development/DEPLOYMENT.md) · [ADR 019](decisions/019-leader-hosted-deployment.md)
+
+## 0.2.19 · 2026-12-08 · Task 2.6 deployment completion
+
+Recorded encrypted nightly backups and the isolated restore workflow, covering FR-037 delivery and part of NFR-007 verification. Added Cloudflare Access setup and fail-closed named-tunnel checks. Live named-host acceptance and production deletion and expiry policy remain open. The functional requirements and database schema are unchanged. [Deployment guide](development/DEPLOYMENT.md) · [ADR 019](decisions/019-leader-hosted-deployment.md) · [Test strategy](TEST_STRATEGY.md#server-deployment-verification)
+
 ## 0.2.18 · 2026-12-08 · Desktop recording consent and reliability
 
 Updated the desktop workflow and its verification evidence for FR-006 through FR-009 and FR-021. Added a read-only own-attendance API, fail-closed microphone authorization, cleanup on Stop, delivery and gap errors, and separate capture and elapsed durations. The approved functional requirements and database schema are unchanged. The [corrective checks](TEST_STRATEGY.md#desktop-recording-corrective-checks) describe pending physical-device verification. [ADR 022](decisions/022-recorder-core.md)

@@ -26,6 +26,7 @@
     "infra:status": "docker compose -f infra/docker-compose.yml ps",
     "deploy:init": "node scripts/deploy/deploy.mjs init",
     "deploy:up": "node scripts/deploy/deploy.mjs up",
+    "deploy:quick": "node scripts/deploy/deploy.mjs quick",
     "deploy:tunnel": "node scripts/deploy/deploy.mjs tunnel",
     "deploy:url": "node scripts/deploy/deploy.mjs url",
     "deploy:check": "node scripts/deploy/deploy.mjs check",

@@ -1,5 +1,8 @@
 /* global Response */
 
+import { spawnSync } from 'node:child_process';
+import process from 'node:process';
+import { URL, fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
   buildEnvFile,
@@ -9,9 +12,21 @@ import {
   parseEnv,
   parseTunnelUrl,
   validateDeployEnv,
+  verifyAccessGate,
 } from './deploy.mjs';
 
 describe('deployment helper', () => {
+  it('refuses to open the public Quick Tunnel using the staging command', () => {
+    const script = fileURLToPath(new URL('./deploy.mjs', import.meta.url));
+    const result = spawnSync(process.execPath, [script, 'tunnel', 'quick'], {
+      encoding: 'utf8',
+    });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(
+      'Staging uses only the protected named tunnel.',
+    );
+  });
+
   it('reads the newest quick tunnel address from logs', () => {
     const logs = [
       'INF |  https://first-one.trycloudflare.com  |',
@@ -39,13 +54,60 @@ describe('deployment helper', () => {
     );
   });
 
-  it('requires a tunnel token only for the stable tunnel', () => {
+  it('requires a token, custom hostname and Zero Trust team for the stable tunnel', () => {
     const values = { POSTGRES_PASSWORD: 'a'.repeat(32) };
+    const stable = { stable: true };
+    const configured = {
+      ...values,
+      TUNNEL_TOKEN: 'x',
+      TUNNEL_HOSTNAME: 'staging.example.test',
+      TUNNEL_ACCESS_TEAM: 'trace-team',
+    };
     expect(validateDeployEnv(values)).toEqual([]);
-    expect(validateDeployEnv(values, { stable: true })).toHaveLength(1);
-    expect(
-      validateDeployEnv({ ...values, TUNNEL_TOKEN: 'x' }, { stable: true }),
-    ).toEqual([]);
+    expect(validateDeployEnv(values, stable)).toHaveLength(3);
+    expect(validateDeployEnv(configured, stable)).toEqual([]);
+    for (const host of [
+      'temporary.trycloudflare.com',
+      'https://staging.example.test',
+      'abc/path',
+      'abc.example.test:8443',
+    ]) {
+      expect(
+        validateDeployEnv({ ...configured, TUNNEL_HOSTNAME: host }, stable),
+      ).toHaveLength(1);
+    }
+  });
+
+  it('requires denial or the expected Access challenge without following it', async () => {
+    const check = (status, location) =>
+      verifyAccessGate(
+        'staging.example.test',
+        'trace-team',
+        async (url, init) => {
+          expect(url).toBe('https://staging.example.test/api/v1/health');
+          expect(init.redirect).toBe('manual');
+          return new Response(null, {
+            status,
+            headers: location ? { location } : {},
+          });
+        },
+      );
+    await expect(
+      check(
+        302,
+        'https://trace-team.cloudflareaccess.com/cdn-cgi/access/login/staging.example.test',
+      ),
+    ).resolves.toBe(true);
+    await expect(check(403)).resolves.toBe(true);
+    await expect(check(401)).resolves.toBe(true);
+    await expect(
+      check(
+        302,
+        'https://different.cloudflareaccess.com/cdn-cgi/access/login/staging.example.test',
+      ),
+    ).resolves.toBe(false);
+    await expect(check(200)).resolves.toBe(false);
+    await expect(check(502)).resolves.toBe(false);
   });
 
   it('writes the generated password and keeps the other settings', () => {

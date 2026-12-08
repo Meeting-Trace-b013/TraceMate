@@ -101,19 +101,9 @@ services:
   #   build: { context: .., dockerfile: services/speech-worker/Dockerfile }
   #   depends_on: { api: { condition: service_healthy } }
 
-  # Temporary https://<random>.trycloudflare.com address. No account is needed.
-  tunnel-quick:
-    image: cloudflare/cloudflared:2026.5.0
-    profiles: [quick]
-    command: ['tunnel', '--no-autoupdate', '--url', 'http://api:3000']
-    restart: unless-stopped
-    depends_on:
-      api:
-        condition: service_healthy
-
   # Stable address through a named tunnel. Needs a Cloudflare account and TUNNEL_TOKEN.
   tunnel-stable:
-    image: cloudflare/cloudflared:2026.5.0
+    image: cloudflare/cloudflared:2026.12.0
     profiles: [stable]
     command: ['tunnel', '--no-autoupdate', 'run']
     environment:
