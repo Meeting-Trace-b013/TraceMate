@@ -42,7 +42,6 @@ import {
   createPermissionRequestHandler,
   isTrustedIpcSender,
 } from './permissions';
-import { createChunkStore } from './recorder/chunk-store';
 import { readChunkDurationMs } from './recorder/config';
 import {
   authorizationCheckIntervalMs,
@@ -57,6 +56,7 @@ import {
   createRecorderService,
   type RecorderService,
 } from './recorder/recorder-service';
+import { createRecordingStore } from './recorder/recording-store';
 import {
   canEncryptSessions,
   createEncryptedVault,
@@ -183,8 +183,9 @@ async function launch(): Promise<void> {
         },
       })
     : createMemoryVault();
+  const apiOrigin = resolveApiOrigin();
   const signedInAccounts = createAccountService({
-    transport: createApiTransport({ origin: () => resolveApiOrigin() }),
+    transport: createApiTransport({ origin: () => apiOrigin }),
     vault,
   });
 
@@ -194,21 +195,22 @@ async function launch(): Promise<void> {
   );
   const authorization = createRecordingAuthorization(
     signedInAccounts,
+    apiOrigin?.origin ?? null,
     (message) => {
       broadcast(microphoneAuthorizationLostChannel, message);
       void recorder.stop('authorization-lost');
     },
   );
+  const store = createRecordingStore({
+    root: join(app.getPath('userData'), 'recordings'),
+    platform: process.platform,
+  });
+  // Allow sign-in and meeting access even if recording storage is unavailable.
+  // Starting a recording retries initialization and returns a storage error.
+  void store.initialize().catch(() => undefined);
   const recorder = createRecorderService({
-    store: createChunkStore({
-      root: join(app.getPath('userData'), 'recordings'),
-      platform: process.platform,
-    }),
+    store,
     authorization,
-    currentUserId: async () => {
-      const state = await signedInAccounts.getSession();
-      return state.status === 'signed-in' ? state.session.user.id : null;
-    },
     chunkDuration: readChunkDurationMs(process.env.TRACEMATE_RECORDER_CHUNK_MS),
   });
 
@@ -324,16 +326,30 @@ async function launch(): Promise<void> {
   );
 
   // An orderly quit waits for the open chunk to be sealed.
+  let quitting = false;
   let sealedForQuit = false;
   app.on('before-quit', (event) => {
-    authorization.clear();
-    if (sealedForQuit || recorder.snapshot().status === 'idle') return;
+    if (sealedForQuit) return;
     event.preventDefault();
-    sealedForQuit = true;
-    void recorder.stop('app-quit').finally(() => app.quit());
+    if (quitting) return;
+    quitting = true;
+    authorization.clear();
+    void recorder
+      .stop('app-quit')
+      .then(() => store.close())
+      .catch(() => undefined)
+      .finally(() => {
+        sealedForQuit = true;
+        app.quit();
+      });
   });
 
   await openWindow(recorder, authorization.clear);
+  app.on('second-instance', () => {
+    const [window] = BrowserWindow.getAllWindows();
+    if (window?.isMinimized()) window.restore();
+    window?.focus();
+  });
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
       void openWindow(recorder, authorization.clear).catch(reportLaunchError);
@@ -341,7 +357,12 @@ async function launch(): Promise<void> {
   });
 }
 
-void launch().catch(reportLaunchError);
+// Reconciliation and recording writes must have one owner per profile.
+if (app.requestSingleInstanceLock()) {
+  void launch().catch(reportLaunchError);
+} else {
+  app.quit();
+}
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();

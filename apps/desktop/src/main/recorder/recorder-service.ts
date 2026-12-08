@@ -15,10 +15,15 @@ import {
   type RecordingStarted,
   type StartRecordingInput,
 } from '../../recorder';
-import type { ChunkStore, SessionFolder } from './chunk-store';
+import { errorCode } from './chunk-store';
 import { createChunker, type Chunker, type PcmChunk } from './chunker';
 import type { ChunkDurationSetting } from './config';
 import type { createRecordingAuthorization } from './consent-gate';
+import type {
+  RecordingIdentity,
+  RecordingSessionWriter,
+  RecordingStore,
+} from './recording-store';
 
 /** A saved chunk as main sees it. The path never reaches the renderer. */
 export interface SavedRecordingChunk extends RecordingChunk {
@@ -26,12 +31,11 @@ export interface SavedRecordingChunk extends RecordingChunk {
 }
 
 export interface RecorderServiceOptions {
-  store: ChunkStore;
+  store: RecordingStore;
   authorization: Pick<
     ReturnType<typeof createRecordingAuthorization>,
-    'refresh' | 'valid'
+    'refresh' | 'currentIdentity'
   >;
-  currentUserId(): Promise<string | null>;
   monotonicNow?: () => number;
   chunkDuration: ChunkDurationSetting;
   /** Wall clock in milliseconds since the epoch. */
@@ -111,10 +115,32 @@ const storageError: RecorderError = {
     'TraceMate could not save audio on this computer, so recording stopped. Audio saved before then is kept.',
 };
 
+function describeStorageFailure(
+  error: unknown,
+  starting = false,
+): RecorderError {
+  const code = errorCode(error);
+  const sqliteFull =
+    error instanceof Error && 'errcode' in error && error.errcode === 13;
+  return code === 'ENOSPC' || code === 'EDQUOT' || sqliteFull
+    ? {
+        kind: 'storage',
+        message:
+          'This computer is out of space for recordings. Free some space and try again.',
+      }
+    : starting
+      ? {
+          kind: 'storage',
+          message:
+            'TraceMate could not open recording storage on this computer.',
+        }
+      : storageError;
+}
+
 interface ActiveSession {
   id: string;
-  participantId: string;
-  folder: SessionFolder;
+  identity: RecordingIdentity;
+  writer: RecordingSessionWriter;
   chunker: Chunker;
   chunkDurationMs: number;
   openedAt: number;
@@ -134,14 +160,12 @@ function fail(kind: DesktopError['kind'], message: string) {
 /**
  * The recorder core in main (Task 2.9). The renderer captures and resamples
  * the microphone and sends 16 kHz PCM here. This service cuts it into chunks,
- * encodes each as FLAC, writes it atomically to the account's private folder
- * and reports each saved chunk with its intake metadata. Saved chunks are
- * kept whatever ends the session.
+ * encodes each as FLAC and reports each chunk after its file and journal row
+ * have been committed.
  */
 export function createRecorderService({
   store,
   authorization,
-  currentUserId,
   monotonicNow = () => performance.now(),
   chunkDuration,
   now = () => Date.now(),
@@ -154,7 +178,7 @@ export function createRecorderService({
   let status: RecorderSnapshot['status'] = 'idle';
   let session: ActiveSession | null = null;
   let last: RecorderSnapshot = idleRecorderSnapshot;
-  let starting: Promise<unknown> | null = null;
+  let starting: Promise<DesktopResult<RecordingStarted>> | null = null;
   let stopping: Promise<RecorderSnapshot> | null = null;
   let pendingStop: RecorderStopReason | null = null;
   let stoppingReason: RecorderStopReason | null = null;
@@ -162,7 +186,7 @@ export function createRecorderService({
   function summary(active: ActiveSession): RecordingSessionSummary {
     return {
       sessionId: active.id,
-      participantId: active.participantId,
+      participantId: active.identity.participantId,
       startedAt: active.startedAt,
       clockUncertaintyMs: active.clockUncertaintyMs,
       chunkDurationMs: active.chunkDurationMs,
@@ -203,7 +227,21 @@ export function createRecorderService({
         if (bytes.byteLength > maxChunkBytes) {
           throw new Error('An encoded chunk exceeds the upload limit.');
         }
-        const saved = await active.folder.writeChunk(chunk.sequence, bytes);
+        const { startedAt, clockUncertaintyMs } = active;
+        if (startedAt === null || clockUncertaintyMs === null) {
+          throw new Error('Recording start time is missing.');
+        }
+        const saved = await active.writer.writeChunk(
+          {
+            sequence: chunk.sequence,
+            startOffsetMs: chunk.startOffsetMs,
+            durationMs: chunk.durationMs,
+            sampleCount: chunk.samples.length,
+            startedAt,
+            clockUncertaintyMs,
+          },
+          bytes,
+        );
         active.chunksSaved += 1;
         const event: SavedRecordingChunk = {
           sessionId: active.id,
@@ -218,9 +256,9 @@ export function createRecorderService({
         for (const listener of chunkListeners) listener(event);
         emit();
       })
-      .catch(() => {
+      .catch((error: unknown) => {
         // Later chunks are skipped; the chunks already saved stay valid.
-        active.error = storageError;
+        active.error = describeStorageFailure(error);
         void stop('storage-failed', active.id);
       });
   }
@@ -235,6 +273,13 @@ export function createRecorderService({
     const final = active.chunker.flush();
     if (final) enqueue(active, final);
     await active.writes;
+    let finalReason = active.error ? ('storage-failed' as const) : reason;
+    try {
+      active.writer.finish(new Date(now()).toISOString(), finalReason);
+    } catch (error) {
+      active.error ??= describeStorageFailure(error);
+      finalReason = 'storage-failed';
+    }
     last = {
       status: 'idle',
       session: summary(active),
@@ -242,7 +287,7 @@ export function createRecorderService({
       recordedMs: Math.floor(
         active.chunker.totalSamples / samplesPerMillisecond,
       ),
-      stopReason: reason,
+      stopReason: finalReason,
       error: active.error ?? stopErrors[reason] ?? null,
     };
     session = null;
@@ -256,30 +301,38 @@ export function createRecorderService({
     input: StartRecordingInput,
     durationMs: number,
   ): Promise<DesktopResult<RecordingStarted>> {
-    const userId = await currentUserId();
-    if (!userId) return fail('signed-out', 'Sign in to record.');
     const verified = await authorization.refresh(input.participantId);
     if (!verified.ok) return verified;
-    if (
-      userId !== (await currentUserId()) ||
-      !authorization.valid(input.participantId)
-    ) {
+    try {
+      await store.initialize();
+    } catch (error) {
+      return fail('storage', describeStorageFailure(error, true).message);
+    }
+    if (pendingStop)
+      return fail('conflict', 'Recording stopped before it began.');
+    const identity = verified.value;
+    if (authorization.currentIdentity(input.participantId) !== identity) {
       return fail(
         'forbidden',
         'TraceMate could not verify recording authorization.',
       );
     }
     const id = newSessionId();
-    let folder: SessionFolder;
+    let writer: RecordingSessionWriter;
     try {
-      folder = await store.openSession(userId, id);
-    } catch {
-      return fail('storage', storageError.message);
+      writer = store.openSession({
+        ...identity,
+        id,
+        openedAt: new Date(now()).toISOString(),
+        chunkDurationMs: durationMs,
+      });
+    } catch (error) {
+      return fail('storage', describeStorageFailure(error, true).message);
     }
     session = {
       id,
-      participantId: input.participantId.toLowerCase(),
-      folder,
+      identity,
+      writer,
       chunker: createChunker(durationMs * samplesPerMillisecond),
       chunkDurationMs: durationMs,
       openedAt: monotonicNow(),
@@ -326,7 +379,7 @@ export function createRecorderService({
     checkCaptureGap() {
       const active = session;
       if (status !== 'recording' || !active) return;
-      if (!authorization.valid(active.participantId)) {
+      if (authorization.currentIdentity() !== active.identity) {
         void stop('authorization-lost', active.id);
         return;
       }
@@ -361,18 +414,15 @@ export function createRecorderService({
       const result = await opening;
       starting = null;
       if (!result.ok) {
+        if (pendingStop) {
+          last = { ...idleRecorderSnapshot, stopReason: pendingStop };
+          pendingStop = null;
+        }
         status = 'idle';
         emit();
         return result;
       }
       emit();
-      if (pendingStop) {
-        // Stopped while the folder was opening: close the empty session.
-        const reason = pendingStop;
-        pendingStop = null;
-        await stop(reason, result.value.sessionId);
-        return fail('conflict', 'Recording stopped before it began.');
-      }
       return result;
     },
     append(sessionId, samples) {
@@ -383,7 +433,7 @@ export function createRecorderService({
       if (samples.length === 0 || samples.length > maxAudioBatchSamples) {
         return false;
       }
-      if (!authorization.valid(active.participantId)) {
+      if (authorization.currentIdentity() !== active.identity) {
         void stop('authorization-lost', active.id);
         return false;
       }

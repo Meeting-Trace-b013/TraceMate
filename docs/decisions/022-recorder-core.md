@@ -29,7 +29,7 @@ Main encodes each chunk with the in-house native FLAC encoder in `@tracemate/sha
 
 ## Local storage
 
-Main writes chunks under `userData/recordings/<account-id>/<session-id>/` as `000000.flac`, `000001.flac` and so on. Account and session IDs must be lowercase canonical UUIDs. Folders are created with mode 0700 and files with mode 0600 on POSIX systems. Each write goes to `<name>.partial`, is flushed with `fsync`, renamed atomically, and the directory is synced where the platform supports it. Windows skips the directory sync. An existing chunk is never overwritten. A failed write removes its temporary file.
+In Task 2.9, main writes chunks under `userData/recordings/<account-id>/<session-id>/` as `000000.flac`, `000001.flac` and so on. Account and session IDs must be lowercase canonical UUIDs. Folders are created with mode 0700 and files with mode 0600 on POSIX systems. Each write goes to `<name>.partial`, is flushed with `fsync`, renamed atomically, and the directory is synced where the platform supports it. Windows skips the directory sync. An existing chunk is never overwritten. A failed write removes its temporary file. Task 2.10 changes the layout and retains interrupted writes for verification. [ADR 023](023-recording-persistence.md)
 
 ## Consent gate
 
@@ -52,7 +52,7 @@ Stop closes the preview and capture streams. Rejected, failed, or stalled PCM de
 
 ## Risks and open details
 
-- Tasks 2.10 and 2.11 add the SQLite journal, Pause and Resume, crash recovery and unplug recovery. Until then a crash can leave a `.partial` file or lose the open chunk, and saved chunks are not yet journaled.
+- Task 2.10 adds the SQLite journal and file reconciliation. Pause, Resume and interrupted-session handling are later tasks. Samples buffered only in memory may be lost on a forced exit.
 - Task 3.6 uploads saved chunks. Local session IDs are not API recording-session IDs, so the upload step must open an API session with the stored estimate and map the sequences.
 - Local encryption, storage quotas and deletion after upload remain open.
 - Smart Mute (Task 3.9) does not yet pause this recorder.

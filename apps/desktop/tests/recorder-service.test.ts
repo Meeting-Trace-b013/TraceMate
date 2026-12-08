@@ -2,13 +2,14 @@ import { execFile, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  createChunkStore,
-  type ChunkStore,
-} from '../src/main/recorder/chunk-store';
+  createRecordingStore,
+  type RecordingStore,
+} from '../src/main/recorder/recording-store';
 import { readChunkDurationMs } from '../src/main/recorder/config';
 
 import {
@@ -18,27 +19,47 @@ import {
   type SavedRecordingChunk,
 } from '../src/main/recorder/recorder-service';
 import type { RecorderSnapshot } from '../src/recorder';
-import { otherUserId, participantId, userId } from './fakes/api';
+import { meetingId, otherUserId, participantId, userId } from './fakes/api';
 import { tone } from './fakes/audio';
 
 const sessionId = '9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d';
+const identity = {
+  apiOrigin: 'https://meet.example',
+  accountId: userId,
+  meetingId,
+  participantId,
+};
 const clock = Date.parse('2026-12-08T10:00:00.000Z');
 const digest = (data: Uint8Array) =>
   createHash('sha256').update(data).digest('hex');
 
 describe('recorder service', () => {
   let root: string;
+  let stores: ReturnType<typeof createRecordingStore>[];
+
+  function realStore() {
+    const store = createRecordingStore({
+      root: join(root, 'recordings'),
+      platform: process.platform,
+    });
+    stores.push(store);
+    return store;
+  }
 
   beforeEach(async () => {
+    stores = [];
     root = await mkdtemp(join(tmpdir(), 'tracemate-recorder-'));
   });
 
   afterEach(async () => {
+    for (const store of stores) await store.close();
     await rm(root, { recursive: true, force: true });
   });
 
   function setup(
-    overrides: Partial<RecorderServiceOptions> = {},
+    overrides: Partial<RecorderServiceOptions> & {
+      accountId?: string | null;
+    } = {},
     consent: 'granted' | 'declined' | 'pending' | 'withdrawn' = 'granted',
   ) {
     let authorized = consent === 'granted';
@@ -47,27 +68,28 @@ describe('recorder service', () => {
         authorized = false;
       },
     };
-    const currentUserId = overrides.currentUserId ?? (async () => userId);
+    const accountId = 'accountId' in overrides ? overrides.accountId : userId;
     const authorization: RecorderServiceOptions['authorization'] = {
       async refresh(id) {
-        return authorized &&
-          id === participantId &&
-          (await currentUserId()) === userId
-          ? { ok: true, value: null }
+        if (!accountId)
+          return {
+            ok: false,
+            error: { kind: 'signed-out', message: 'Sign in.' },
+          };
+        return authorized && id === participantId && accountId === userId
+          ? { ok: true, value: identity }
           : {
               ok: false,
               error: { kind: 'forbidden', message: 'Consent required.' },
             };
       },
-      valid: () => authorized,
+      currentIdentity: () => (authorized ? identity : null),
     };
-    const store =
-      overrides.store ?? createChunkStore({ root, platform: process.platform });
+    const store = overrides.store ?? realStore();
     const openSession = vi.spyOn(store, 'openSession');
     const recorder = createRecorderService({
       store,
       authorization,
-      currentUserId: async () => userId,
       chunkDuration: { ok: true, value: 1_000 },
       now: () => clock,
       newSessionId: () => sessionId,
@@ -116,12 +138,12 @@ describe('recorder service', () => {
       unseen.recorder.start({ participantId, deviceId: 'default' }),
     ).resolves.toMatchObject({ ok: false, error: { kind: 'forbidden' } });
 
-    const other = setup({ currentUserId: async () => otherUserId });
+    const other = setup({ accountId: otherUserId });
     await expect(
       other.recorder.start({ participantId, deviceId: 'default' }),
     ).resolves.toMatchObject({ ok: false, error: { kind: 'forbidden' } });
 
-    const signedOut = setup({ currentUserId: async () => null });
+    const signedOut = setup({ accountId: null });
     await expect(
       signedOut.recorder.start({ participantId, deviceId: 'default' }),
     ).resolves.toMatchObject({ ok: false, error: { kind: 'signed-out' } });
@@ -212,7 +234,7 @@ describe('recorder service', () => {
       },
     ]);
 
-    const folder = join(root, userId, sessionId);
+    const folder = dirname(chunks[0]!.path);
     expect((await readdir(folder)).sort()).toEqual([
       '000000.flac',
       '000001.flac',
@@ -267,21 +289,24 @@ describe('recorder service', () => {
       error: { kind: 'device-lost' },
     });
     expect(stopped.error?.message).toMatch(/disconnected/u);
-    expect(await readdir(join(root, userId, sessionId))).toHaveLength(2);
+    expect(await readdir(dirname(chunks[0]!.path))).toHaveLength(2);
   });
 
   it('stops on a storage failure, keeps earlier chunks and drops later audio', async () => {
-    const real = createChunkStore({ root, platform: process.platform });
+    const real = realStore();
     let writes = 0;
-    const store: ChunkStore = {
-      async openSession(account, session) {
-        const folder = await real.openSession(account, session);
+    const store: RecordingStore = {
+      ...real,
+      openSession(input) {
+        const writer = real.openSession(input);
         return {
-          path: folder.path,
-          writeChunk: (sequence, bytes) =>
+          ...writer,
+          writeChunk: (chunk, bytes) =>
             ++writes === 2
-              ? Promise.reject(new Error('disk full'))
-              : folder.writeChunk(sequence, bytes),
+              ? Promise.reject(
+                  Object.assign(new Error('disk full'), { code: 'ENOSPC' }),
+                )
+              : writer.writeChunk(chunk, bytes),
         };
       },
     };
@@ -297,10 +322,17 @@ describe('recorder service', () => {
       error: { kind: 'storage' },
     });
     expect(snapshots.at(-1)?.status).toBe('idle');
+    expect(recorder.snapshot().error?.message).toMatch(/out of space/u);
+    using db = new DatabaseSync(join(root, 'recordings/v1/journal.sqlite'), {
+      readOnly: true,
+    });
+    expect(
+      db.prepare('SELECT stop_reason FROM recording_sessions').get(),
+    ).toEqual({
+      stop_reason: 'storage-failed',
+    });
     expect(recorder.append(sessionId, tone(1_600, 500))).toBe(false);
-    expect(await readdir(join(root, userId, sessionId))).toEqual([
-      '000000.flac',
-    ]);
+    expect(await readdir(dirname(chunks[0]!.path))).toEqual(['000000.flac']);
   });
 
   it('allows one session at a time and refuses a misconfigured chunk length', async () => {
@@ -339,14 +371,15 @@ describe('recorder service', () => {
     });
   });
 
-  it('closes a session stopped while its folder was opening', async () => {
-    const real = createChunkStore({ root, platform: process.platform });
+  it('does not open a session when stopped while storage initializes', async () => {
+    const real = realStore();
     const opening: { release: (() => void) | null } = { release: null };
-    const store: ChunkStore = {
-      openSession: (account, session) =>
-        new Promise((resolve) => {
-          opening.release = () => resolve(real.openSession(account, session));
-        }),
+    const store: RecordingStore = {
+      ...real,
+      initialize: () =>
+        new Promise<void>((resolve) => {
+          opening.release = resolve;
+        }).then(real.initialize),
     };
     const { recorder } = setup({ store });
     const started = recorder.start({ participantId, deviceId: 'default' });
@@ -364,6 +397,22 @@ describe('recorder service', () => {
       stopReason: 'window-closed',
     });
     expect(recorder.append(sessionId, tone(1_600, 440))).toBe(false);
+  });
+
+  it('rechecks the exact authorization lease before opening the journal session', async () => {
+    const real = realStore();
+    const replacement = { ...identity, meetingId: otherUserId };
+    const { recorder, openSession } = setup({
+      store: real,
+      authorization: {
+        refresh: async () => ({ ok: true, value: identity }),
+        currentIdentity: () => replacement,
+      },
+    });
+    await expect(
+      recorder.start({ participantId, deviceId: 'default' }),
+    ).resolves.toMatchObject({ ok: false, error: { kind: 'forbidden' } });
+    expect(openSession).not.toHaveBeenCalled();
   });
 
   it('ignores a stop for another session and a stop when idle', async () => {
@@ -399,15 +448,15 @@ const hasFfmpeg = spawnSync('ffmpeg', ['-version']).status === 0;
 describe.skipIf(!hasFfmpeg)('recorder chunks decoded by FFmpeg', () => {
   it('decodes every saved chunk on its own back to the captured samples', async () => {
     const root = await mkdtemp(join(tmpdir(), 'tracemate-recorder-ffmpeg-'));
+    const store = createRecordingStore({ root, platform: process.platform });
     try {
       const chunks: SavedRecordingChunk[] = [];
       const recorder = createRecorderService({
-        store: createChunkStore({ root, platform: process.platform }),
+        store,
         authorization: {
-          refresh: async () => ({ ok: true, value: null }),
-          valid: () => true,
+          refresh: async () => ({ ok: true, value: identity }),
+          currentIdentity: () => identity,
         },
-        currentUserId: async () => userId,
         chunkDuration: { ok: true, value: 2_000 },
         newSessionId: () => sessionId,
       });
@@ -453,6 +502,7 @@ describe.skipIf(!hasFfmpeg)('recorder chunks decoded by FFmpeg', () => {
         expect(Math.ceil(decoded.length / 16)).toBe(chunk.durationMs);
       }
     } finally {
+      await store.close();
       await rm(root, { recursive: true, force: true });
     }
   });

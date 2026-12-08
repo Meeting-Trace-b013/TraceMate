@@ -135,6 +135,8 @@ jobs:
         run: npm test
       - name: Build
         run: npm run build
+      - name: Verify SQLite from a packaged Electron runtime
+        run: npm run test:package -w @tracemate/desktop
 
   database:
     name: PostgreSQL and Redis integration
