@@ -141,7 +141,7 @@ Expected result: no audio is captured or saved before the participant agrees, no
 
 The [migration tests](../apps/desktop/tests/recording-database.test.ts) exercise a real SQLite schema, transaction rollback and unsupported versions. The [store tests](../apps/desktop/tests/recording-store.test.ts) use a disposable on-disk journal and synthetic FLAC. They verify reopen, account and origin isolation, identical and conflicting retries, interrupted writes, missing and damaged bytes, orphan retention and a failed database publish. The [recorder service tests](../apps/desktop/tests/recorder-service.test.ts) exercise the normal start, batch delivery and stop paths with fake inputs, including revocation during startup and visible storage failures.
 
-After `npm run build`, run `npm run test:package -w @tracemate/desktop` on macOS or Windows. CI does both. The smoke packages the built app in the standard Electron ASAR layout, starts it with a temporary profile and reads the migrated journal schema. It exercises Electron's built-in SQLite binding and uses no input device. On 2026-12-08 it passed locally on macOS 26.7.3 (25G342), arm64, Electron 45.6.0. The [macOS Electron run](design/recording-persistence/README.md) exercised recording, orderly quit, restart and the storage error with synthetic input. See the task PR for Windows and physical-device status.
+After `npm run build`, run `npm run test:package -w @tracemate/desktop` on macOS or Windows. The CI jobs for both platforms include this command. The smoke packages the built app in the standard Electron ASAR layout, starts it with a temporary profile and reads the migrated journal schema. It exercises Electron's built-in SQLite binding and uses no input device. On 2026-12-08 it passed locally on macOS 26.7.3 (25G342), arm64, Electron 45.6.0. The macOS Electron run exercised recording, orderly quit, restart and the storage error with synthetic input. [Synthetic Electron evidence](design/recording-persistence/README.md) and [physical-device results](#task-210-manual-acceptance-results)
 
 ## Recording persistence manual check
 
@@ -154,6 +154,19 @@ Use a disposable API environment with two accounts and a live test meeting, two 
 5. With the app closed and only in the disposable profile, rename one final file to its matching `.flac.partial` name, move another final file outside the managed directory, and modify a third file's bytes. Reopen. The exact staged copy should be published again, the moved file's row should be `missing`, and the third should stay on disk with state `corrupt`. Copy an unrelated synthetic FLAC to an unused sequence name under a test session and relaunch. Verify it remains on disk with an entry in `recording_orphans` and without a chunk row.
 6. Sign out and record with another consenting account. Restart with the second API origin and record again if consent is granted there. Verify that each new session has the expected origin, account, meeting and participant and that previous rows and files retain their origin and account namespace.
 7. With the app closed, temporarily move the test journal aside and put a directory in its place. After relaunch with valid consent, Start reports a local storage error and creates no new recording. Quit and restore the disposable journal. Use the injected `ENOSPC` test to reproduce a full disk without filling a real drive.
+
+### Task 2.10 manual acceptance results
+
+Tester-reported macOS hardware results, recorded on 2026-12-09. The report did not specify the macOS build, Electron version, microphone model or exact application revision.
+
+- The desktop built and connected to the backend. The SQLite journal reported schema version 1 and passed its integrity check.
+- A physical microphone produced FLAC chunks that persisted across application restarts. The SHA-256 values for the initial three files matched the journal.
+- The tester sent `SIGKILL` during an active recording. The interrupted session retained two completed 10-second chunks, with `ended_at` and `stop_reason` both null.
+- After relaunch, all 12 chunks in the test journal were available, SQLite integrity was OK and the microphone was idle.
+
+The tester also observed an `authorization-lost` safety stop. Its cause was undetermined.
+
+Manual checks still unverified include Windows runtime, consent rejection, account and API-origin isolation, corrupted, missing and orphaned files, orderly quit during an active physical-microphone recording, and subjective playback quality. GitHub Actions remains unverified for this PR. [PR #35](https://github.com/Meeting-Trace-b013/TraceMate/pull/35)
 
 ## Desktop recording corrective checks
 

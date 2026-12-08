@@ -1,5 +1,9 @@
 # Documentation change history
 
+## 0.2.22 · 2026-12-09 · Task 2.10 macOS hardware evidence
+
+Recorded the FR-022 macOS hardware results for SQLite integrity, physical microphone capture and FLAC persistence across restarts, including after forced termination. Recorded the observed authorization safety stop with its cause undetermined and listed the unverified acceptance checks. [Manual acceptance results](TEST_STRATEGY.md#task-210-manual-acceptance-results) and [PR #35](https://github.com/Meeting-Trace-b013/TraceMate/pull/35)
+
 ## 0.2.21 · 2026-12-08 · Task 2.10 local recording persistence
 
 Recorded SQLite session and chunk journaling, scoped FLAC storage, and integrity checks for FR-022. Updated the desktop architecture, database layout, thesis and acceptance procedures. ADR 023 is proposed for review. Hardware verification and the remaining FR-022 recovery and event work are pending. [ADR 023](decisions/023-recording-persistence.md) and [traceability](requirements/TRACEABILITY.md#task-210--local-database-and-recording-persistence)
