@@ -1,6 +1,6 @@
 # Test strategy
 
-The current automated suites cover the desktop health client, the desktop microphone picker, level meter, timer and permission policy, the Fastify API and the design contracts. CI also starts the Compose PostgreSQL and Redis services, queries PostgreSQL, and runs the connection and migration integration tests on disposable databases. The recording, worker, review and two-laptop scenarios below become acceptance tests as those components land.
+The current automated suites cover the desktop health client, the desktop microphone picker, level meter, timer and permission policy, the desktop recorder core, the Fastify API and the design contracts. CI also starts the Compose PostgreSQL and Redis services, queries PostgreSQL, and runs the connection and migration integration tests on disposable databases. The recording, worker, review and two-laptop scenarios below become acceptance tests as those components land.
 
 The account integration cases run against disposable PostgreSQL in the existing Linux job. They cover migration upgrades, registration under concurrency, credential and token rejection, restart persistence, sign-out and administrator reset. The normal OS matrix runs API and contract tests plus JWT signing-key tests. The project integration cases use the same disposable PostgreSQL. They cover each role against every project route, outsider 404s, escalation attempts, concurrent additions and role changes, settings validation, database ownership rules and the upgrade from the Task 2.2 schema. Unit tests cover the capability table and input validation. Later routes need their own authorization coverage. [PostgreSQL suite](../apps/api/tests/database.integration.ts), [projects suite](../apps/api/tests/projects.integration.ts), [projects unit tests](../apps/api/tests/projects.test.ts) and [key tests](../apps/api/tests/signing-key.test.ts)
 
@@ -96,7 +96,7 @@ Expected result: no step opens the microphone or shows a camera or screen prompt
 
 ## Microphone picker manual check
 
-Since Task 2.7 the picker is not mounted on any screen. It returns on the join screen when recording is connected (Task 2.9). Until then this check needs a temporary development build that mounts the panel.
+Since Task 2.9 the picker appears on the join screen after you agree to recording. Join a live meeting and select **Agree and join** before step 1.
 
 Routine CI exercises the microphone picker with fake devices, Web Audio and permission requests. Run this check on a real laptop for each OS before reporting hardware behavior as verified. Record the OS version, TraceMate revision, devices and date. Prerequisites: a built-in microphone and a removable USB or Bluetooth headset. On macOS, reset the consent first with `tccutil reset Microphone com.github.Electron` for development runs.
 
@@ -110,6 +110,32 @@ Routine CI exercises the microphone picker with fake devices, Web Audio and perm
 8. Disconnect every microphone, or disable them in the OS. The panel shows **No microphone**. Reconnect one and confirm it opens.
 
 Expected result: no camera or screen-capture prompt appears at any step, and the OS microphone indicator turns off after the app window closes. Record any step that differs as a failure with the observed text.
+
+## Recorder automated checks
+
+Task 2.9 covers the recorder core with fakes in `npm test`. No test opens a real microphone.
+
+- **Encoder.** [Encoder tests](../packages/shared/tests/flac.test.ts) decode every output with a strict independent [reader](../packages/shared/tests/flac-reader.ts) that checks sync codes, CRC-8, CRC-16, frame order and padding. They cover tones, silence, square waves, full-scale extremes and white noise, every length from 1 to 8,193 samples and 200 small frames. They also check the STREAMINFO fields and MD5, the subframe choice, split streams that decode independently, a 30-second noise chunk under 2 MiB, invalid options and the CRC check values. When FFmpeg is on the PATH, [FFmpeg tests](../packages/shared/tests/flac-ffmpeg.test.ts) decode the output with the API's `-err_detect crccheck+explode` flags and read it with ffprobe. Otherwise they are skipped.
+- **Signal path.** [DSP tests](../apps/desktop/tests/recorder-dsp.test.ts) check resampler output counts for common device rates, unit gain and phase, aliasing below −60 dB, identical output for any batch split, downmixing, 16-bit conversion and the worklet batching core.
+- **Chunks and files.** [Chunker tests](../apps/desktop/tests/recorder-chunker.test.ts) check contiguity, `ceil(samples / 16)` durations and the sealed final chunk. [Chunk store tests](../apps/desktop/tests/recorder-chunk-store.test.ts) inject failures at open, write, sync, rename and directory sync and check that no partial or final file remains. They also check that the SHA-256 matches the bytes on disk, that an existing chunk is never overwritten, that IDs must be canonical, and the POSIX file modes.
+- **Service and consent.** [Service tests](../apps/desktop/tests/recorder-service.test.ts) check that nothing starts before consent, after a decline or for another account, that Stop seals the last chunk, that chunk sizes and durations stay within the API limits, the first-sample estimate, storage failure and each stop reason. When FFmpeg is installed they also decode the saved chunks.
+- **IPC and renderer.** [IPC tests](../apps/desktop/tests/recorder-ipc.test.ts) refuse untrusted senders and malformed payloads and strip file paths from events. [Capture tests](../apps/desktop/tests/recorder-capture.test.ts) check the capture constraints, device loss, worklet errors, release on failure and the controller's ordering with main. [Control tests](../apps/desktop/tests/recorder-controls.test.tsx) check the status text, button states and alerts.
+- **Upload.** A `npm run test:db` case uploads three encoder chunks, including a partial final chunk, through the real intake route and compares receipts and stored bytes. [Audio intake suite](../apps/api/tests/recordings.integration.ts)
+
+## Recorder manual hardware check
+
+Run this on a real laptop for each OS before reporting capture as verified. Record the OS version, TraceMate revision, devices and date. Prerequisites: a local API with a live meeting, as in the [sign-in and join check](#desktop-sign-in-and-join-manual-check), a built-in microphone, a removable USB or Bluetooth headset, and FFmpeg for inspection. Chunks are saved under `recordings/<account>/<session>/` in Electron's user data folder: `%APPDATA%\@tracemate\desktop` on Windows and `~/Library/Application Support/@tracemate/desktop` on macOS.
+
+1. Open the join screen of a live meeting. Before a decision, no picker or recorder is shown and the OS microphone indicator stays off.
+2. With a second account, choose an app and select **Decline and join without recording**. No picker or recorder appears and no session folder is created.
+3. With the first account, select **Agree and join**. The picker appears with **Not recording** and **Start recording**.
+4. Select **Start recording**. The status reads **Recording**, the OS microphone indicator turns on, the device list is locked and the timer counts. After about 10 seconds the panel reads **1 chunk saved on this computer.**
+5. Speak for about 30 seconds and include a distinctive marker word. Select **Stop recording**. The status reads **Recording stopped** and the count includes the shorter final chunk. The OS indicator turns off.
+6. Open the session folder. It holds `000000.flac`, `000001.flac` and so on, and no `.partial` file. For each file, `ffprobe -v error -show_entries stream=codec_name,sample_rate,channels -of csv=p=0 <file>` prints `flac,16000,1` and `ffmpeg -v error -err_detect crccheck+explode -i <file> -f null -` prints nothing. Join the chunks and listen. The marker is present and the boundaries have no gap or click.
+7. Start again and unplug the headset mid-sentence. The status reads **Recording interrupted** with **The microphone was disconnected, so recording stopped. Audio saved before then is kept.** The chunks saved before the unplug remain and the last one is sealed.
+8. Start again and close the window while recording. Reopen the app. The session folder ends with a sealed chunk and holds no `.partial` file. Repeat with **Sign out**.
+
+Expected result: no audio is captured or saved before the participant agrees, no camera or screen prompt appears, and the OS microphone indicator turns off after each stop. Record any step that differs as a failure with the observed text.
 
 ## Two-laptop protocol
 
@@ -148,7 +174,7 @@ Run the current contract suite with `npm exec -- vitest run apps/api/tests/opena
 
 ## Audio intake verification
 
-Run the PostgreSQL suite with FFmpeg on the API host and a disposable database. The recording tests generate independent FLAC fixtures from synthetic tones. Socket HTTP covers ownership, consent, decoded format and duration limits, SHA-256 and FLAC corruption, upload conflicts, the server cutoff and simultaneous upload and withdrawal. The suite interrupts a client connection, forces storage and database failures, checks restart reconciliation and stored-file verification, and upgrades populated Task 2.4 and pre-binding Task 2.5 databases. Follow-up cases reject alternate volumes and missing markers, race startup and owner loss, and verify transaction-local synchronous withdrawal under asynchronous connection defaults. A controlled wrapper checks FFmpeg environment names without logging values. Socket tests exercise overload, a slow body, disconnection and slot recovery. Keep media fixtures and disposable storage out of Git. Real-user deployment awaits approval of permanent deletion and backup handling for quarantined audio. [ADR 018](decisions/018-audio-chunk-intake.md)
+Run the PostgreSQL suite with FFmpeg on the API host and a disposable database. The recording tests generate independent FLAC fixtures from synthetic tones. Socket HTTP covers ownership, consent, decoded format and duration limits, SHA-256 and FLAC corruption, upload conflicts, the server cutoff and simultaneous upload and withdrawal. The suite interrupts a client connection, forces storage and database failures, checks restart reconciliation and stored-file verification, and upgrades populated Task 2.4 and pre-binding Task 2.5 databases. Follow-up cases reject alternate volumes and missing markers, race startup and owner loss, and verify transaction-local synchronous withdrawal under asynchronous connection defaults. A controlled wrapper checks FFmpeg environment names without logging values. Socket tests exercise overload, a slow body, disconnection and slot recovery. A Task 2.9 case uploads contiguous chunks from the desktop encoder. Keep media fixtures and disposable storage out of Git. Real-user deployment awaits approval of permanent deletion and backup handling for quarantined audio. [ADR 018](decisions/018-audio-chunk-intake.md)
 
 ## Server deployment verification
 

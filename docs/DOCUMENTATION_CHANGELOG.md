@@ -1,8 +1,13 @@
 # Documentation change history
 
+## 0.2.17 · 2026-12-08 · Task 2.9 recorder core
+
+Added proposed ADR 022 for the recorder core: capture constraints, AudioWorklet resampling, the in-house FLAC encoder, 10-second contiguous chunks, the first-sample estimate, atomic private storage, the consent gate and stop reasons. ADR 016 now points to it for capture constraints. FR-021 gains desktop encoder and recorder evidence and stays Implemented. FR-009 gains Start, Stop and device-loss evidence and stays Planned until Pause, Resume and Open folder land. FR-006 and NFR-001 gain the join-screen picker and recorder IPC evidence. Updated the SRS client and delivery bullets, the system architecture capture section, the architecture overview, the local storage section of the database design, the implementation chapter, the README and `.env.example`. Added recorder automated checks and a recorder manual hardware check to the test strategy. The README's duplicated test paragraph is merged. ADR 016 records that renderer checks ignore the case of a Windows drive letter. A partial Windows 10 hardware check passed with synthetic API data. The headset unplug and spoken-marker steps and macOS verification are pending. [ADR 022](decisions/022-recorder-core.md) and [traceability](requirements/TRACEABILITY.md#task-29--recorder-core)
+
 ## Repository workflow · 2026-12-07 · Desktop design foundation
 
 Added the desktop design system, repository skills for Codex and Claude Code, screenshot review workflow and a macOS baseline with prioritized follow-up. ADR 021 is proposed for human review. Product requirements and their delivery status are unchanged. [ADR 021](decisions/021-desktop-design-foundation.md) and [desktop baseline](design/AUDIT.md)
+
 ## 0.2.16 · 2026-12-07 · Task 2.12 mute-detector interface and manual pause
 
 Recorded the Smart Mute detector interface in ADR 002 and the implemented policy evaluation, initial state and resume timing in ADR 003. Listed four proposed rules for team approval: unknown non-conferencing checks in Default, stale observations, conflicting observations and mode switching. FR-024 is Implemented. FR-023 and FR-025 gain interface evidence and stay Planned until platform detectors land. NFR-001 gains the policy IPC tests. Updated the architecture Smart Mute section, the implementation chapter and the test strategy. [ADR 003](decisions/003-unknown-mute.md#policy-evaluation-task-212) and [traceability](requirements/TRACEABILITY.md#task-212--mute-detector-interface-and-manual-pause)
