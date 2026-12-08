@@ -577,6 +577,31 @@ paths:
         required: true
         schema:
           '$ref': '#/components/schemas/EntityId'
+    get:
+      operationId: getOwnAttendance
+      tags:
+        - Participation
+      summary: Read own attendance and current meeting status
+      description: Read-only snapshot with a null participant before the caller joins.
+      x-tracemate-status: implemented
+      x-authorization: Project member permitted to join
+      responses:
+        '200':
+          description: The caller's attendance and live meeting status.
+          content:
+            application/json:
+              schema:
+                '$ref': '#/components/schemas/OwnAttendance'
+        '400':
+          '$ref': '#/components/responses/BadRequest'
+        '401':
+          '$ref': '#/components/responses/Unauthenticated'
+        '404':
+          '$ref': '#/components/responses/NotFound'
+        '503':
+          '$ref': '#/components/responses/Unavailable'
+        default:
+          '$ref': '#/components/responses/Unexpected'
     put:
       operationId: joinMeeting
       tags:
@@ -2469,6 +2494,17 @@ components:
           minLength: 1
         recordedAt:
           '$ref': '#/components/schemas/UtcTimestamp'
+    OwnAttendance:
+      type: object
+      required: [meetingStatus, participant]
+      properties:
+        meetingStatus:
+          type: string
+          enum: [scheduled, in_progress, ended]
+        participant:
+          oneOf:
+            - '$ref': '#/components/schemas/MeetingParticipant'
+            - type: 'null'
     MeetingParticipant:
       type: object
       additionalProperties: false

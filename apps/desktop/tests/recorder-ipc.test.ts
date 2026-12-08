@@ -2,12 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as bridgeModule from '../src/bridge';
 import type { DesktopBridge } from '../src/bridge';
 import { registerTrustedHandlers } from '../src/main/account-ipc';
-import type { AccountService } from '../src/main/account-service';
 import { isTrustedIpcSender } from '../src/main/permissions';
-import {
-  createConsentGate,
-  withConsentTracking,
-} from '../src/main/recorder/consent-gate';
 import {
   createRecorderHandlers,
   createRendererBroadcaster,
@@ -22,7 +17,7 @@ import type {
   SavedRecordingChunk,
 } from '../src/main/recorder/recorder-service';
 import { idleRecorderSnapshot } from '../src/recorder';
-import { participant, participantId, userId } from './fakes/api';
+import { participantId } from './fakes/api';
 
 const electron = vi.hoisted(() => ({
   exposeInMainWorld: vi.fn(),
@@ -45,6 +40,7 @@ const sessionId = '9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d';
 
 function fakeRecorder() {
   const recorder: RecorderService = {
+    checkCaptureGap: vi.fn(),
     snapshot: vi.fn(() => idleRecorderSnapshot),
     subscribe: vi.fn(() => () => undefined),
     onChunkSaved: vi.fn(() => () => undefined),
@@ -375,55 +371,5 @@ describe('recorder preload', () => {
     expect(() =>
       bridge.onRecordingChunkSaved('nope' as unknown as () => void),
     ).toThrow(TypeError);
-  });
-});
-
-describe('consent tracking', () => {
-  function accounts(consentState: 'granted' | 'declined') {
-    const service = {
-      joinMeeting: vi.fn(async () => ({
-        ok: true as const,
-        value: { participant: participant({ consentState }), consent: null },
-      })),
-      signOut: vi.fn(async () => ({ ok: true as const, value: null })),
-    } as unknown as AccountService;
-    return service;
-  }
-
-  const join = {
-    meetingId: '44444444-4444-4444-8444-444444444444',
-    conferenceApp: 'zoom' as const,
-    decision: 'granted' as const,
-    noticeVersion: 'v1',
-    requestId: 'request-1',
-  };
-
-  it('opens the gate only for a granted join of the signed-in account', async () => {
-    const gate = createConsentGate();
-    await withConsentTracking(accounts('declined'), gate).joinMeeting(join);
-    expect(gate.isGranted(participantId, userId)).toBe(false);
-
-    await withConsentTracking(accounts('granted'), gate).joinMeeting(join);
-    expect(gate.isGranted(participantId.toUpperCase(), userId)).toBe(true);
-    expect(
-      gate.isGranted(participantId, '22222222-2222-4222-8222-222222222222'),
-    ).toBe(false);
-  });
-
-  it('stops recording and forgets consent before signing out', async () => {
-    const gate = createConsentGate();
-    const order: string[] = [];
-    const service = accounts('granted');
-    vi.mocked(service.signOut).mockImplementation(async () => {
-      order.push('sign-out');
-      return { ok: true, value: null };
-    });
-    const tracked = withConsentTracking(service, gate, async () => {
-      order.push('stop-recording');
-    });
-    await tracked.joinMeeting(join);
-    await tracked.signOut();
-    expect(order).toEqual(['stop-recording', 'sign-out']);
-    expect(gate.isGranted(participantId, userId)).toBe(false);
   });
 });

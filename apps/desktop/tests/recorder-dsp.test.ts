@@ -171,7 +171,7 @@ describe('capture processor core', () => {
     expect(core.process([new Float32Array(128)], 128)).toBe(false);
   });
 
-  it('downmixes stereo and keeps the clock running through empty quanta', () => {
+  it('downmixes stereo and never converts missing quanta into captured samples', () => {
     const stereo = run(48_000, 300, 2);
     const mono = run(48_000, 300, 1);
     expect(stereo.messages).toEqual(mono.messages);
@@ -185,8 +185,8 @@ describe('capture processor core', () => {
     const samples = messages.flatMap((message) =>
       message.type === 'samples' ? [...message.samples] : [],
     );
-    expect(samples).toHaveLength(16_000);
-    expect(samples.every((sample) => sample === 0)).toBe(true);
+    expect(samples).toHaveLength(0);
+    expect(messages).toEqual([{ type: 'flushed' }]);
   });
 
   it.each([

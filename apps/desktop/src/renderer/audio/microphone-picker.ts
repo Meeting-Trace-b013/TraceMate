@@ -138,9 +138,21 @@ export function createMicrophonePicker(
   }
 
   function enqueue(task: () => Promise<void>): Promise<void> {
-    const run = queue.then(() => (disposed ? undefined : task()));
-    queue = run.catch(() => undefined);
-    return run;
+    queue = queue.then(async () => {
+      if (disposed) return;
+      try {
+        await task();
+      } catch (error) {
+        await release();
+        if (!disposed)
+          update({
+            status: 'error',
+            reading: silentReading,
+            error: describeMicrophoneError(error),
+          });
+      }
+    });
+    return queue;
   }
 
   async function release(): Promise<void> {

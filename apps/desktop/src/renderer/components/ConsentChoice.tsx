@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import type {
   ConferenceApp,
   ConsentNotice,
@@ -81,7 +82,7 @@ export function ConsentChoice({
 
 const outcomeText: Record<MeetingParticipant['consentState'], string> = {
   granted:
-    'You agreed to recording. Choose your microphone below, then select Start recording when you are ready.',
+    'You agreed to recording. Enable your microphone below when you are ready.',
   declined:
     'You joined without recording. TraceMate will not capture your microphone in this meeting.',
   withdrawn:
@@ -92,8 +93,10 @@ const outcomeText: Record<MeetingParticipant['consentState'], string> = {
 /** What the member's attendance and consent state mean for them. */
 export function JoinOutcome({
   participant,
+  children,
 }: {
   participant: MeetingParticipant;
+  children?: ReactNode;
 }) {
   return (
     <section
@@ -103,6 +106,7 @@ export function JoinOutcome({
     >
       <h2 id="join-outcome-title">You are in this meeting</h2>
       <p role="status">{outcomeText[participant.consentState]}</p>
+      {children && <div className="actions">{children}</div>}
     </section>
   );
 }

@@ -43,6 +43,7 @@ export interface RecorderController {
   stop(): Promise<void>;
   /** Stops any recording and releases the microphone. */
   dispose(): Promise<void>;
+  interrupt(): void;
 }
 
 export const initialRecorderViewState: RecorderViewState = {
@@ -68,6 +69,11 @@ export function createRecorderController({
   let sending: Promise<unknown> = Promise.resolve();
   let ending: Promise<void> | null = null;
   let disposed = false;
+  let deliveryFailed = false;
+  let queuedBatches = 0;
+  let attempt = 0;
+  const deliveryError =
+    'Audio could not be delivered to the recorder. Recording stopped and saved audio was kept.';
 
   function update(patch: Partial<RecorderViewState>): void {
     state = { ...state, ...patch };
@@ -86,12 +92,13 @@ export function createRecorderController({
   const unsubscribe = bridge.onRecorderStateChanged((snapshot) => {
     update({ snapshot });
     if (
-      snapshot.status === 'idle' &&
+      (snapshot.status === 'idle' ||
+        (snapshot.status === 'stopping' && snapshot.stopReason !== 'user')) &&
       sessionId !== null &&
       snapshot.session?.sessionId === sessionId &&
       ending === null
     ) {
-      void release();
+      void release().catch(() => undefined);
     }
   });
   void bridge.getRecorderState().then(
@@ -101,30 +108,69 @@ export function createRecorderController({
     () => undefined,
   );
 
-  function send(id: string, samples: Int16Array): void {
-    sending = sending
-      .then(() => bridge.appendRecordingAudio(id, samples))
-      .then(
-        (accepted) => {
-          if (!accepted && sessionId === id && ending === null) void release();
-        },
-        () => undefined,
-      );
+  function failDelivery(id: string): void {
+    if (sessionId !== id || deliveryFailed) return;
+    deliveryFailed = true;
+    update({ error: deliveryError });
+    void end('audio-delivery-failed', false);
   }
 
-  function end(reason: RendererStopReason): Promise<void> {
+  function send(id: string, samples: Int16Array): void {
+    if (sessionId !== id || deliveryFailed) return;
+    if (queuedBatches >= 15) {
+      failDelivery(id);
+      return;
+    }
+    queuedBatches += 1;
+    sending = sending
+      .then(async () => {
+        if (sessionId !== id || deliveryFailed) return;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          const timeout = new Promise<false>((resolve) => {
+            timer = setTimeout(() => resolve(false), 1_500);
+          });
+          const accepted = await Promise.race([
+            bridge.appendRecordingAudio(id, samples),
+            timeout,
+          ]);
+          if (!accepted) failDelivery(id);
+        } catch {
+          failDelivery(id);
+        } finally {
+          clearTimeout(timer);
+        }
+      })
+      .finally(() => {
+        queuedBatches -= 1;
+      });
+  }
+
+  function end(reason: RendererStopReason, flush = true): Promise<void> {
     if (ending) return ending;
     const id = sessionId;
     const current = capture;
     if (!id || !current) return Promise.resolve();
     update({ phase: 'stopping' });
     ending = (async () => {
-      await current.stop({ flush: true });
+      await current.stop({ flush }).catch(() => {
+        deliveryFailed = true;
+        update({ error: deliveryError });
+      });
       await sending;
+      if (sessionId !== id) return;
       const result = await bridge
-        .stopRecording({ sessionId: id, reason })
+        .stopRecording({
+          sessionId: id,
+          reason: deliveryFailed ? 'audio-delivery-failed' : reason,
+        })
         .catch(() => null);
       if (result?.ok) update({ snapshot: result.value });
+      else
+        update({
+          error:
+            'TraceMate could not confirm that recording stopped. The microphone was released.',
+        });
       capture = null;
       sessionId = null;
       update({ phase: 'idle' });
@@ -142,6 +188,8 @@ export function createRecorderController({
     },
     async start(participantId, deviceId) {
       if (disposed || state.phase !== 'idle') return;
+      const startedAttempt = ++attempt;
+      deliveryFailed = false;
       update({ phase: 'starting', error: null });
 
       const started = await bridge
@@ -157,7 +205,7 @@ export function createRecorderController({
         return;
       }
       const id = started.value.sessionId;
-      if (disposed) {
+      if (disposed || startedAttempt !== attempt) {
         await bridge
           .stopRecording({ sessionId: id, reason: 'user' })
           .catch(() => null);
@@ -165,12 +213,14 @@ export function createRecorderController({
       }
       sessionId = id;
 
+      let opened: Capture;
       try {
-        capture = await openCapture(deviceId, {
+        opened = await openCapture(deviceId, {
           onSamples: (samples) => send(id, samples),
           onEnded: (reason) => void end(reason),
         });
       } catch (error) {
+        if (sessionId !== id) return;
         sessionId = null;
         await bridge
           .stopRecording({ sessionId: id, reason: 'capture-failed' })
@@ -184,8 +234,6 @@ export function createRecorderController({
 
       if (disposed || sessionId !== id) {
         // Disposed, or main ended the session while the device was opening.
-        const opened = capture;
-        capture = null;
         await opened.stop({ flush: false });
         if (sessionId === id) {
           sessionId = null;
@@ -193,12 +241,21 @@ export function createRecorderController({
             .stopRecording({ sessionId: id, reason: 'user' })
             .catch(() => null);
         }
-        if (!disposed) update({ phase: 'idle' });
+        if (!disposed && attempt === startedAttempt) update({ phase: 'idle' });
+        return;
+      }
+      capture = opened;
+      if (deliveryFailed) {
+        await end('audio-delivery-failed', false);
         return;
       }
       update({ phase: 'recording' });
     },
     stop: () => end('user'),
+    interrupt() {
+      attempt += 1;
+      void release().catch(() => undefined);
+    },
     async dispose() {
       if (disposed) return;
       disposed = true;

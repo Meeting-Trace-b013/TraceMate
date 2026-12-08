@@ -151,6 +151,6 @@ describe('JoinOutcome', () => {
     const markup = renderToStaticMarkup(
       <JoinOutcome participant={participant({ consentState: 'granted' })} />,
     );
-    expect(markup).toContain('then select Start recording when you are ready');
+    expect(markup).toContain('Enable your microphone below when you are ready');
   });
 });

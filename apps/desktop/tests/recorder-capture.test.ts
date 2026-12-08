@@ -171,7 +171,9 @@ describe('recording capture', () => {
         onEnded: vi.fn(),
       });
       nodes[0]!.answerFlush = false;
-      const stopping = capture.stop({ flush: true });
+      const stopping = expect(capture.stop({ flush: true })).rejects.toThrow(
+        'did not return the final samples',
+      );
       await vi.advanceTimersByTimeAsync(flushTimeoutMs);
       await stopping;
       expect(track.stopped).toBe(true);
@@ -323,6 +325,45 @@ describe('renderer recorder controller', () => {
       phase: 'idle',
       snapshot: { chunksSaved: 2 },
     });
+  });
+
+  it.each(['rejected', 'failed', 'stalled'] as const)(
+    'releases input and stops when audio delivery is %s',
+    async (mode) => {
+      const { controller, bridge, nodes, track } = setup();
+      if (mode === 'rejected')
+        bridge.appendRecordingAudio.mockResolvedValueOnce(false);
+      if (mode === 'failed')
+        bridge.appendRecordingAudio.mockRejectedValueOnce(
+          new Error('IPC lost'),
+        );
+      if (mode === 'stalled')
+        bridge.appendRecordingAudio.mockImplementationOnce(
+          () => new Promise(() => undefined),
+        );
+      await controller.start(participantId, 'usb');
+      nodes[0]!.emit({ type: 'samples', samples: Int16Array.from([1]) });
+      nodes[0]!.emit({ type: 'samples', samples: Int16Array.from([2]) });
+      await vi.waitFor(() => expect(controller.getState().phase).toBe('idle'), {
+        timeout: 2_500,
+      });
+      expect(track.stopped).toBe(true);
+      expect(bridge.appendRecordingAudio).toHaveBeenCalledTimes(1);
+      expect(bridge.stopRecording).toHaveBeenCalledWith({
+        sessionId,
+        reason: 'audio-delivery-failed',
+      });
+      expect(controller.getState().error).toMatch(/could not be delivered/u);
+    },
+  );
+
+  it('releases capture without flushing when authorization is lost', async () => {
+    const { controller, bridge, track } = setup();
+    await controller.start(participantId, 'usb');
+    controller.interrupt();
+    await vi.waitFor(() => expect(controller.getState().phase).toBe('idle'));
+    expect(track.stopped).toBe(true);
+    expect(bridge.appendRecordingAudio).not.toHaveBeenCalled();
   });
 
   it('stops with device-lost when the microphone is unplugged', async () => {

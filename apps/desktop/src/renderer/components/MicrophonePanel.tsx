@@ -2,7 +2,6 @@ import type { CSSProperties, ReactNode } from 'react';
 import type { LevelReading } from '../audio/level-meter';
 import type { PickerState } from '../audio/microphone-picker';
 import type { useMicrophonePicker } from '../hooks/useMicrophonePicker';
-import { RecordedTime } from './RecordedTime';
 
 export type MicrophonePickerView = ReturnType<typeof useMicrophonePicker>;
 
@@ -49,18 +48,16 @@ function LevelMeter({ reading }: { reading: LevelReading }) {
 
 /**
  * Microphone picker with a live input level. The caller owns the picker and
- * the recorder: recorded time comes from the recorder's timer, `locked`
+ * the recorder: `locked`
  * keeps the device fixed while recording, and `children` holds the recording
  * controls.
  */
 export function MicrophonePanel({
   picker,
-  recordedMs = 0,
   locked = false,
   children,
 }: {
   picker: MicrophonePickerView;
-  recordedMs?: number;
   locked?: boolean;
   children?: ReactNode;
 }) {
@@ -70,10 +67,9 @@ export function MicrophonePanel({
   const showMeter = status === 'live' || status === 'opening';
 
   return (
-    <section className="panel microphone" aria-labelledby="microphone-title">
+    <section className="microphone" aria-labelledby="microphone-title">
       <div className="panel-heading">
         <h2 id="microphone-title">Microphone</h2>
-        <RecordedTime elapsedMs={recordedMs} />
       </div>
 
       <div className="microphone-state" role="status" aria-atomic="true">

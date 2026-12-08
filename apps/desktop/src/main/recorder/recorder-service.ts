@@ -18,7 +18,7 @@ import {
 import type { ChunkStore, SessionFolder } from './chunk-store';
 import { createChunker, type Chunker, type PcmChunk } from './chunker';
 import type { ChunkDurationSetting } from './config';
-import type { ConsentGate } from './consent-gate';
+import type { createRecordingAuthorization } from './consent-gate';
 
 /** A saved chunk as main sees it. The path never reaches the renderer. */
 export interface SavedRecordingChunk extends RecordingChunk {
@@ -27,9 +27,12 @@ export interface SavedRecordingChunk extends RecordingChunk {
 
 export interface RecorderServiceOptions {
   store: ChunkStore;
-  consent: ConsentGate;
-  /** The signed-in account's user ID, or null when signed out. */
+  authorization: Pick<
+    ReturnType<typeof createRecordingAuthorization>,
+    'refresh' | 'valid'
+  >;
   currentUserId(): Promise<string | null>;
+  monotonicNow?: () => number;
   chunkDuration: ChunkDurationSetting;
   /** Wall clock in milliseconds since the epoch. */
   now?: () => number;
@@ -44,6 +47,7 @@ export interface RecorderServiceOptions {
 
 export interface RecorderService {
   snapshot(): RecorderSnapshot;
+  checkCaptureGap(): void;
   subscribe(listener: (snapshot: RecorderSnapshot) => void): () => void;
   onChunkSaved(listener: (chunk: SavedRecordingChunk) => void): () => void;
   /** Opens a session for a participant whose consent main has seen granted. */
@@ -70,7 +74,25 @@ export function encodeRecordingChunk(samples: Int16Array): Uint8Array {
   });
 }
 
+export const captureGapMs = 1_500;
+const initialCaptureTimeoutMs = 4_000;
+
 const stopErrors: Partial<Record<RecorderStopReason, RecorderError>> = {
+  'authorization-lost': {
+    kind: 'authorization',
+    message:
+      'Recording stopped because the meeting or recording consent could no longer be verified.',
+  },
+  'audio-delivery-failed': {
+    kind: 'capture',
+    message:
+      'Audio could not be delivered to the recorder. Recording stopped and saved audio was kept.',
+  },
+  'audio-gap': {
+    kind: 'capture',
+    message:
+      'A gap in audio capture was detected. Recording stopped and saved audio was kept.',
+  },
   'device-lost': {
     kind: 'device-lost',
     message:
@@ -95,6 +117,9 @@ interface ActiveSession {
   folder: SessionFolder;
   chunker: Chunker;
   chunkDurationMs: number;
+  openedAt: number;
+  firstBatchAt: number | null;
+  lastBatchAt: number | null;
   startedAt: string | null;
   clockUncertaintyMs: number | null;
   chunksSaved: number;
@@ -115,8 +140,9 @@ function fail(kind: DesktopError['kind'], message: string) {
  */
 export function createRecorderService({
   store,
-  consent,
+  authorization,
   currentUserId,
+  monotonicNow = () => performance.now(),
   chunkDuration,
   now = () => Date.now(),
   newSessionId = () => randomUUID(),
@@ -131,6 +157,7 @@ export function createRecorderService({
   let starting: Promise<unknown> | null = null;
   let stopping: Promise<RecorderSnapshot> | null = null;
   let pendingStop: RecorderStopReason | null = null;
+  let stoppingReason: RecorderStopReason | null = null;
 
   function summary(active: ActiveSession): RecordingSessionSummary {
     return {
@@ -142,6 +169,13 @@ export function createRecorderService({
     };
   }
 
+  function activeError(active: ActiveSession): RecorderError | null {
+    return (
+      active.error ??
+      (stoppingReason ? (stopErrors[stoppingReason] ?? null) : null)
+    );
+  }
+
   function snapshot(): RecorderSnapshot {
     if (!session) return { ...last, status };
     return {
@@ -151,8 +185,8 @@ export function createRecorderService({
       recordedMs: Math.floor(
         session.chunker.totalSamples / samplesPerMillisecond,
       ),
-      stopReason: null,
-      error: null,
+      stopReason: stoppingReason,
+      error: activeError(session),
     };
   }
 
@@ -196,6 +230,7 @@ export function createRecorderService({
     reason: RecorderStopReason,
   ): Promise<RecorderSnapshot> {
     status = 'stopping';
+    stoppingReason = reason;
     emit();
     const final = active.chunker.flush();
     if (final) enqueue(active, final);
@@ -211,6 +246,7 @@ export function createRecorderService({
       error: active.error ?? stopErrors[reason] ?? null,
     };
     session = null;
+    stoppingReason = null;
     status = 'idle';
     emit();
     return snapshot();
@@ -222,10 +258,15 @@ export function createRecorderService({
   ): Promise<DesktopResult<RecordingStarted>> {
     const userId = await currentUserId();
     if (!userId) return fail('signed-out', 'Sign in to record.');
-    if (!consent.isGranted(input.participantId, userId)) {
+    const verified = await authorization.refresh(input.participantId);
+    if (!verified.ok) return verified;
+    if (
+      userId !== (await currentUserId()) ||
+      !authorization.valid(input.participantId)
+    ) {
       return fail(
         'forbidden',
-        'TraceMate records only after you agree to recording for this meeting.',
+        'TraceMate could not verify recording authorization.',
       );
     }
     const id = newSessionId();
@@ -241,6 +282,9 @@ export function createRecorderService({
       folder,
       chunker: createChunker(durationMs * samplesPerMillisecond),
       chunkDurationMs: durationMs,
+      openedAt: monotonicNow(),
+      firstBatchAt: null,
+      lastBatchAt: null,
       startedAt: null,
       clockUncertaintyMs: null,
       chunksSaved: 0,
@@ -279,6 +323,19 @@ export function createRecorderService({
 
   return {
     snapshot,
+    checkCaptureGap() {
+      const active = session;
+      if (status !== 'recording' || !active) return;
+      if (!authorization.valid(active.participantId)) {
+        void stop('authorization-lost', active.id);
+        return;
+      }
+      const time = monotonicNow();
+      const threshold =
+        active.lastBatchAt === null ? initialCaptureTimeoutMs : captureGapMs;
+      if (time - (active.lastBatchAt ?? active.openedAt) >= threshold)
+        void stop('audio-gap', active.id);
+    },
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -326,7 +383,24 @@ export function createRecorderService({
       if (samples.length === 0 || samples.length > maxAudioBatchSamples) {
         return false;
       }
+      if (!authorization.valid(active.participantId)) {
+        void stop('authorization-lost', active.id);
+        return false;
+      }
+      const time = monotonicNow();
+      const acceptedMs = active.chunker.totalSamples / samplesPerMillisecond;
+      if (
+        active.lastBatchAt !== null &&
+        active.firstBatchAt !== null &&
+        (time - active.lastBatchAt >= captureGapMs ||
+          time - active.firstBatchAt - acceptedMs >= captureGapMs)
+      ) {
+        void stop('audio-gap', active.id);
+        return false;
+      }
+      active.lastBatchAt = time;
       if (active.startedAt === null) {
+        active.firstBatchAt = time;
         // The batch ended when it arrived; its first sample came a batch
         // earlier, plus up to the delivery latency.
         const batchMs = samples.length / samplesPerMillisecond;
@@ -339,6 +413,7 @@ export function createRecorderService({
       for (const chunk of active.chunker.append(samples)) {
         enqueue(active, chunk);
       }
+      emit();
       return true;
     },
     stop,

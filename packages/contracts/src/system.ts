@@ -135,6 +135,11 @@ export interface MeetingParticipant {
   recorderPresence: RecorderPresence | null;
 }
 
+export interface OwnAttendance {
+  meetingStatus: Meeting['status'];
+  participant: MeetingParticipant | null;
+}
+
 export interface MeetingParticipantPage {
   items: MeetingParticipant[];
   nextCursor: string | null;

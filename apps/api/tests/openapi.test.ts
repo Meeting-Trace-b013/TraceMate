@@ -323,6 +323,7 @@ describe('v1 design contracts', () => {
       'getMeeting',
       'transitionMeeting',
       'joinMeeting',
+      'getOwnAttendance',
       'listParticipants',
       'getConsentNotice',
       'recordConsent',

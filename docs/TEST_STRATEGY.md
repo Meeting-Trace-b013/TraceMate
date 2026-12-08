@@ -85,7 +85,7 @@ Routine CI exercises the desktop account service, IPC checks and screens with a 
 3. The project list is empty and says so. Create a project. It appears with the **Owner** role.
 4. Select **Sign out**, then sign in with a wrong password. The form reads **The email or password is incorrect.** Sign in with the right password.
 5. With a second account, create a project, add the first account as a member and schedule three meetings through the API. Start one, and start and end another. Select the project in the desktop. The list shows one **Scheduled**, one **Live** and one **Ended** meeting, and only the live meeting has **Join**.
-6. Select **Join**. The screen shows the notice text and version, the five meeting apps with none selected, and the marked microphone slot. Both buttons stay disabled until an app is chosen. Choose an app and select **Decline and join without recording**. The screen confirms that you joined without recording. The attendance list read by the leader shows the decision and app.
+6. Select **Join**. The screen shows the notice text and version, the five meeting apps with none selected, and no microphone controls. Both buttons stay disabled until an app is chosen. Choose an app and select **Decline and join without recording**. The screen confirms that you joined without recording. The attendance list read by the leader shows the decision and app.
 7. Join again. The screen shows the existing decision and does not ask again.
 8. With a third account that is not a member, confirm the project is absent from its list.
 9. Close and reopen the app. On Windows and macOS you stay signed in. On Linux without a secret service, you sign in again.
@@ -96,7 +96,7 @@ Expected result: no step opens the microphone or shows a camera or screen prompt
 
 ## Microphone picker manual check
 
-Since Task 2.9 the picker appears on the join screen after you agree to recording. Join a live meeting and select **Agree and join** before step 1.
+Join a live meeting, choose **Agree and join**, and select **Enable microphone** before step 1.
 
 Routine CI exercises the microphone picker with fake devices, Web Audio and permission requests. Run this check on a real laptop for each OS before reporting hardware behavior as verified. Record the OS version, TraceMate revision, devices and date. Prerequisites: a built-in microphone and a removable USB or Bluetooth headset. On macOS, reset the consent first with `tccutil reset Microphone com.github.Electron` for development runs.
 
@@ -128,7 +128,7 @@ Run this on a real laptop for each OS before reporting capture as verified. Reco
 
 1. Open the join screen of a live meeting. Before a decision, no picker or recorder is shown and the OS microphone indicator stays off.
 2. With a second account, choose an app and select **Decline and join without recording**. No picker or recorder appears and no session folder is created.
-3. With the first account, select **Agree and join**. The picker appears with **Not recording** and **Start recording**.
+3. With the first account, select **Agree and join**. The current consent appears with **Enable microphone**. Select it and confirm the picker appears before Start is enabled.
 4. Select **Start recording**. The status reads **Recording**, the OS microphone indicator turns on, the device list is locked and the timer counts. After about 10 seconds the panel reads **1 chunk saved on this computer.**
 5. Speak for about 30 seconds and include a distinctive marker word. Select **Stop recording**. The status reads **Recording stopped** and the count includes the shorter final chunk. The OS indicator turns off.
 6. Open the session folder. It holds `000000.flac`, `000001.flac` and so on, and no `.partial` file. For each file, `ffprobe -v error -show_entries stream=codec_name,sample_rate,channels -of csv=p=0 <file>` prints `flac,16000,1` and `ffmpeg -v error -err_detect crccheck+explode -i <file> -f null -` prints nothing. Join the chunks and listen. The marker is present and the boundaries have no gap or click.
@@ -136,6 +136,19 @@ Run this on a real laptop for each OS before reporting capture as verified. Reco
 8. Start again and close the window while recording. Reopen the app. The session folder ends with a sealed chunk and holds no `.partial` file. Repeat with **Sign out**.
 
 Expected result: no audio is captured or saved before the participant agrees, no camera or screen prompt appears, and the OS microphone indicator turns off after each stop. Record any step that differs as a failure with the observed text.
+
+## Desktop recording corrective checks
+
+Use the [desktop sign-in and join setup](#desktop-sign-in-and-join-manual-check). Run the updated API and desktop together. Use a fresh member and live meeting for each first-time choice. On macOS, use the Electron window and watch the system microphone indicator. Run with a built-in input and then a removable headset. Repeat on Windows where applicable. Only use synthetic or explicitly authorized audio.
+
+1. Before selecting a decision, verify no microphone indicator, prompt, level meter or Start control. Decline and verify they stay absent and no new audio file appears. Back out and reopen. The same declined outcome appears without needing to decide again.
+2. Grant in a different meeting. The status shows the grant and the microphone stays closed until **Enable microphone**. On macOS, verify permission denial prevents Start. Restore access through System Settings, enable the microphone and confirm the meter reacts to speech.
+3. Start and record about 25 seconds with the default 10-second chunks. Confirm the Captured clock follows recorded audio and Elapsed tracks the session. Stop and verify the indicator goes out on the same screen. Confirm two full chunks and a shorter final chunk, then follow the [FLAC inspection steps](#recorder-manual-hardware-check). Re-enable explicitly before another session.
+4. Open a preview and leave the meeting. Repeat and sign out. For each, the meter disappears and the OS indicator goes out. During a recording, disconnect the selected headset and confirm the interruption with previously saved chunks intact.
+5. While recording on a disposable meeting, have its owner end it through the API. In another run, withdraw recording consent, then reopen the meeting. In a third run, stop the local review API during recording and bring it back. Capture and metering stop with a message, incomplete authorization cannot restart them, and the withdrawn meeting cannot regain consent. Retain the valid files already saved.
+6. Stretch the window down to the supported minimum and use Tab and Enter to reach consent, microphone and Stop. Confirm that status and errors remain readable.
+
+The unit and HTTP suites exercise rejected, failed and stalled delivery, sample-clock gaps, authorization expiry and backend changes, terminal withdrawal, project isolation and the existing FLAC intake rules. OS indicators, physical input, actual speech continuity and unplug timing require hardware verification.
 
 ## Two-laptop protocol
 

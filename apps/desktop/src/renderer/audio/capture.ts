@@ -126,10 +126,14 @@ export async function openCapture<
   let source: CaptureSourceLike<Node> | null = null;
   let node: Node | null = null;
   let stopped = false;
-  let flushed: (() => void) | null = null;
+  let released = false;
+  let flushed: ((received: boolean) => void) | null = null;
   const removeListeners: (() => void)[] = [];
 
   async function release(): Promise<void> {
+    if (released) return;
+    released = true;
+    flushed?.(true);
     stopped = true;
     for (const remove of removeListeners.splice(0)) remove();
     if (node) {
@@ -169,7 +173,7 @@ export async function openCapture<
       if (isSamplesMessage(event.data)) {
         if (!stopped || flushed) handlers.onSamples(event.data.samples);
       } else if (isFlushedMessage(event.data)) {
-        flushed?.();
+        flushed?.(true);
       }
     };
     node.onprocessorerror = () => end('capture-failed');
@@ -191,20 +195,33 @@ export async function openCapture<
   return {
     inputRate,
     async stop({ flush } = { flush: false }) {
-      if (stopped) return;
+      if (stopped) {
+        if (!flush) await release();
+        return;
+      }
+      let received = true;
       if (flush) {
         stopped = true;
-        await new Promise<void>((resolve) => {
-          const timer = environment.setTimeout(resolve, flushTimeoutMs);
-          flushed = () => {
+        received = await new Promise<boolean>((resolve) => {
+          const timer = environment.setTimeout(
+            () => resolve(false),
+            flushTimeoutMs,
+          );
+          flushed = (acknowledged) => {
             environment.clearTimeout(timer);
-            resolve();
+            resolve(acknowledged);
           };
-          activeNode.port.postMessage({ type: 'flush' });
+          try {
+            activeNode.port.postMessage({ type: 'flush' });
+          } catch {
+            flushed(false);
+          }
         });
         flushed = null;
       }
       await release();
+      if (!received)
+        throw new Error('The audio worklet did not return the final samples.');
     },
   };
 }

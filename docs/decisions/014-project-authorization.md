@@ -26,6 +26,8 @@ An outsider receives the same 404 for a hidden and an unknown project. Scoped wr
 
 Project creation requires only an authenticated account. The creator becomes the OWNER in the same transaction. Membership is added by the email of a registered account or by account ID. An unregistered email returns 404 `account_not_found` and a repeated membership returns 409 `already_member`.
 
+The read-only `GET /meetings/:meetingId/participants/me` route uses `meetings.join` for all current project roles. Its result is scoped to the caller.
+
 Task 2.4 adds the meeting and attendance capabilities described in [ADR 015](015-meetings-and-consent.md).
 
 ## Ownership integrity

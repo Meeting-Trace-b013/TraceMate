@@ -1,24 +1,68 @@
 import type { MeetingParticipant } from '@tracemate/contracts';
-import { useEffect } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMicrophonePicker } from '../hooks/useMicrophonePicker';
 import { useRecorder } from '../hooks/useRecorder';
 import { useRecordingTimer } from '../hooks/useRecordingTimer';
 import { MicrophonePanel } from './MicrophonePanel';
+import { RecordedTime } from './RecordedTime';
 import { RecorderControls } from './RecorderControls';
 
-/**
- * The microphone picker, level meter, recorded time and Start/Stop for a
- * participant who has agreed to recording. Mount it only after consent is
- * granted: mounting opens the microphone for the level meter.
- */
-export function RecordingPanel({ participantId }: { participantId: string }) {
+function MicrophonePreview({
+  locked,
+  onDeviceChange,
+}: {
+  locked: boolean;
+  onDeviceChange(deviceId: string | null): void;
+}) {
   const picker = useMicrophonePicker();
+  const deviceId =
+    picker.state.status === 'live' ? picker.state.selectedId : null;
+  useEffect(() => {
+    onDeviceChange(deviceId);
+    return () => onDeviceChange(null);
+  }, [deviceId, onDeviceChange]);
+  return <MicrophonePanel picker={picker} locked={locked} />;
+}
+
+export function RecordingPanel({
+  participant,
+}: {
+  participant: MeetingParticipant;
+}) {
+  const scope = useMemo(
+    () => ({ meetingId: participant.meetingId, participantId: participant.id }),
+    [participant.meetingId, participant.id],
+  );
   const recorder = useRecorder();
   const { elapsedMs, start, pause, reset } = useRecordingTimer();
-  const { phase } = recorder.state;
-  const { status, selectedId } = picker.state;
+  const { phase, snapshot, error } = recorder.state;
+  const [preview, setPreview] = useState(false);
+  const [enabling, setEnabling] = useState(false);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [authorizationError, setAuthorizationError] = useState<string | null>(
+    null,
+  );
+  const generation = useRef(0);
+  const hasStarted = useRef(false);
+  const capturedMs =
+    snapshot.session?.participantId === participant.id
+      ? snapshot.recordedMs
+      : 0;
 
-  // The displayed time covers the current session and holds after Stop.
+  useEffect(() => {
+    const bridge = window.traceMate;
+    const unsubscribe = bridge?.onMicrophoneAuthorizationLost(() => {
+      generation.current += 1;
+      setPreview(false);
+      setEnabling(false);
+    });
+    return () => {
+      generation.current += 1;
+      unsubscribe?.();
+      void bridge?.disableMicrophone(scope).catch(() => undefined);
+    };
+  }, [scope]);
+
   useEffect(() => {
     if (phase === 'recording') {
       reset();
@@ -28,38 +72,101 @@ export function RecordingPanel({ participantId }: { participantId: string }) {
     }
   }, [phase, start, pause, reset]);
 
-  const canStart = phase === 'idle' && status === 'live' && selectedId !== null;
+  useEffect(() => {
+    if (!hasStarted.current) return;
+    const stopped =
+      phase === 'idle' && (snapshot.stopReason !== null || error !== null);
+    const interrupted =
+      snapshot.status === 'stopping' && snapshot.stopReason !== 'user';
+    if (!stopped && !interrupted) return;
+    hasStarted.current = false;
+    setPreview(false);
+    void window.traceMate?.disableMicrophone(scope).catch(() => undefined);
+  }, [phase, snapshot.status, snapshot.stopReason, error, scope]);
+
+  async function enable() {
+    const request = ++generation.current;
+    setEnabling(true);
+    setAuthorizationError(null);
+    const result = await window.traceMate
+      ?.enableMicrophone(scope)
+      .catch(() => null);
+    if (request !== generation.current) return;
+    setEnabling(false);
+    if (result?.ok) setPreview(true);
+    else
+      setAuthorizationError(
+        result?.error.message ??
+          'TraceMate could not verify recording authorization.',
+      );
+  }
 
   return (
-    <MicrophonePanel
-      picker={picker}
-      recordedMs={elapsedMs}
-      locked={phase !== 'idle'}
-    >
+    <section className="panel" aria-label="Local recording">
+      <div className="panel-heading">
+        <h2>Local recording</h2>
+        <RecordedTime elapsedMs={capturedMs} />
+        <RecordedTime elapsedMs={elapsedMs} label="Elapsed" />
+      </div>
+      {authorizationError && (
+        <p className="form-error" role="alert">
+          {authorizationError}
+        </p>
+      )}
+      {preview ? (
+        <>
+          <MicrophonePreview
+            locked={phase !== 'idle'}
+            onDeviceChange={setSelected}
+          />
+          {phase === 'idle' && (
+            <button
+              type="button"
+              onClick={() => {
+                setPreview(false);
+                void window.traceMate
+                  ?.disableMicrophone(scope)
+                  .catch(() => undefined);
+              }}
+            >
+              Disable microphone
+            </button>
+          )}
+        </>
+      ) : (
+        <button
+          type="button"
+          disabled={enabling || phase !== 'idle'}
+          onClick={() => void enable()}
+        >
+          {enabling ? 'Checking consent…' : 'Enable microphone'}
+        </button>
+      )}
       <RecorderControls
         view={recorder.state}
-        participantId={participantId}
-        canStart={canStart}
+        participantId={participant.id}
+        canStart={preview && selected !== null && phase === 'idle'}
         onStart={() => {
-          if (selectedId !== null) recorder.start(participantId, selectedId);
+          if (preview && selected !== null) {
+            hasStarted.current = true;
+            recorder.start(participant.id, selected);
+          }
         }}
-        onStop={recorder.stop}
+        onStop={() => {
+          setPreview(false);
+          recorder.stop();
+        }}
       />
-    </MicrophonePanel>
+    </section>
   );
 }
 
-/**
- * The recorder for a joined participant. Only a granted decision mounts it,
- * so a pending, declined or withdrawn participant's microphone is never
- * opened on this screen.
- */
 export function ParticipantRecorder({
   participant,
 }: {
   participant: MeetingParticipant;
 }) {
   return participant.consentState === 'granted' ? (
-    <RecordingPanel participantId={participant.id} />
+    <RecordingPanel participant={participant} />
   ) : null;
 }

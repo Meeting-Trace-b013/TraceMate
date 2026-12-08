@@ -27,6 +27,7 @@ import {
   createMeeting,
   getConsentNotice,
   getMeeting,
+  getOwnAttendance,
   joinMeeting,
   listMeetings,
   listParticipants,
@@ -232,6 +233,27 @@ export function registerMeetings(
           input.status,
         ),
       );
+    }),
+  );
+
+  app.get(
+    '/api/v1/meetings/:meetingId/participants/me',
+    options(authorizeResource('meeting', 'meetings.join')),
+    scoped(async (db, { projectId, userId }, request, reply) => {
+      const attendance = await getOwnAttendance(
+        db,
+        meetingId(request),
+        projectId,
+        userId,
+      );
+      if (!attendance)
+        return sendError(
+          reply,
+          404,
+          meetingMissing.code,
+          meetingMissing.message,
+        );
+      return reply.send(attendance);
     }),
   );
 

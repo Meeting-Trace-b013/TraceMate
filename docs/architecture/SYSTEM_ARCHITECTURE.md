@@ -74,6 +74,8 @@ While participating, the client reports presence every five seconds. The server 
 
 Task 2.9 implements the capture stage up to local files. The renderer opens the chosen microphone with echo cancellation, noise suppression and automatic gain off. An AudioWorklet resamples it to 16 kHz and sends 100 ms batches of 16-bit samples to main through a sender-validated preload method. Main starts a session only for a participant whose granted consent it read from the API, cuts the samples into contiguous chunks of 10 seconds by default, encodes each chunk with the in-house FLAC encoder in `packages/shared`, and writes it atomically to `userData/recordings/<account>/<session>/`. Offsets come from the sample count. Stopping, quitting, closing the window and signing out seal the open chunk. The renderer receives chunk metadata without file paths. The SQLite journal, gap events, Pause and Resume, recovery and upload follow in Tasks 2.10, 2.11 and 3.6. [ADR 022](../decisions/022-recorder-core.md)
 
+The consent correction reads meeting status and the caller's attendance in one API snapshot. Electron main uses a short-lived authorization tied to that participant and the signed-in account. It checks before microphone access and Start and rechecks while previewing or recording. A denied, expired or unverifiable authorization closes both streams and prevents further samples. The timer reports accepted audio separately from elapsed time. [ADR 022](../decisions/022-recorder-core.md#consent-gate)
+
 WebM/Opus appeared in historical draft examples. It does not satisfy the lossless capture and transport requirement. Opus compression in the server archive is a separate, later stage.
 
 ## Server responsibilities

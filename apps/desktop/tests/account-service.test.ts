@@ -392,6 +392,12 @@ describe('projects', () => {
 });
 
 describe('meetings and joining', () => {
+  const ownPath = `GET /api/v1/meetings/${meetingId}/participants/me`;
+  const own = (state?: 'granted' | 'declined' | 'withdrawn') =>
+    ok({
+      meetingStatus: 'in_progress',
+      participant: state ? participant({ consentState: state }) : null,
+    });
   const joinPath = `PUT /api/v1/meetings/${meetingId}/participants/me`;
   const consentPath = `POST /api/v1/participants/${participantId}/consents`;
   const join = {
@@ -421,9 +427,14 @@ describe('meetings and joining', () => {
   });
 
   it('joins and records the decision against the notice the member read', async () => {
+    let current = own();
     const { accounts, requests } = await signedIn({
+      [ownPath]: () => current,
       [joinPath]: ok(participant(), 201),
-      [consentPath]: ok(consentRecord({ decision: 'declined' }), 201),
+      [consentPath]: () => {
+        current = own('declined');
+        return ok(consentRecord({ decision: 'declined' }), 201);
+      },
     });
     const result = await accounts.joinMeeting(join);
     expect(result).toEqual({
@@ -433,34 +444,71 @@ describe('meetings and joining', () => {
         consent: consentRecord({ decision: 'declined' }),
       },
     });
-    expect(requests[0]).toMatchObject({ body: { conferenceApp: 'zoom' } });
-    expect(requests[1]).toMatchObject({
+    expect(requests[1]).toMatchObject({ body: { conferenceApp: 'zoom' } });
+    expect(requests[2]).toMatchObject({
       body: { decision: 'declined', noticeVersion: '2026-12-05' },
       idempotencyKey: 'decision-1',
     });
   });
 
-  it('keeps the existing decision on a repeat join', async () => {
+  it('writes an explicit decline after a prior grant and reads current consent', async () => {
+    let current = own('granted');
     const { accounts, requests } = await signedIn({
-      [joinPath]: ok(participant({ consentState: 'granted' })),
-    });
-    const result = await accounts.joinMeeting(join);
-    expect(result).toEqual({
-      ok: true,
-      value: {
-        participant: participant({ consentState: 'granted' }),
-        consent: null,
+      [ownPath]: () => current,
+      [consentPath]: () => {
+        current = own('declined');
+        return ok(consentRecord({ decision: 'declined' }), 201);
       },
     });
+    expect(await accounts.joinMeeting(join)).toMatchObject({
+      ok: true,
+      value: { participant: { consentState: 'declined' } },
+    });
+    expect(requests.map(({ method }) => method)).toEqual([
+      'GET',
+      'POST',
+      'GET',
+    ]);
+  });
+
+  it('does not replay a grant after withdrawal or rewrite an unchanged decision', async () => {
+    const { accounts, requests } = await signedIn({
+      [ownPath]: own('withdrawn'),
+    });
+    expect(
+      await accounts.joinMeeting({ ...join, decision: 'granted' }),
+    ).toMatchObject({
+      ok: true,
+      value: { participant: { consentState: 'withdrawn' }, consent: null },
+    });
     expect(requests).toHaveLength(1);
+    const unchanged = await signedIn({ [ownPath]: own('declined') });
+    expect(await unchanged.accounts.joinMeeting(join)).toMatchObject({
+      ok: true,
+      value: { consent: null },
+    });
+    expect(unchanged.requests).toHaveLength(1);
+  });
+
+  it('reports a conflict when an old decline response no longer matches current consent', async () => {
+    const { accounts } = await signedIn({
+      [ownPath]: own('granted'),
+      [consentPath]: ok(consentRecord({ decision: 'declined' }), 201),
+    });
+    expect(await accounts.joinMeeting(join)).toMatchObject({
+      ok: false,
+      error: { kind: 'conflict' },
+    });
   });
 
   it('reports a changed notice and a meeting that is no longer live', async () => {
     const stale = await signedIn({
+      [ownPath]: own(),
       [joinPath]: ok(participant(), 201),
       [consentPath]: apiError(409, 'stale_consent_notice'),
     });
     const ended = await signedIn({
+      [ownPath]: own(),
       [joinPath]: apiError(409, 'meeting_not_live'),
     });
     const first = await stale.accounts.joinMeeting(join);
@@ -479,6 +527,7 @@ describe('meetings and joining', () => {
       [`GET /api/v1/meetings/${meetingId}/consent-notice`]: ok({
         version: '1',
       }),
+      [ownPath]: own(),
       [joinPath]: ok(participant({ consentState: 'maybe' as 'pending' })),
     });
     const notice = await accounts.getConsentNotice(meetingId);
