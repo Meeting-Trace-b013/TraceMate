@@ -26,7 +26,7 @@ Member laptops  ──HTTPS──▶  Cloudflare Tunnel  ──▶  Leader's lap
 
 Only `127.0.0.1` ports are published: PostgreSQL, Redis and the API (for local checks). The tunnel connects to `api:3000` on the private Docker network, so no port is opened to your network or the internet.
 
-The server stack is its own Compose project (`tracemate-server`) with its own volumes and password file (`infra/.env.server`). It does not touch the development database that `npm run infra:up` starts. Both publish the same loopback ports, so run only one at a time: `npm run infra:down` or `npm run deploy:down` first.
+The server stack is its own Compose project (`tracemate-server`) with its own volumes and password file (`infra/.env.server`). Development and staging can run together after you set distinct loopback ports in the staging file. On the rehearsal Mac, staging uses API port 3217, PostgreSQL port 15479 and Redis port 16479. Use the staging checkout for deployment commands.
 
 ## First-time setup (Windows PowerShell)
 
@@ -56,7 +56,7 @@ This builds the image, waits for PostgreSQL, applies migrations, then starts the
 Invoke-RestMethod http://127.0.0.1:3000/api/v1/health
 ```
 
-## Remote access with a temporary tunnel (no account)
+## Temporary public tunnel for synthetic rehearsals
 
 ```powershell
 npm run deploy:tunnel -- quick
@@ -80,22 +80,63 @@ A sign-in screen field for the address is not built yet (FR-037 desktop part, fo
 
 ### Limits of the temporary address
 
-- The address changes every time `tunnel-quick` restarts, including after a laptop restart. Run `npm run deploy:url` again and send the new address to members. They restart the app with the new `TRACEMATE_API_URL`. Accounts, projects and sessions are unaffected because they live in the API and database, not in the address.
+- The address changes every time `tunnel-quick` restarts, including after a laptop restart. Run `npm run deploy:url` again and send the new address to members. They restart the app with the new `TRACEMATE_API_URL`. Accounts and projects persist on the server. Use a fresh Electron profile for each hostname and sign in again. An existing profile may send a stored session token to the new server if the origin changes.
 - Cloudflare gives quick tunnels no uptime guarantee. Use them for development and rehearsals.
 - Do not put real participants' data behind it yet. Login rate limiting (Task 4.3) is not implemented, so the address must carry test data only until it is.
 
-## Stable address (needs a Cloudflare account and a domain)
+## Stable HTTPS with team-only Cloudflare Access
 
-The stable address keeps the same name across restarts. It needs a free Cloudflare account and a domain whose DNS is managed in Cloudflare. Cloudflare's menu names change, so follow the current [Cloudflare Tunnel guide](https://developers.cloudflare.com/tunnel/setup/) if a label differs.
+Use the existing `stable` Compose profile. The owner needs a Cloudflare account with a DNS zone for the domain and administrative access to Zero Trust. The Mac must stay connected and Docker Desktop must run. Keep both connectors stopped while configuring the route.
 
-1. In the Cloudflare dashboard open **Zero Trust → Networks → Tunnels** and create a **Cloudflared** tunnel named `tracemate`.
-2. Copy the tunnel token it shows. Do not share it or commit it.
-3. In `infra/.env.server` set `TUNNEL_TOKEN=<token>`.
-4. In the tunnel's **Public hostname** tab add `api.<your-domain>` with service **HTTP** and URL `api:3000`.
-5. Start it: `npm run deploy:tunnel -- stable`.
-6. Check it: `npm run deploy:check -- https://api.<your-domain>`.
+1. In Cloudflare Zero Trust, create a **self-hosted Access application** for the exact HTTPS hostname, covering every path. Add an Allow policy for the seven approved identities using your identity provider or individual email addresses. Restrict device enrollment to the same approved identities and enable **Authenticate with Cloudflare One Client** for the application so Electron can call the API without a browser login redirect. Keep the operator Mac unenrolled while it runs the anonymous startup check. Leave out Bypass, Everyone and shared service credentials. Record the Access team name and application audience (AUD).
+2. Create a remotely managed Cloudflared tunnel. Publish that hostname with service **HTTP** at `api:3000`. In the route's origin settings enable **Protect with Access** and set the Access team and AUD. Verify the saved route requires Access JWT validation at the connector. Publish no other route to the API, PostgreSQL or Redis. [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/) · [Identity-gated tunnel](https://developers.cloudflare.com/reference-architecture/design-guides/identity-gated-edge/)
+3. Set `TUNNEL_TOKEN`, `TUNNEL_HOSTNAME` (hostname only), `TUNNEL_ACCESS_TEAM` (the organization slug) and `TUNNEL_TEAM_ONLY=1` in the staging checkout's private `infra/.env.server`. Enter the token directly into that file. Keep file permissions at 0600 on macOS and keep the token out of chat, logs and Git.
+4. Run `npm run deploy:tunnel -- stable` from the staging checkout. The command stops Quick Tunnel and checks anonymous denial before and after starting the named connector. A failed post-start check stops the connector. The HTTP check verifies denial of anonymous health requests. The manually reviewed Access rules and connector AUD settings cover the full hostname.
+5. From an unenrolled connection, request `/api/v1/health` and `/api/v1/auth/accounts`; verify Access denies the API or redirects to the configured Access team login. An HTTPS health response from TraceMate is a failed acceptance check. From an enrolled laptop using an unapproved identity, verify that Access denies it. From approved Windows and macOS laptops, connect Cloudflare One Client and set `TRACEMATE_API_URL=https://<hostname>` with a new Electron profile. Verify HTTPS health, disposable TraceMate sign-in and project access. Confirm `deploy:status` shows only the named tunnel. Check the same hostname after a connector restart.
 
-Members use `https://api.<your-domain>` as `TRACEMATE_API_URL`. Stop `tunnel-quick` first if both are running. This path is documented but **not verified**: it needs credentials that the implementation environment did not have.
+If a denial check fails, stop the named connector with `npm run deploy:compose -- stop tunnel-stable`, correct Access and repeat. The host can still check the local API. Use of real participant data requires successful Access acceptance, Task 4.3 authentication limits, origin-bound desktop sessions, and approved withdrawal, retention and backup deletion behavior. Cloudflare Access controls who can reach staging. TraceMate still authenticates each account and enforces project membership.
+
+## Nightly PostgreSQL and audio backups
+
+The host backup command uses Docker and [age](https://age-encryption.org/). Install age on the Mac with `brew install age`. CI uses an isolated Linux Docker runner. Native Windows scheduling is outside this workflow. Use absolute paths in a private directory outside Git.
+
+```sh
+umask 077
+mkdir -p "$HOME/Library/Application Support/TraceMate Backup Key"
+identity="$HOME/Library/Application Support/TraceMate Backup Key/staging.age-key"
+age-keygen -o "$identity"
+export TRACEMATE_BACKUP_RECIPIENT="$(age-keygen -y "$identity")"
+backups="$HOME/Library/Application Support/TraceMate Staging/Backups"
+node scripts/deploy/backup.mjs create "$backups"
+```
+
+Generate an identity once. Keep the private key in approved recovery storage separately from the backup copies. The scheduled job uses its public recipient only. age 1.4 defaults to post-quantum recipients, which need age 1.4 or later for recovery. Use a trusted recovery host and a private identity file. The backup directory must be user-owned and private.
+
+The command gracefully stops the API, the stack's sole writer, before reading PostgreSQL and the ADR 018 audio volume. Schedule around meetings. The API resumes and must become healthy before the bundle is published. PostgreSQL and Redis stay up. Backups stream an encrypted PostgreSQL custom dump and an encrypted audio archive containing the volume identity and private file modes. A manifest binds the ordered ciphertext checksums. Backups only publish after both files complete, and a failed run removes its partial bundle. Use one publisher and protect access to the backup directory, including the manifest. The bundle omits the Redis queue, deployment credentials and JWT signing key. Recovery uses a fresh signing key and users sign in again.
+
+On the Mac, copy [the LaunchAgent example](../../scripts/deploy/org.tracemate.staging-backup.plist.example) to `~/Library/LaunchAgents/org.tracemate.staging-backup.plist`. Fill in the absolute Node and staging checkout paths, backup and log locations, and the public age recipient. Use absolute paths to Docker and age via the agent's `PATH`. Under the staging host user's login:
+
+```sh
+job="$HOME/Library/LaunchAgents/org.tracemate.staging-backup.plist"
+plutil -lint "$job"
+launchctl bootstrap "gui/$(id -u)" "$job"
+launchctl kickstart "gui/$(id -u)/org.tracemate.staging-backup"
+launchctl print "gui/$(id -u)/org.tracemate.staging-backup"
+```
+
+The example schedules 02:30 in the Mac's local time. Leave the user logged in and Docker Desktop running. A powered-off or logged-out Mac can miss the window. Inspect the last exit status, the private log and the age of the newest verified bundle. Copy complete bundles to an approved off-Mac location with restricted access and protected history. Keep a separate recovery copy of the identity. This workflow leaves retention and off-Mac synchronization to the operator. Confirm disk monitoring, alerts and an approved expiration policy before storing real recordings.
+
+If the Mac loses power or the backup process is forcibly killed while the API is down, confirm the job has stopped, inspect and remove its unique `tracemate-server-backup` container if it remains, and run `npm run deploy:compose -- start api`. Ignore `.pending-*` directories left by abrupt termination. Resume nightly backups only after the API is healthy.
+
+## Verify a restore in isolation
+
+Pass a specific completed backup folder and the private recovery identity:
+
+```sh
+node scripts/deploy/backup.mjs verify "/absolute/path/to/Backups/backup-TIMESTAMP-ID" "$identity"
+```
+
+The command checks both ciphertext hashes, decrypts into a fresh PostgreSQL 17 instance and a fresh audio volume, and verifies the schema, database-to-volume identity, audio file privacy, and size and SHA-256 for every database receipt, including quarantined audio. Its PostgreSQL container has no network or published ports. The default cleans up the temporary container and volumes. For recovery investigation, add `--keep` to retain a verified result. The command prints its generated names. Inspect it with `docker exec` and remove only those named drill resources when finished. Never point the tunnel at a drill. Bringing a restore into service requires a separately reviewed cutover and replay of applicable deletion or withdrawal decisions. The current policy and evidence use synthetic data only.
 
 ## Check that it works
 
@@ -161,7 +202,8 @@ Evidence below was produced on 2026-12-07 on the team leader's Windows laptop wi
 | Desktop app through the tunnel: create account, sign in, create a project, role shown as owner                                                                      | Verified manually on 2026-12-07                                                 |
 | Stable named tunnel                                                                                                                                                 | Externally dependent: needs a Cloudflare account and a domain                   |
 | Login rate limits                                                                                                                                                   | Not built (Task 4.3)                                                            |
-| Backups, restore and one-command launcher                                                                                                                           | Planned (Task 4.17)                                                             |
+| Encrypted backup and isolated restore                                                                                                                               | Implemented in Task 2.6. See the restore smoke check in the test strategy.      |
+| Installer and one-command startup/restart testing                                                                                                                   | Tasks 4.17 and 4.18 respectively.                                               |
 
 ## Manual check from a second device
 

@@ -1,7 +1,7 @@
 /* global AbortSignal, console, fetch, setTimeout, URL */
 
 // Small cross-platform helper for the leader-hosted server (Task 2.6, ADR 019).
-// It wraps Docker Compose. The backup, restore and one-command launcher stay with Task 4.17.
+// It wraps Docker Compose. Backup and restore verification use backup.mjs.
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -56,8 +56,24 @@ export function validateDeployEnv(values, { stable = false } = {}) {
       'POSTGRES_PASSWORD must be at least 16 characters of letters, digits, "_" or "-".',
     );
   }
-  if (stable && !values.TUNNEL_TOKEN) {
-    problems.push('TUNNEL_TOKEN is required for the stable tunnel.');
+  if (stable) {
+    if (!values.TUNNEL_TOKEN)
+      problems.push('TUNNEL_TOKEN is required for the stable tunnel.');
+    if (
+      !/^([a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,63}$/.test(
+        values.TUNNEL_HOSTNAME ?? '',
+      ) ||
+      values.TUNNEL_HOSTNAME.endsWith('.trycloudflare.com')
+    ) {
+      problems.push(
+        'TUNNEL_HOSTNAME must be the Access-protected hostname on your domain.',
+      );
+    }
+    if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(values.TUNNEL_ACCESS_TEAM ?? '')) {
+      problems.push(
+        'TUNNEL_ACCESS_TEAM must be your Cloudflare Zero Trust organization name.',
+      );
+    }
   }
   return problems;
 }
@@ -107,6 +123,22 @@ export async function checkHealth(origin, fetchImpl = fetch) {
   return body;
 }
 
+export async function verifyAccessGate(hostname, team, fetchImpl = fetch) {
+  // Run from a host without an enrolled Cloudflare One Client session.
+  const response = await fetchImpl(`https://${hostname}${healthPath}`, {
+    redirect: 'manual',
+    signal: AbortSignal.timeout(10_000),
+    headers: { accept: 'application/json' },
+  });
+  const redirect = URL.parse(response.headers.get('location') ?? '');
+  return (
+    [401, 403].includes(response.status) ||
+    (response.status === 302 &&
+      redirect?.origin === `https://${team}.cloudflareaccess.com` &&
+      redirect.pathname.startsWith('/cdn-cgi/access/login/'))
+  );
+}
+
 function compose(args, options = {}) {
   const base = ['compose', '-p', projectName];
   if (existsSync(envFile)) base.push('--env-file', envFile);
@@ -118,7 +150,7 @@ function compose(args, options = {}) {
     throw new Error('Docker was not found. Install and start Docker Desktop.');
   }
   if (result.status !== 0 && !options.allowFailure)
-    process.exit(result.status ?? 1);
+    throw new Error('Docker Compose command failed.');
   return result.stdout ?? '';
 }
 
@@ -200,23 +232,81 @@ const commands = {
     await waitForHealth(localOrigin(), 180);
     console.log(`API is healthy at ${localOrigin()} (this computer only).`);
   },
-  tunnel(mode = 'quick') {
+  async tunnel(mode = 'quick') {
     if (!['quick', 'stable'].includes(mode))
       throw new Error('Use: deploy:tunnel -- quick|stable');
+    const config = readConfig();
     requireValid({ stable: mode === 'stable' });
-    compose([
-      '--profile',
-      'server',
-      '--profile',
-      mode,
-      'up',
-      '-d',
-      `tunnel-${mode}`,
-    ]);
-    if (mode === 'quick')
+    if (mode === 'quick') {
+      if (config.TUNNEL_TEAM_ONLY === '1') {
+        throw new Error(
+          'This deployment is team-only. Use the protected stable tunnel.',
+        );
+      }
+      compose([
+        '--profile',
+        'server',
+        '--profile',
+        'quick',
+        'up',
+        '-d',
+        'tunnel-quick',
+      ]);
       console.log(
         'Run npm run deploy:url in a few seconds to read the address.',
       );
+      return;
+    }
+
+    compose([...allProfiles, 'stop', 'tunnel-quick']);
+    if (
+      !(await verifyAccessGate(
+        config.TUNNEL_HOSTNAME,
+        config.TUNNEL_ACCESS_TEAM,
+      ).catch(() => false))
+    ) {
+      throw new Error(
+        'Configure Cloudflare Access and verify anonymous denial before connecting the origin.',
+      );
+    }
+    let protectedRoute = false;
+    try {
+      compose([
+        '--profile',
+        'server',
+        '--profile',
+        'stable',
+        'up',
+        '-d',
+        '--no-deps',
+        'tunnel-stable',
+      ]);
+      if (
+        !(await verifyAccessGate(
+          config.TUNNEL_HOSTNAME,
+          config.TUNNEL_ACCESS_TEAM,
+        ))
+      ) {
+        throw new Error(
+          'Anonymous access denial could not be confirmed after connecting the origin.',
+        );
+      }
+      const connector = compose(
+        [...allProfiles, 'ps', '-q', '--status', 'running', 'tunnel-stable'],
+        { capture: true },
+      ).trim();
+      if (!connector)
+        throw new Error('The named tunnel connector is not running.');
+      protectedRoute = true;
+      console.log(
+        `Access denies anonymous health requests at https://${config.TUNNEL_HOSTNAME}.`,
+      );
+      console.log(
+        'Confirm authorized and unauthorized team access using the deployment guide.',
+      );
+    } finally {
+      if (!protectedRoute) compose([...allProfiles, 'stop', 'tunnel-stable']);
+    }
   },
   url() {
     const url = tunnelUrl();

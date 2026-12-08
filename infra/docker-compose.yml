@@ -113,7 +113,7 @@ services:
 
   # Stable address through a named tunnel. Needs a Cloudflare account and TUNNEL_TOKEN.
   tunnel-stable:
-    image: cloudflare/cloudflared:2026.5.0
+    image: cloudflare/cloudflared:2026.12.0
     profiles: [stable]
     command: ['tunnel', '--no-autoupdate', 'run']
     environment:

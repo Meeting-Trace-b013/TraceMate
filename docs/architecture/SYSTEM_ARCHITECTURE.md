@@ -78,6 +78,10 @@ The consent correction reads meeting status and the caller's attendance in one A
 
 WebM/Opus appeared in historical draft examples. It does not satisfy the lossless capture and transport requirement. Opus compression in the server archive is a separate, later stage.
 
+## Shared staging operations
+
+The Docker Compose deployment keeps PostgreSQL, Redis and the API on host loopback ports. An Access-protected named Cloudflare Tunnel is the intended shared staging ingress. The backup job streams coordinated PostgreSQL and audio snapshots while the sole writer is stopped, then restarts the API. The restore check runs in Docker without a network and validates the restored database and matching audio volume. [ADR 019](../decisions/019-leader-hosted-deployment.md)
+
 ## Server responsibilities
 
 The Fastify API implements scheduling, attendance and consent decisions. PostgreSQL serializes meeting transitions and participant decisions. Each consent event records the exact notice version and a per-participant sequence. Recording and upload handlers recheck the current participant decision under lock. See [ADR 015](../decisions/015-meetings-and-consent.md).

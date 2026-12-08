@@ -342,6 +342,12 @@ jobs:
             sleep 2
           done
           exit 1
+      - name: Install age for encrypted backup verification
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y age
+      - name: Back up and restore PostgreSQL and synthetic audio
+        run: node scripts/deploy/backup-smoke.mjs "$ORIGIN" tracemate-server
       - name: Stop the API gracefully
         run: |
           node scripts/deploy/deploy.mjs compose stop api
