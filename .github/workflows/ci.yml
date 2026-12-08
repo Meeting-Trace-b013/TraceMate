@@ -348,6 +348,23 @@ jobs:
           sudo apt-get install -y age
       - name: Back up and restore PostgreSQL and synthetic audio
         run: node scripts/deploy/backup-smoke.mjs "$ORIGIN" tracemate-server
+      - name: Verify the isolated development stack alongside secure staging
+        run: |
+          if node scripts/deploy/deploy.mjs tunnel quick; then
+            echo 'Secure staging must refuse the public Quick Tunnel.'
+            exit 1
+          fi
+          if docker compose -f infra/docker-compose.yml --profile quick config --services | grep -Fxq tunnel-quick; then
+            echo 'The staging Compose file must not define the public Quick Tunnel.'
+            exit 1
+          fi
+          node scripts/deploy/deploy.mjs quick up
+          test "$(docker exec tracemate-quick-dev-postgres-1 psql -U tracemate_quick -d tracemate_quick -Atc 'SELECT count(*) FROM public.users')" = 0
+          test -z "$(docker port tracemate-quick-dev-postgres-1)"
+          test -z "$(docker port tracemate-quick-dev-redis-1)"
+          test "$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/var/lib/tracemate/audio"}}{{.Name}}{{end}}{{end}}' tracemate-quick-dev-api-1)" = tracemate-quick-dev_audio-data
+          node scripts/deploy/smoke.mjs seed http://127.0.0.1:3227 "$RUNNER_TEMP/quick-smoke.json"
+          node scripts/deploy/smoke.mjs verify "$ORIGIN" "$RUNNER_TEMP/smoke.json"
       - name: Stop the API gracefully
         run: |
           node scripts/deploy/deploy.mjs compose stop api
@@ -360,10 +377,9 @@ jobs:
       - name: Try a temporary Cloudflare tunnel (best effort, needs internet)
         continue-on-error: true
         run: |
-          node scripts/deploy/deploy.mjs up
-          node scripts/deploy/deploy.mjs tunnel quick
+          node scripts/deploy/deploy.mjs quick tunnel
           for attempt in $(seq 1 30); do
-            url="$(node scripts/deploy/deploy.mjs url 2>/dev/null)" && break
+            url="$(node scripts/deploy/deploy.mjs quick url 2>/dev/null)" && break
             sleep 2
           done
           test -n "$url"
@@ -377,7 +393,9 @@ jobs:
         run: node scripts/deploy/deploy.mjs compose logs --no-color
       - name: Remove containers and volumes
         if: ${{ always() }}
-        run: node scripts/deploy/deploy.mjs compose down --volumes
+        run: |
+          node scripts/deploy/deploy.mjs quick down
+          node scripts/deploy/deploy.mjs compose down --volumes
 
   required:
     name: TraceMate CI

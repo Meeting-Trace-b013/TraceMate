@@ -1,5 +1,8 @@
 /* global Response */
 
+import { spawnSync } from 'node:child_process';
+import process from 'node:process';
+import { URL, fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
   buildEnvFile,
@@ -13,6 +16,17 @@ import {
 } from './deploy.mjs';
 
 describe('deployment helper', () => {
+  it('refuses to open the public Quick Tunnel using the staging command', () => {
+    const script = fileURLToPath(new URL('./deploy.mjs', import.meta.url));
+    const result = spawnSync(process.execPath, [script, 'tunnel', 'quick'], {
+      encoding: 'utf8',
+    });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(
+      'Staging uses only the protected named tunnel.',
+    );
+  });
+
   it('reads the newest quick tunnel address from logs', () => {
     const logs = [
       'INF |  https://first-one.trycloudflare.com  |',

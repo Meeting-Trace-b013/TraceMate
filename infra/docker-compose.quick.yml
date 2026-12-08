@@ -1,0 +1,29 @@
+# Used only with the dedicated tracemate-quick-dev Compose project.
+services:
+  postgres:
+    ports: !reset []
+  redis:
+    ports: !reset []
+  migrate:
+    image: tracemate-api:quick-dev
+  api:
+    image: tracemate-api:quick-dev
+    networks:
+      default:
+        aliases: [quick-api]
+  tunnel-quick:
+    image: cloudflare/cloudflared:2026.5.0
+    profiles: [quick]
+    command:
+      [
+        'tunnel',
+        '--no-autoupdate',
+        '--protocol',
+        'http2',
+        '--url',
+        'http://quick-api:3000',
+      ]
+    restart: 'no'
+    depends_on:
+      api:
+        condition: service_healthy
