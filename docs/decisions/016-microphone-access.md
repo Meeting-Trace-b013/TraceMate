@@ -8,7 +8,7 @@ Electron previously denied every permission, so the renderer could not open a mi
 
 ## Selected behavior
 
-- **Permission requests.** Main grants only a `media` request whose media types are exactly `audio`. The request must come from the main frame, and both the requesting URL and the web contents URL must be the app's own renderer document. Video, mixed audio and video, empty media lists, subframes, other documents and every other permission are denied. HID, serial and USB device permissions are denied explicitly.
+- **Permission requests.** Main grants only a `media` request whose media types are exactly `audio`. The request must come from the main frame, and both the requesting URL and the web contents URL must be the app's own renderer document. The comparison ignores only the fragment and the case of a Windows drive letter, which Chromium writes in upper case. Video, mixed audio and video, empty media lists, subframes, other documents and every other permission are denied. HID, serial and USB device permissions are denied explicitly.
 - **Permission checks.** Audio `media` checks from the same renderer origin and main frame are allowed so Chromium can reveal input device names. All other checks are denied.
 - **Operating system consent.** Before granting audio, main asks for macOS microphone consent through `systemPreferences` when the user has not yet decided. On Windows, main reads the privacy setting and denies audio when Windows blocks it. A typed, sender-validated preload method opens the fixed macOS or Windows microphone settings page. The renderer never supplies a URL.
 - **Device choice.** The renderer remembers the chosen device ID in local storage. When that device is absent, it falls back to the Chromium system-default alias, then the first input. It returns to the saved device when it reappears. Device IDs are per-origin identifiers and contain no audio.
@@ -22,5 +22,5 @@ Granting all media from the app origin is simpler, but it would also allow camer
 
 - Packaged macOS builds need `NSMicrophoneUsageDescription` in the app's Info.plist. Release packaging ([FR-036](../requirements/SRS.md#fr-036)) is still planned. Development runs use Electron's bundle.
 - Windows reports the global microphone privacy setting. Other blocks, such as a device disabled by a driver, appear as a failed open with a generic explanation.
-- Task 2.9 decides the capture constraints for recording. The metering constraints above are not a capture decision.
+- [ADR 022](022-recorder-core.md) records the Task 2.9 capture constraints. The metering constraints above are not a capture decision.
 - Accessibility access for FR-038 belongs to the Smart Mute adapters and remains planned.

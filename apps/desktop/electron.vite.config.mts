@@ -7,7 +7,13 @@ const rendererHost = '127.0.0.1';
 const rendererPort = 5173;
 
 export default defineConfig({
-  main: { build: { externalizeDeps: { exclude: ['@tracemate/contracts'] } } },
+  main: {
+    build: {
+      externalizeDeps: {
+        exclude: ['@tracemate/contracts', '@tracemate/shared'],
+      },
+    },
+  },
   preload: { build: { externalizeDeps: false } },
   renderer: {
     build: { minify: true },

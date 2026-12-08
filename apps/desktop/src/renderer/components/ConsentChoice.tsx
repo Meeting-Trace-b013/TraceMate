@@ -81,7 +81,7 @@ export function ConsentChoice({
 
 const outcomeText: Record<MeetingParticipant['consentState'], string> = {
   granted:
-    'You agreed to recording. Recording controls arrive in a later release, so nothing is being recorded yet.',
+    'You agreed to recording. Choose your microphone below, then select Start recording when you are ready.',
   declined:
     'You joined without recording. TraceMate will not capture your microphone in this meeting.',
   withdrawn:

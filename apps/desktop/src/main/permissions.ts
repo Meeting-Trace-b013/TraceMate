@@ -15,8 +15,26 @@ type CheckPermission = Parameters<NonNullable<CheckHandler>>[1];
 export type PermissionContents = Pick<WebContents, 'getURL'>;
 
 /**
- * Exact match against the app's own renderer document. Only a fragment may
- * differ, so another file, path, port or host never qualifies.
+ * Chromium writes a Windows drive letter in upper case, while Node's
+ * `pathToFileURL` keeps the case of the launch path. Drive letters are
+ * case-insensitive, so compare them in upper case. The rest of the URL is
+ * compared exactly.
+ */
+function comparableUrl(url: URL): string {
+  url.hash = '';
+  if (url.protocol === 'file:') {
+    url.pathname = url.pathname.replace(
+      /^\/([a-z]):/i,
+      (_match, letter: string) => `/${letter.toUpperCase()}:`,
+    );
+  }
+  return url.href;
+}
+
+/**
+ * Exact match against the app's own renderer document. Only a fragment and
+ * the case of a Windows drive letter may differ, so another file, path, port
+ * or host never qualifies.
  */
 export function isTrustedRendererUrl(
   url: string | undefined,
@@ -26,9 +44,7 @@ export function isTrustedRendererUrl(
   const candidate = URL.parse(url);
   const expected = URL.parse(rendererUrl);
   if (!candidate || !expected) return false;
-  candidate.hash = '';
-  expected.hash = '';
-  return candidate.href === expected.href;
+  return comparableUrl(candidate) === comparableUrl(expected);
 }
 
 /** Electron reports file documents with the origin `file://`. */

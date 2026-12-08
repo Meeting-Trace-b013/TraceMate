@@ -63,6 +63,32 @@ describe('renderer trust', () => {
     expect(isTrustedRendererUrl('not a url', fileRenderer)).toBe(false);
   });
 
+  it('accepts the renderer when the launch path has a lowercase drive letter', () => {
+    // Regression: launched from `c:\...`, Node builds `file:///c:/...` while
+    // Chromium reports `file:///C:/...`, and every IPC call was refused.
+    const launched = 'file:///c:/TraceMate/out/renderer/index.html';
+    expect(isTrustedRendererUrl(fileRenderer, launched)).toBe(true);
+    expect(isTrustedRendererUrl(launched, fileRenderer)).toBe(true);
+    expect(
+      isTrustedRendererUrl(
+        'file:///d:/TraceMate/out/renderer/index.html',
+        fileRenderer,
+      ),
+    ).toBe(false);
+    expect(
+      isTrustedRendererUrl(
+        'file:///C:/tracemate/out/renderer/index.html',
+        fileRenderer,
+      ),
+    ).toBe(false);
+    expect(
+      isTrustedRendererUrl(
+        'file:///C:/TraceMate/out/renderer/Index.html',
+        launched,
+      ),
+    ).toBe(false);
+  });
+
   it('derives the origin Electron reports', () => {
     expect(rendererOrigin(fileRenderer)).toBe('file://');
     expect(rendererOrigin(devRenderer)).toBe('http://127.0.0.1:5173');

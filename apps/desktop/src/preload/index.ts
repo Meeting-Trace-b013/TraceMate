@@ -17,9 +17,35 @@ import {
   getRecordingPolicyChannel,
   recordingIntentChannel,
   recordingPolicyChangedChannel,
+  getRecorderStateChannel,
+  startRecordingChannel,
+  appendRecordingAudioChannel,
+  stopRecordingChannel,
+  recorderStateChangedChannel,
+  recordingChunkSavedChannel,
   type DesktopBridge,
 } from '../bridge';
+import type { RecorderSnapshot, RecordingChunk } from '../recorder';
 import type { RecordingPolicySnapshot } from '../recording-policy';
+
+/**
+ * Subscribe a renderer listener to a main-to-renderer channel. The listener
+ * receives only the payload, never the IPC event object.
+ */
+function subscribe<Payload>(
+  channel: string,
+  listener: (payload: Payload) => void,
+): () => void {
+  if (typeof listener !== 'function') {
+    throw new TypeError('A listener function is required.');
+  }
+  const forward = (_event: IpcRendererEvent, payload: Payload) =>
+    listener(payload);
+  ipcRenderer.on(channel, forward);
+  return () => {
+    ipcRenderer.removeListener(channel, forward);
+  };
+}
 
 const bridge: DesktopBridge = {
   checkBackend: () => ipcRenderer.invoke(checkBackendChannel),
@@ -57,6 +83,15 @@ const bridge: DesktopBridge = {
       ipcRenderer.removeListener(recordingPolicyChangedChannel, forward);
     };
   },
+  getRecorderState: () => ipcRenderer.invoke(getRecorderStateChannel),
+  startRecording: (input) => ipcRenderer.invoke(startRecordingChannel, input),
+  appendRecordingAudio: (sessionId, samples) =>
+    ipcRenderer.invoke(appendRecordingAudioChannel, sessionId, samples),
+  stopRecording: (input) => ipcRenderer.invoke(stopRecordingChannel, input),
+  onRecorderStateChanged: (listener) =>
+    subscribe<RecorderSnapshot>(recorderStateChangedChannel, listener),
+  onRecordingChunkSaved: (listener) =>
+    subscribe<RecordingChunk>(recordingChunkSavedChannel, listener),
 };
 
 contextBridge.exposeInMainWorld('traceMate', bridge);
