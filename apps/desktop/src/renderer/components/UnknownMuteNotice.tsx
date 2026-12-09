@@ -36,9 +36,9 @@ export function noticeKind(policy: RecordingPolicySnapshot | null): NoticeKind {
   if (!policy || policy.decision.state === 'idle') return 'none';
   if (policy.override) return 'override-active';
   if (policy.mode === 'default') {
-    return policy.decision.allowedUnknown.length > 0
-      ? 'default-unknown'
-      : 'none';
+    if (policy.decision.allowedUnknown.length === 0) return 'none';
+    // No disclosure while a check is only waiting for its first reading.
+    return policy.checking ? 'checking' : 'default-unknown';
   }
   const { blockers } = policy.decision;
   if (

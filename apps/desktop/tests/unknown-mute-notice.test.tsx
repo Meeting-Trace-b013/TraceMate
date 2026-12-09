@@ -155,6 +155,23 @@ describe('unknown mute notice', () => {
     expect(markup).not.toContain('button');
   });
 
+  it('Default does not disclose unknown checks while they are only starting', () => {
+    const snapshot = policy({
+      mode: 'default',
+      checking: true,
+      checks: [check({ verdict: 'allow-unknown' })],
+      decision: {
+        state: 'recording',
+        pauseReason: null,
+        blockers: [],
+        allowedUnknown: ['zoom'],
+        meetingAppCheckMissing: false,
+      },
+    });
+    expect(noticeKind(snapshot)).toBe('checking');
+    expect(html(snapshot)).not.toContain('Recording continues while');
+  });
+
   it('never offers the override for a detected mute, consent, manual Pause or Stop', () => {
     const base = policy();
     expect(
