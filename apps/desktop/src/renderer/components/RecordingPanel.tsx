@@ -2,19 +2,20 @@ import type { MeetingParticipant } from '@tracemate/contracts';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMicrophonePicker } from '../hooks/useMicrophonePicker';
 import { useRecorder } from '../hooks/useRecorder';
-import { useRecordingTimer } from '../hooks/useRecordingTimer';
 import { MicrophonePanel } from './MicrophonePanel';
 import { RecordedTime } from './RecordedTime';
 import { RecorderControls } from './RecorderControls';
 
 function MicrophonePreview({
+  participantId,
   locked,
   onDeviceChange,
 }: {
+  participantId: string;
   locked: boolean;
   onDeviceChange(deviceId: string | null): void;
 }) {
-  const picker = useMicrophonePicker();
+  const picker = useMicrophonePicker(participantId);
   const deviceId =
     picker.state.status === 'live' ? picker.state.selectedId : null;
   useEffect(() => {
@@ -34,7 +35,6 @@ export function RecordingPanel({
     [participant.meetingId, participant.id],
   );
   const recorder = useRecorder();
-  const { elapsedMs, start, pause, reset } = useRecordingTimer();
   const { phase, snapshot, error } = recorder.state;
   const [preview, setPreview] = useState(false);
   const [enabling, setEnabling] = useState(false);
@@ -44,10 +44,7 @@ export function RecordingPanel({
   );
   const generation = useRef(0);
   const hasStarted = useRef(false);
-  const capturedMs =
-    snapshot.session?.participantId === participant.id
-      ? snapshot.recordedMs
-      : 0;
+  const ownSession = snapshot.session?.participantId === participant.id;
 
   useEffect(() => {
     const bridge = window.traceMate;
@@ -62,15 +59,6 @@ export function RecordingPanel({
       void bridge?.disableMicrophone(scope).catch(() => undefined);
     };
   }, [scope]);
-
-  useEffect(() => {
-    if (phase === 'recording') {
-      reset();
-      start();
-    } else if (phase === 'stopping' || phase === 'idle') {
-      pause();
-    }
-  }, [phase, start, pause, reset]);
 
   useEffect(() => {
     if (!hasStarted.current) return;
@@ -105,17 +93,25 @@ export function RecordingPanel({
     <section className="panel" aria-label="Local recording">
       <div className="panel-heading">
         <h2>Local recording</h2>
-        <RecordedTime elapsedMs={capturedMs} />
-        <RecordedTime elapsedMs={elapsedMs} label="Elapsed" />
+        <RecordedTime elapsedMs={ownSession ? snapshot.recordedMs : 0} />
+        <RecordedTime
+          elapsedMs={ownSession ? snapshot.elapsedMs : 0}
+          label="Elapsed"
+        />
       </div>
       {authorizationError && (
         <p className="form-error" role="alert">
           {authorizationError}
         </p>
       )}
-      {preview ? (
+      {preview &&
+      phase !== 'paused' &&
+      phase !== 'stopping' &&
+      snapshot.status !== 'paused' ? (
         <>
           <MicrophonePreview
+            key={snapshot.captureGeneration ?? 1}
+            participantId={participant.id}
             locked={phase !== 'idle'}
             onDeviceChange={setSelected}
           />
@@ -133,7 +129,7 @@ export function RecordingPanel({
             </button>
           )}
         </>
-      ) : (
+      ) : !preview && phase === 'idle' ? (
         <button
           type="button"
           disabled={enabling || phase !== 'idle'}
@@ -141,7 +137,7 @@ export function RecordingPanel({
         >
           {enabling ? 'Checking consent…' : 'Enable microphone'}
         </button>
-      )}
+      ) : null}
       <RecorderControls
         view={recorder.state}
         participantId={participant.id}
@@ -156,6 +152,8 @@ export function RecordingPanel({
           setPreview(false);
           recorder.stop();
         }}
+        onPause={recorder.pause}
+        onResume={recorder.resume}
       />
     </section>
   );

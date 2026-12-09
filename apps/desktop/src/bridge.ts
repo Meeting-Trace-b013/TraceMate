@@ -12,6 +12,7 @@ import type {
   UtcTimestamp,
 } from '@tracemate/contracts';
 import type {
+  InterruptedRecording,
   RecorderSnapshot,
   RecordingChunk,
   RecordingStarted,
@@ -65,6 +66,7 @@ export interface RecordingPolicyBridge {
   getRecordingPolicy(): Promise<RecordingPolicySnapshot>;
   /** Stop is final. Resume clears only a manual Pause. */
   requestRecordingIntent(
+    sessionId: string,
     intent: ManualIntent,
   ): Promise<DesktopResult<RecordingPolicySnapshot>>;
   /** Calls the listener with each changed snapshot. Returns an unsubscribe. */
@@ -87,6 +89,9 @@ export const getRecorderStateChannel = 'tracemate:get-recorder-state';
 export const startRecordingChannel = 'tracemate:start-recording';
 export const appendRecordingAudioChannel = 'tracemate:append-recording-audio';
 export const stopRecordingChannel = 'tracemate:stop-recording';
+export const getInterruptedRecordingsChannel =
+  'tracemate:get-interrupted-recordings';
+export const openRecordingFolderChannel = 'tracemate:open-recording-folder';
 /** Main to renderer only: a new recorder snapshot. */
 export const recorderStateChangedChannel = 'tracemate:recorder-state-changed';
 /** Main to renderer only: a chunk was saved. Never carries a file path. */
@@ -114,12 +119,17 @@ export interface RecorderBridge {
    */
   appendRecordingAudio(
     sessionId: string,
+    captureGeneration: number,
     samples: Int16Array,
   ): Promise<boolean>;
   /** Seals the partial chunk and closes the session. */
   stopRecording(
     input: StopRecordingInput,
   ): Promise<DesktopResult<RecorderSnapshot>>;
+  getInterruptedRecordings(
+    scope: RecordingScope,
+  ): Promise<DesktopResult<InterruptedRecording[]>>;
+  openRecordingFolder(sessionId: string): Promise<DesktopResult<null>>;
   onRecorderStateChanged(
     listener: (snapshot: RecorderSnapshot) => void,
   ): () => void;

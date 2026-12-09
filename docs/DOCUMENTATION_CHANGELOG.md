@@ -1,5 +1,21 @@
 # Documentation change history
 
+## 0.2.26 · 2026-12-09 · Task 2.11 macOS physical microphone acceptance
+
+Recorded the macOS physical microphone results for `2724e0e`, including Quick Tunnel stability, manual Pause/Resume, successful single-reset recovery, SQLite integrity and terminal retry exhaustion. Extended the acceptance evidence for FR-009, FR-021, FR-022 and FR-024. Task 2.11 remains implemented with cross-platform and hosted verification pending, and the original Cloudflare failure remains unresolved. [Mac hardware acceptance](TEST_STRATEGY.md#macos-physical-microphone-acceptance) and [PR #37](https://github.com/Meeting-Trace-b013/TraceMate/pull/37)
+
+## 0.2.25 · 2026-12-09 · Task 2.11 transient authorization recovery
+
+Recorded the 57 ms transport failure, the available connector evidence and the isolated connection-pooling comparison. Documented the approved audio suspension and retry rule for FR-008, FR-009, FR-022 and FR-024, the sanitized transport diagnostics, reconnecting state, SQLite v3 journal migration and acceptance checks. The API and shared wire contracts are unaffected. [ADR 024](decisions/024-recording-lifecycle.md#transient-verification-recovery) and [retest evidence](TEST_STRATEGY.md#quick-tunnel-authorization-retest)
+
+## 0.2.24 · 2026-12-09 · Task 2.11 authorization follow-up
+
+Documented the reproduced renewal scheduling defect, sanitized diagnostics, fresh Resume verification and Quick Tunnel retest for FR-008, FR-009 and FR-024. Recorded the existing macOS acceptance report and the live and controlled comparison. The original tunnel stops remain undiagnosed. Authorization deadlines and fail-closed policy are unchanged. [ADR 024](decisions/024-recording-lifecycle.md#authorization-renewal-through-a-tunnel) and [retest and evidence](TEST_STRATEGY.md#quick-tunnel-authorization-retest)
+
+## 0.2.23 · 2026-12-09 · Task 2.11 recording lifecycle
+
+Recorded manual Pause, Resume and Stop, Smart Mute integration, separate captured and elapsed time, the v2 SQLite migration and interrupted-session recovery. Updated evidence for FR-008, FR-009, FR-021, FR-022, FR-024 and NFR-001. [ADR 024](decisions/024-recording-lifecycle.md) and [acceptance procedure](TEST_STRATEGY.md#recording-lifecycle-manual-check)
+
 ## 0.2.22 · 2026-12-09 · Task 2.10 macOS hardware evidence
 
 Recorded the FR-022 macOS hardware results for SQLite integrity, physical microphone capture and FLAC persistence across restarts, including after forced termination. Recorded the observed authorization safety stop with its cause undetermined and listed the unverified acceptance checks. [Manual acceptance results](TEST_STRATEGY.md#task-210-manual-acceptance-results) and [PR #35](https://github.com/Meeting-Trace-b013/TraceMate/pull/35)

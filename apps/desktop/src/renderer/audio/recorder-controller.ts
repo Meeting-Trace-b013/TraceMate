@@ -1,4 +1,4 @@
-import type { RecorderBridge } from '../../bridge';
+import type { RecorderBridge, RecordingPolicyBridge } from '../../bridge';
 import {
   idleRecorderSnapshot,
   type RecorderSnapshot,
@@ -7,13 +7,11 @@ import {
 import type { Capture, CaptureHandlers } from './capture';
 import { describeMicrophoneError } from './errors';
 
-export type RecorderPhase = 'idle' | 'starting' | 'recording' | 'stopping';
+export type RecorderPhase = RecorderSnapshot['status'];
 
 export interface RecorderViewState {
   phase: RecorderPhase;
-  /** Main's latest view of the recorder, including saved chunk counts. */
   snapshot: RecorderSnapshot;
-  /** Why the last Start failed, in words the participant can act on. */
   error: string | null;
 }
 
@@ -24,24 +22,25 @@ export type RecorderControllerBridge = Pick<
   | 'appendRecordingAudio'
   | 'stopRecording'
   | 'onRecorderStateChanged'
->;
+> &
+  Pick<RecordingPolicyBridge, 'requestRecordingIntent'>;
 
 export interface RecorderControllerDependencies {
   bridge: RecorderControllerBridge;
-  openCapture(deviceId: string, handlers: CaptureHandlers): Promise<Capture>;
+  openCapture(
+    deviceId: string,
+    handlers: CaptureHandlers,
+    signal: AbortSignal,
+  ): Promise<Capture>;
 }
 
 export interface RecorderController {
   getState(): RecorderViewState;
   subscribe(listener: () => void): () => void;
-  /**
-   * Asks main to open a session, then opens the microphone. Main refuses
-   * unless it has seen this participant's consent granted.
-   */
   start(participantId: string, deviceId: string): Promise<void>;
-  /** Delivers the remaining samples, then seals the session. */
+  pause(): Promise<void>;
+  resume(): Promise<void>;
   stop(): Promise<void>;
-  /** Stops any recording and releases the microphone. */
   dispose(): Promise<void>;
   interrupt(): void;
 }
@@ -52,25 +51,30 @@ export const initialRecorderViewState: RecorderViewState = {
   error: null,
 };
 
-/**
- * Renderer half of the recorder. It owns the capture stream for one session
- * and forwards its samples to main in order. Main owns chunking, encoding,
- * files and the saved state, and can end a session on its own (storage
- * failure, sign-out); the controller then releases the microphone.
- */
+interface CaptureGeneration {
+  id: string;
+  generation: number;
+  abort: AbortController;
+  capture: Capture | null;
+  sending: Promise<void>;
+  queued: number;
+}
+
+/** Main authorizes each uninterrupted stretch; the page opens a fresh stream for it. */
 export function createRecorderController({
   bridge,
   openCapture,
 }: RecorderControllerDependencies): RecorderController {
   const listeners = new Set<() => void>();
-  let state: RecorderViewState = initialRecorderViewState;
-  let capture: Capture | null = null;
+  let state = initialRecorderViewState;
   let sessionId: string | null = null;
-  let sending: Promise<unknown> = Promise.resolve();
-  let ending: Promise<void> | null = null;
+  let device: string | null = null;
+  let active: CaptureGeneration | null = null;
+  let opening = Promise.resolve();
+  let ending: { generation: number | null; finished: Promise<void> } | null =
+    null;
+  let latestEvent: RecorderSnapshot | null = null;
   let disposed = false;
-  let deliveryFailed = false;
-  let queuedBatches = 0;
   let attempt = 0;
   const deliveryError =
     'Audio could not be delivered to the recorder. Recording stopped and saved audio was kept.';
@@ -80,104 +84,219 @@ export function createRecorderController({
     for (const listener of listeners) listener();
   }
 
-  /** Releases the microphone without telling main (main already stopped). */
-  async function release(): Promise<void> {
-    const current = capture;
-    capture = null;
-    sessionId = null;
-    await current?.stop({ flush: false });
-    if (state.phase !== 'idle') update({ phase: 'idle' });
+  function release(): void {
+    const old = active;
+    active = null;
+    // Invalidate callbacks first. Never drain an old worklet across a boundary.
+    old?.abort.abort();
+    void old?.capture?.stop({ flush: false }).catch(() => undefined);
   }
 
-  const unsubscribe = bridge.onRecorderStateChanged((snapshot) => {
-    update({ snapshot });
-    if (
-      (snapshot.status === 'idle' ||
-        (snapshot.status === 'stopping' && snapshot.stopReason !== 'user')) &&
-      sessionId !== null &&
-      snapshot.session?.sessionId === sessionId &&
-      ending === null
-    ) {
-      void release().catch(() => undefined);
+  function stop(
+    reason: RendererStopReason,
+    source?: CaptureGeneration,
+  ): Promise<void> {
+    if (ending && (source || ending.generation === null)) {
+      return ending.finished;
     }
-  });
-  void bridge.getRecorderState().then(
-    (snapshot) => {
-      if (!disposed && state.phase === 'idle') update({ snapshot });
-    },
-    () => undefined,
-  );
-
-  function failDelivery(id: string): void {
-    if (sessionId !== id || deliveryFailed) return;
-    deliveryFailed = true;
-    update({ error: deliveryError });
-    void end('audio-delivery-failed', false);
+    const id = sessionId;
+    if (!id || (source && active !== source)) return Promise.resolve();
+    update({ phase: 'stopping' });
+    release();
+    const finished = bridge
+      .stopRecording({
+        sessionId: id,
+        reason,
+        ...(source ? { captureGeneration: source.generation } : {}),
+      })
+      .then((result) => {
+        if (ending !== request) return;
+        ending = null;
+        if (
+          source &&
+          active &&
+          active !== source &&
+          (!result.ok || result.value.status !== 'idle')
+        )
+          return;
+        if (result.ok) {
+          synchronize(result.value);
+        } else {
+          update({ phase: 'idle', error: result.error.message });
+        }
+      })
+      .catch(() => {
+        if (ending !== request) return;
+        ending = null;
+        if (source && active && active !== source) return;
+        update({
+          phase: 'idle',
+          error:
+            'TraceMate could not confirm that recording stopped. The microphone was released.',
+        });
+      });
+    const request = { generation: source?.generation ?? null, finished };
+    ending = request;
+    return finished;
   }
 
-  function send(id: string, samples: Int16Array): void {
-    if (sessionId !== id || deliveryFailed) return;
-    if (queuedBatches >= 15) {
-      failDelivery(id);
+  function failDelivery(source: CaptureGeneration): void {
+    if (active !== source) return;
+    update({ error: deliveryError });
+    void stop('audio-delivery-failed', source);
+  }
+
+  function send(source: CaptureGeneration, samples: Int16Array): void {
+    if (active !== source) return;
+    if (source.queued >= 15) {
+      failDelivery(source);
       return;
     }
-    queuedBatches += 1;
-    sending = sending
+    source.queued += 1;
+    source.sending = source.sending
       .then(async () => {
-        if (sessionId !== id || deliveryFailed) return;
+        if (active !== source) return;
         let timer: ReturnType<typeof setTimeout> | undefined;
         try {
           const timeout = new Promise<false>((resolve) => {
             timer = setTimeout(() => resolve(false), 1_500);
           });
           const accepted = await Promise.race([
-            bridge.appendRecordingAudio(id, samples),
+            bridge.appendRecordingAudio(source.id, source.generation, samples),
             timeout,
           ]);
-          if (!accepted) failDelivery(id);
+          if (!accepted && active === source) {
+            // A rejection can arrive before the pause event. Confirm that main
+            // still expects this generation before treating it as delivery loss.
+            const snapshot = await bridge.getRecorderState();
+            if (active !== source) return;
+            if (
+              snapshot.status === 'recording' &&
+              snapshot.captureGeneration === source.generation &&
+              snapshot.session?.sessionId === source.id
+            )
+              failDelivery(source);
+            else synchronize(snapshot);
+          }
         } catch {
-          failDelivery(id);
+          failDelivery(source);
         } finally {
           clearTimeout(timer);
         }
       })
       .finally(() => {
-        queuedBatches -= 1;
+        source.queued -= 1;
       });
   }
 
-  function end(reason: RendererStopReason, flush = true): Promise<void> {
-    if (ending) return ending;
-    const id = sessionId;
-    const current = capture;
-    if (!id || !current) return Promise.resolve();
-    update({ phase: 'stopping' });
-    ending = (async () => {
-      await current.stop({ flush }).catch(() => {
-        deliveryFailed = true;
-        update({ error: deliveryError });
-      });
-      await sending;
-      if (sessionId !== id) return;
-      const result = await bridge
-        .stopRecording({
-          sessionId: id,
-          reason: deliveryFailed ? 'audio-delivery-failed' : reason,
-        })
-        .catch(() => null);
-      if (result?.ok) update({ snapshot: result.value });
-      else
-        update({
-          error:
-            'TraceMate could not confirm that recording stopped. The microphone was released.',
-        });
-      capture = null;
-      sessionId = null;
-      update({ phase: 'idle' });
-    })().finally(() => {
-      ending = null;
+  function beginCapture(
+    id: string,
+    generation: number,
+    deviceId: string,
+  ): void {
+    const source: CaptureGeneration = {
+      id,
+      generation,
+      abort: new AbortController(),
+      capture: null,
+      sending: Promise.resolve(),
+      queued: 0,
+    };
+    active = source;
+    opening = opening.then(async () => {
+      if (active !== source) return;
+      try {
+        const capture = await openCapture(
+          deviceId,
+          {
+            onSamples: (samples) => send(source, samples),
+            onEnded: (reason) => void stop(reason, source),
+          },
+          source.abort.signal,
+        );
+        if (active !== source) {
+          await capture.stop({ flush: false });
+          return;
+        }
+        source.capture = capture;
+        update({ phase: 'recording' });
+      } catch (error) {
+        if (active !== source) return;
+        const failure = describeMicrophoneError(error);
+        update({ error: failure.message });
+        void stop(
+          failure.kind === 'missing' ? 'device-lost' : 'capture-failed',
+          source,
+        );
+      }
     });
-    return ending;
+  }
+
+  function synchronize(snapshot: RecorderSnapshot): void {
+    const id = sessionId;
+    if (!id) {
+      if (!device && !disposed) update({ snapshot });
+      return;
+    }
+    if (snapshot.session?.sessionId !== id) {
+      if (snapshot.status === 'idle') {
+        release();
+        sessionId = null;
+        device = null;
+        update({ snapshot, phase: 'idle' });
+      }
+      return;
+    }
+    if (ending?.generation === null && snapshot.status === 'paused') return;
+    if (snapshot.status !== 'recording') {
+      release();
+      if (snapshot.status === 'idle') {
+        sessionId = null;
+        device = null;
+      }
+      update({ snapshot, phase: snapshot.status });
+      return;
+    }
+    if (disposed || !device || snapshot.captureGeneration === null) return;
+    if (
+      ending &&
+      (ending.generation === null ||
+        ending.generation === snapshot.captureGeneration)
+    )
+      return;
+    if (active?.generation !== snapshot.captureGeneration) {
+      release();
+      beginCapture(id, snapshot.captureGeneration, device);
+    }
+    update({ snapshot, phase: active?.capture ? 'recording' : 'starting' });
+  }
+
+  const unsubscribe = bridge.onRecorderStateChanged((snapshot) => {
+    latestEvent = snapshot;
+    if (sessionId || !device) synchronize(snapshot);
+  });
+  const getLatestEvent = () => latestEvent;
+  void bridge.getRecorderState().then(
+    (snapshot) => {
+      if (!latestEvent && !device && !disposed) synchronize(snapshot);
+    },
+    () => undefined,
+  );
+
+  async function intent(action: 'pause' | 'resume'): Promise<void> {
+    const id = sessionId;
+    if (!id || state.phase === 'stopping') return;
+    const result = await bridge
+      .requestRecordingIntent(id, action)
+      .catch(() => null);
+    if (sessionId !== id || ending) return;
+    // Duplicate clicks are harmless. Main publishes authoritative state.
+    if (!result || (!result.ok && result.error.kind !== 'conflict'))
+      update({
+        error:
+          result?.error.message ??
+          'TraceMate could not change recording state.',
+      });
   }
 
   return {
@@ -187,80 +306,57 @@ export function createRecorderController({
       return () => listeners.delete(listener);
     },
     async start(participantId, deviceId) {
-      if (disposed || state.phase !== 'idle') return;
+      if (disposed || state.phase !== 'idle' || sessionId) return;
       const startedAttempt = ++attempt;
-      deliveryFailed = false;
+      latestEvent = null;
+      device = deviceId;
       update({ phase: 'starting', error: null });
-
-      const started = await bridge
+      const result = await bridge
         .startRecording({ participantId, deviceId })
         .catch(() => null);
-      if (!started || !started.ok) {
-        update({
-          phase: 'idle',
-          error: started
-            ? started.error.message
-            : 'TraceMate could not start recording.',
-        });
-        return;
-      }
-      const id = started.value.sessionId;
       if (disposed || startedAttempt !== attempt) {
-        await bridge
-          .stopRecording({ sessionId: id, reason: 'user' })
-          .catch(() => null);
+        if (result?.ok)
+          await bridge
+            .stopRecording({
+              sessionId: result.value.sessionId,
+              reason: 'user',
+            })
+            .catch(() => null);
         return;
       }
-      sessionId = id;
-
-      let opened: Capture;
-      try {
-        opened = await openCapture(deviceId, {
-          onSamples: (samples) => send(id, samples),
-          onEnded: (reason) => void end(reason),
-        });
-      } catch (error) {
-        if (sessionId !== id) return;
-        sessionId = null;
-        await bridge
-          .stopRecording({ sessionId: id, reason: 'capture-failed' })
-          .catch(() => null);
+      if (!result?.ok) {
+        device = null;
         update({
           phase: 'idle',
-          error: describeMicrophoneError(error).message,
+          error:
+            result?.error.message ?? 'TraceMate could not start recording.',
         });
         return;
       }
-
-      if (disposed || sessionId !== id) {
-        // Disposed, or main ended the session while the device was opening.
-        await opened.stop({ flush: false });
-        if (sessionId === id) {
-          sessionId = null;
-          await bridge
-            .stopRecording({ sessionId: id, reason: 'user' })
-            .catch(() => null);
-        }
-        if (!disposed && attempt === startedAttempt) update({ phase: 'idle' });
-        return;
-      }
-      capture = opened;
-      if (deliveryFailed) {
-        await end('audio-delivery-failed', false);
-        return;
-      }
-      update({ phase: 'recording' });
+      sessionId = result.value.sessionId;
+      const event = getLatestEvent();
+      synchronize(
+        event?.session?.sessionId === sessionId ? event : result.value.snapshot,
+      );
+      await opening;
     },
-    stop: () => end('user'),
+    pause: () => intent('pause'),
+    resume: () => intent('resume'),
+    stop: () => stop('user'),
     interrupt() {
       attempt += 1;
-      void release().catch(() => undefined);
+      release();
+      sessionId = null;
+      device = null;
+      if (!disposed) update({ phase: 'idle' });
     },
     async dispose() {
       if (disposed) return;
       disposed = true;
+      attempt += 1;
       unsubscribe();
-      await end('user');
+      await stop('user');
+      release();
       listeners.clear();
     },
   };

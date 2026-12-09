@@ -461,54 +461,66 @@ describe('recording and FLAC intake over HTTP and PostgreSQL', () => {
     expect(await db().select().from(audioChunks)).toHaveLength(2);
   });
 
-  it('accepts contiguous chunks from the desktop FLAC encoder', async () => {
-    const { owner, session } = await setReady();
-    // Chunks as the desktop recorder cuts them (Task 2.9): independent FLAC
-    // streams with a correct MD5, sample-clock offsets and ceil(samples / 16)
-    // durations. The last chunk is partial and ends on a fractional millisecond.
-    const lengths = [16000, 16000, 12345];
-    let startSample = 0;
-    for (const [sequence, length] of lengths.entries()) {
-      const samples = new Int16Array(length);
-      for (let index = 0; index < length; index += 1) {
-        const time = (startSample + index) / 16000;
-        samples[index] = Math.round(
-          8000 * Math.sin(2 * Math.PI * 220 * time) +
-            2000 * Math.sin(2 * Math.PI * 1330 * time),
+  it.each([
+    {
+      layout: 'contiguous',
+      lengths: [16000, 16000, 12345],
+      offsets: [0, 1000, 2000],
+    },
+    {
+      layout: 'interrupted',
+      lengths: [1601, 16000, 12345],
+      offsets: [0, 1990, 2990],
+    },
+  ])(
+    'accepts $layout chunks from the desktop FLAC encoder',
+    async ({ lengths, offsets }) => {
+      const { owner, session } = await setReady();
+      // An interruption seals the short chunk and advances the next offset,
+      // while sequence and the sample-derived duration still follow ADR 018.
+      let startSample = 0;
+      for (const [sequence, length] of lengths.entries()) {
+        const samples = new Int16Array(length);
+        for (let index = 0; index < length; index += 1) {
+          const time = (startSample + index) / 16000;
+          samples[index] = Math.round(
+            8000 * Math.sin(2 * Math.PI * 220 * time) +
+              2000 * Math.sin(2 * Math.PI * 1330 * time),
+          );
+        }
+        const bytes = Buffer.from(
+          encodeFlac(samples, {
+            sampleRate: 16000,
+            md5: (pcm) => createHash('md5').update(pcm).digest(),
+          }),
         );
+        const startOffsetMs = offsets[sequence]!;
+        const durationMs = Math.ceil(length / 16);
+        const receipt = await upload(session.id, sequence, owner.token, bytes, {
+          'x-chunk-start-ms': String(startOffsetMs),
+          'x-chunk-duration-ms': String(durationMs),
+        });
+        expect(receipt.status).toBe(201);
+        expect(receipt.body).toMatchObject({
+          sessionId: session.id,
+          sequence,
+          startOffsetMs,
+          durationMs,
+          byteLength: bytes.length,
+          sha256: digest(bytes),
+        });
+        const [row] = await db()
+          .select()
+          .from(audioChunks)
+          .where(eq(audioChunks.sequence, sequence));
+        expect(
+          await readFile(join(await namespace(), row!.storageKey + '.flac')),
+        ).toEqual(bytes);
+        startSample += length;
       }
-      const bytes = Buffer.from(
-        encodeFlac(samples, {
-          sampleRate: 16000,
-          md5: (pcm) => createHash('md5').update(pcm).digest(),
-        }),
-      );
-      const startOffsetMs = startSample / 16;
-      const durationMs = Math.ceil(length / 16);
-      const receipt = await upload(session.id, sequence, owner.token, bytes, {
-        'x-chunk-start-ms': String(startOffsetMs),
-        'x-chunk-duration-ms': String(durationMs),
-      });
-      expect(receipt.status).toBe(201);
-      expect(receipt.body).toMatchObject({
-        sessionId: session.id,
-        sequence,
-        startOffsetMs,
-        durationMs,
-        byteLength: bytes.length,
-        sha256: digest(bytes),
-      });
-      const [row] = await db()
-        .select()
-        .from(audioChunks)
-        .where(eq(audioChunks.sequence, sequence));
-      expect(
-        await readFile(join(await namespace(), row!.storageKey + '.flac')),
-      ).toEqual(bytes);
-      startSample += length;
-    }
-    expect(await db().select().from(audioChunks)).toHaveLength(3);
-  });
+      expect(await db().select().from(audioChunks)).toHaveLength(3);
+    },
+  );
 
   it('checks byte limit, decoded duration, PCM format, CRC and checksum independently', async () => {
     const { owner, session } = await setReady();

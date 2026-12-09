@@ -1,0 +1,41 @@
+-- Task 2.10 journal schema, retained as an upgrade fixture.
+CREATE TABLE recording_sessions (
+    id TEXT PRIMARY KEY,
+    api_origin TEXT NOT NULL,
+    account_id TEXT NOT NULL,
+    meeting_id TEXT NOT NULL,
+    participant_id TEXT NOT NULL,
+    opened_at TEXT NOT NULL,
+    chunk_duration_ms INTEGER NOT NULL CHECK (chunk_duration_ms BETWEEN 1000 AND 25000),
+    started_at TEXT,
+    clock_uncertainty_ms INTEGER CHECK (clock_uncertainty_ms >= 0),
+    ended_at TEXT,
+    stop_reason TEXT,
+    CHECK ((started_at IS NULL) = (clock_uncertainty_ms IS NULL)),
+    CHECK ((ended_at IS NULL) = (stop_reason IS NULL))
+  ) STRICT;
+
+  CREATE INDEX recording_sessions_scope
+    ON recording_sessions (api_origin, account_id, meeting_id, participant_id);
+
+  CREATE TABLE recording_chunks (
+    session_id TEXT NOT NULL REFERENCES recording_sessions(id),
+    sequence INTEGER NOT NULL CHECK (sequence >= 0),
+    start_offset_ms INTEGER NOT NULL CHECK (start_offset_ms >= 0),
+    duration_ms INTEGER NOT NULL CHECK (duration_ms BETWEEN 1 AND 25000),
+    sample_count INTEGER NOT NULL CHECK (sample_count > 0 AND (sample_count + 15) / 16 = duration_ms),
+    captured_at TEXT NOT NULL,
+    staged_at TEXT NOT NULL,
+    relative_path TEXT NOT NULL UNIQUE,
+    byte_length INTEGER NOT NULL CHECK (byte_length BETWEEN 1 AND 2097152),
+    sha256 TEXT NOT NULL CHECK (length(sha256) = 64 AND sha256 NOT GLOB '*[^0-9a-f]*'),
+    file_state TEXT NOT NULL CHECK (file_state IN ('staged', 'available', 'missing', 'corrupt')),
+    upload_state TEXT NOT NULL DEFAULT 'pending' CHECK (upload_state IN ('pending', 'uploaded')),
+    PRIMARY KEY (session_id, sequence)
+  ) STRICT;
+
+  CREATE TABLE recording_orphans (
+    relative_path TEXT PRIMARY KEY,
+    discovered_at TEXT NOT NULL
+  ) STRICT;
+PRAGMA user_version = 1;

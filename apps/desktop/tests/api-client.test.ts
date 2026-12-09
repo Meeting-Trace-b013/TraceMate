@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
+import { createServer } from 'node:http';
+import type { Socket } from 'node:net';
 import { createApiTransport } from '../src/main/api-client';
 import {
   isAuthSession,
@@ -94,6 +96,12 @@ describe('createApiTransport', () => {
     });
     expect(await refused({ method: 'GET', path: '/api/v1/projects' })).toEqual({
       kind: 'network',
+      transportDiagnostic: {
+        stage: 'response_headers',
+        errorNames: ['TypeError'],
+        errorCodes: [],
+        codesComplete: false,
+      },
     });
 
     const fetch = vi.fn<typeof globalThis.fetch>();
@@ -112,6 +120,168 @@ describe('createApiTransport', () => {
     )({ method: 'GET', path: '/api/v1/projects' });
     expect(response).toEqual({ kind: 'ok', status: 200, body: undefined });
   });
+
+  it.each(['headers', 'body'] as const)(
+    'distinguishes a timeout while waiting for the response %s',
+    async (stage) => {
+      const transport = createApiTransport({
+        origin: () => origin,
+        timeoutMs: 15,
+        fetch: async (_url, init) => {
+          const signal = init!.signal!;
+          if (stage === 'headers') {
+            return new Promise<Response>((_resolve, reject) => {
+              signal.addEventListener('abort', () => reject(signal.reason), {
+                once: true,
+              });
+            });
+          }
+          return new Response(
+            new ReadableStream({
+              start(controller) {
+                signal.addEventListener(
+                  'abort',
+                  () => controller.error(signal.reason),
+                  { once: true },
+                );
+              },
+            }),
+          );
+        },
+      });
+      // AbortSignal's timer is unref'ed. A bounded watchdog keeps this test
+      // alive even when the mock response has no open socket.
+      const watchdog = setTimeout(() => undefined, 100);
+      try {
+        expect(
+          await transport({ method: 'GET', path: '/api/v1/projects' }),
+        ).toEqual({
+          kind: 'timeout',
+          status: stage === 'body' ? 200 : undefined,
+          transportDiagnostic: {
+            stage: stage === 'body' ? 'response_body' : 'response_headers',
+            errorNames: ['TimeoutError'],
+            errorCodes: [],
+            codesComplete: false,
+          },
+        });
+      } finally {
+        clearTimeout(watchdog);
+      }
+    },
+  );
+
+  it('retains a known HTTP error even with an unreadable proxy response body', async () => {
+    const response = await transportWith(
+      async () =>
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.error(new TypeError('private transport error'));
+            },
+          }),
+          { status: 502 },
+        ),
+    )({ method: 'GET', path: '/api/v1/projects' });
+    expect(response).toEqual({ kind: 'error', status: 502, error: null });
+  });
+
+  it('only emits allowlisted labels from nested DNS and TLS failures', async () => {
+    const dns = Object.assign(new Error('private-dns-message'), {
+      code: 'EAI_AGAIN',
+      hostname: 'private-hostname',
+    });
+    const tls = Object.assign(new Error('private-certificate-details'), {
+      code: 'ERR_TLS_CERT_ALTNAME_INVALID',
+    });
+    const unknown = Object.assign(new Error('private-stack'), {
+      name: 'PrivateError',
+      code: 'PRIVATE_TOKEN',
+    });
+    const transport = transportWith(async () => {
+      throw new TypeError('private-request', {
+        cause: new AggregateError([dns, tls, unknown], 'private-aggregate'),
+      });
+    });
+    expect(
+      await transport({ method: 'GET', path: '/api/v1/projects' }),
+    ).toEqual({
+      kind: 'network',
+      transportDiagnostic: {
+        stage: 'response_headers',
+        errorNames: ['TypeError', 'AggregateError', 'Error'],
+        errorCodes: ['EAI_AGAIN', 'ERR_TLS_CERT_ALTNAME_INVALID'],
+        codesComplete: false,
+      },
+    });
+  });
+
+  it.each(['response_headers', 'response_body'] as const)(
+    'reports an actual TCP reset at %s on a reused connection',
+    async (stage) => {
+      let firstSocket: Socket | undefined;
+      let reused = false;
+      const server = createServer((request, response) => {
+        if (!firstSocket) {
+          firstSocket = request.socket;
+          response.end('{}');
+          return;
+        }
+        reused = request.socket === firstSocket;
+        if (stage === 'response_headers') {
+          request.socket.resetAndDestroy();
+          return;
+        }
+        response.writeHead(200, { 'content-length': 64 });
+        response.write('{');
+      });
+      await new Promise<void>((resolve) =>
+        server.listen(0, '127.0.0.1', resolve),
+      );
+      try {
+        const address = server.address();
+        if (!address || typeof address === 'string')
+          throw new Error('Missing port.');
+        const transport = createApiTransport({
+          origin: () => new URL(`http://127.0.0.1:${address.port}`),
+          timeoutMs: 2_000,
+          fetch: async (input, init) => {
+            const response = await fetch(input, init);
+            if (stage === 'response_body' && reused)
+              firstSocket?.resetAndDestroy();
+            return response;
+          },
+        });
+        const request = {
+          method: 'GET',
+          path: '/api/v1/meetings/test/participants/me',
+        } as const;
+        expect(await transport(request)).toMatchObject({
+          kind: 'ok',
+          status: 200,
+        });
+        // Give Undici one turn to return the completed request's socket to its pool.
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        const failure = await transport(request);
+        expect(reused).toBe(true);
+        expect(failure).toMatchObject({
+          kind: 'network',
+          status: stage === 'response_body' ? 200 : undefined,
+          transportDiagnostic: {
+            stage,
+            codesComplete: true,
+            errorNames: expect.arrayContaining(['TypeError']),
+            errorCodes: expect.arrayContaining([
+              expect.stringMatching(/^(ECONNRESET|UND_ERR_SOCKET)$/),
+            ]),
+          },
+        });
+      } finally {
+        server.closeAllConnections();
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+      }
+    },
+  );
 });
 
 describe('resolveApiOrigin', () => {

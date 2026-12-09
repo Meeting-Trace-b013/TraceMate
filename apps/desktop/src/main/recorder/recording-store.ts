@@ -1,7 +1,12 @@
 import { lstat, open } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { maxChunkBytes, type RecorderStopReason } from '../../recorder';
+import {
+  maxChunkBytes,
+  type InterruptedRecording,
+  type RecorderStopReason,
+  type RecordingPauseReason,
+} from '../../recorder';
 import { resolveApiOrigin } from '../backend-health';
 import {
   checkChunkFile,
@@ -37,6 +42,7 @@ export interface ChunkInput {
   sampleCount: number;
   startedAt: string;
   clockUncertaintyMs: number;
+  elapsedMs?: number;
 }
 
 interface SavedChunkFile {
@@ -47,7 +53,16 @@ interface SavedChunkFile {
 
 export interface RecordingSessionWriter {
   writeChunk(input: ChunkInput, bytes: Uint8Array): Promise<SavedChunkFile>;
-  finish(endedAt: string, reason: RecorderStopReason): void;
+  recordBoundary(event: RecordingBoundary): void;
+  finish(endedAt: string, reason: RecorderStopReason, elapsedMs?: number): void;
+}
+
+export interface RecordingBoundary {
+  event: 'pause' | 'resume';
+  reason: RecordingPauseReason;
+  elapsedMs: number;
+  capturedSamples: number;
+  occurredAt: string;
 }
 
 export interface RecordingStore {
@@ -56,6 +71,7 @@ export interface RecordingStore {
 }
 
 type FileState = 'staged' | 'available' | 'missing' | 'corrupt';
+type AccountScope = Pick<RecordingIdentity, 'apiOrigin' | 'accountId'>;
 
 interface ChunkRow {
   session_id: string;
@@ -178,7 +194,7 @@ export function createRecordingStore({
     }
   }
 
-  async function initialize() {
+  async function initializeDatabase() {
     await files.privateDirectory(root);
     await files.privateDirectory(directory);
     await files.privateDirectory(audio);
@@ -196,6 +212,9 @@ export function createRecordingStore({
       migrateRecordingDatabase(db);
       await files.syncDirectory(directory);
       await reconcile(db);
+      db.prepare(
+        'UPDATE recording_sessions SET interrupted_at = ? WHERE status = ?',
+      ).run(new Date().toISOString(), 'open');
       database = db;
     } catch (error) {
       db.close();
@@ -203,18 +222,72 @@ export function createRecordingStore({
     }
   }
 
+  function initialize(): Promise<void> {
+    if (database) return Promise.resolve();
+    initializing ??= initializeDatabase().finally(() => {
+      initializing = null;
+    });
+    return initializing;
+  }
+
   return {
-    initialize(): Promise<void> {
-      if (database) return Promise.resolve();
-      initializing ??= initialize().finally(() => {
-        initializing = null;
-      });
-      return initializing;
-    },
+    initialize,
     async close(): Promise<void> {
       await initializing?.catch(() => undefined);
       database?.close();
       database = null;
+    },
+    async interrupted(
+      scope: RecordingIdentity,
+    ): Promise<InterruptedRecording[]> {
+      await initialize();
+      if (!database) throw new Error('Recording database is unavailable.');
+      return database
+        .prepare(
+          `SELECT s.id AS sessionId, s.opened_at AS openedAt, s.interrupted_at AS interruptedAt,
+          s.elapsed_ms AS lastKnownElapsedMs,
+          COUNT(c.sequence) FILTER (WHERE c.file_state = 'available') AS chunksSaved,
+          COALESCE(SUM(c.sample_count) FILTER (WHERE c.file_state = 'available'), 0) / 16 AS recordedMs,
+          COUNT(c.sequence) FILTER (WHERE c.file_state != 'available') AS unavailableChunks
+         FROM recording_sessions s LEFT JOIN recording_chunks c ON c.session_id = s.id
+         WHERE s.status = 'interrupted' AND s.api_origin = ? AND s.account_id = ?
+           AND s.meeting_id = ? AND s.participant_id = ?
+         GROUP BY s.id ORDER BY s.opened_at DESC, s.id`,
+        )
+        .all(
+          scope.apiOrigin,
+          scope.accountId,
+          scope.meetingId,
+          scope.participantId,
+        ) as unknown as InterruptedRecording[];
+    },
+    async folder(scope: AccountScope, id: string): Promise<string | null> {
+      await initialize();
+      if (!database) throw new Error('Recording database is unavailable.');
+      if (
+        !recordingFolderId.test(id) ||
+        !recordingFolderId.test(scope.accountId)
+      )
+        return null;
+      const found = database
+        .prepare(
+          `SELECT 1 FROM recording_sessions s JOIN recording_chunks c ON c.session_id = s.id
+         WHERE s.api_origin = ? AND s.account_id = ? AND s.id = ? AND c.file_state = 'available'
+         LIMIT 1`,
+        )
+        .get(scope.apiOrigin, scope.accountId, id);
+      if (!found) return null;
+      let folder = root;
+      if (!(await entry(folder))?.isDirectory()) return null;
+      for (const part of [
+        'v1',
+        'audio',
+        ...sessionDirectory({ ...scope, id }).split('/'),
+      ]) {
+        folder = join(folder, part);
+        if (!(await entry(folder))?.isDirectory()) return null;
+      }
+      return folder;
     },
     openSession(input: RecordingSessionInput): RecordingSessionWriter {
       const db = database;
@@ -234,8 +307,8 @@ export function createRecordingStore({
       const folder = sessionDirectory(input);
       db.prepare(
         `INSERT INTO recording_sessions
-           (id, api_origin, account_id, meeting_id, participant_id, opened_at, chunk_duration_ms)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+           (id, api_origin, account_id, meeting_id, participant_id, opened_at, chunk_duration_ms, elapsed_ms)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 0)`,
       ).run(
         sessionId,
         input.apiOrigin,
@@ -248,6 +321,7 @@ export function createRecordingStore({
 
       let busy = false;
       let finished = false;
+      let eventSequence = 0;
       return {
         async writeChunk(chunk, bytes) {
           if (busy || finished)
@@ -259,17 +333,47 @@ export function createRecordingStore({
             busy = false;
           }
         },
-        finish(endedAt, reason) {
+        recordBoundary(event) {
+          if (finished) throw new Error('Recording session is closed.');
+          recordingTransaction(db, () => {
+            db.prepare(
+              `INSERT INTO recording_events
+                 (session_id, sequence, event, reason, elapsed_ms, captured_samples, occurred_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?)`,
+            ).run(
+              sessionId,
+              eventSequence,
+              event.event,
+              event.reason,
+              event.elapsedMs,
+              event.capturedSamples,
+              event.occurredAt,
+            );
+            checkpointElapsed(db, sessionId, event.elapsedMs);
+          });
+          eventSequence += 1;
+        },
+        finish(endedAt, reason, elapsedMs) {
           if (busy || finished)
             throw new Error('Recording session cannot be closed.');
           db.prepare(
-            'UPDATE recording_sessions SET ended_at = ?, stop_reason = ? WHERE id = ?',
-          ).run(endedAt, reason, sessionId);
+            'UPDATE recording_sessions SET ended_at = ?, stop_reason = ?, elapsed_ms = ? WHERE id = ?',
+          ).run(endedAt, reason, elapsedMs ?? null, sessionId);
           finished = true;
         },
       };
     },
   };
+
+  function checkpointElapsed(
+    db: DatabaseSync,
+    sessionId: string,
+    elapsedMs: number,
+  ) {
+    db.prepare(
+      'UPDATE recording_sessions SET elapsed_ms = max(coalesce(elapsed_ms, 0), ?) WHERE id = ?',
+    ).run(elapsedMs, sessionId);
+  }
 
   async function writeChunk(
     db: DatabaseSync,
@@ -352,6 +456,8 @@ export function createRecordingStore({
         );
       if (!started.changes)
         throw new Error('Conflicting recording start time.');
+      if (chunk.elapsedMs !== undefined)
+        checkpointElapsed(db, sessionId, chunk.elapsedMs);
       if (previous) {
         updateState(db, previous, 'staged');
       } else {

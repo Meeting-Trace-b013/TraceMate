@@ -1,3 +1,4 @@
+import { deferred } from './fakes/deferred';
 import { execFile, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
@@ -11,6 +12,9 @@ import {
   type RecordingStore,
 } from '../src/main/recorder/recording-store';
 import { readChunkDurationMs } from '../src/main/recorder/config';
+import { createRecordingAuthorization } from '../src/main/recorder/consent-gate';
+import { createAccountService } from '../src/main/account-service';
+import { createApiTransport } from '../src/main/api-client';
 
 import {
   createRecorderService,
@@ -19,7 +23,17 @@ import {
   type SavedRecordingChunk,
 } from '../src/main/recorder/recorder-service';
 import type { RecorderSnapshot } from '../src/recorder';
-import { meetingId, otherUserId, participantId, userId } from './fakes/api';
+import { createRecordingPolicyController } from '../src/main/mute/policy-controller';
+import { createScriptedDetector } from '../src/main/mute/scripted-detector';
+import {
+  meetingId,
+  authSession,
+  fakeVault,
+  otherUserId,
+  participant,
+  participantId,
+  userId,
+} from './fakes/api';
 import { tone } from './fakes/audio';
 
 const sessionId = '9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d';
@@ -52,6 +66,7 @@ describe('recorder service', () => {
   });
 
   afterEach(async () => {
+    vi.useRealTimers();
     for (const store of stores) await store.close();
     await rm(root, { recursive: true, force: true });
   });
@@ -102,6 +117,390 @@ describe('recorder service', () => {
     return { recorder, gate, openSession, snapshots, chunks };
   }
 
+  async function setupRecovery(
+    createPolicy?: RecorderServiceOptions['createPolicy'],
+  ) {
+    vi.useFakeTimers({
+      now: clock,
+      toFake: ['Date', 'setTimeout', 'clearTimeout'],
+    });
+    const monotonicNow = () => Date.now() - clock;
+    const grant = {
+      meetingStatus: 'in_progress',
+      participant: participant({ consentState: 'granted' }),
+    };
+    const fetch = vi.fn<typeof globalThis.fetch>(async () =>
+      Response.json(grant),
+    );
+    const accounts = createAccountService({
+      transport: createApiTransport({
+        origin: () => new URL(identity.apiOrigin),
+        fetch,
+      }),
+      vault: fakeVault(
+        authSession({ expiresAt: new Date(clock + 30_000).toISOString() }),
+      ),
+    });
+    const reset = () => {
+      throw new TypeError('private-request', {
+        cause: Object.assign(new Error('private-socket-data'), {
+          code: 'ECONNRESET',
+        }),
+      });
+    };
+    const diagnostic = vi.fn();
+    const authorization = createRecordingAuthorization(
+      accounts,
+      identity.apiOrigin,
+      () => void recorder.stop('authorization-lost'),
+      monotonicNow,
+      diagnostic,
+      {
+        suspend: (grant) => recorder.suspendAuthorization(grant),
+        prepareRetry: (grant) => recorder.prepareAuthorizationRetry(grant),
+      },
+    );
+    const result = setup({
+      authorization,
+      monotonicNow,
+      ...(createPolicy && { createPolicy }),
+    });
+    const { recorder } = result;
+    recorder.subscribe((snapshot) => {
+      if (snapshot.status === 'stopping') authorization.clear();
+    });
+    expect((await authorization.enable({ meetingId, participantId })).ok).toBe(
+      true,
+    );
+    expect(
+      (await recorder.start({ participantId, deviceId: 'default' })).ok,
+    ).toBe(true);
+    fetch.mockClear();
+    return { ...result, authorization, diagnostic, fetch, grant, reset };
+  }
+
+  it('suspends on a socket reset and journals a real gap before resuming the same session', async () => {
+    const { recorder, authorization, diagnostic, fetch, grant, reset, chunks } =
+      await setupRecovery();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(recorder.append(sessionId, 1, tone(1_600, 440))).toBe(true);
+    const retry = deferred<Response>();
+    fetch.mockImplementationOnce(reset).mockReturnValueOnce(retry.promise);
+    await vi.advanceTimersByTimeAsync(901);
+    expect(authorization.currentIdentity()).toBeNull();
+    expect(diagnostic).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        event: 'reconnecting',
+        reason: 'transport_failure',
+        trigger: 'poll',
+        transportDiagnostic: {
+          stage: 'response_headers',
+          errorNames: ['TypeError', 'Error'],
+          errorCodes: ['ECONNRESET'],
+          codesComplete: true,
+        },
+      }),
+    );
+    recorder.checkCaptureGap();
+    expect(recorder.snapshot()).toMatchObject({
+      status: 'paused',
+      reconnecting: true,
+      recordedMs: 100,
+      captureGeneration: null,
+    });
+    expect(recorder.append(sessionId, 1, tone(1_600, 2_150))).toBe(false);
+    expect(recorder.append(sessionId, 2, tone(1_600, 2_150))).toBe(false);
+    await vi.advanceTimersByTimeAsync(240);
+    const retrySignal = fetch.mock.lastCall?.[1]?.signal;
+    retry.resolve(Response.json(grant));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(recorder.snapshot()).toMatchObject({
+      status: 'recording',
+      reconnecting: false,
+      captureGeneration: 2,
+      session: { sessionId },
+    });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(retrySignal?.aborted).toBe(false);
+    expect(recorder.append(sessionId, 1, tone(1_600, 2_150))).toBe(false);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(recorder.append(sessionId, 2, tone(1_600, 660))).toBe(true);
+    expect(await recorder.stop('user')).toMatchObject({ recordedMs: 200 });
+    expect(chunks).toHaveLength(2);
+    expect(chunks[1]!.startOffsetMs).toBeGreaterThan(1_000);
+    const journal = join(root, 'recordings', 'v1', 'journal.sqlite');
+    using db = new DatabaseSync(journal, { readOnly: true });
+    expect(
+      db
+        .prepare(
+          'SELECT event, reason, captured_samples FROM recording_events ORDER BY sequence',
+        )
+        .all(),
+    ).toEqual([
+      {
+        event: 'pause',
+        reason: 'authorization_unavailable',
+        captured_samples: 1_600,
+      },
+      {
+        event: 'resume',
+        reason: 'authorization_unavailable',
+        captured_samples: 1_600,
+      },
+    ]);
+  });
+
+  it('stops after two failed recovery attempts and sends no further polls', async () => {
+    const { recorder, diagnostic, fetch, reset } = await setupRecovery();
+    fetch.mockImplementation(reset);
+    await vi.advanceTimersByTimeAsync(1_001);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(recorder.snapshot().reconnecting).toBe(true);
+    await vi.advanceTimersByTimeAsync(199);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await recorder.stop('user')).toMatchObject({
+      stopReason: 'authorization-lost',
+    });
+    expect(diagnostic).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        event: 'lost',
+        reason: 'transport_failure',
+        trigger: 'recovery',
+      }),
+    );
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(fetch).toHaveBeenCalledTimes(3);
+  });
+
+  it('can recover on the second attempt after one transient retry failure', async () => {
+    const { recorder, fetch, grant, reset } = await setupRecovery();
+    fetch
+      .mockImplementationOnce(reset)
+      .mockImplementationOnce(reset)
+      .mockResolvedValueOnce(Response.json(grant));
+    await vi.advanceTimersByTimeAsync(1_001);
+    expect(recorder.snapshot().reconnecting).toBe(true);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(recorder.snapshot()).toMatchObject({
+      status: 'recording',
+      reconnecting: false,
+      captureGeneration: 2,
+    });
+    await recorder.stop('user');
+  });
+
+  it('aborts a stalled retry at the original deadline and ignores a late grant', async () => {
+    const { recorder, authorization, diagnostic, fetch, grant, reset } =
+      await setupRecovery();
+    const retry = deferred<Response>();
+    fetch.mockImplementationOnce(reset).mockReturnValueOnce(retry.promise);
+    await vi.advanceTimersByTimeAsync(1_001);
+    const signal = fetch.mock.lastCall?.[1]?.signal;
+    expect(signal?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1_498);
+    expect(recorder.snapshot().reconnecting).toBe(true);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(signal?.aborted).toBe(true);
+    expect(diagnostic).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        event: 'lost',
+        reason: 'lease_expired',
+        leaseRemainingMs: 0,
+      }),
+    );
+    retry.resolve(Response.json(grant));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(diagnostic).toHaveBeenLastCalledWith(
+      expect.objectContaining({ event: 'late_response' }),
+    );
+    expect(authorization.currentIdentity()).toBeNull();
+    expect(await recorder.stop('user')).toMatchObject({
+      stopReason: 'authorization-lost',
+    });
+    expect(recorder.append(sessionId, 2, tone(1_600, 660))).toBe(false);
+  });
+
+  it.each(['withdrawal', 'meeting end', 'authentication rejection'] as const)(
+    'stops terminally on %s returned by the first retry',
+    async (terminal) => {
+      const { recorder, diagnostic, fetch, grant, reset } =
+        await setupRecovery();
+      const response = {
+        withdrawal: () =>
+          Response.json({
+            ...grant,
+            participant: participant({ consentState: 'withdrawn' }),
+          }),
+        'meeting end': () =>
+          Response.json({ ...grant, meetingStatus: 'ended' }),
+        'authentication rejection': () => new Response(null, { status: 401 }),
+      };
+      fetch
+        .mockImplementationOnce(reset)
+        .mockResolvedValueOnce(response[terminal]());
+      await vi.advanceTimersByTimeAsync(1_001);
+      expect(await recorder.stop('user')).toMatchObject({
+        stopReason: 'authorization-lost',
+      });
+      expect(diagnostic).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          event: 'lost',
+          reason: {
+            withdrawal: 'consent_withdrawn',
+            'meeting end': 'meeting_ended',
+            'authentication rejection': 'authentication_rejected',
+          }[terminal],
+        }),
+      );
+      await vi.advanceTimersByTimeAsync(2_500);
+      expect(fetch).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it.each(['withdrawal', 'Stop'] as const)(
+    'cancels a pending retry on local %s and ignores a late grant',
+    async (action) => {
+      const { recorder, authorization, diagnostic, fetch, grant, reset } =
+        await setupRecovery();
+      const retry = deferred<Response>();
+      fetch.mockImplementationOnce(reset).mockReturnValueOnce(retry.promise);
+      await vi.advanceTimersByTimeAsync(1_001);
+      const signal = fetch.mock.lastCall?.[1]?.signal;
+      if (action === 'withdrawal') authorization.revokeConsent('withdrawn');
+      else expect(recorder.applyIntent(sessionId, 'stop')?.accepted).toBe(true);
+      expect(signal?.aborted).toBe(true);
+      retry.resolve(Response.json(grant));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(authorization.currentIdentity()).toBeNull();
+      expect(diagnostic).toHaveBeenLastCalledWith(
+        expect.objectContaining({ event: 'late_response' }),
+      );
+      expect(await recorder.stop('user')).toMatchObject({
+        stopReason: action === 'Stop' ? 'user' : 'authorization-lost',
+      });
+      expect(recorder.append(sessionId, 2, tone(1_600, 660))).toBe(false);
+    },
+  );
+
+  it('holds manual Pause after recovery until an explicit, freshly verified Resume', async () => {
+    const { recorder, fetch, grant, reset } = await setupRecovery();
+    const retry = deferred<Response>();
+    fetch.mockImplementationOnce(reset).mockReturnValueOnce(retry.promise);
+    await vi.advanceTimersByTimeAsync(1_001);
+    expect(recorder.applyIntent(sessionId, 'pause')?.accepted).toBe(true);
+    expect(recorder.applyIntent(sessionId, 'resume')?.accepted).toBe(false);
+    retry.resolve(Response.json(grant));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(recorder.snapshot()).toMatchObject({
+      status: 'paused',
+      pauseReason: 'manual',
+      reconnecting: false,
+      captureGeneration: null,
+    });
+    expect(recorder.append(sessionId, 2, tone(1_600, 660))).toBe(false);
+    expect(recorder.applyIntent(sessionId, 'resume')?.accepted).toBe(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(recorder.snapshot()).toMatchObject({
+      status: 'recording',
+      captureGeneration: 2,
+    });
+    expect(fetch).toHaveBeenCalledTimes(3);
+    await recorder.stop('user');
+  });
+
+  it('keeps Strict paused without a detector when a retry verifies consent', async () => {
+    const { recorder, fetch, grant, reset } = await setupRecovery(() =>
+      createRecordingPolicyController({ detectors: [], mode: 'strict' }),
+    );
+    fetch
+      .mockImplementationOnce(reset)
+      .mockResolvedValueOnce(Response.json(grant));
+    await vi.advanceTimersByTimeAsync(1_001);
+    expect(recorder.snapshot()).toMatchObject({
+      status: 'paused',
+      pauseReason: 'mute_unavailable',
+      reconnecting: false,
+      captureGeneration: null,
+    });
+    expect(recorder.append(sessionId, 1, tone(1_600, 660))).toBe(false);
+    await recorder.stop('user');
+    using db = new DatabaseSync(
+      join(root, 'recordings', 'v1', 'journal.sqlite'),
+      { readOnly: true },
+    );
+    expect(
+      db
+        .prepare('SELECT event, reason FROM recording_events ORDER BY sequence')
+        .all(),
+    ).toEqual([{ event: 'pause', reason: 'mute_unavailable' }]);
+  });
+
+  it('requires another fresh verification when Smart Mute settles during an in-flight retry', async () => {
+    const detector = createScriptedDetector({
+      id: 'conference',
+      kind: 'desktop-meeting-app',
+    });
+    const { recorder, fetch, grant, reset } = await setupRecovery(() =>
+      createRecordingPolicyController({
+        detectors: [detector],
+        mode: 'default',
+      }),
+    );
+    const retry = deferred<Response>();
+    const freshCheck = deferred<Response>();
+    fetch.mockImplementationOnce(reset).mockReturnValueOnce(retry.promise);
+    await vi.advanceTimersByTimeAsync(1_001);
+    detector.report('muted');
+    detector.report('unmuted');
+    await vi.advanceTimersByTimeAsync(250);
+    fetch.mockReturnValueOnce(freshCheck.promise);
+    retry.resolve(Response.json(grant));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(recorder.snapshot()).toMatchObject({
+      status: 'paused',
+      captureGeneration: null,
+    });
+    freshCheck.resolve(Response.json(grant));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(recorder.snapshot()).toMatchObject({
+      status: 'recording',
+      captureGeneration: 2,
+    });
+    await recorder.stop('user');
+  });
+
+  it.each(['unclassified', 'mixed DNS and TLS', 'HTTP 502'] as const)(
+    'preserves the terminal stop for %s with recovery enabled',
+    async (failure) => {
+      const { recorder, diagnostic, fetch } = await setupRecovery();
+      fetch.mockImplementationOnce(async () => {
+        if (failure === 'HTTP 502') return new Response(null, { status: 502 });
+        if (failure === 'mixed DNS and TLS')
+          throw new TypeError('fetch failed', {
+            cause: new AggregateError([
+              Object.assign(new Error(), { code: 'EAI_AGAIN' }),
+              Object.assign(new Error(), {
+                code: 'ERR_TLS_CERT_ALTNAME_INVALID',
+              }),
+            ]),
+          });
+        throw new TypeError('fetch failed');
+      });
+      await vi.advanceTimersByTimeAsync(1_001);
+      expect(await recorder.stop('user')).toMatchObject({
+        stopReason: 'authorization-lost',
+      });
+      expect(diagnostic).toHaveBeenLastCalledWith(
+        expect.objectContaining({ event: 'lost' }),
+      );
+      await vi.advanceTimersByTimeAsync(2_500);
+      expect(fetch).toHaveBeenCalledOnce();
+    },
+  );
+
   /** Sends a signal in renderer-sized batches of 100 ms. */
   function send(
     recorder: ReturnType<typeof setup>['recorder'],
@@ -111,7 +510,7 @@ describe('recorder service', () => {
     const accepted: boolean[] = [];
     for (let offset = 0; offset < signal.length; offset += batch) {
       accepted.push(
-        recorder.append(sessionId, signal.slice(offset, offset + batch)),
+        recorder.append(sessionId, 1, signal.slice(offset, offset + batch)),
       );
     }
     return accepted;
@@ -124,7 +523,7 @@ describe('recorder service', () => {
       await expect(
         recorder.start({ participantId, deviceId: 'default' }),
       ).resolves.toMatchObject({ ok: false, error: { kind: 'forbidden' } });
-      expect(recorder.append(sessionId, tone(1_600, 440))).toBe(false);
+      expect(recorder.append(sessionId, 1, tone(1_600, 440))).toBe(false);
       expect(openSession).not.toHaveBeenCalled();
       expect(await readdir(root)).toEqual([]);
       expect(recorder.snapshot().status).toBe('idle');
@@ -154,13 +553,13 @@ describe('recorder service', () => {
     let time = 0;
     const { recorder, chunks } = setup({ monotonicNow: () => time });
     await recorder.start({ participantId, deviceId: 'default' });
-    expect(recorder.append(sessionId, tone(1_600, 440))).toBe(true);
+    expect(recorder.append(sessionId, 1, tone(1_600, 440))).toBe(true);
     expect(recorder.snapshot()).toMatchObject({
       recordedMs: 100,
       chunksSaved: 0,
     });
     time = 1_600;
-    expect(recorder.append(sessionId, tone(1_600, 440))).toBe(false);
+    expect(recorder.append(sessionId, 1, tone(1_600, 440))).toBe(false);
     const result = await recorder.stop('user');
     expect(result).toMatchObject({
       stopReason: 'audio-gap',
@@ -191,15 +590,72 @@ describe('recorder service', () => {
     });
   });
 
+  it('rejects PCM at the actual lease deadline while an attendance renewal is in flight', async () => {
+    let time = 0;
+    const grant = {
+      ok: true,
+      value: {
+        meetingStatus: 'in_progress',
+        participant: participant({ consentState: 'granted' }),
+      },
+    } as const;
+    const late = deferred<typeof grant>();
+    const attendance = vi.fn(async () => grant);
+    const authorization = createRecordingAuthorization(
+      {
+        getRecordingAccount: async () => ({
+          userId,
+          isCurrent: () => true,
+          isExpired: () => false,
+        }),
+        getOwnAttendance: attendance,
+      },
+      identity.apiOrigin,
+      vi.fn(),
+      () => time,
+    );
+    await authorization.enable({ meetingId, participantId });
+    const { recorder, chunks } = setup({
+      authorization,
+      monotonicNow: () => time,
+    });
+    await recorder.start({ participantId, deviceId: 'default' });
+    time = 100;
+    expect(recorder.append(sessionId, 1, tone(1_600, 440))).toBe(true);
+    time = 1_020;
+    attendance.mockReturnValueOnce(late.promise);
+    const renewal = authorization.refresh();
+    await Promise.resolve();
+    time = 2_500;
+    expect(recorder.append(sessionId, 1, tone(1_600, 880))).toBe(false);
+    late.resolve(grant);
+    expect((await renewal).ok).toBe(false);
+    expect(await recorder.stop('user')).toMatchObject({
+      stopReason: 'authorization-lost',
+      recordedMs: 100,
+      chunksSaved: 1,
+    });
+    expect(chunks[0]?.sampleCount).toBe(1_600);
+  });
+
   it('records contiguous chunks, seals the partial one on stop and keeps them on disk', async () => {
     const { recorder, chunks, snapshots } = setup({
+      monotonicNow: () => 0,
       chunkDuration: readChunkDurationMs('10000'),
     });
     await expect(
       recorder.start({ participantId, deviceId: 'default' }),
     ).resolves.toEqual({
       ok: true,
-      value: { sessionId, sampleRate: 16_000, chunkDurationMs: 10_000 },
+      value: {
+        sessionId,
+        sampleRate: 16_000,
+        chunkDurationMs: 10_000,
+        snapshot: expect.objectContaining({
+          status: 'recording',
+          captureGeneration: 1,
+        }),
+      },
     });
 
     const signal = tone(25 * 16_000 + 9, 440);
@@ -251,6 +707,10 @@ describe('recorder service', () => {
     }
 
     expect(stopped).toEqual({
+      elapsedMs: expect.any(Number),
+      captureGeneration: null,
+      pauseReason: null,
+      reconnecting: false,
       status: 'idle',
       session: {
         sessionId,
@@ -272,7 +732,7 @@ describe('recorder service', () => {
     expect(statuses).toContain('stopping');
     const saved = snapshots.map((snapshot) => snapshot.chunksSaved);
     expect(saved).toEqual([...saved].sort((left, right) => left - right));
-    expect(recorder.append(sessionId, tone(1_600, 440))).toBe(false);
+    expect(recorder.append(sessionId, 1, tone(1_600, 440))).toBe(false);
   });
 
   it('reports a disconnected microphone and keeps the saved audio', async () => {
@@ -331,7 +791,7 @@ describe('recorder service', () => {
     ).toEqual({
       stop_reason: 'storage-failed',
     });
-    expect(recorder.append(sessionId, tone(1_600, 500))).toBe(false);
+    expect(recorder.append(sessionId, 1, tone(1_600, 500))).toBe(false);
     expect(await readdir(dirname(chunks[0]!.path))).toEqual(['000000.flac']);
   });
 
@@ -358,10 +818,14 @@ describe('recorder service', () => {
     const { recorder, chunks } = setup();
     await recorder.start({ participantId, deviceId: 'default' });
     expect(
-      recorder.append('00000000-0000-4000-8000-000000000000', tone(1_600, 440)),
+      recorder.append(
+        '00000000-0000-4000-8000-000000000000',
+        1,
+        tone(1_600, 440),
+      ),
     ).toBe(false);
-    expect(recorder.append(sessionId, tone(16_001, 440))).toBe(false);
-    expect(recorder.append(sessionId, new Int16Array(0))).toBe(false);
+    expect(recorder.append(sessionId, 1, tone(16_001, 440))).toBe(false);
+    expect(recorder.append(sessionId, 1, new Int16Array(0))).toBe(false);
     expect(recorder.snapshot().session?.startedAt).toBeNull();
     await recorder.stop('user');
     expect(chunks).toEqual([]);
@@ -396,7 +860,7 @@ describe('recorder service', () => {
       status: 'idle',
       stopReason: 'window-closed',
     });
-    expect(recorder.append(sessionId, tone(1_600, 440))).toBe(false);
+    expect(recorder.append(sessionId, 1, tone(1_600, 440))).toBe(false);
   });
 
   it('rechecks the exact authorization lease before opening the journal session', async () => {
@@ -426,6 +890,230 @@ describe('recorder service', () => {
     expect(recorder.snapshot().status).toBe('recording');
   });
 
+  it('seals an unaligned partial, drops paused and stale markers, and keeps a monotonic timeline', async () => {
+    let time = 0;
+    let wall = clock;
+    const { recorder, chunks } = setup({
+      monotonicNow: () => time,
+      now: () => wall,
+    });
+    await recorder.start({ participantId, deviceId: 'default' });
+    const before = tone(1_601, 440);
+    const paused = tone(1_600, 2_150);
+    const after = tone(1_600, 660);
+    time = 170;
+    expect(recorder.append(sessionId, 1, before)).toBe(true);
+    time = 250;
+    expect(recorder.applyIntent(sessionId, 'pause')?.accepted).toBe(true);
+    expect(recorder.applyIntent(sessionId, 'pause')?.accepted).toBe(false);
+    expect(recorder.snapshot()).toMatchObject({
+      status: 'paused',
+      pauseReason: 'manual',
+      captureGeneration: null,
+      recordedMs: 100,
+      elapsedMs: 250,
+    });
+    time = 2_000;
+    wall += 600_000; // A wall-clock adjustment cannot move the resumed audio.
+    recorder.checkCaptureGap();
+    expect(recorder.append(sessionId, 1, paused)).toBe(false);
+    expect(recorder.append(sessionId, 2, paused)).toBe(false);
+    expect(recorder.applyIntent(sessionId, 'resume')?.accepted).toBe(true);
+    expect(recorder.applyIntent(sessionId, 'resume')?.accepted).toBe(false);
+    await vi.waitFor(() =>
+      expect(recorder.snapshot()).toMatchObject({
+        status: 'recording',
+        captureGeneration: 2,
+        session: { sessionId },
+      }),
+    );
+    time = 2_160;
+    expect(recorder.append(sessionId, 1, paused)).toBe(false);
+    expect((await recorder.stop('device-lost', sessionId, 1)).status).toBe(
+      'recording',
+    );
+    expect(recorder.append(sessionId, 2, after)).toBe(true);
+    time = 2_400;
+    expect(await recorder.stop('user', sessionId)).toMatchObject({
+      status: 'idle',
+      recordedMs: 200,
+      elapsedMs: 2_400,
+      chunksSaved: 2,
+    });
+    expect(recorder.applyIntent(sessionId, 'resume')).toBeNull();
+    expect(chunks).toMatchObject([
+      { sequence: 0, startOffsetMs: 0, durationMs: 101, sampleCount: 1_601 },
+      {
+        sequence: 1,
+        startOffsetMs: 1_990,
+        durationMs: 100,
+        sampleCount: 1_600,
+      },
+    ]);
+    for (const [index, signal] of [before, after].entries()) {
+      const chunk = chunks[index]!;
+      expect(new Uint8Array(await readFile(chunk.path))).toEqual(
+        encodeRecordingChunk(signal),
+      );
+      if (hasFfmpeg) expect(await decodeChunk(chunk)).toEqual(signal);
+    }
+    using db = new DatabaseSync(join(root, 'recordings/v1/journal.sqlite'), {
+      readOnly: true,
+    });
+    expect(
+      db
+        .prepare(
+          'SELECT sequence, event, reason, elapsed_ms, captured_samples FROM recording_events ORDER BY sequence',
+        )
+        .all(),
+    ).toEqual([
+      {
+        sequence: 0,
+        event: 'pause',
+        reason: 'manual',
+        elapsed_ms: 250,
+        captured_samples: 1_601,
+      },
+      {
+        sequence: 1,
+        event: 'resume',
+        reason: 'manual',
+        elapsed_ms: 2_000,
+        captured_samples: 1_601,
+      },
+    ]);
+    expect(
+      db
+        .prepare(
+          'SELECT started_at, clock_uncertainty_ms, ended_at, elapsed_ms FROM recording_sessions',
+        )
+        .get(),
+    ).toEqual({
+      started_at: new Date(clock + 20).toISOString(),
+      clock_uncertainty_ms: 50,
+      ended_at: new Date(clock + 2_400).toISOString(),
+      elapsed_ms: 2_400,
+    });
+  });
+
+  it.each(['app-quit', 'user', 'authorization-lost'] as const)(
+    'invalidates an in-flight resume when stopped for %s while paused',
+    async (reason) => {
+      const fresh = deferred<{ ok: true; value: typeof identity }>();
+      const refresh = vi.fn(async () => ({
+        ok: true as const,
+        value: identity,
+      }));
+      refresh
+        .mockResolvedValueOnce({ ok: true, value: identity })
+        .mockReturnValueOnce(fresh.promise);
+      const { recorder } = setup({
+        authorization: { refresh, currentIdentity: () => identity },
+      });
+      await recorder.start({ participantId, deviceId: 'default' });
+      expect(recorder.append(sessionId, 1, tone(1_600, 440))).toBe(true);
+      recorder.applyIntent(sessionId, 'pause');
+      recorder.applyIntent(sessionId, 'resume');
+      expect(refresh).toHaveBeenCalledTimes(2);
+      const stopped = recorder.stop(reason, sessionId);
+      const duplicate = recorder.stop('user', sessionId);
+      fresh.resolve({ ok: true, value: identity });
+      const final = await stopped;
+      expect(await duplicate).toEqual(final);
+      expect(final).toMatchObject({
+        status: 'idle',
+        stopReason: reason,
+        chunksSaved: 1,
+      });
+      expect(recorder.append(sessionId, 2, tone(1_600, 660))).toBe(false);
+    },
+  );
+
+  it('keeps a second manual pause in force while stale verification completes', async () => {
+    const first = deferred<{ ok: true; value: typeof identity }>();
+    const second = deferred<{ ok: true; value: typeof identity }>();
+    const refresh = vi.fn(async () => ({ ok: true as const, value: identity }));
+    refresh
+      .mockResolvedValueOnce({ ok: true, value: identity })
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise);
+    const { recorder } = setup({
+      authorization: { refresh, currentIdentity: () => identity },
+    });
+    await recorder.start({ participantId, deviceId: 'default' });
+    recorder.applyIntent(sessionId, 'pause');
+    recorder.applyIntent(sessionId, 'resume');
+    recorder.applyIntent(sessionId, 'pause');
+    recorder.applyIntent(sessionId, 'resume');
+    first.resolve({ ok: true, value: identity });
+    await first.promise;
+    expect(recorder.snapshot().status).toBe('paused');
+    second.resolve({ ok: true, value: identity });
+    await second.promise;
+    expect(recorder.snapshot().captureGeneration).toBe(2);
+    await recorder.stop('user');
+  });
+
+  it.each(['default', 'strict'] as const)(
+    'applies %s Smart Mute decisions to capture without overriding the participant or withdrawal',
+    async (mode) => {
+      const detector = createScriptedDetector({
+        id: 'meeting',
+        kind: 'desktop-meeting-app',
+      });
+      const { recorder, gate } = setup({
+        createPolicy: () =>
+          createRecordingPolicyController({
+            mode,
+            detectors: [detector],
+            resumeSettleMs: 5,
+          }),
+      });
+      await recorder.start({ participantId, deviceId: 'default' });
+      expect(recorder.snapshot().status).toBe(
+        mode === 'strict' ? 'paused' : 'recording',
+      );
+      detector.report('unmuted');
+      await vi.waitFor(() =>
+        expect(recorder.snapshot().status).toBe('recording'),
+      );
+      const generation = recorder.snapshot().captureGeneration!;
+      detector.report('muted');
+      expect(recorder.snapshot()).toMatchObject({
+        status: 'paused',
+        pauseReason: 'mute_detected',
+      });
+      expect(recorder.append(sessionId, generation, tone(1_600, 400))).toBe(
+        false,
+      );
+      recorder.applyIntent(sessionId, 'pause');
+      detector.report('unmuted');
+      expect(recorder.snapshot()).toMatchObject({
+        status: 'paused',
+        pauseReason: 'manual',
+      });
+      recorder.applyIntent(sessionId, 'resume');
+      await vi.waitFor(() =>
+        expect(recorder.snapshot().captureGeneration).toBe(generation + 1),
+      );
+      detector.unavailable();
+      expect(recorder.snapshot().status).toBe(
+        mode === 'strict' ? 'paused' : 'recording',
+      );
+      detector.report('muted');
+      gate.clear();
+      detector.report('unmuted');
+      await vi.waitFor(() =>
+        expect(recorder.snapshot()).toMatchObject({
+          status: 'idle',
+          stopReason: 'authorization-lost',
+        }),
+      );
+      expect(detector.running).toBe(false);
+      expect(recorder.applyIntent(sessionId, 'resume')).toBeNull();
+    },
+  );
+
   it.each([
     [undefined, 10_000],
     ['', 10_000],
@@ -444,6 +1132,31 @@ describe('recorder service', () => {
 });
 
 const hasFfmpeg = spawnSync('ffmpeg', ['-version']).status === 0;
+
+async function decodeChunk(chunk: SavedRecordingChunk): Promise<Int16Array> {
+  const { stdout } = await promisify(execFile)(
+    'ffmpeg',
+    [
+      '-hide_banner',
+      '-loglevel',
+      'error',
+      '-xerror',
+      '-err_detect',
+      'crccheck+explode',
+      '-f',
+      'flac',
+      '-i',
+      chunk.path,
+      '-f',
+      's16le',
+      'pipe:1',
+    ],
+    { encoding: 'buffer', maxBuffer: 16 * 1024 * 1024 },
+  );
+  return new Int16Array(
+    stdout.buffer.slice(stdout.byteOffset, stdout.byteOffset + stdout.length),
+  );
+}
 
 describe.skipIf(!hasFfmpeg)('recorder chunks decoded by FFmpeg', () => {
   it('decodes every saved chunk on its own back to the captured samples', async () => {
@@ -464,37 +1177,13 @@ describe.skipIf(!hasFfmpeg)('recorder chunks decoded by FFmpeg', () => {
       await recorder.start({ participantId, deviceId: 'default' });
       const signal = tone(5 * 16_000 + 321, 440);
       for (let offset = 0; offset < signal.length; offset += 1_600) {
-        recorder.append(sessionId, signal.slice(offset, offset + 1_600));
+        recorder.append(sessionId, 1, signal.slice(offset, offset + 1_600));
       }
       await recorder.stop('user');
 
       expect(chunks).toHaveLength(3);
       for (const chunk of chunks) {
-        const { stdout } = await promisify(execFile)(
-          'ffmpeg',
-          [
-            '-hide_banner',
-            '-loglevel',
-            'error',
-            '-xerror',
-            '-err_detect',
-            'crccheck+explode',
-            '-f',
-            'flac',
-            '-i',
-            chunk.path,
-            '-f',
-            's16le',
-            'pipe:1',
-          ],
-          { encoding: 'buffer', maxBuffer: 16 * 1024 * 1024 },
-        );
-        const decoded = new Int16Array(
-          stdout.buffer.slice(
-            stdout.byteOffset,
-            stdout.byteOffset + stdout.length,
-          ),
-        );
+        const decoded = await decodeChunk(chunk);
         const start = chunk.startOffsetMs * 16;
         expect(decoded).toEqual(
           signal.subarray(start, start + chunk.sampleCount),

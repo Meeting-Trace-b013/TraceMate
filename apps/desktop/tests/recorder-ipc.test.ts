@@ -41,6 +41,11 @@ const sessionId = '9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d';
 function fakeRecorder() {
   const recorder: RecorderService = {
     checkCaptureGap: vi.fn(),
+    policySnapshot: vi.fn(),
+    applyIntent: vi.fn(),
+    suspendAuthorization: vi.fn(),
+    prepareAuthorizationRetry: vi.fn(),
+    forgetLastSession: vi.fn(),
     snapshot: vi.fn(() => idleRecorderSnapshot),
     subscribe: vi.fn(() => () => undefined),
     onChunkSaved: vi.fn(() => () => undefined),
@@ -50,6 +55,7 @@ function fakeRecorder() {
         sessionId,
         sampleRate: 16_000 as const,
         chunkDurationMs: 10_000,
+        snapshot: idleRecorderSnapshot,
       },
     })),
     append: vi.fn(() => true),
@@ -86,11 +92,14 @@ describe('recorder IPC validation', () => {
   });
 
   it('accepts only the stop reasons a renderer may give', () => {
-    for (const reason of ['user', 'device-lost', 'capture-failed']) {
-      expect(readStopRecordingInput({ sessionId, reason })).toEqual({
-        sessionId,
-        reason,
-      });
+    expect(readStopRecordingInput({ sessionId, reason: 'user' })).toEqual({
+      sessionId,
+      reason: 'user',
+    });
+    for (const reason of ['device-lost', 'capture-failed']) {
+      expect(readStopRecordingInput({ sessionId, reason })).toBeUndefined();
+      const input = { sessionId, reason, captureGeneration: 1 };
+      expect(readStopRecordingInput(input)).toEqual(input);
     }
     for (const value of [
       { sessionId, reason: 'storage-failed' },
@@ -141,6 +150,7 @@ describe('recorder handlers', () => {
     await expect(
       handlers[bridgeModule.appendRecordingAudioChannel]?.(
         sessionId,
+        1,
         new Int16Array(1_600),
       ),
     ).resolves.toBe(true);
@@ -148,9 +158,10 @@ describe('recorder handlers', () => {
       handlers[bridgeModule.stopRecordingChannel]?.({
         sessionId,
         reason: 'device-lost',
+        captureGeneration: 1,
       }),
     ).resolves.toEqual({ ok: true, value: idleRecorderSnapshot });
-    expect(recorder.stop).toHaveBeenCalledWith('device-lost', sessionId);
+    expect(recorder.stop).toHaveBeenCalledWith('device-lost', sessionId, 1);
   });
 
   it('refuses malformed requests without touching the recorder', async () => {
@@ -172,7 +183,7 @@ describe('recorder handlers', () => {
       [42, new Int16Array(16)],
     ]) {
       await expect(
-        handlers[bridgeModule.appendRecordingAudioChannel]?.(id, samples),
+        handlers[bridgeModule.appendRecordingAudioChannel]?.(id, 1, samples),
       ).resolves.toBe(false);
     }
     expect(recorder.start).not.toHaveBeenCalled();
@@ -225,6 +236,7 @@ describe('recorder sender validation', () => {
       listeners.get(bridgeModule.appendRecordingAudioChannel)?.(
         { senderFrame: frame, sender: { mainFrame: frame } },
         sessionId,
+        1,
         new Int16Array(160),
       ),
     ).resolves.toBe(true);
@@ -242,6 +254,7 @@ describe('recorder sender validation', () => {
       ],
       [bridgeModule.appendRecordingAudioChannel]: [
         sessionId,
+        1,
         new Int16Array(160),
       ],
       [bridgeModule.stopRecordingChannel]: [{ sessionId, reason: 'user' }],
@@ -327,7 +340,7 @@ describe('recorder preload', () => {
     const samples = new Int16Array(4);
     await bridge.getRecorderState();
     await bridge.startRecording({ participantId, deviceId: 'default' });
-    await bridge.appendRecordingAudio(sessionId, samples);
+    await bridge.appendRecordingAudio(sessionId, 1, samples);
     await bridge.stopRecording({ sessionId, reason: 'user' });
     expect(electron.invoke.mock.calls).toEqual([
       [bridgeModule.getRecorderStateChannel],
@@ -335,7 +348,7 @@ describe('recorder preload', () => {
         bridgeModule.startRecordingChannel,
         { participantId, deviceId: 'default' },
       ],
-      [bridgeModule.appendRecordingAudioChannel, sessionId, samples],
+      [bridgeModule.appendRecordingAudioChannel, sessionId, 1, samples],
       [bridgeModule.stopRecordingChannel, { sessionId, reason: 'user' }],
     ]);
   });

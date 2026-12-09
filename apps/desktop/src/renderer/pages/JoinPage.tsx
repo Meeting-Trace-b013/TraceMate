@@ -9,6 +9,7 @@ import type { ProjectSummary } from '../../bridge';
 import type { AuthController } from '../auth/auth-controller';
 import { ConsentChoice, JoinOutcome } from '../components/ConsentChoice';
 import { ParticipantRecorder } from '../components/RecordingPanel';
+import { InterruptedRecordings } from '../components/InterruptedRecordings';
 import { meetingStatusLabels, meetingTimeLabel } from '../meetings/labels';
 import { newRequestId } from '../services/request-id';
 
@@ -233,6 +234,13 @@ export function JoinPage({
         !localConsentBlocked && (
           <ParticipantRecorder participant={participant} />
         )}
+      {participant && (
+        <InterruptedRecordings
+          key={participant.id}
+          meetingId={participant.meetingId}
+          participantId={participant.id}
+        />
+      )}
       {deciding && (
         <ConsentChoice
           notice={load.notice}

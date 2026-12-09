@@ -52,6 +52,7 @@ import {
   createRendererBroadcaster,
   toRendererChunk,
 } from './recorder/recorder-ipc';
+import { createRecordingLibraryHandlers } from './recorder/recording-library-ipc';
 import {
   createRecorderService,
   type RecorderService,
@@ -200,6 +201,22 @@ async function launch(): Promise<void> {
       broadcast(microphoneAuthorizationLostChannel, message);
       void recorder.stop('authorization-lost');
     },
+    undefined,
+    (event) => {
+      const line = JSON.stringify({
+        timestamp: new Date().toISOString(),
+        ...event,
+      });
+      if (event.event === 'lost' || event.event === 'reconnecting') {
+        console.warn('[recording-authorization]', line);
+      } else if (process.env.TRACEMATE_RECORDING_DIAGNOSTICS === '1') {
+        console.info('[recording-authorization]', line);
+      }
+    },
+    {
+      suspend: (identity) => recorder.suspendAuthorization(identity),
+      prepareRetry: (identity) => recorder.prepareAuthorizationRetry(identity),
+    },
   );
   const store = createRecordingStore({
     root: join(app.getPath('userData'), 'recordings'),
@@ -208,30 +225,59 @@ async function launch(): Promise<void> {
   // Allow sign-in and meeting access even if recording storage is unavailable.
   // Starting a recording retries initialization and returns a storage error.
   void store.initialize().catch(() => undefined);
+  const muteMode =
+    process.env.TRACEMATE_RECORDER_MUTE_MODE?.trim() || 'default';
+  const validMuteMode = muteMode === 'default' || muteMode === 'strict';
   const recorder = createRecorderService({
     store,
     authorization,
-    chunkDuration: readChunkDurationMs(process.env.TRACEMATE_RECORDER_CHUNK_MS),
+    chunkDuration: validMuteMode
+      ? readChunkDurationMs(process.env.TRACEMATE_RECORDER_CHUNK_MS)
+      : {
+          ok: false,
+          message:
+            'Set TRACEMATE_RECORDER_MUTE_MODE to default or strict to enable recording.',
+        },
+    createPolicy: () =>
+      createRecordingPolicyController({
+        detectors: [],
+        mode: muteMode === 'strict' ? 'strict' : 'default',
+      }),
+    onPolicyChanged: createPolicyBroadcaster(
+      () => BrowserWindow.getAllWindows().map((window) => window.webContents),
+      rendererUrl,
+    ),
   });
+
+  function canOpenMicrophone() {
+    const { status } = recorder.snapshot();
+    return (
+      status !== 'paused' && status !== 'stopping' && authorization.valid()
+    );
+  }
 
   const checkMedia = createPermissionCheckHandler(rendererUrl);
   session.defaultSession.setPermissionCheckHandler(
-    (...args) => authorization.valid() && checkMedia(...args),
+    (...args) => canOpenMicrophone() && checkMedia(...args),
   );
   session.defaultSession.setPermissionRequestHandler(
     createPermissionRequestHandler({
       rendererUrl,
       ensureMicrophoneAccess: async () => {
-        if (!authorization.valid() || !(await authorization.refresh()).ok)
+        if (!canOpenMicrophone() || !(await authorization.refresh()).ok)
           return false;
         const allowed = await microphoneAccess.ensure();
-        return allowed && authorization.valid();
+        return allowed && canOpenMicrophone();
       },
     }),
   );
   ipcMain.handle(requestMicrophoneAccessChannel, async (event) => {
     assertTrustedSender(event, 'request microphone access');
-    if (!authorization.valid() || !(await authorization.refresh()).ok)
+    if (
+      !canOpenMicrophone() ||
+      !(await authorization.refresh()).ok ||
+      !canOpenMicrophone()
+    )
       return microphoneAccess.read();
     return microphoneAccess.request();
   });
@@ -263,11 +309,15 @@ async function launch(): Promise<void> {
       },
       ...createAccountHandlers({
         ...signedInAccounts,
+        async signIn(input) {
+          authorization.clear();
+          await recorder.stop('signed-out');
+          recorder.forgetLastSession();
+          return signedInAccounts.signIn(input);
+        },
         async joinMeeting(input) {
           if (input.decision !== 'granted') {
-            authorization.clear(
-              'The microphone was turned off for your consent decision.',
-            );
+            authorization.revokeConsent(input.decision);
             await recorder.stop('authorization-lost');
           }
           return signedInAccounts.joinMeeting(input);
@@ -279,6 +329,7 @@ async function launch(): Promise<void> {
             'You signed out. The microphone was turned off.',
           );
           await recorder.stop('signed-out');
+          recorder.forgetLastSession();
           return signedInAccounts.signOut();
         },
       }),
@@ -287,30 +338,19 @@ async function launch(): Promise<void> {
   );
 
   const monitor = setInterval(() => {
-    authorization.poll();
+    authorization.valid();
     recorder.checkCaptureGap();
   }, authorizationCheckIntervalMs);
   app.once('will-quit', () => clearInterval(monitor));
 
-  // Smart Mute policy (ADR 002, ADR 003). Consent stays pending and no
-  // detector is registered until the recorder (Task 2.11) and the platform
-  // detectors (Tasks 2.13 and 2.15) connect, so the decision is idle.
-  const recordingPolicy = createRecordingPolicyController({
-    detectors: [],
-    mode: 'default',
-  });
-  recordingPolicy.subscribe(
-    createPolicyBroadcaster(
-      () => BrowserWindow.getAllWindows().map((window) => window.webContents),
-      rendererUrl,
-    ),
-  );
   registerTrustedHandlers(
     ipcMain,
-    createRecordingPolicyHandlers(() => recordingPolicy),
+    createRecordingPolicyHandlers(
+      recorder.policySnapshot,
+      recorder.applyIntent,
+    ),
     assertTrustedSender,
   );
-  await recordingPolicy.start();
 
   recorder.subscribe((snapshot) => {
     if (snapshot.status === 'stopping') authorization.clear();
@@ -321,7 +361,18 @@ async function launch(): Promise<void> {
   );
   registerTrustedHandlers(
     ipcMain,
-    createRecorderHandlers(recorder),
+    {
+      ...createRecorderHandlers(recorder, async () => {
+        const account = await signedInAccounts.getRecordingAccount();
+        return recorder.snapshot(account?.isCurrent() ? account.userId : null);
+      }),
+      ...createRecordingLibraryHandlers(
+        store,
+        apiOrigin?.origin ?? null,
+        signedInAccounts.getRecordingAccount,
+        (folder) => shell.openPath(folder),
+      ),
+    },
     assertTrustedSender,
   );
 

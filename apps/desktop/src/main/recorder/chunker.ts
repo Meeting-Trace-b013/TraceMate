@@ -33,7 +33,11 @@ export function chunkDurationMs(sampleCount: number): number {
  * overlap. `chunkSamples` must be a whole number of milliseconds so each full
  * chunk's offset is an exact integer.
  */
-export function createChunker(chunkSamples: number): Chunker {
+export function createChunker(
+  chunkSamples: number,
+  firstSequence = 0,
+  segmentOffsetMs = 0,
+): Chunker {
   if (
     !Number.isSafeInteger(chunkSamples) ||
     chunkSamples < samplesPerMillisecond ||
@@ -44,15 +48,15 @@ export function createChunker(chunkSamples: number): Chunker {
 
   let buffer = new Int16Array(chunkSamples);
   let filled = 0;
-  let sequence = 0;
+  let sequence = firstSequence;
   let sealedSamples = 0;
   let closed = false;
 
   function seal(length: number): PcmChunk {
     const chunk: PcmChunk = {
       sequence,
-      startSample: sealedSamples,
-      startOffsetMs: sealedSamples / samplesPerMillisecond,
+      startSample: segmentOffsetMs * samplesPerMillisecond + sealedSamples,
+      startOffsetMs: segmentOffsetMs + sealedSamples / samplesPerMillisecond,
       durationMs: chunkDurationMs(length),
       samples: length === buffer.length ? buffer : buffer.slice(0, length),
     };

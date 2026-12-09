@@ -25,6 +25,7 @@ import {
 } from './api-validation';
 import { apiOriginMessage } from './backend-health';
 import type { SessionVault } from './session-vault';
+import type { TransportDiagnostic } from './transport-diagnostic';
 
 /** The account operations main performs for the renderer. */
 export type AccountService = AccountBridge;
@@ -32,6 +33,27 @@ export type AccountService = AccountBridge;
 export interface RecordingAccount {
   userId: string;
   isCurrent(): boolean;
+  isExpired(): boolean;
+}
+
+/** Main-only request metadata. Keep raw errors and response bodies out of it. */
+export interface AttendanceObservation {
+  outcome:
+    | 'valid_response'
+    | 'invalid_response'
+    | 'network_timeout'
+    | 'transport_failure'
+    | 'http_error'
+    | 'authentication_rejected'
+    | 'authentication_unavailable'
+    | 'configuration';
+  httpStatus?: number;
+  transportDiagnostic?: TransportDiagnostic;
+}
+
+interface AttendanceRequestOptions {
+  timeoutMs: number;
+  signal: AbortSignal;
 }
 
 export interface AccountServiceOptions {
@@ -39,6 +61,8 @@ export interface AccountServiceOptions {
   vault: SessionVault;
   now?: () => number;
 }
+
+export const attendanceRequestTimeoutMs = 1_500;
 
 const signedOutMessage = 'Your session has ended. Sign in again.';
 const invalidResponseMessage =
@@ -75,6 +99,7 @@ function invalidResponse<T>(): DesktopResult<T> {
 /** Turns a failed API response into a message a member can act on. */
 export function describeFailure(response: ApiResponse): DesktopError {
   switch (response.kind) {
+    case 'timeout':
     case 'network':
       return {
         kind: 'network',
@@ -135,6 +160,11 @@ export function createAccountService({
   now = Date.now,
 }: AccountServiceOptions): AccountService & {
   getRecordingAccount(): Promise<RecordingAccount | null>;
+  getOwnAttendance(
+    meetingId: string,
+    observe?: (observation: AttendanceObservation) => void,
+    options?: AttendanceRequestOptions,
+  ): Promise<DesktopResult<OwnAttendance>>;
 } {
   let current: AuthSession | null = null;
   let remembered = false;
@@ -204,17 +234,47 @@ export function createAccountService({
   async function authed<T>(
     request: ApiRequest,
     isValid: (body: unknown) => body is T,
+    observe?: (observation: AttendanceObservation) => void,
   ): Promise<DesktopResult<T>> {
     const session = await activeSession();
-    if (!session) return fail('signed-out', signedOutMessage);
+    if (!session) {
+      observe?.({ outcome: 'authentication_unavailable' });
+      return fail('signed-out', signedOutMessage);
+    }
     const response = await transport({
       ...request,
       token: session.accessToken,
     });
     if (response.kind === 'ok') {
-      return isValid(response.body)
-        ? { ok: true, value: response.body }
-        : invalidResponse();
+      if (isValid(response.body)) {
+        observe?.({ outcome: 'valid_response', httpStatus: response.status });
+        return { ok: true, value: response.body };
+      }
+      observe?.({ outcome: 'invalid_response', httpStatus: response.status });
+      return invalidResponse();
+    }
+    switch (response.kind) {
+      case 'error':
+        observe?.({
+          outcome:
+            response.status === 401 ? 'authentication_rejected' : 'http_error',
+          httpStatus: response.status,
+        });
+        break;
+      case 'network':
+      case 'timeout':
+        observe?.({
+          outcome:
+            response.kind === 'network'
+              ? 'transport_failure'
+              : 'network_timeout',
+          httpStatus: response.status,
+          transportDiagnostic: response.transportDiagnostic,
+        });
+        break;
+      case 'configuration':
+        observe?.({ outcome: 'configuration' });
+        break;
     }
     const error = describeFailure(response);
     if (error.kind === 'signed-out') await forget(session);
@@ -287,12 +347,17 @@ export function createAccountService({
     await forget(session);
   }
 
-  function getOwnAttendance(meetingId: string) {
+  function getOwnAttendance(
+    meetingId: string,
+    observe?: (observation: AttendanceObservation) => void,
+    options?: AttendanceRequestOptions,
+  ) {
     return authed(
       {
         method: 'GET',
         path: `/api/v1/meetings/${encodeURIComponent(meetingId)}/participants/me`,
-        timeoutMs: 1_500,
+        timeoutMs: attendanceRequestTimeoutMs,
+        ...options,
       },
       (value): value is OwnAttendance => {
         if (!value || typeof value !== 'object') return false;
@@ -306,6 +371,7 @@ export function createAccountService({
               participant.meetingId === meetingId.toLowerCase()))
         );
       },
+      observe,
     );
   }
 
@@ -317,6 +383,7 @@ export function createAccountService({
         ? {
             userId: session.user.id,
             isCurrent: () => current === session && !isExpired(session),
+            isExpired: () => isExpired(session),
           }
         : null;
     },

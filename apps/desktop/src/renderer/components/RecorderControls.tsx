@@ -1,12 +1,22 @@
 import type { RecorderViewState } from '../audio/recorder-controller';
+import { RecordingFolderButton } from './RecordingFolderButton';
 
 export type RecorderDisplay =
-  'ready' | 'starting' | 'recording' | 'stopping' | 'stopped' | 'interrupted';
+  | 'ready'
+  | 'starting'
+  | 'recording'
+  | 'paused'
+  | 'reconnecting'
+  | 'stopping'
+  | 'stopped'
+  | 'interrupted';
 
 const labels: Record<RecorderDisplay, string> = {
   ready: 'Not recording',
   starting: 'Starting recording…',
   recording: 'Recording',
+  paused: 'Recording paused',
+  reconnecting: 'Reconnecting',
   stopping: 'Saving the last chunk…',
   stopped: 'Recording stopped',
   interrupted: 'Recording interrupted',
@@ -20,6 +30,8 @@ export interface RecorderControlsProps {
   canStart: boolean;
   onStart: () => void;
   onStop: () => void;
+  onPause: () => void;
+  onResume: () => void;
 }
 
 /** Which state to show, from the renderer phase and main's last session. */
@@ -27,6 +39,12 @@ export function recorderDisplay(
   view: RecorderViewState,
   participantId: string,
 ): RecorderDisplay {
+  if (
+    view.phase === 'paused' &&
+    view.snapshot.reconnecting &&
+    view.snapshot.session?.participantId === participantId.toLowerCase()
+  )
+    return 'reconnecting';
   if (view.phase !== 'idle') return view.phase;
   const { snapshot } = view;
   const ownSession =
@@ -51,11 +69,23 @@ export function RecorderControls({
   canStart,
   onStart,
   onStop,
+  onPause,
+  onResume,
 }: RecorderControlsProps) {
   const display = recorderDisplay(view, participantId);
   const { snapshot } = view;
-  const active = display === 'recording' || display === 'stopping';
-  const busy = display === 'starting' || display === 'stopping';
+  const ownSession =
+    snapshot.session?.participantId === participantId.toLowerCase();
+  const active =
+    display === 'recording' ||
+    display === 'paused' ||
+    display === 'reconnecting' ||
+    display === 'stopping' ||
+    (display === 'starting' && ownSession && snapshot.status === 'recording');
+  const busy = (display === 'starting' && !active) || display === 'stopping';
+  const manualPause = snapshot.pauseReason === 'manual';
+  const resumeUnavailable = display === 'reconnecting' && manualPause;
+  const captureStarting = display === 'starting' && active;
   const showSaved =
     active || display === 'stopped' || display === 'interrupted';
   const chunkSeconds = Math.round(
@@ -67,8 +97,24 @@ export function RecorderControls({
       <div className="recorder-state" role="status" aria-atomic="true">
         <p className="status" data-status={`recorder-${display}`}>
           <span className="status-dot" aria-hidden="true" />
-          {labels[display]}
+          {captureStarting && (snapshot.captureGeneration ?? 0) > 1
+            ? 'Resuming recording…'
+            : labels[display]}
         </p>
+        {display === 'reconnecting' && (
+          <p className="detail">
+            Audio is paused while TraceMate verifies recording consent.
+          </p>
+        )}
+        {display === 'paused' && (
+          <p className="detail">
+            {manualPause
+              ? 'Paused by you.'
+              : snapshot.pauseReason === 'mute_detected'
+                ? 'Smart Mute detected a muted microphone.'
+                : 'Strict mode is waiting for mute detection.'}
+          </p>
+        )}
       </div>
       {display === 'ready' && (
         <p className="detail">
@@ -108,6 +154,27 @@ export function RecorderControls({
         >
           {active ? 'Stop recording' : 'Start recording'}
         </button>
+        {(display === 'recording' ||
+          display === 'paused' ||
+          display === 'reconnecting' ||
+          captureStarting) && (
+          <button
+            type="button"
+            aria-disabled={resumeUnavailable || undefined}
+            onClick={
+              resumeUnavailable ? undefined : manualPause ? onResume : onPause
+            }
+          >
+            {manualPause
+              ? 'Resume'
+              : display === 'paused' || display === 'reconnecting'
+                ? 'Keep paused'
+                : 'Pause'}
+          </button>
+        )}
+        {ownSession && snapshot.session && snapshot.chunksSaved > 0 && (
+          <RecordingFolderButton sessionId={snapshot.session.sessionId} />
+        )}
       </div>
     </div>
   );

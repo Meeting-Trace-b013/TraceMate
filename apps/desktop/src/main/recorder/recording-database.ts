@@ -40,6 +40,42 @@ const migrations = [
     relative_path TEXT PRIMARY KEY,
     discovered_at TEXT NOT NULL
   ) STRICT;`,
+  `ALTER TABLE recording_sessions ADD COLUMN elapsed_ms INTEGER CHECK (elapsed_ms >= 0);
+  ALTER TABLE recording_sessions ADD COLUMN interrupted_at TEXT;
+  ALTER TABLE recording_sessions ADD COLUMN status TEXT GENERATED ALWAYS AS (
+    CASE
+      WHEN interrupted_at IS NOT NULL THEN 'interrupted'
+      WHEN ended_at IS NOT NULL THEN 'closed'
+      ELSE 'open'
+    END
+  ) VIRTUAL;
+
+  CREATE TABLE recording_events (
+    session_id TEXT NOT NULL REFERENCES recording_sessions(id),
+    sequence INTEGER NOT NULL CHECK (sequence >= 0),
+    event TEXT NOT NULL CHECK (event IN ('pause', 'resume')),
+    reason TEXT NOT NULL CHECK (reason IN ('manual', 'mute_detected', 'mute_unavailable')),
+    elapsed_ms INTEGER NOT NULL CHECK (elapsed_ms >= 0),
+    captured_samples INTEGER NOT NULL CHECK (captured_samples >= 0),
+    occurred_at TEXT NOT NULL,
+    PRIMARY KEY (session_id, sequence)
+  ) STRICT;`,
+  `ALTER TABLE recording_events RENAME TO recording_events_v2;
+  CREATE TABLE recording_events (
+    session_id TEXT NOT NULL REFERENCES recording_sessions(id),
+    sequence INTEGER NOT NULL CHECK (sequence >= 0),
+    event TEXT NOT NULL CHECK (event IN ('pause', 'resume')),
+    reason TEXT NOT NULL CHECK (reason IN ('manual', 'mute_detected', 'mute_unavailable', 'authorization_unavailable')),
+    elapsed_ms INTEGER NOT NULL CHECK (elapsed_ms >= 0),
+    captured_samples INTEGER NOT NULL CHECK (captured_samples >= 0),
+    occurred_at TEXT NOT NULL,
+    PRIMARY KEY (session_id, sequence)
+  ) STRICT;
+  INSERT INTO recording_events
+    (session_id, sequence, event, reason, elapsed_ms, captured_samples, occurred_at)
+    SELECT session_id, sequence, event, reason, elapsed_ms, captured_samples, occurred_at
+    FROM recording_events_v2;
+  DROP TABLE recording_events_v2;`,
 ];
 
 export function recordingTransaction<T>(db: DatabaseSync, write: () => T): T {
