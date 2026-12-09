@@ -322,12 +322,9 @@ namespace TraceMate.WindowsSystemMute
 
             bool muted;
             float level;
+            bool muteRead = volume.GetMute(out muted) == 0;
             string reading;
-            if (volume.GetMute(out muted) != 0)
-            {
-                reading = "read-failed";
-            }
-            else if (muted)
+            if (muteRead && muted)
             {
                 reading = "muted";
             }
@@ -338,7 +335,7 @@ namespace TraceMate.WindowsSystemMute
             }
             else
             {
-                reading = level == 0f ? "volume-zero" : "unmuted";
+                reading = level == 0f ? "volume-zero" : muteRead ? "unmuted" : "read-failed";
             }
 
             // Check again in case the route changed during the read.

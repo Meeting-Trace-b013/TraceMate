@@ -1,5 +1,9 @@
 # Documentation change history
 
+## 0.3.0 · 2026-12-09 · Task 2.13.3 cross-platform system microphone acceptance
+
+Documented how the macOS and Windows helpers classify OS mute and exact zero input volume, and recorded the native property evidence, cross-platform regressions, ASAR checks and physical acceptance protocol. Updated the evidence for FR-008, FR-009, FR-021 through FR-025 and NFR-001. Requirement wording and delivery statuses remain at the current baseline. Physical recording acceptance on macOS and Windows is pending. [ADR 002](decisions/002-mute-observations.md#cross-platform-interpretation-task-2133) · [Test strategy](TEST_STRATEGY.md#cross-platform-system-mute-acceptance-task-2133)
+
 ## 0.2.28 · 2026-12-09 · Task 2.13.2 Windows system microphone mute
 
 Recorded the Windows Core Audio adapter in ADR 002: the in-box C# compiler delivery and the alternatives considered, Chromium's console and communications alias mapping with pinned source links, endpoint binding and invalidation, and the decision to report a Windows master volume of 0 as muted while the macOS input-volume check stays open for Task 2.13.3. Set the 2.13.2 row to implemented for supported default inputs. Extended ADR 003, ADR 024, the architecture, the SRS client summary and the thesis implementation and evaluation chapters. Added FR-023, FR-024 and FR-025 evidence without changing their status: FR-023 and FR-025 stay planned until the conferencing, browser and physical acceptance evidence exists. Added the Windows property probe and detector latency from one laptop, the simulated, real-helper and package checks, and a pending physical acceptance procedure. Added the Windows build prerequisite to the README. [ADR 002](decisions/002-mute-observations.md#windows-core-audio-detector) and [test strategy](TEST_STRATEGY.md#windows-system-mute-task-2132)

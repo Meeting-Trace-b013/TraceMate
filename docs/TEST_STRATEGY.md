@@ -336,7 +336,7 @@ Use a disposable account and live meeting, a Mac with a supported input, and opt
 2. Grant consent, click **Enable microphone**, choose **System default**, and click **Start recording**. Record a short before marker. Run `"$mute_check" mute`. Expect **Recording paused** with the Smart Mute explanation. Confirm captured time freezes while elapsed time advances. Wait at least three seconds and speak a distinctive paused marker. Run `"$mute_check" unmute`. Expect automatic resume after a fresh attendance check. Record an after marker and Stop. Compare the transition with the approximately half-second detection target and record observed latency separately from authorization time.
 3. Open the saved recording folder and listen to or decode each FLAC. Expect only the before and after markers and valid 16 kHz mono files. In the same profile's `recordings/v1/journal.sqlite`, confirm `PRAGMA integrity_check;` returns `ok`, the `recording_events` Pause and Resume rows both have reason `mute_detected` and the same captured-sample checkpoint, and `recording_chunks` have contiguous sequence numbers with a gap in `start_offset_ms` across the pause.
 4. In another recording repeat mute, click TraceMate **Pause**, then unmute. Capture must stay paused until **Resume** and fresh verification. Repeat once with **Stop** while muted, and once while withdrawing consent. Unmute after each terminal action and verify capture stays idle. Start another session with the input already muted and verify captured time stays zero until it clears and authorization is rechecked.
-5. While unmuted in Default, lower the input gain to zero using macOS Sound settings and check the Core Audio readback. If the mute flag remains 0, gain alone should not trigger a mute pause. Restore the initial input volume. Next start with an unsupported input set as System default, or select a named input in the TraceMate picker. Default should follow its existing unknown policy. While recording from System default, switch the macOS default and then try unplugging the current microphone in a separate run. The check must stop reporting a known mute for the old binding. If the recording stream ends, the recorder must stop and preserve saved chunks. A new Start establishes the new default route.
+5. While unmuted in Default, lower the input gain to zero using macOS Sound settings and check the Core Audio readback. For the Task 2.13.1 revision, gain alone did not trigger a mute pause. On current builds, use the zero-volume expectations in the [cross-platform procedure](#cross-platform-system-mute-acceptance-task-2133). Restore the initial input volume. Next start with an unsupported input set as System default, or select a named input in the TraceMate picker. Default should follow its existing unknown policy. While recording from System default, switch the macOS default and then try unplugging the current microphone in a separate run. The check must stop reporting a known mute for the old binding. If the recording stream ends, the recorder must stop and preserve saved chunks. A new Start establishes the new default route.
 6. Relaunch with `TRACEMATE_RECORDER_MUTE_MODE=strict`. With the input already muted, Start should show a detected mute. Unmute and expect capture to stay paused while conferencing detection is unavailable. The fake meeting-app test covers Strict resuming when every check passes. Restore the original microphone choice, gain, mute and permissions when done.
 7. To check recovery on real input, use the [controlled attendance socket reset](#transient-recovery-acceptance). While the first retry is held, mute the device. A successful retry may clear **Reconnecting** but must leave recording paused. Unmute and verify a later fresh Resume check before capture continues. Repeat with withdrawal during the pending retry and verify the session stops.
 
@@ -418,6 +418,145 @@ Use a disposable account, a live meeting and the Windows laptop. Optionally add 
 | 5 Unplug and Don't allow   | Pending |       |
 | 6 Named device             | Pending |       |
 | 7 Strict and precedence    | Pending |       |
+
+## Cross-platform system mute acceptance (Task 2.13.3)
+
+### Evidence recorded on 2026-12-09
+
+- **macOS native properties.** On a MacBook Pro (Mac17,9), arm64, macOS 26.7.3 (25G342), the built helper stayed bound to the built-in microphone while the independent Swift control changed main-element properties. With mute clear, changing gain from 0.7647059 to 0 returned `volume-zero`. At gain 0, setting mute returned `muted` and clearing it returned `volume-zero` again. A requested gain of 0.01 read back as 0.00999999 and returned `unmuted`. The original gain and clear mute flag were restored and read back. The probe opened no audio stream.
+- **Windows native properties.** The [Task 2.13.2 property probe](#native-property-feasibility-and-detector-latency) established the same boundary on one Windows 11 25H2 Realtek capture endpoint. The revised Windows helper awaits a current-revision hardware run.
+- **Automated recorder.** The [selection tests](../apps/desktop/tests/system-mute.test.ts) cover choosing one platform binary and the correct development or ASAR path. Both native adapters run through the [same recorder regressions](../apps/desktop/tests/recorder-service.test.ts) for initial mute, zero volume, automatic resume, manual inhibit and Stop, consent invalidation during startup and recovery, route invalidation, helper exit, new-session rebinding and stale audio rejection. Strict uses a scripted conferencing check to exercise resume when all observations clear. The tests assert FLAC payloads and hashes, decode both sides of the pause with FFmpeg when installed, and inspect SQLite integrity, ordered edge reasons, captured-sample checkpoints and gap offsets. The [macOS suite](../apps/desktop/tests/macos-system-mute.test.ts) also compiles the production property reader against simulated HAL responses, including unavailable and malformed controls.
+- **Packaging.** After `npm run build`, run `npm run test:package -w @tracemate/desktop`. The smoke verifies the helper is unpacked, runs it from a path containing spaces and an ampersand, and checks valid replies, clean EOF and refusal of an unexpected byte. It covers both roles on Windows. Packaged Electron also initializes and checks an empty SQLite journal. The macOS arm64 smoke passed with Electron 45.6.0 on the Mac above.
+- **Physical recording acceptance.** Pending on both platforms. Record these results against the exact tested commit before checking Done.
+
+### Setup on each machine
+
+1. Use an isolated disposable API, profiles, accounts and live meetings. Follow the [local account and meeting setup](#desktop-sign-in-and-join-manual-check). Prepare one meeting for each withdrawal run. Use a built-in input and a removable input. To test rebinding with a known result, use a second input that exposes the required main properties. Use only approved test words or tones.
+2. Run `npm ci`, `npm run build`, and the package smoke above. Record `git rev-parse HEAD`, the OS build, Electron version (`node -p "require('electron/package.json').version"`), microphone model, and whether the control is a Sound setting, built-in key or device button. Record the initial default device, mute and volume for restoration.
+3. Compile the platform control and launch Default against the disposable local API. Keep the Electron terminal open. Run control commands from a second terminal, using the same path. The API URL below assumes the normal local port. Use the disposable API's actual loopback port if different.
+
+   **macOS**
+
+   ```sh
+   control="$(mktemp -d)/macos-input-mute"
+   xcrun swiftc apps/desktop/tests/native/macos-input-mute.swift -o "$control"
+   printf '%s\n' "$control"
+   "$control"
+   "$control" unmute
+   profile="$(mktemp -d)"
+   printf '%s\n' "$profile"
+   env -u ELECTRON_RUN_AS_NODE TRACEMATE_API_URL=http://127.0.0.1:3000 \
+     TRACEMATE_RECORDER_MUTE_MODE=default TRACEMATE_RECORDING_DIAGNOSTICS=1 \
+     ./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron \
+     ./apps/desktop "--user-data-dir=$profile" &
+   desktop_pid=$!
+   ```
+
+   **Windows PowerShell**
+
+   ```powershell
+   $control = Join-Path $env:TEMP 'windows-input-mute.exe'
+   & "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe" -nologo "-out:$control" apps\desktop\tests\native\windows-input-mute.cs
+   & $control console
+   & $control console unmute
+   $profile = Join-Path $env:TEMP ("TraceMate-Mute-" + [guid]::NewGuid())
+   $profile
+   $env:TRACEMATE_API_URL = 'http://127.0.0.1:3000'
+   $env:TRACEMATE_RECORDER_MUTE_MODE = 'default'
+   $env:TRACEMATE_RECORDING_DIAGNOSTICS = '1'
+   Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
+   $desktop = Start-Process .\node_modules\electron\dist\electron.exe -PassThru -NoNewWindow `
+     -ArgumentList '.\apps\desktop', ('"--user-data-dir={0}"' -f $profile)
+   ```
+
+### Run on macOS and Windows
+
+1. **Initial mute and automatic resume.** In the control terminal run `"$control" mute` on macOS or `& $control console mute` on Windows. Sign in, agree to capture in the live meeting, select **Enable microphone → System default → Start recording**. Expect a detected mute, zero captured time, and no accepted PCM. Clear mute with `unmute`, leaving volume above zero. Expect the check to clear, a fresh attendance check, and automatic capture. Speak a unique before marker. Mute, verify captured time freezes while elapsed time advances, wait at least three seconds, and speak a unique paused marker. Unmute and speak a unique after marker after capture resumes. Stop. Record the time from the control readback to Pause and separately from unmute to Resume. Compare Pause to the approximate 0.5 s detection target. Resume adds the settle delay and attendance verification.
+2. **Input volume.** With mute flag 0, Start another Default recording. Run `"$control" volume 0` on macOS or `& $control console volume 0` on Windows. Verify the OS readback shows zero and the recorder pauses with the platform input-volume reason. Then set `volume 0.01` or the lowest reliably nonzero step. Verify a positive readback and automatic resume. Restore the original positive gain after the test. Repeat mute using the platform's physical mic key and an external mic's button, when available. Record whether the control changes either native property. If both stay unchanged, record that the control is invisible to this adapter.
+3. **Manual inhibit, Stop and consent.** While muted, select **Pause** or **Keep paused**. Clear the OS mute. Expect capture to stay paused until explicit **Resume** and fresh attendance verification. In a new run, Stop while muted, then unmute. Expect the same session to remain ended. In a fresh meeting, select **Withdraw recording consent** while muted, then unmute. Expect capture to stay off and Start to be unavailable for the withdrawn attendance.
+4. **Route change and rebinding.** While recording from System default, change the default input in macOS **System Settings → Sound → Input** or Windows **Control Panel → Sound → Recording**, then switch it back. Expect the check to remain unknown for this session even after returning to the original input. If the stream continues, expect Default to keep recording. If it ends, expect a terminal device error and saved chunks to remain available. Select the second input as default, Stop if needed and explicitly Start again. Confirm the new helper observes the second input's properties. Repeat with an unplug of the bound removable input. Start on an explicitly named input and confirm the system check stays unknown. On Windows, if Chromium offers **Communications**, configure a separate default communications endpoint in the Recording control panel. Select it, mute the console default and confirm it does not trigger a pause. Mute the communications input and expect a pause.
+5. **Helper failure.** In a dedicated Default test session with an unmuted input, terminate only the native helper process from the control terminal. On macOS first identify the child with `pgrep -P "$desktop_pid" -f 'tracemate-macos-mute$'` and send that PID `kill -TERM <helper-pid>`. On Windows run `Get-CimInstance Win32_Process -Filter "Name = 'tracemate-windows-mute.exe'" | Where-Object ParentProcessId -eq $desktop.Id` and pass the matching ProcessId to `Stop-Process -Id <helper-pid>`. Expect the check to become unknown without restarting the helper in that session. Stop and Start again. Expect a new helper and a fresh observation.
+6. **Strict and permissions.** Quit and launch with `TRACEMATE_RECORDER_MUTE_MODE=strict` using the same platform command. Start on System default with a known mute, then clear it. Expect a detected mute followed by an unavailable pause with zero captured samples because the production app has no conferencing observation. Repeat with zero gain and with the helper terminated from the paused session. The recorder must remain paused. In a separate session deny microphone access in macOS **Privacy & Security → Microphone** or Windows **Privacy & security → Microphone** (desktop apps). Expect no new microphone capture. If the platform ends the stream, expect saved chunks to remain available. Restore OS permissions after the check.
+7. **Authorization recovery.** Relaunch Default against the controlled loopback proxy described below. Speak a before marker and type `reset` in the proxy terminal. At its reset message, mute the input while the first retry is pending. Expect **Reconnecting**, a frozen captured timer and advancing elapsed time. After the verified retry, expect the recorder to stay paused while mute is present. Unmute, expect a later successful `resume` verification and speak an after marker. Stop and verify one session with the gap and no paused marker. Repeat in a fresh meeting, replacing unmute with withdrawal during reconnecting. Focus the app before the fault and use a second operator if needed. Expect a terminal stop even if an outstanding response arrives afterward.
+8. **Inspect the actual files.** Follow the journal and FLAC verification below on each laptop. Restore the starting default input, mute, gain and permission settings. Keep identifiers, paths, recordings and journals in the disposable environment. Record the tested revision, mode, device, control type, expected versus observed behavior and timing alongside each case.
+
+### Controlled attendance reset
+
+Save this as `attendance-reset.mjs` in a temporary folder. Start it with `node attendance-reset.mjs 3000` while the disposable loopback API is running (use its actual port). Relaunch Electron with `TRACEMATE_API_URL=http://127.0.0.1:4313`. Type `reset` and press Enter only after recording has started. The proxy binds loopback, forwards requests to the local API, and never logs request headers or contents.
+
+```js
+import http from 'node:http';
+import { createInterface } from 'node:readline';
+
+const port = Number(process.argv[2] ?? '3000');
+let fault = 'idle';
+createInterface({ input: process.stdin }).on('line', (line) => {
+  if (line.trim() === 'reset' && fault === 'idle') {
+    fault = 'armed';
+    console.log('Next attendance request will reset.');
+  }
+});
+
+http
+  .createServer((request, response) => {
+    const attendance =
+      request.method === 'GET' &&
+      /^\/api\/v1\/meetings\/[^/]+\/participants\/me$/.test(request.url);
+    if (attendance && fault === 'armed') {
+      fault = 'retry';
+      request.socket.destroy();
+      console.log('Attendance socket reset.');
+      return;
+    }
+
+    const forward = () => {
+      const upstream = http.request(
+        {
+          hostname: '127.0.0.1',
+          port,
+          path: request.url,
+          method: request.method,
+          headers: request.headers,
+        },
+        (reply) => {
+          response.writeHead(reply.statusCode, reply.headers);
+          reply.pipe(response);
+        },
+      );
+      upstream.on('error', () => response.destroy());
+      response.on('close', () => upstream.destroy());
+      request.pipe(upstream);
+    };
+
+    if (attendance && fault === 'retry') {
+      fault = 'idle';
+      setTimeout(forward, 900);
+    } else {
+      forward();
+    }
+  })
+  .listen(4313, '127.0.0.1');
+```
+
+### Verify the journal and FLAC
+
+1. Stop recording. Select **Open recording folder**. In the disposable profile open `recordings/v1/journal.sqlite` read-only. Run the queries below. Use the latest session for the uninterrupted mute-cycle run in step 1, or filter by the test session locally if you did several runs. Each expected pause and resume pair must have the same captured-sample count. This run starts muted, so its first pair has zero captured samples. The mid-recording pair must have a positive checkpoint. Pause precedes Resume in elapsed time. The chunk sequence starts at 0 and has no missing numbers. The offset of the first post-resume chunk exceeds the previous chunk's offset plus duration. The first pair may precede all chunks.
+
+   ```sql
+   PRAGMA integrity_check;
+   SELECT sequence, event, reason, elapsed_ms, captured_samples, occurred_at
+   FROM recording_events
+   WHERE session_id = (SELECT id FROM recording_sessions ORDER BY opened_at DESC LIMIT 1)
+   ORDER BY sequence;
+   SELECT sequence, start_offset_ms, duration_ms, sample_count, relative_path, sha256, file_state
+   FROM recording_chunks
+   WHERE session_id = (SELECT id FROM recording_sessions ORDER BY opened_at DESC LIMIT 1)
+   ORDER BY sequence;
+   ```
+
+   Expect `integrity_check = ok`, both pairs with reason `mute_detected`, and each saved chunk marked `available`. For the controlled reset, the recorded pause can be `authorization_unavailable` if that was the first reason at the boundary.
+
+2. For each saved FLAC, use the path under the opened session folder or the journal's relative path under `recordings/v1`. Run `ffprobe -v error -select_streams a:0 -show_entries stream=codec_name,sample_rate,channels -of default=nw=1 <file.flac>`. Expect FLAC, 16000 Hz and one channel. Decode independently with `ffmpeg -v error -xerror -err_detect crccheck+explode -i <file.flac> -f s16le <scratch.pcm>`. Expect exit 0 and PCM byte length equal to twice the journal's sample count. Compare SHA-256 using `shasum -a 256 <file.flac>` on macOS or `Get-FileHash -Algorithm SHA256 <file.flac>` on Windows. Play the chunks in sequence and verify the before and after markers and the absence of the paused marker.
 
 ## Smart Mute platform verification
 

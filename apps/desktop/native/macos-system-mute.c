@@ -1,5 +1,6 @@
 #include <CoreAudio/CoreAudio.h>
 #include <dispatch/dispatch.h>
+#include <math.h>
 #include <stdatomic.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -14,6 +15,9 @@ static const AudioObjectPropertyAddress device_alive = {
 static const AudioObjectPropertyAddress input_mute = {
     kAudioDevicePropertyMute, kAudioDevicePropertyScopeInput,
     kAudioObjectPropertyElementMain};
+static const AudioObjectPropertyAddress input_gain = {
+    kAudioDevicePropertyVolumeScalar, kAudioDevicePropertyScopeInput,
+    kAudioObjectPropertyElementMain};
 
 static atomic_bool route_changed = false;
 
@@ -24,11 +28,23 @@ static bool read_u32(AudioObjectID object, const AudioObjectPropertyAddress *add
            size == sizeof(*value);
 }
 
-static const char *read_mute(AudioDeviceID device) {
-    if (!AudioObjectHasProperty(device, &input_mute)) return "unsupported";
+static const char *read_input(AudioDeviceID device) {
+    const bool has_mute = AudioObjectHasProperty(device, &input_mute);
     UInt32 muted;
-    if (!read_u32(device, &input_mute, &muted) || muted > 1) return "read-failed";
-    return muted == 1 ? "muted" : "unmuted";
+    const bool mute_read = has_mute && read_u32(device, &input_mute, &muted) && muted <= 1;
+    if (mute_read && muted == 1) return "muted";
+
+    const bool has_gain = AudioObjectHasProperty(device, &input_gain);
+    Float32 gain;
+    UInt32 size = sizeof(gain);
+    const bool gain_read = has_gain &&
+        AudioObjectGetPropertyData(device, &input_gain, 0, NULL, &size, &gain) == noErr &&
+        size == sizeof(gain) && isfinite(gain) && gain >= 0.0f && gain <= 1.0f;
+    if (gain_read && gain == 0.0f) return "volume-zero";
+
+    if ((has_mute && !mute_read) || (has_gain && !gain_read)) return "read-failed";
+    if (!has_mute || !has_gain) return "unsupported";
+    return "unmuted";
 }
 
 static const char *observe(AudioDeviceID device) {
@@ -39,12 +55,15 @@ static const char *observe(AudioDeviceID device) {
     }
     if (current != device || atomic_load(&route_changed)) return "device-changed";
 
-    const char *mute = read_mute(device);
+    const char *reading = read_input(device);
     // Check again in case the route changed during the read. Never rebind:
     // Chromium can still be using the original input for its current stream.
-    if (!read_u32(system_object, &default_input, &current)) return "device-unavailable";
+    if (!read_u32(system_object, &default_input, &current) ||
+        !read_u32(device, &device_alive, &alive) || alive != 1) {
+        return "device-unavailable";
+    }
     if (current != device || atomic_load(&route_changed)) return "device-changed";
-    return mute;
+    return reading;
 }
 
 int main(void) {

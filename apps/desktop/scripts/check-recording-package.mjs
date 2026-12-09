@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { log } from 'node:console';
 import { cp, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -9,11 +9,11 @@ import process from 'node:process';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath, URL } from 'node:url';
-import { createPackageWithOptions } from '@electron/asar';
+import { createPackageWithOptions, statFile } from '@electron/asar';
 import electron from 'electron';
 
 const desktop = fileURLToPath(new URL('../', import.meta.url));
-const tmp = await mkdtemp(join(tmpdir(), 'tracemate-asar-'));
+const tmp = await mkdtemp(join(tmpdir(), 'tracemate package & smoke-'));
 
 try {
   const source = join(tmp, 'app');
@@ -34,52 +34,46 @@ try {
   const bundle = join(tmp, isMac ? 'Electron.app' : 'electron');
   await cp(distribution, bundle, { recursive: true, verbatimSymlinks: true });
   const resources = join(bundle, isMac ? 'Contents/Resources' : 'resources');
-  await createPackageWithOptions(source, join(resources, 'app.asar'), {
+  const archive = join(resources, 'app.asar');
+  await createPackageWithOptions(source, archive, {
     unpack: '**/{tracemate-macos-mute,tracemate-windows-mute.exe}',
   });
 
-  if (isMac) {
-    const helper = join(
-      resources,
-      'app.asar.unpacked',
-      'out',
-      'main',
-      'tracemate-macos-mute',
-    );
-    const replies = execFileSync(helper, {
-      input: 'rr',
-      encoding: 'utf8',
-      timeout: 5_000,
-    });
-    assert.match(
-      replies,
-      /^(?:(?:muted|unmuted|unsupported|read-failed|device-changed|device-unavailable)\n){2}$/u,
-    );
-    log('Packaged macOS helper returned two Core Audio readings.');
-  }
-
-  if (process.platform === 'win32') {
-    const helper = join(
-      resources,
-      'app.asar.unpacked',
-      'out',
-      'main',
-      'tracemate-windows-mute.exe',
-    );
-    // A runner may have no capture endpoint. Assert the protocol, not a state.
-    for (const role of ['console', 'communications']) {
-      const replies = execFileSync(helper, [role], {
-        input: 'rr',
+  if (isMac || process.platform === 'win32') {
+    const binary = isMac
+      ? 'tracemate-macos-mute'
+      : 'tracemate-windows-mute.exe';
+    const entry = join('out', 'main', binary);
+    assert.equal(statFile(archive, entry).unpacked, true);
+    const helper = join(resources, 'app.asar.unpacked', entry);
+    const replyLine =
+      /^(?:muted|unmuted|volume-zero|unsupported|read-failed|device-changed|device-unavailable)\n$/u;
+    for (const args of isMac ? [[]] : [['console'], ['communications']]) {
+      // A runner may have no capture endpoint. Every request still has one reply.
+      const options = {
         encoding: 'utf8',
         timeout: 15_000,
         windowsHide: true,
-      });
-      assert.match(
-        replies,
-        /^(?:(?:muted|unmuted|volume-zero|unsupported|read-failed|device-changed|device-unavailable)\n){2}$/u,
-      );
+        maxBuffer: 1_024,
+      };
+      const valid = spawnSync(helper, args, { ...options, input: 'rr' });
+      assert.ifError(valid.error);
+      assert.equal(valid.status, 0);
+      assert.equal(valid.stderr, '');
+      const lines = valid.stdout.match(/[^\n]*\n/gu) ?? [];
+      assert.equal(lines.length, 2);
+      assert.equal(lines.join(''), valid.stdout);
+      for (const line of lines) assert.match(line, replyLine);
+
+      const invalid = spawnSync(helper, args, { ...options, input: 'rxr' });
+      assert.ifError(invalid.error);
+      assert.equal(invalid.status, 1);
+      assert.equal(invalid.stderr, '');
+      assert.match(invalid.stdout, replyLine);
     }
-    log('Packaged Windows helper returned two Core Audio readings per role.');
+    log(
+      `Packaged ${process.platform} helper verified request, invalid byte and EOF handling.`,
+    );
   }
 
   const profile = join(tmp, 'profile');

@@ -17,9 +17,11 @@ func readProperty<T>(
     return status == noErr && size == UInt32(MemoryLayout<T>.size)
 }
 
-let action = CommandLine.arguments.dropFirst()
-guard action.isEmpty || action.elementsEqual(["mute"]) || action.elementsEqual(["unmute"]) else {
-    fail("Usage: macos-input-mute [mute|unmute]")
+let action = Array(CommandLine.arguments.dropFirst())
+let requestedGain = action.count == 2 && action[0] == "volume" ? Float32(action[1]) : nil
+guard action.isEmpty || action == ["mute"] || action == ["unmute"] ||
+      (requestedGain.map { $0.isFinite && (0...1).contains($0) } ?? false) else {
+    fail("Usage: macos-input-mute [mute|unmute|volume <0..1>]")
 }
 var selection = AudioObjectPropertyAddress(
     mSelector: kAudioHardwarePropertyDefaultInputDevice,
@@ -45,7 +47,19 @@ var muted: UInt32 = 0
 var scalar: Float32 = 0
 let muteAvailable = readProperty(device, &mute, &muted) && muted <= 1
 
-if let command = action.first {
+if var requested = requestedGain {
+    var settable: DarwinBoolean = false
+    guard AudioObjectIsPropertySettable(device, &gain, &settable) == noErr,
+          settable.boolValue else {
+        fail("This input has no writable main gain control.")
+    }
+    guard AudioObjectSetPropertyData(device, &gain, 0, nil, UInt32(MemoryLayout<Float32>.size), &requested) == noErr,
+          readProperty(device, &gain, &scalar), scalar.isFinite, (0...1).contains(scalar),
+          (requested == 0) == (scalar == 0) else {
+        fail("Core Audio did not confirm the requested gain boundary.")
+    }
+    _ = readProperty(device, &mute, &muted)
+} else if let command = action.first {
     var settable: DarwinBoolean = false
     guard muteAvailable, AudioObjectIsPropertySettable(device, &mute, &settable) == noErr,
           settable.boolValue else {

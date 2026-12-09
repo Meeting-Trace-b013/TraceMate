@@ -4,6 +4,40 @@ import type { MuteDetectorEvent } from '../src/main/mute/detector';
 import { FakeMuteHelper } from './fakes/mute-helper';
 import { describeMuteDetectorConformance } from './mute/detector-conformance';
 
+it.runIf(process.platform === 'darwin')(
+  'classifies real HAL property types with simulated mute and gain controls',
+  () => {
+    const directory = mkdtempSync(join(tmpdir(), 'tracemate-mac-input-'));
+    const executable = join(directory, 'check-input-properties');
+    const source = fileURLToPath(
+      new URL('./native/macos-input-properties.test.c', import.meta.url),
+    );
+    try {
+      execFileSync(
+        'xcrun',
+        [
+          'clang',
+          '-std=c11',
+          '-fblocks',
+          '-Wall',
+          '-Wextra',
+          '-Werror',
+          source,
+          '-framework',
+          'CoreAudio',
+          '-o',
+          executable,
+        ],
+        { timeout: 30_000 },
+      );
+      execFileSync(executable, { timeout: 5_000 });
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  },
+  40_000,
+);
+
 function setup(
   overrides: Partial<Parameters<typeof createMacOSSystemMuteDetector>[0]> = {},
 ) {
@@ -70,6 +104,17 @@ describe('macOS system mute helper transport', () => {
     expect(events.at(-1)).toMatchObject({
       state: 'unknown',
       reason: expect.stringContaining('System default'),
+    });
+    await detector.stop();
+  });
+
+  it('reports exact input volume 0 as a known mute with its own reason', async () => {
+    const { detector, helper, events } = setup();
+    helper.reply = 'volume-zero\n';
+    await detector.start();
+    expect(events.at(-1)).toMatchObject({
+      state: 'muted',
+      reason: 'The macOS input volume is 0.',
     });
     await detector.stop();
   });
@@ -210,3 +255,8 @@ describe('macOS system mute helper transport', () => {
     await detector.stop();
   });
 });
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
