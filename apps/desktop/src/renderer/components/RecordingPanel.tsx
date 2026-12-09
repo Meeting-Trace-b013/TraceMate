@@ -7,13 +7,15 @@ import { RecordedTime } from './RecordedTime';
 import { RecorderControls } from './RecorderControls';
 
 function MicrophonePreview({
+  participantId,
   locked,
   onDeviceChange,
 }: {
+  participantId: string;
   locked: boolean;
   onDeviceChange(deviceId: string | null): void;
 }) {
-  const picker = useMicrophonePicker();
+  const picker = useMicrophonePicker(participantId);
   const deviceId =
     picker.state.status === 'live' ? picker.state.selectedId : null;
   useEffect(() => {
@@ -108,6 +110,8 @@ export function RecordingPanel({
       snapshot.status !== 'paused' ? (
         <>
           <MicrophonePreview
+            key={snapshot.captureGeneration ?? 1}
+            participantId={participant.id}
             locked={phase !== 'idle'}
             onDeviceChange={setSelected}
           />

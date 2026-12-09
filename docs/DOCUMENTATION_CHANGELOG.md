@@ -1,5 +1,9 @@
 # Documentation change history
 
+## 0.2.25 · 2026-12-09 · Task 2.11 transient authorization recovery
+
+Recorded the 57 ms transport failure, the available connector evidence and the isolated connection-pooling comparison. Documented the approved audio suspension and retry rule for FR-008, FR-009, FR-022 and FR-024, the sanitized transport diagnostics, reconnecting state, SQLite v3 journal migration and acceptance checks. The API and shared wire contracts are unaffected. [ADR 024](decisions/024-recording-lifecycle.md#transient-verification-recovery) and [retest evidence](TEST_STRATEGY.md#quick-tunnel-authorization-retest)
+
 ## 0.2.24 · 2026-12-09 · Task 2.11 authorization follow-up
 
 Documented the reproduced renewal scheduling defect, sanitized diagnostics, fresh Resume verification and Quick Tunnel retest for FR-008, FR-009 and FR-024. Recorded the existing macOS acceptance report and the live and controlled comparison. The original tunnel stops remain undiagnosed. Authorization deadlines and fail-closed policy are unchanged. [ADR 024](decisions/024-recording-lifecycle.md#authorization-renewal-through-a-tunnel) and [retest and evidence](TEST_STRATEGY.md#quick-tunnel-authorization-retest)

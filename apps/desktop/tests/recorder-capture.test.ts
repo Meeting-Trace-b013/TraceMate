@@ -467,6 +467,32 @@ describe('renderer recorder controller', () => {
     expect(controller.getState().phase).toBe('idle');
   });
 
+  it('keeps the renderer stopped while a reconnecting snapshot races manual Stop', async () => {
+    const { controller, bridge, push, openCaptureSpy, track } = setup();
+    const pending =
+      deferred<Awaited<ReturnType<typeof bridge.stopRecording>>>();
+    bridge.stopRecording.mockReturnValueOnce(pending.promise);
+    await controller.start(participantId, 'usb');
+    const stopped = controller.stop();
+    push({
+      ...activeSnapshot,
+      status: 'paused',
+      captureGeneration: null,
+      pauseReason: 'authorization_unavailable',
+      reconnecting: true,
+    });
+    push({ ...activeSnapshot, captureGeneration: 2 });
+    expect(controller.getState().phase).toBe('stopping');
+    expect(track.stopped).toBe(true);
+    expect(openCaptureSpy).toHaveBeenCalledOnce();
+    pending.resolve({
+      ok: true,
+      value: { ...idleRecorderSnapshot, chunksSaved: 2, stopReason: 'user' },
+    });
+    await stopped;
+    expect(controller.getState().phase).toBe('idle');
+  });
+
   it('stops with device-lost when the microphone is unplugged', async () => {
     const { controller, bridge, track } = setup();
     await controller.start(participantId, 'usb');

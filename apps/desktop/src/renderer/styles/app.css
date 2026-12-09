@@ -599,6 +599,7 @@ button.link:hover:not(:disabled) {
 }
 
 [data-status='recorder-interrupted'] .status-dot,
+[data-status='recorder-reconnecting'] .status-dot,
 [data-status='recorder-paused'] .status-dot {
   background: var(--status-warning);
 }

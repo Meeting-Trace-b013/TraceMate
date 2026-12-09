@@ -1,5 +1,4 @@
 import { createHash, randomUUID } from 'node:crypto';
-import type { PauseReason } from '@tracemate/contracts';
 import { encodeFlac } from '@tracemate/shared';
 import type { DesktopError, DesktopResult } from '../../bridge';
 import type {
@@ -16,6 +15,7 @@ import {
   type RecorderSnapshot,
   type RecorderStopReason,
   type RecordingChunk,
+  type RecordingPauseReason,
   type RecordingSessionSummary,
   type RecordingStarted,
   type StartRecordingInput,
@@ -65,6 +65,8 @@ export interface RecorderService {
   snapshot(accountId?: string | null): RecorderSnapshot;
   policySnapshot(): RecordingPolicySnapshot;
   applyIntent(sessionId: string, intent: ManualIntent): IntentResult | null;
+  suspendAuthorization(identity: RecordingIdentity): boolean;
+  prepareAuthorizationRetry(identity: RecordingIdentity): () => void;
   forgetLastSession(): void;
   checkCaptureGap(): void;
   subscribe(listener: (snapshot: RecorderSnapshot) => void): () => void;
@@ -169,7 +171,8 @@ interface ActiveSession {
   openedWallTime: number;
   captureGeneration: number;
   captureEnabledAt: number;
-  pauseReason: PauseReason | null;
+  pauseReason: RecordingPauseReason | null;
+  reconnecting: boolean;
   resumeRequest: symbol | null;
   firstBatchAt: number | null;
   lastBatchAt: number | null;
@@ -259,7 +262,11 @@ export function createRecorderService({
       elapsedMs: session.stoppedElapsedMs ?? elapsed(session),
       captureGeneration:
         status === 'recording' ? session.captureGeneration : null,
-      pauseReason: session.pauseReason,
+      pauseReason:
+        session.reconnecting && session.policy.snapshot().manual === 'paused'
+          ? 'manual'
+          : session.pauseReason,
+      reconnecting: session.reconnecting,
       stopReason: stoppingReason,
       error: activeError(session),
     };
@@ -327,7 +334,7 @@ export function createRecorderService({
   function boundary(
     active: ActiveSession,
     event: 'pause' | 'resume',
-    reason: PauseReason,
+    reason: RecordingPauseReason,
     time: number,
   ): boolean {
     try {
@@ -346,6 +353,25 @@ export function createRecorderService({
     }
   }
 
+  function resumeCapture(
+    active: ActiveSession,
+    reason: RecordingPauseReason,
+  ): void {
+    if (authorization.currentIdentity() !== active.identity) {
+      void stop('authorization-lost', active.id);
+      return;
+    }
+    const time = monotonicNow();
+    if (!boundary(active, 'resume', reason, time)) return;
+    active.captureEnabledAt = time;
+    active.captureGeneration += 1;
+    active.firstBatchAt = null;
+    active.lastBatchAt = null;
+    active.pauseReason = null;
+    status = 'recording';
+    emit();
+  }
+
   function applyPolicy(
     active: ActiveSession,
     policy: RecordingPolicySnapshot,
@@ -358,6 +384,11 @@ export function createRecorderService({
         policy.manual === 'stopped' ? 'user' : 'authorization-lost',
         active.id,
       );
+      return;
+    }
+    if (active.reconnecting) {
+      if (decision.state === 'paused') active.resumeRequest = null;
+      emit();
       return;
     }
     if (decision.state === 'paused' && decision.pauseReason) {
@@ -389,23 +420,11 @@ export function createRecorderService({
         )
           return;
         active.resumeRequest = null;
-        if (
-          !result.ok ||
-          result.value !== active.identity ||
-          authorization.currentIdentity() !== active.identity
-        ) {
+        if (!result.ok || result.value !== active.identity) {
           void stop('authorization-lost', active.id);
           return;
         }
-        const time = monotonicNow();
-        if (!boundary(active, 'resume', reason, time)) return;
-        active.captureEnabledAt = time;
-        active.captureGeneration += 1;
-        active.firstBatchAt = null;
-        active.lastBatchAt = null;
-        active.pauseReason = null;
-        status = 'recording';
-        emit();
+        resumeCapture(active, reason);
       })
       .catch(() => {
         if (session === active && active.resumeRequest === request)
@@ -421,6 +440,7 @@ export function createRecorderService({
     stoppingReason = reason;
     active.stoppedElapsedMs = elapsed(active);
     active.pauseReason = null;
+    active.reconnecting = false;
     active.resumeRequest = null;
     active.unsubscribePolicy();
     void active.policy.stop();
@@ -448,6 +468,7 @@ export function createRecorderService({
       elapsedMs: active.stoppedElapsedMs,
       captureGeneration: null,
       pauseReason: null,
+      reconnecting: false,
       stopReason: finalReason,
       error: active.error ?? stopErrors[reason] ?? null,
     };
@@ -512,6 +533,7 @@ export function createRecorderService({
       captureGeneration: 1,
       captureEnabledAt: openedAt,
       pauseReason: null,
+      reconnecting: false,
       resumeRequest: null,
       firstBatchAt: null,
       lastBatchAt: null,
@@ -580,7 +602,56 @@ export function createRecorderService({
         (status !== 'recording' && status !== 'paused')
       )
         return null;
+      if (session.reconnecting && intent === 'resume')
+        return { accepted: false, snapshot: session.policy.snapshot() };
       return session.policy.applyIntent(intent);
+    },
+    suspendAuthorization(identity) {
+      const active = session;
+      if (
+        active?.identity !== identity ||
+        (status !== 'recording' && status !== 'paused')
+      )
+        return false;
+      const entering = status === 'recording';
+      status = 'paused';
+      active.reconnecting = true;
+      active.resumeRequest = null;
+      if (entering) {
+        active.pauseReason = 'authorization_unavailable';
+        sealSegment(active);
+        if (!boundary(active, 'pause', active.pauseReason, monotonicNow()))
+          return false;
+      }
+      emit();
+      return true;
+    },
+    prepareAuthorizationRetry(identity) {
+      const active = session;
+      const policyAllowsCapture =
+        active?.policy.snapshot().decision.state === 'recording';
+      const request = policyAllowsCapture ? Symbol() : null;
+      if (active?.identity === identity) active.resumeRequest = request;
+      return () => {
+        if (
+          session !== active ||
+          active?.identity !== identity ||
+          !active.reconnecting
+        )
+          return;
+        const ready = request !== null && active.resumeRequest === request;
+        active.resumeRequest = null;
+        active.reconnecting = false;
+        if (ready && active.pauseReason) {
+          resumeCapture(active, active.pauseReason);
+          return;
+        }
+        // If policy began allowing capture during this request, require a
+        // check started after that decision, as on any other Resume.
+        const policy = active.policy.snapshot();
+        applyPolicy(active, policy);
+        if (policy.decision.state === 'recording') emit();
+      };
     },
     forgetLastSession() {
       last = idleRecorderSnapshot;
@@ -590,6 +661,10 @@ export function createRecorderService({
     checkCaptureGap() {
       const active = session;
       if (!active || (status !== 'recording' && status !== 'paused')) return;
+      if (active.reconnecting) {
+        emit();
+        return;
+      }
       if (authorization.currentIdentity() !== active.identity) {
         void stop('authorization-lost', active.id);
         return;

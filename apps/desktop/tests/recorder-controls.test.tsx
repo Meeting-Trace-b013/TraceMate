@@ -180,6 +180,27 @@ describe('recorder controls', () => {
     expect(stopped).not.toContain('role="alert"');
   });
 
+  it('announces reconnecting with capture paused and preserves the Stop action', () => {
+    const recovery = {
+      status: 'paused',
+      session,
+      reconnecting: true,
+      pauseReason: 'authorization_unavailable',
+    } as const;
+    const markup = render(view('paused', recovery), false);
+    expect(markup).toContain('role="status" aria-atomic="true"');
+    expect(markup).toContain('>Reconnecting<');
+    expect(markup).toContain(
+      'Audio is paused while TraceMate verifies recording consent.',
+    );
+    expect(markup).toContain('>Stop recording</button>');
+    expect(markup).toContain('>Keep paused</button>');
+    expect(markup).not.toContain('>Start recording</button>');
+    expect(
+      render(view('paused', { ...recovery, pauseReason: 'manual' }), false),
+    ).toContain('aria-disabled="true">Resume</button>');
+  });
+
   it('explains an interruption such as an unplugged microphone', () => {
     const message =
       'The microphone was disconnected, so recording stopped. Audio saved before then is kept.';

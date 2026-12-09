@@ -97,11 +97,14 @@ export interface RecorderSnapshot {
   elapsedMs: number;
   /** Only the current capture generation can deliver audio. */
   captureGeneration: number | null;
-  pauseReason: PauseReason | null;
+  pauseReason: RecordingPauseReason | null;
+  reconnecting: boolean;
   /** Why the session is stopping or ended. */
   stopReason: RecorderStopReason | null;
   error: RecorderError | null;
 }
+
+export type RecordingPauseReason = PauseReason | 'authorization_unavailable';
 
 export interface StartRecordingInput {
   participantId: string;
@@ -141,6 +144,7 @@ export const idleRecorderSnapshot: RecorderSnapshot = {
   elapsedMs: 0,
   captureGeneration: null,
   pauseReason: null,
+  reconnecting: false,
   stopReason: null,
   error: null,
 };

@@ -1,13 +1,17 @@
 import type { DesktopResult, RecordingScope } from '../../bridge';
-import type {
-  AttendanceObservation,
-  createAccountService,
-  RecordingAccount,
+import {
+  attendanceRequestTimeoutMs,
+  type AttendanceObservation,
+  type createAccountService,
+  type RecordingAccount,
 } from '../account-service';
+import type { TransportDiagnostic } from '../transport-diagnostic';
 import type { RecordingIdentity } from './recording-store';
 
 export const authorizationCheckIntervalMs = 1_000;
 const authorizationLeaseMs = 2_500;
+const maxRecoveryAttempts = 2;
+const recoveryBackoffMs = 200;
 const unavailable =
   'Recording authorization could not be verified. Reconnect and enable the microphone again.';
 const expired =
@@ -21,7 +25,8 @@ const consentRequired =
 const signIn =
   'Your sign-in could no longer be verified. Sign in again to record.';
 
-type CheckTrigger = 'enable' | 'poll' | 'start' | 'resume' | 'microphone';
+type RefreshTrigger = 'start' | 'resume' | 'microphone';
+type CheckTrigger = 'enable' | 'poll' | 'recovery' | RefreshTrigger;
 type LossReason =
   | Exclude<AttendanceObservation['outcome'], 'valid_response'>
   | 'lease_expired'
@@ -37,7 +42,7 @@ type LossReason =
 
 /** Diagnostic values are generated in main from fixed labels and local timings. */
 export interface AuthorizationDiagnostic {
-  event: 'verified' | 'lost' | 'late_response';
+  event: 'verified' | 'lost' | 'late_response' | 'reconnecting' | 'recovered';
   reason: LossReason | null;
   trigger: CheckTrigger | null;
   requestElapsedMs: number | null;
@@ -47,6 +52,7 @@ export interface AuthorizationDiagnostic {
   pollTimerDelayMs: number | null;
   attendanceOutcome: AttendanceObservation['outcome'] | null;
   httpStatus: number | null;
+  transportDiagnostic: TransportDiagnostic | null;
 }
 
 interface Check {
@@ -66,6 +72,39 @@ interface Lease {
   check: Check | null;
   request: Promise<DesktopResult<RecordingIdentity>> | null;
   timer: ReturnType<typeof setTimeout> | null;
+  recovery: {
+    attempts: number;
+    cancellation: AbortController;
+    deadline: ReturnType<typeof setTimeout>;
+  } | null;
+}
+
+interface RecoveryHandlers {
+  suspend(identity: RecordingIdentity): boolean;
+  prepareRetry(identity: RecordingIdentity): () => void;
+}
+
+const transientTransportCodes = new Set([
+  'UND_ERR_SOCKET',
+  'ECONNRESET',
+  'ECONNABORTED',
+  'EPIPE',
+  'EAI_AGAIN',
+  'ETIMEDOUT',
+  'UND_ERR_CONNECT_TIMEOUT',
+  'UND_ERR_HEADERS_TIMEOUT',
+  'UND_ERR_BODY_TIMEOUT',
+]);
+
+function isTransient(observation: AttendanceObservation | null): boolean {
+  if (observation?.outcome === 'network_timeout') return true;
+  const details = observation?.transportDiagnostic;
+  return (
+    observation?.outcome === 'transport_failure' &&
+    details?.codesComplete === true &&
+    details.errorCodes.length > 0 &&
+    details.errorCodes.every((code) => transientTransportCodes.has(code))
+  );
 }
 
 function refusal(message: string): DesktopResult<never> {
@@ -81,6 +120,7 @@ export function createRecordingAuthorization(
   onLost: (message: string) => void,
   now = () => performance.now(),
   diagnostic?: (event: AuthorizationDiagnostic) => void,
+  recoveryHandlers?: RecoveryHandlers,
 ) {
   let lease: Lease | null = null;
 
@@ -90,8 +130,19 @@ export function createRecordingAuthorization(
   }
 
   function clear(): void {
-    if (lease) cancelTimer(lease);
+    const target = lease;
     lease = null;
+    if (!target) return;
+    cancelTimer(target);
+    target.recovery?.cancellation.abort();
+    clearRecovery(target);
+  }
+
+  function clearRecovery(target: Lease): void {
+    const recovery = target.recovery;
+    if (!recovery) return;
+    target.recovery = null;
+    clearTimeout(recovery.deadline);
   }
 
   function report(
@@ -118,6 +169,7 @@ export function createRecordingAuthorization(
         pollTimerDelayMs: check?.pollTimerDelayMs ?? null,
         attendanceOutcome: check?.observation?.outcome ?? null,
         httpStatus: check?.observation?.httpStatus ?? null,
+        transportDiagnostic: check?.observation?.transportDiagnostic ?? null,
       });
     } catch {
       // A failed log write must not affect the authorization decision.
@@ -164,7 +216,39 @@ export function createRecordingAuthorization(
         target.scope.participantId !== participantId.toLowerCase())
     )
       return null;
-    return expiredOrChanged(target) ? null : target.identity;
+    if (expiredOrChanged(target) || target.recovery) return null;
+    return target.identity;
+  }
+
+  function setRecoveryDeadline(target: Lease): ReturnType<typeof setTimeout> {
+    const timer = setTimeout(
+      () => {
+        if (lease !== target || !target.recovery || expiredOrChanged(target))
+          return;
+        target.recovery.deadline = setRecoveryDeadline(target);
+      },
+      Math.max(1, Math.ceil(target.expiresAt - now())),
+    );
+    return timer.unref();
+  }
+
+  function allowRecovery(target: Lease, check: Check): boolean {
+    if (!isTransient(check.observation)) return false;
+    if (target.recovery) return target.recovery.attempts < maxRecoveryAttempts;
+    if (
+      !target.identity ||
+      !recoveryHandlers ||
+      (check.trigger !== 'poll' && check.trigger !== 'resume')
+    )
+      return false;
+    // Inhibit the lease before notifying the recorder. Even a synchronous
+    // callback cannot use the previous grant to accept PCM or open a stream.
+    target.recovery = {
+      attempts: 0,
+      cancellation: new AbortController(),
+      deadline: setRecoveryDeadline(target),
+    };
+    return recoveryHandlers.suspend(target.identity) && lease === target;
   }
 
   async function verify(
@@ -188,11 +272,26 @@ export function createRecordingAuthorization(
     const before = expiredOrChanged(target);
     if (before) return before;
 
+    const recovery = target.recovery;
+    const onRecovered =
+      recovery && target.identity
+        ? recoveryHandlers?.prepareRetry(target.identity)
+        : undefined;
+    if (recovery) recovery.attempts += 1;
     const result = await service.getOwnAttendance(
       target.scope.meetingId,
       (observation) => {
         check.observation = observation;
       },
+      recovery
+        ? {
+            timeoutMs: Math.min(
+              attendanceRequestTimeoutMs,
+              Math.max(1, Math.floor(target.expiresAt - now())),
+            ),
+            signal: recovery.cancellation.signal,
+          }
+        : undefined,
     );
     if (lease !== target) {
       report(target, 'late_response', null);
@@ -217,7 +316,9 @@ export function createRecordingAuthorization(
                 reason === 'authentication_unavailable'
               ? signIn
               : unavailable;
-      return lose(target, reason, message);
+      if (!allowRecovery(target, check)) return lose(target, reason, message);
+      report(target, 'reconnecting', reason);
+      return refusal(message);
     }
     const { participant, meetingStatus } = result.value;
     if (meetingStatus !== 'in_progress') {
@@ -247,14 +348,29 @@ export function createRecordingAuthorization(
             : 'consent_missing';
       return lose(target, reason, consentRequired);
     }
+    const verifiedAt = now();
+    if (verifiedAt >= target.expiresAt)
+      return lose(target, 'lease_expired', expired);
     target.identity ??= Object.freeze({
       ...target.scope,
       accountId: account.userId,
       apiOrigin,
     });
-    target.expiresAt = now() + authorizationLeaseMs;
-    report(target, 'verified', null);
+    target.expiresAt = verifiedAt + authorizationLeaseMs;
+    clearRecovery(target);
+    report(target, recovery ? 'recovered' : 'verified', null);
+    onRecovered?.();
     return { ok: true, value: target.identity };
+  }
+
+  function scheduleRecovery(target: Lease, attempts: number): void {
+    const delay = attempts === 0 ? 0 : recoveryBackoffMs;
+    if (target.expiresAt - now() <= delay) return;
+    target.timer = setTimeout(() => {
+      target.timer = null;
+      if (lease !== target || expiredOrChanged(target)) return;
+      void checkLease(target, 'recovery');
+    }, delay).unref();
   }
 
   function schedule(target: Lease, beganAt: number): void {
@@ -301,14 +417,16 @@ export function createRecordingAuthorization(
       .finally(() => {
         target.check = null;
         target.request = null;
-        if (lease === target) schedule(target, check.beganAt);
+        if (lease !== target) return;
+        if (target.recovery) scheduleRecovery(target, target.recovery.attempts);
+        else schedule(target, check.beganAt);
       });
     return target.request;
   }
 
   async function refresh(
     participantId?: string,
-    trigger: Exclude<CheckTrigger, 'enable' | 'poll'> = 'microphone',
+    trigger: RefreshTrigger = 'microphone',
   ): Promise<DesktopResult<RecordingIdentity>> {
     const target = lease;
     if (
@@ -321,7 +439,10 @@ export function createRecordingAuthorization(
     // already in flight can still revoke the lease and prevent that request.
     if (trigger === 'resume' && target.request) await target.request;
     if (lease !== target) return refusal(consentRequired);
-    return expiredOrChanged(target) ?? checkLease(target, trigger);
+    const invalid = expiredOrChanged(target);
+    if (invalid) return invalid;
+    if (target.recovery) return refusal(unavailable);
+    return checkLease(target, trigger);
   }
 
   return {
@@ -341,6 +462,7 @@ export function createRecordingAuthorization(
         check: null,
         request: null,
         timer: null,
+        recovery: null,
       };
       lease = target;
       const result = await checkLease(target, 'enable');

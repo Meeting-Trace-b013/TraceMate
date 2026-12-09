@@ -1,11 +1,11 @@
 import { lstat, open } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import type { PauseReason } from '@tracemate/contracts';
 import {
   maxChunkBytes,
   type InterruptedRecording,
   type RecorderStopReason,
+  type RecordingPauseReason,
 } from '../../recorder';
 import { resolveApiOrigin } from '../backend-health';
 import {
@@ -59,7 +59,7 @@ export interface RecordingSessionWriter {
 
 export interface RecordingBoundary {
   event: 'pause' | 'resume';
-  reason: PauseReason;
+  reason: RecordingPauseReason;
   elapsedMs: number;
   capturedSamples: number;
   occurredAt: string;

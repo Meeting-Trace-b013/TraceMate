@@ -203,11 +203,19 @@ async function launch(): Promise<void> {
     },
     undefined,
     (event) => {
-      if (event.event === 'lost') {
-        console.warn('[recording-authorization]', JSON.stringify(event));
+      const line = JSON.stringify({
+        timestamp: new Date().toISOString(),
+        ...event,
+      });
+      if (event.event === 'lost' || event.event === 'reconnecting') {
+        console.warn('[recording-authorization]', line);
       } else if (process.env.TRACEMATE_RECORDING_DIAGNOSTICS === '1') {
-        console.info('[recording-authorization]', JSON.stringify(event));
+        console.info('[recording-authorization]', line);
       }
+    },
+    {
+      suspend: (identity) => recorder.suspendAuthorization(identity),
+      prepareRetry: (identity) => recorder.prepareAuthorizationRetry(identity),
     },
   );
   const store = createRecordingStore({

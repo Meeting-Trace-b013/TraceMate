@@ -247,6 +247,7 @@ export function createRecorderController({
       }
       return;
     }
+    if (ending?.generation === null && snapshot.status === 'paused') return;
     if (snapshot.status !== 'recording') {
       release();
       if (snapshot.status === 'idle') {

@@ -1,8 +1,13 @@
 import type { APIError } from '@tracemate/contracts';
 import { isApiError } from './api-validation';
+import {
+  describeTransportError,
+  type TransportDiagnostic,
+} from './transport-diagnostic';
 
 export interface ApiRequest {
   timeoutMs?: number;
+  signal?: AbortSignal;
   method: 'GET' | 'POST' | 'PUT' | 'DELETE';
   /** A path below the API origin, such as `/api/v1/projects`. */
   path: string;
@@ -15,8 +20,11 @@ export interface ApiRequest {
 export type ApiResponse =
   | { kind: 'ok'; status: number; body: unknown }
   | { kind: 'error'; status: number; error: APIError | null }
-  | { kind: 'network' }
-  | { kind: 'timeout' }
+  | {
+      kind: 'network' | 'timeout';
+      transportDiagnostic?: TransportDiagnostic;
+      status?: number;
+    }
   | { kind: 'configuration' };
 
 export type ApiTransport = (request: ApiRequest) => Promise<ApiResponse>;
@@ -55,6 +63,7 @@ export function createApiTransport({
     body,
     idempotencyKey,
     timeoutMs: requestTimeoutMs,
+    signal: cancellation,
   }) => {
     const base = origin();
     if (!base) return { kind: 'configuration' };
@@ -64,7 +73,11 @@ export function createApiTransport({
     if (idempotencyKey) headers['idempotency-key'] = idempotencyKey;
     if (body !== undefined) headers['content-type'] = 'application/json';
 
-    const signal = AbortSignal.timeout(requestTimeoutMs ?? timeoutMs);
+    const timeout = AbortSignal.timeout(requestTimeoutMs ?? timeoutMs);
+    const signal = cancellation
+      ? AbortSignal.any([timeout, cancellation])
+      : timeout;
+    let status: number | undefined;
     try {
       const response = await fetch(new URL(path, base), {
         method,
@@ -73,6 +86,7 @@ export function createApiTransport({
         redirect: 'error',
         signal,
       });
+      status = response.status;
       const payload = await readJson(response);
       return response.ok
         ? { kind: 'ok', status: response.status, body: payload }
@@ -81,8 +95,15 @@ export function createApiTransport({
             status: response.status,
             error: isApiError(payload) ? payload : null,
           };
-    } catch {
-      return signal.aborted ? { kind: 'timeout' } : { kind: 'network' };
+    } catch (error) {
+      return {
+        kind: timeout.aborted ? 'timeout' : 'network',
+        transportDiagnostic: describeTransportError(
+          error,
+          status === undefined ? 'response_headers' : 'response_body',
+        ),
+        status,
+      };
     }
   };
 }

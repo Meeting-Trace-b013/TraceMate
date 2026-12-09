@@ -350,6 +350,7 @@ describe('microphone authorization', () => {
         reason: fixture.outcome,
         attendanceOutcome: fixture.outcome,
         httpStatus: httpStatus ?? null,
+        transportDiagnostic: null,
         leaseRemainingAtStartMs: 1_500,
         leaseRemainingMs: 1_500,
         requestElapsedMs: 0,

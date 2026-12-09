@@ -6,6 +6,7 @@ export type RecorderDisplay =
   | 'starting'
   | 'recording'
   | 'paused'
+  | 'reconnecting'
   | 'stopping'
   | 'stopped'
   | 'interrupted';
@@ -15,6 +16,7 @@ const labels: Record<RecorderDisplay, string> = {
   starting: 'Starting recording…',
   recording: 'Recording',
   paused: 'Recording paused',
+  reconnecting: 'Reconnecting',
   stopping: 'Saving the last chunk…',
   stopped: 'Recording stopped',
   interrupted: 'Recording interrupted',
@@ -37,6 +39,12 @@ export function recorderDisplay(
   view: RecorderViewState,
   participantId: string,
 ): RecorderDisplay {
+  if (
+    view.phase === 'paused' &&
+    view.snapshot.reconnecting &&
+    view.snapshot.session?.participantId === participantId.toLowerCase()
+  )
+    return 'reconnecting';
   if (view.phase !== 'idle') return view.phase;
   const { snapshot } = view;
   const ownSession =
@@ -71,10 +79,12 @@ export function RecorderControls({
   const active =
     display === 'recording' ||
     display === 'paused' ||
+    display === 'reconnecting' ||
     display === 'stopping' ||
     (display === 'starting' && ownSession && snapshot.status === 'recording');
   const busy = (display === 'starting' && !active) || display === 'stopping';
   const manualPause = snapshot.pauseReason === 'manual';
+  const resumeUnavailable = display === 'reconnecting' && manualPause;
   const captureStarting = display === 'starting' && active;
   const showSaved =
     active || display === 'stopped' || display === 'interrupted';
@@ -91,6 +101,11 @@ export function RecorderControls({
             ? 'Resuming recording…'
             : labels[display]}
         </p>
+        {display === 'reconnecting' && (
+          <p className="detail">
+            Audio is paused while TraceMate verifies recording consent.
+          </p>
+        )}
         {display === 'paused' && (
           <p className="detail">
             {manualPause
@@ -141,11 +156,18 @@ export function RecorderControls({
         </button>
         {(display === 'recording' ||
           display === 'paused' ||
+          display === 'reconnecting' ||
           captureStarting) && (
-          <button type="button" onClick={manualPause ? onResume : onPause}>
+          <button
+            type="button"
+            aria-disabled={resumeUnavailable || undefined}
+            onClick={
+              resumeUnavailable ? undefined : manualPause ? onResume : onPause
+            }
+          >
             {manualPause
               ? 'Resume'
-              : display === 'paused'
+              : display === 'paused' || display === 'reconnecting'
                 ? 'Keep paused'
                 : 'Pause'}
           </button>

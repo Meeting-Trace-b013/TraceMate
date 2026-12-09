@@ -25,6 +25,7 @@ import {
 } from './api-validation';
 import { apiOriginMessage } from './backend-health';
 import type { SessionVault } from './session-vault';
+import type { TransportDiagnostic } from './transport-diagnostic';
 
 /** The account operations main performs for the renderer. */
 export type AccountService = AccountBridge;
@@ -47,6 +48,12 @@ export interface AttendanceObservation {
     | 'authentication_unavailable'
     | 'configuration';
   httpStatus?: number;
+  transportDiagnostic?: TransportDiagnostic;
+}
+
+interface AttendanceRequestOptions {
+  timeoutMs: number;
+  signal: AbortSignal;
 }
 
 export interface AccountServiceOptions {
@@ -54,6 +61,8 @@ export interface AccountServiceOptions {
   vault: SessionVault;
   now?: () => number;
 }
+
+export const attendanceRequestTimeoutMs = 1_500;
 
 const signedOutMessage = 'Your session has ended. Sign in again.';
 const invalidResponseMessage =
@@ -154,6 +163,7 @@ export function createAccountService({
   getOwnAttendance(
     meetingId: string,
     observe?: (observation: AttendanceObservation) => void,
+    options?: AttendanceRequestOptions,
   ): Promise<DesktopResult<OwnAttendance>>;
 } {
   let current: AuthSession | null = null;
@@ -252,10 +262,15 @@ export function createAccountService({
         });
         break;
       case 'network':
-        observe?.({ outcome: 'transport_failure' });
-        break;
       case 'timeout':
-        observe?.({ outcome: 'network_timeout' });
+        observe?.({
+          outcome:
+            response.kind === 'network'
+              ? 'transport_failure'
+              : 'network_timeout',
+          httpStatus: response.status,
+          transportDiagnostic: response.transportDiagnostic,
+        });
         break;
       case 'configuration':
         observe?.({ outcome: 'configuration' });
@@ -335,12 +350,14 @@ export function createAccountService({
   function getOwnAttendance(
     meetingId: string,
     observe?: (observation: AttendanceObservation) => void,
+    options?: AttendanceRequestOptions,
   ) {
     return authed(
       {
         method: 'GET',
         path: `/api/v1/meetings/${encodeURIComponent(meetingId)}/participants/me`,
-        timeoutMs: 1_500,
+        timeoutMs: attendanceRequestTimeoutMs,
+        ...options,
       },
       (value): value is OwnAttendance => {
         if (!value || typeof value !== 'object') return false;
