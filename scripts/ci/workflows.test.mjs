@@ -144,7 +144,7 @@ describe('CI workflow', () => {
       'os: [windows-latest, macos-latest]',
     );
     expect(ciJobs['verify-platforms']).toMatch(
-      /run: npm run build\s+- name: Verify the packaged Electron runtime and macOS mute helper\s+run: npm run test:package -w @tracemate\/desktop/u,
+      /run: npm run build\s+- name: Verify the packaged Electron runtime and system mute helpers\s+run: npm run test:package -w @tracemate\/desktop/u,
     );
   });
 });

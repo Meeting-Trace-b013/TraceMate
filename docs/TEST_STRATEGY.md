@@ -340,6 +340,85 @@ Use a disposable account and live meeting, a Mac with a supported input, and opt
 6. Relaunch with `TRACEMATE_RECORDER_MUTE_MODE=strict`. With the input already muted, Start should show a detected mute. Unmute and expect capture to stay paused while conferencing detection is unavailable. The fake meeting-app test covers Strict resuming when every check passes. Restore the original microphone choice, gain, mute and permissions when done.
 7. To check recovery on real input, use the [controlled attendance socket reset](#transient-recovery-acceptance). While the first retry is held, mute the device. A successful retry may clear **Reconnecting** but must leave recording paused. Unmute and verify a later fresh Resume check before capture continues. Repeat with withdrawal during the pending retry and verify the session stops.
 
+## Windows system mute (Task 2.13.2)
+
+### Native property feasibility and detector latency
+
+On 2026-12-09, the property probe ran on a Lenovo IdeaPad Gaming 3 15IAH7 (82S9, Intel Core i7-12650H) with Windows 11 Home Single Language 25H2, build 26200.9974, and .NET Framework 4.8.1 (release 533509). The only capture endpoint was **Microphone Array (Realtek(R) Audio)**, which was the default for both the console and communications roles. The [test-only control tool](../apps/desktop/tests/native/windows-input-mute.cs) set the endpoint mute flag and master volume through `IAudioEndpointVolume`, and the built helper read them back. No audio stream was opened and no audio was captured. The original state was restored after each run: mute 0, volume 0.9416.
+
+| Change                     | Helper reading | Other control                      |
+| -------------------------- | -------------- | ---------------------------------- |
+| Mute 0 → 1                 | `muted`        | Volume stayed at 0.9416            |
+| Mute 1 → 0                 | `unmuted`      | Volume stayed at 0.9416            |
+| Volume → 0, mute 0         | `volume-zero`  | Mute stayed 0                      |
+| Volume 0, mute 1           | `muted`        | Mute takes precedence in the reply |
+| Volume → 0.01, mute 0      | `unmuted`      | Only exactly 0 counts as volume 0  |
+| Same probe, communications | `unmuted`      | Same endpoint for both roles here  |
+
+With the built helper under the real detector, 16 toggles (5 mute/unmute pairs and 3 volume-0/restore pairs) each produced the expected detector event 60–219 ms after the control tool process was launched. That time includes the tool's own process start. The detector's first reading arrived 142 ms after Start. A cold first launch of a newly compiled helper took 2.8 s while Microsoft Defender scanned it, and later launches took about 90 ms. That measurement sets the 5-second startup deadline. These runs measure detection only. Recorder pause and resume on this hardware are in the physical procedure below. [Adapter decision](decisions/002-mute-observations.md#windows-core-audio-detector)
+
+### Simulated, build and package checks
+
+Run `npx vitest run apps/desktop/tests/{windows-system-mute,windows-system-mute-helper,macos-system-mute,recorder-service}.test.ts` after `npm run build:packages`.
+
+- **Adapter tests.** The [Windows adapter tests](../apps/desktop/tests/windows-system-mute.test.ts) use a controlled helper. They cover muted, unmuted and volume 0; the fixed role argument for `default` and `communications`; and unmappable named IDs. They also cover the slow first start and the 300 ms later deadline, a late reply, malformed, oversized and unrequested output, `unsupported` and `read-failed`, and device change or removal with a rebind on the next Start. Permission loss before launch, during a poll and with a reply in flight is covered, as are process error, exit, a broken pipe, a missing executable, a launch exception, stop during startup, and stop and restart. The shared conformance suite runs against the detector.
+- **Recorder tests.** The [recorder tests](../apps/desktop/tests/recorder-service.test.ts) start Default and Strict sessions with volume 0 and check that no capture generation is issued until the check clears. They then check that a default-device change keeps Default recording and pauses Strict as unavailable.
+- **Real helper on Windows.** On Windows only, the [helper tests](../apps/desktop/tests/windows-system-mute-helper.test.ts) compile the real helper into a folder whose name has a space and `&`. They check the protocol for both roles, a clean EOF exit, refused arguments, a stop at an unexpected byte, a missing executable, and a real detector run with only allowlisted reasons. They assert no mute state and need no microphone. A runner without a capture endpoint replies `device-unavailable`.
+
+Run `npm run build` and `npm run test:package -w @tracemate/desktop`. On Windows the build compiles `out/main/tracemate-windows-mute.exe` with the in-box `csc.exe`. The package smoke builds an Electron ASAR with that file unpacked and runs two requests per role against it. On 2026-12-09 this passed locally on the laptop above with Electron 45.6.0, win32 x64. CI runs the same steps on `windows-latest`.
+
+### Windows physical recording acceptance
+
+Use a disposable account, a live meeting and the Windows laptop. Optionally add a USB or headset microphone with its own mute button. Use brief test words. Record the PR revision, Windows build, hardware, device names, the watch log times and the journal times, and pass or fail for each step. Keep audio, participant identifiers and the journal out of Git. Run from PowerShell at the repository root.
+
+1. Build the branch with `npm ci` and `npm run build`. Compile the control tool, record the initial state and start the watch log in a second terminal:
+
+   ```powershell
+   $tool = Join-Path $env:TEMP 'windows-input-mute.exe'
+   & "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe" -nologo "-out:$tool" apps\desktop\tests\native\windows-input-mute.cs
+   & $tool           # note the initial mute and volume
+   & $tool unmute
+   # second terminal:
+   & $tool watch | Tee-Object -FilePath (Join-Path $env:TEMP 'mute-watch.txt')
+   ```
+
+   Launch with `$env:TRACEMATE_RECORDER_MUTE_MODE = 'default'; npm run start:desktop`.
+
+2. Grant consent, click **Enable microphone**, choose **System default** and click **Start recording**. Say a before marker. Mute the input in each of these ways, one per cycle. Unmute each time and say a resumed marker.
+   - **Sound settings.** Open **Control Panel → Sound → Recording → (device) → Properties → Levels** and use the microphone mute button. On Windows 11 the **Settings → System → Sound → (input) → Input volume** page can replace it. **Don't allow** disables the device, so use it only in step 5.
+   - **Keyboard key.** Use the keyboard microphone-mute key, if present (Fn+F4 on many Lenovo laptops).
+   - **Device mute.** Use the USB or headset microphone's own mute button with that device set as the default.
+
+   After each mute, expect **Recording paused** with the Windows reason within about half a second. Expect the captured time to freeze while elapsed time advances. Say a paused marker. After unmuting, expect automatic resume after a fresh attendance check. If the watch log shows no change for a key or button, Core Audio does not expose it. Record that as **not visible to this check**, not as a failure of the policy.
+
+3. Measure latency. Find each pause and resume time:
+
+   ```powershell
+   node -e "const {DatabaseSync}=require('node:sqlite');const db=new DatabaseSync(process.argv[1],{readOnly:true});console.table(db.prepare('SELECT sequence,event,reason,occurred_at FROM recording_events ORDER BY session_id,sequence').all())" "$env:APPDATA\@tracemate\desktop\recordings\v1\journal.sqlite"
+   ```
+
+   Subtract the matching watch-log time. Pause should be about 0.5 s or less. Resume adds the 250 ms settle and the attendance check, so record it separately. Stop the session, decode the FLAC files and confirm that only before and resumed markers are present. Confirm `PRAGMA integrity_check` is `ok`, pause and resume rows have reason `mute_detected`, and chunk offsets show the gap.
+
+4. **Volume 0.** In a new session, set the input volume to 0 in Sound settings or with `& $tool volume 0`. Expect a pause with **The Windows input volume is 0.** Restore the volume and expect a resume. Set it to the lowest non-zero step and confirm that recording continues.
+
+5. **Device changes.** While recording from **System default**, change the default recording device in Sound settings. Expect the check to become unknown for the rest of the session: Default keeps recording and Strict pauses. A mute on either device must not resume or pause through this check. Stop, then Start again and confirm that the check reads the new default. In a separate session, unplug the USB or headset microphone that is the default. Expect the check to become unknown. If the capture stream ends, the recorder stops and keeps saved chunks. Repeat once with **Don't allow** on the default input.
+
+6. **Named device.** Select a named microphone in the TraceMate picker. The check should report **Select System default to check Windows input mute.** and Default should keep recording.
+
+7. **Strict.** Relaunch with `$env:TRACEMATE_RECORDER_MUTE_MODE = 'strict'`. With the input muted, Start must show a detected mute. Unmute, and capture should stay paused because no conferencing detector is available. Repeat the Pause, Stop and consent-withdrawal precedence checks from step 4 of the [macOS procedure](#physical-recording-acceptance). Restore the initial mute, volume and default device when done.
+
+| Step                       | Result  | Notes |
+| -------------------------- | ------- | ----- |
+| 2 Sound settings mute      | Pending |       |
+| 2 Keyboard mic-mute key    | Pending |       |
+| 2 Device mute button       | Pending |       |
+| 3 Pause and resume latency | Pending |       |
+| 4 Volume 0                 | Pending |       |
+| 5 Default device change    | Pending |       |
+| 5 Unplug and Don't allow   | Pending |       |
+| 6 Named device             | Pending |       |
+| 7 Strict and precedence    | Pending |       |
+
 ## Smart Mute platform verification
 
 Use the [ADR 002 coverage matrix](decisions/002-mute-observations.md#required-platform-coverage) as the per-combination tracker. Run Zoom Desktop, Microsoft Teams Desktop and Discord Desktop on Windows and macOS. Run Google Meet, Microsoft Teams Web, Zoom Web and Discord Web on Chrome and Edge on each OS. All 22 combinations are **Planned** at this baseline.

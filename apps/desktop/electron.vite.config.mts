@@ -47,7 +47,46 @@ export default defineConfig({
               },
             },
           ]
-        : [],
+        : process.platform === 'win32'
+          ? [
+              {
+                name: 'tracemate-windows-system-mute',
+                writeBundle({ dir }) {
+                  if (!dir)
+                    throw new Error(
+                      'The Windows mute helper needs a build directory.',
+                    );
+                  // The C# 5 compiler ships with .NET Framework 4.8 in
+                  // Windows 10 and 11, so no SDK is needed. ADR 002.
+                  execFileSync(
+                    join(
+                      process.env.SystemRoot ?? 'C:\\Windows',
+                      'Microsoft.NET',
+                      'Framework64',
+                      'v4.0.30319',
+                      'csc.exe',
+                    ),
+                    [
+                      '-nologo',
+                      '-noconfig',
+                      '-warnaserror+',
+                      '-optimize+',
+                      '-target:exe',
+                      '-platform:anycpu',
+                      `-out:${join(dir, 'tracemate-windows-mute.exe')}`,
+                      fileURLToPath(
+                        new URL(
+                          './native/windows-system-mute.cs',
+                          import.meta.url,
+                        ),
+                      ),
+                    ],
+                    { stdio: 'inherit' },
+                  );
+                },
+              },
+            ]
+          : [],
     build: {
       externalizeDeps: {
         exclude: ['@tracemate/contracts', '@tracemate/shared'],

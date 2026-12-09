@@ -1,5 +1,9 @@
 # Documentation change history
 
+## 0.2.28 · 2026-12-09 · Task 2.13.2 Windows system microphone mute
+
+Recorded the Windows Core Audio adapter in ADR 002: the in-box C# compiler delivery and the alternatives considered, Chromium's console and communications alias mapping with pinned source links, endpoint binding and invalidation, and the decision to report a Windows master volume of 0 as muted while the macOS input-volume check stays open for Task 2.13.3. Set the 2.13.2 row to implemented for supported default inputs. Extended ADR 003, ADR 024, the architecture, the SRS client summary and the thesis implementation and evaluation chapters. Added FR-023, FR-024 and FR-025 evidence without changing their status: FR-023 and FR-025 stay planned until the conferencing, browser and physical acceptance evidence exists. Added the Windows property probe and detector latency from one laptop, the simulated, real-helper and package checks, and a pending physical acceptance procedure. Added the Windows build prerequisite to the README. [ADR 002](decisions/002-mute-observations.md#windows-core-audio-detector) and [test strategy](TEST_STRATEGY.md#windows-system-mute-task-2132)
+
 ## 0.2.27 · 2026-12-09 · Task 2.13.1 macOS system microphone mute
 
 Recorded the approved system-mute task split into macOS, Windows, and cross-platform acceptance. Added partial FR-023 delivery evidence for the macOS default input, and simulated FR-024 recorder and authorization checks. Documented independent gain and mute measurements, unsupported and unmapped inputs, the packaged helper check and physical acceptance steps. Full platform acceptance remains open. [ADR 002](decisions/002-mute-observations.md#system-microphone-detection-task-213) and [test strategy](TEST_STRATEGY.md#macos-system-mute-task-2131)
