@@ -43,6 +43,7 @@ function fakeRecorder() {
     checkCaptureGap: vi.fn(),
     policySnapshot: vi.fn(),
     applyIntent: vi.fn(),
+    applyOverride: vi.fn(),
     suspendAuthorization: vi.fn(),
     prepareAuthorizationRetry: vi.fn(),
     forgetLastSession: vi.fn(),

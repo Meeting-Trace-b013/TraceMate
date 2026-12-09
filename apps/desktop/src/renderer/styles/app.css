@@ -604,6 +604,31 @@ button.link:hover:not(:disabled) {
   background: var(--status-warning);
 }
 
+/* Unknown-mute notice (Task 2.14). Logical properties keep it right-to-left
+   safe. The bar and the bold lead text carry meaning, not colour alone. */
+.mute-notice {
+  margin-block: 0.85rem 0;
+  border-inline-start: 0.35rem solid var(--status-warning);
+}
+
+.mute-notice p {
+  margin: 0 0 0.5rem;
+}
+
+.mute-notice ul {
+  margin: 0 0 0.5rem;
+  padding-inline-start: 1.25rem;
+}
+
+.mute-notice:focus-visible {
+  outline: 2px solid #9cc2f5;
+  outline-offset: 2px;
+}
+
+.mute-notice .actions {
+  margin-top: 0.6rem;
+}
+
 .interrupted-recordings {
   padding-inline-start: 1.25rem;
 }

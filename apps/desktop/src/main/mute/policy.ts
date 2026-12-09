@@ -11,6 +11,7 @@ import {
   type RecordingBlocker,
   type RecordingConsent,
   type RecordingDecision,
+  type UnknownOverride,
 } from '../../recording-policy';
 
 export interface PolicyCheckInput {
@@ -25,6 +26,12 @@ export interface PolicyInput {
   consent: RecordingConsent;
   manual: ManualControlState;
   checks: readonly PolicyCheckInput[];
+  /**
+   * The participant's Strict-mode override (Task 2.14). It clears only the
+   * unknown blockers for the checks it names. It never touches a muted
+   * check, consent, a manual Pause or Stop, and Default ignores it.
+   */
+  override?: Pick<UnknownOverride, 'checks' | 'coversMissingMeetingApp'> | null;
 }
 
 export interface PolicyEvaluation {
@@ -57,13 +64,23 @@ export function checkVerdict(
  *   server change.
  */
 export function evaluateRecordingPolicy(input: PolicyInput): PolicyEvaluation {
-  const checks: MuteCheckStatus[] = input.checks.map((check) => ({
-    detectorId: check.detectorId,
-    kind: check.kind,
-    label: check.label,
-    observation: check.observation,
-    verdict: checkVerdict(check.observation.state, input.mode),
-  }));
+  const override = input.mode === 'strict' ? (input.override ?? null) : null;
+  const overridden = new Set(override?.checks.map((c) => c.detectorId));
+  const checks: MuteCheckStatus[] = input.checks.map((check) => {
+    const verdict = checkVerdict(check.observation.state, input.mode);
+    return {
+      detectorId: check.detectorId,
+      kind: check.kind,
+      label: check.label,
+      observation: check.observation,
+      verdict:
+        verdict === 'block' &&
+        check.observation.state === 'unknown' &&
+        overridden.has(check.detectorId)
+          ? 'overridden'
+          : verdict,
+    };
+  });
 
   const blockers: RecordingBlocker[] = [];
   if (input.consent !== 'granted') {
@@ -86,7 +103,11 @@ export function evaluateRecordingPolicy(input: PolicyInput): PolicyEvaluation {
   // Strict pauses until the required conferencing detection is available
   // and reports unmuted (SRS mute policies). No registered check counts as
   // unavailable detection.
-  if (meetingAppCheckMissing && input.mode === 'strict') {
+  if (
+    meetingAppCheckMissing &&
+    input.mode === 'strict' &&
+    !override?.coversMissingMeetingApp
+  ) {
     blockers.push({ kind: 'meeting-app-check-missing' });
   }
 

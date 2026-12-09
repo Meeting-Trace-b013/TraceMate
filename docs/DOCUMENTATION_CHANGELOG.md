@@ -1,5 +1,9 @@
 # Documentation change history
 
+## 0.3.1 · 2026-12-09 · Task 2.14 unknown mute notice and override
+
+Recorded the unknown-state notice and the Strict participant override in [ADR 025](decisions/025-unknown-mute-notice.md): scope, end conditions, startup "checking" grace period, the schema v4 local override journal and the sender- and session-validated override channel. Default discloses unknown but allowed checks. Listed the rules that still need team approval, including the Features wording "Strict policy (default)" against the SRS mode names, the grace period and server-side audit. Added the Task 2.14 traceability section and evidence for FR-022, FR-024, FR-025 and NFR-001, the automated and manual checks and the local-verification method used while hosted CI is unavailable, and updated the local journal design and implementation chapter. Requirement wording and delivery statuses are unchanged. Task 2.15, macOS and Windows hands-on runs, screen-reader testing and real conferencing apps remain pending. [Traceability](requirements/TRACEABILITY.md#task-214--unknown-mute-notice-and-override) · [Test strategy](TEST_STRATEGY.md#unknown-mute-notice-and-override-task-214)
+
 ## 0.3.0 · 2026-12-09 · Task 2.13.3 cross-platform system microphone acceptance
 
 Documented how the macOS and Windows helpers classify OS mute and exact zero input volume, and recorded the native property evidence, cross-platform regressions, ASAR checks and physical acceptance protocol. Updated the evidence for FR-008, FR-009, FR-021 through FR-025 and NFR-001. Requirement wording and delivery statuses remain at the current baseline. Physical recording acceptance on macOS and Windows is pending. [ADR 002](decisions/002-mute-observations.md#cross-platform-interpretation-task-2133) · [Test strategy](TEST_STRATEGY.md#cross-platform-system-mute-acceptance-task-2133)

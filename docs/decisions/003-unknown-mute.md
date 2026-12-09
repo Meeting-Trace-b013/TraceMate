@@ -43,6 +43,8 @@ Task 2.12 settles these timing and initial-state details as implementation choic
 
 Both system microphone detectors use a local request deadline. A lost or timed-out read makes the source unknown. The Windows first reply allows up to 5 seconds for process startup, during which the check is unknown. On both platforms a verified mute flag or exact zero input volume is a detected mute. Default continues on unknown system input under the rule above. Strict stays paused until every check clears, including a conferencing check. An invalidated system binding stays unknown through Pause or Resume of the current session. [Native system checks](002-mute-observations.md#cross-platform-interpretation-task-2133)
 
+Task 2.14 adds the Strict unknown-state notice and the participant override. It leaves the rules above unchanged and records its own choices in [ADR 025](025-unknown-mute-notice.md).
+
 ## Risks and open details
 
 Default can capture speech unheard by the meeting when conferencing state is unavailable. Strict can omit intended speech. Explain both before consent. Define stale, conflicting, denied and forged-signal classifications and detailed mode switching before enabling supported adapters.

@@ -7,7 +7,7 @@ describe('recording database migrations', () => {
     using db = new DatabaseSync(':memory:');
     migrateRecordingDatabase(db);
     expect(db.prepare('PRAGMA user_version').get()).toEqual({
-      user_version: 3,
+      user_version: 4,
     });
     expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
     expect(db.prepare('PRAGMA foreign_keys').get()).toEqual({
@@ -24,7 +24,7 @@ describe('recording database migrations', () => {
 
     migrateRecordingDatabase(db);
     expect(db.prepare('PRAGMA user_version').get()).toEqual({
-      user_version: 3,
+      user_version: 4,
     });
   });
 
@@ -33,6 +33,7 @@ describe('recording database migrations', () => {
     migrateRecordingDatabase(db);
     // Give the fixture the old v2 constraint before inserting existing rows.
     db.exec(`
+      DROP TABLE recording_overrides;
       DROP TABLE recording_events;
       CREATE TABLE recording_events (
         session_id TEXT NOT NULL REFERENCES recording_sessions(id),
@@ -65,6 +66,70 @@ describe('recording database migrations', () => {
     );
     expect(events()[2]).toMatchObject({ reason: 'authorization_unavailable' });
     expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+  });
+
+  it('upgrades a v3 journal to v4 in place, keeping every existing row', () => {
+    using db = new DatabaseSync(':memory:');
+    migrateRecordingDatabase(db);
+    // Put the fixture back at schema v3, as Task 2.11 shipped it.
+    db.exec(`
+      DROP TABLE recording_overrides;
+      PRAGMA user_version = 3;
+      INSERT INTO recording_sessions (id, api_origin, account_id, meeting_id, participant_id, opened_at, chunk_duration_ms, elapsed_ms)
+      VALUES ('session', 'https://api.example', 'account', 'meeting', 'participant', '2026-12-09T00:00:00Z', 10000, 900);
+      INSERT INTO recording_events VALUES ('session', 0, 'pause', 'mute_unavailable', 400, 6400, '2026-12-09T00:00:00.400Z');
+      INSERT INTO recording_events VALUES ('session', 1, 'resume', 'mute_unavailable', 800, 6400, '2026-12-09T00:00:00.800Z');
+    `);
+    const sessions = db.prepare('SELECT * FROM recording_sessions').all();
+    const events = db.prepare('SELECT * FROM recording_events').all();
+
+    migrateRecordingDatabase(db);
+
+    expect(db.prepare('PRAGMA user_version').get()).toEqual({
+      user_version: 4,
+    });
+    expect(db.prepare('SELECT * FROM recording_sessions').all()).toEqual(
+      sessions,
+    );
+    expect(db.prepare('SELECT * FROM recording_events').all()).toEqual(events);
+    expect(db.prepare('SELECT * FROM recording_overrides').all()).toEqual([]);
+    expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+  });
+
+  it('constrains override rows to the documented shape', () => {
+    using db = new DatabaseSync(':memory:');
+    migrateRecordingDatabase(db);
+    db.exec(`INSERT INTO recording_sessions (id, api_origin, account_id, meeting_id, participant_id, opened_at, chunk_duration_ms)
+      VALUES ('session', 'https://api.example', 'account', 'meeting', 'participant', '2026-12-09T00:00:00Z', 10000)`);
+    const insert = (values: string) =>
+      db.exec(`INSERT INTO recording_overrides VALUES (${values})`);
+    insert(
+      "'session', 0, 'start', 'strict', '[]', 0, NULL, 100, '2026-12-09T00:00:01Z'",
+    );
+    insert(
+      "'session', 1, 'end', 'strict', '[]', 0, 'participant', 200, '2026-12-09T00:00:02Z'",
+    );
+    // A start has no end reason, an end must have a known one.
+    expect(() =>
+      insert(
+        "'session', 2, 'start', 'strict', '[]', 0, 'muted', 300, '2026-12-09T00:00:03Z'",
+      ),
+    ).toThrow(/CHECK constraint/u);
+    expect(() =>
+      insert(
+        "'session', 3, 'end', 'strict', '[]', 0, NULL, 300, '2026-12-09T00:00:03Z'",
+      ),
+    ).toThrow(/CHECK constraint/u);
+    expect(() =>
+      insert(
+        "'session', 4, 'end', 'strict', '[]', 0, 'because', 300, '2026-12-09T00:00:03Z'",
+      ),
+    ).toThrow(/CHECK constraint/u);
+    expect(() =>
+      insert(
+        "'missing', 0, 'start', 'strict', '[]', 0, NULL, 300, '2026-12-09T00:00:03Z'",
+      ),
+    ).toThrow(/FOREIGN KEY/u);
   });
 
   it('rolls back all DDL and leaves the version unchanged on migration failure', () => {

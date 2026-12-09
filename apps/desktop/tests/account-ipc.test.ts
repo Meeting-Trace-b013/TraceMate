@@ -273,6 +273,7 @@ describe('preload bridge', () => {
       bridgeModule.openMicrophoneSettingsChannel,
       bridgeModule.getRecordingPolicyChannel,
       bridgeModule.recordingIntentChannel,
+      bridgeModule.recordingOverrideChannel,
       bridgeModule.getRecorderStateChannel,
       bridgeModule.startRecordingChannel,
       bridgeModule.appendRecordingAudioChannel,

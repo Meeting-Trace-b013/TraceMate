@@ -3,6 +3,7 @@ import { encodeFlac } from '@tracemate/shared';
 import type { DesktopError, DesktopResult } from '../../bridge';
 import type {
   ManualIntent,
+  OverrideAction,
   RecordingPolicySnapshot,
 } from '../../recording-policy';
 import {
@@ -23,6 +24,7 @@ import {
 import {
   createRecordingPolicyController,
   type IntentResult,
+  type OverrideEvent,
   type RecordingPolicyController,
 } from '../mute/policy-controller';
 import { errorCode } from './chunk-store';
@@ -65,6 +67,8 @@ export interface RecorderService {
   snapshot(accountId?: string | null): RecorderSnapshot;
   policySnapshot(): RecordingPolicySnapshot;
   applyIntent(sessionId: string, intent: ManualIntent): IntentResult | null;
+  /** Strict unknown override (Task 2.14). Null when the session is not open. */
+  applyOverride(sessionId: string, action: OverrideAction): IntentResult | null;
   suspendAuthorization(identity: RecordingIdentity): boolean;
   prepareAuthorizationRetry(identity: RecordingIdentity): () => void;
   forgetLastSession(): void;
@@ -165,6 +169,8 @@ interface ActiveSession {
   writer: RecordingSessionWriter;
   policy: RecordingPolicyController;
   unsubscribePolicy: () => void;
+  /** Kept until the policy has stopped, so the session-end edge is journaled. */
+  unsubscribeOverrides: () => void;
   chunker: Chunker | null;
   chunkDurationMs: number;
   openedAt: number;
@@ -353,6 +359,28 @@ export function createRecorderService({
     }
   }
 
+  /**
+   * Journals one override edge. The record keeps detector IDs and observation
+   * bases only: no control text, reasons or audio (FR-025, NFR-003). A failed
+   * write stops the session like a failed pause or resume record.
+   */
+  function journalOverride(active: ActiveSession, event: OverrideEvent): void {
+    try {
+      active.writer.recordOverride({
+        event: event.type,
+        mode: event.mode,
+        checks: event.checks,
+        coversMissingMeetingApp: event.coversMissingMeetingApp,
+        endReason: event.reason,
+        elapsedMs: elapsed(active),
+        occurredAt: new Date(now()).toISOString(),
+      });
+    } catch (error) {
+      active.error ??= describeStorageFailure(error);
+      void stop('storage-failed', active.id);
+    }
+  }
+
   function resumeCapture(
     active: ActiveSession,
     reason: RecordingPauseReason,
@@ -444,6 +472,8 @@ export function createRecorderService({
     active.resumeRequest = null;
     active.unsubscribePolicy();
     const policyStopped = active.policy.stop();
+    // Stopping the policy ends any override synchronously and journals it.
+    active.unsubscribeOverrides();
     policySnapshot = active.policy.snapshot();
     onPolicyChanged?.(policySnapshot);
     emit();
@@ -543,6 +573,9 @@ export function createRecorderService({
         applyPolicy(active, next);
         onPolicyChanged?.(policySnapshot);
       }),
+      unsubscribeOverrides: policy.subscribeOverrides((event) =>
+        journalOverride(active, event),
+      ),
       chunker: null,
       chunkDurationMs: durationMs,
       openedAt,
@@ -621,6 +654,16 @@ export function createRecorderService({
       if (session.reconnecting && intent === 'resume')
         return { accepted: false, snapshot: session.policy.snapshot() };
       return session.policy.applyIntent(intent);
+    },
+    applyOverride(sessionId, action) {
+      if (
+        session?.id !== sessionId ||
+        (status !== 'recording' && status !== 'paused')
+      )
+        return null;
+      return action === 'start'
+        ? session.policy.startOverride()
+        : session.policy.endOverride();
     },
     suspendAuthorization(identity) {
       const active = session;

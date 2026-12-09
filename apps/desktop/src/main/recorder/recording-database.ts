@@ -76,6 +76,22 @@ const migrations = [
     SELECT session_id, sequence, event, reason, elapsed_ms, captured_samples, occurred_at
     FROM recording_events_v2;
   DROP TABLE recording_events_v2;`,
+  // Schema v4 (Task 2.14, ADR 025): the participant's Strict unknown-state
+  // override. Additive, so every v3 row is untouched. It stores detector IDs
+  // and observation bases only: no control text, reasons or audio.
+  `CREATE TABLE recording_overrides (
+    session_id TEXT NOT NULL REFERENCES recording_sessions(id),
+    sequence INTEGER NOT NULL CHECK (sequence >= 0),
+    event TEXT NOT NULL CHECK (event IN ('start', 'end')),
+    mode TEXT NOT NULL CHECK (mode IN ('default', 'strict')),
+    checks TEXT NOT NULL,
+    covers_missing_meeting_app INTEGER NOT NULL CHECK (covers_missing_meeting_app IN (0, 1)),
+    end_reason TEXT CHECK (end_reason IN ('participant', 'known_state', 'muted', 'new_unknown', 'manual_pause', 'stop', 'consent', 'mode_switch', 'session_end')),
+    elapsed_ms INTEGER NOT NULL CHECK (elapsed_ms >= 0),
+    occurred_at TEXT NOT NULL,
+    CHECK ((event = 'end') = (end_reason IS NOT NULL)),
+    PRIMARY KEY (session_id, sequence)
+  ) STRICT;`,
 ];
 
 export function recordingTransaction<T>(db: DatabaseSync, write: () => T): T {

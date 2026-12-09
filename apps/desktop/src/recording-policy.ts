@@ -53,8 +53,13 @@ export interface MuteObservation {
   controlText: string | null;
 }
 
-/** How a check's state affects recording under the current mode. */
-export type MuteCheckVerdict = 'pass' | 'block' | 'allow-unknown';
+/**
+ * How a check's state affects recording under the current mode. `overridden`
+ * is a Strict unknown check that the participant chose to record through
+ * (Task 2.14, ADR 025).
+ */
+export type MuteCheckVerdict =
+  'pass' | 'block' | 'allow-unknown' | 'overridden';
 
 export interface MuteCheckStatus {
   detectorId: string;
@@ -104,6 +109,39 @@ export interface RecordingDecision {
   meetingAppCheckMissing: boolean;
 }
 
+/** The stable name of the missing conferencing check in override records. */
+export const missingMeetingAppCheckId = 'meeting-app-check-missing';
+
+/**
+ * The participant's choice to record through unknown checks in Strict mode.
+ * It covers only the checks that were unknown when the participant chose it.
+ * It holds only detector IDs and observation bases, never control text.
+ */
+export interface UnknownOverride {
+  /** When the participant chose it, in milliseconds since the epoch. */
+  startedAt: number;
+  checks: { detectorId: string; basis: MuteObservationBasis }[];
+  /** The override also covers a missing conferencing check. */
+  coversMissingMeetingApp: boolean;
+}
+
+export const overrideActions = ['start', 'end'] as const;
+export type OverrideAction = (typeof overrideActions)[number];
+
+/** Why an override ended. */
+export const overrideEndReasons = [
+  'participant',
+  'known_state',
+  'muted',
+  'new_unknown',
+  'manual_pause',
+  'stop',
+  'consent',
+  'mode_switch',
+  'session_end',
+] as const;
+export type OverrideEndReason = (typeof overrideEndReasons)[number];
+
 /** Everything the recorder screen needs to show the decision and checks. */
 export interface RecordingPolicySnapshot {
   mode: MuteMode;
@@ -111,6 +149,14 @@ export interface RecordingPolicySnapshot {
   manual: ManualControlState;
   decision: RecordingDecision;
   checks: MuteCheckStatus[];
+  /** The active override, or null. */
+  override: UnknownOverride | null;
+  /**
+   * Some check has not reported its first reading yet and the start-up grace
+   * period is still running, so the screen says "checking" and offers no
+   * override.
+   */
+  checking: boolean;
   /** When this decision was made, in milliseconds since the epoch. */
   decidedAt: number;
 }
