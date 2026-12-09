@@ -24,8 +24,7 @@ import {
 } from '../src/main/recorder/recorder-service';
 import type { RecorderSnapshot } from '../src/recorder';
 import { createRecordingPolicyController } from '../src/main/mute/policy-controller';
-import { createMacOSSystemMuteDetector } from '../src/main/mute/macos-system-mute';
-import { createWindowsSystemMuteDetector } from '../src/main/mute/windows-system-mute';
+import { createSystemMuteDetectors } from '../src/main/mute/system-mute';
 import { createScriptedDetector } from '../src/main/mute/scripted-detector';
 import {
   meetingId,
@@ -46,6 +45,10 @@ const identity = {
   meetingId,
   participantId,
 };
+const platforms = ['darwin', 'win32'] as const;
+const platformModes = platforms.flatMap((platform) =>
+  (['default', 'strict'] as const).map((mode) => ({ platform, mode })),
+);
 const clock = Date.parse('2026-12-08T10:00:00.000Z');
 const digest = (data: Uint8Array) =>
   createHash('sha256').update(data).digest('hex');
@@ -440,45 +443,50 @@ describe('recorder service', () => {
     ).toEqual([{ event: 'pause', reason: 'mute_unavailable' }]);
   });
 
-  it('keeps capture paused when macOS reports mute during authorization recovery', async () => {
-    const helper = new FakeMuteHelper();
-    const { recorder, fetch, grant, reset, authorization } =
-      await setupRecovery((input) =>
-        createRecordingPolicyController({
-          mode: 'default',
-          detectors: input ? [macOSDetector(helper, input.deviceId)] : [],
-          resumeSettleMs: 5,
-        }),
-      );
-    const retry = deferred<Response>();
-    fetch.mockImplementationOnce(reset).mockReturnValueOnce(retry.promise);
-    await vi.advanceTimersByTimeAsync(1_001);
-    helper.reply = 'muted\n';
-    await vi.advanceTimersByTimeAsync(49);
-    retry.resolve(Response.json(grant));
-    await vi.advanceTimersByTimeAsync(0);
-    expect(recorder.snapshot()).toMatchObject({
-      status: 'paused',
-      pauseReason: 'mute_detected',
-      reconnecting: false,
-      captureGeneration: null,
-    });
-    expect(fetch).toHaveBeenCalledTimes(2);
-    const late = deferred<Response>();
-    fetch.mockReturnValueOnce(late.promise);
-    helper.reply = 'unmuted\n';
-    await vi.advanceTimersByTimeAsync(155);
-    expect(fetch).toHaveBeenCalledTimes(3);
-    expect(recorder.snapshot().status).toBe('paused');
-    authorization.revokeConsent('withdrawn');
-    late.resolve(Response.json(grant));
-    await vi.advanceTimersByTimeAsync(0);
-    expect(await recorder.stop('user')).toMatchObject({
-      stopReason: 'authorization-lost',
-      captureGeneration: null,
-    });
-    expect(helper.killed).toBe(true);
-  });
+  it.each(platforms)(
+    'keeps capture paused when %s reports mute during authorization recovery',
+    async (platform) => {
+      const helper = new FakeMuteHelper();
+      const { recorder, fetch, grant, reset, authorization } =
+        await setupRecovery((input) =>
+          createRecordingPolicyController({
+            mode: 'default',
+            detectors: input
+              ? systemDetectors(platform, helper, input.deviceId)
+              : [],
+            resumeSettleMs: 5,
+          }),
+        );
+      const retry = deferred<Response>();
+      fetch.mockImplementationOnce(reset).mockReturnValueOnce(retry.promise);
+      await vi.advanceTimersByTimeAsync(1_001);
+      helper.reply = 'muted\n';
+      await vi.advanceTimersByTimeAsync(49);
+      retry.resolve(Response.json(grant));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(recorder.snapshot()).toMatchObject({
+        status: 'paused',
+        pauseReason: 'mute_detected',
+        reconnecting: false,
+        captureGeneration: null,
+      });
+      expect(fetch).toHaveBeenCalledTimes(2);
+      const late = deferred<Response>();
+      fetch.mockReturnValueOnce(late.promise);
+      helper.reply = 'unmuted\n';
+      await vi.advanceTimersByTimeAsync(155);
+      expect(fetch).toHaveBeenCalledTimes(3);
+      expect(recorder.snapshot().status).toBe('paused');
+      authorization.revokeConsent('withdrawn');
+      late.resolve(Response.json(grant));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(await recorder.stop('user')).toMatchObject({
+        stopReason: 'authorization-lost',
+        captureGeneration: null,
+      });
+      expect(helper.killed).toBe(true);
+    },
+  );
 
   it('requires another fresh verification when Smart Mute settles during an in-flight retry', async () => {
     const detector = createScriptedDetector({
@@ -1097,9 +1105,9 @@ describe('recorder service', () => {
     await recorder.stop('user');
   });
 
-  it.each(['default', 'strict'] as const)(
-    'uses native %s mute readings before first capture and across journaled pauses',
-    async (mode) => {
+  it.each(platformModes)(
+    'uses $platform mute readings before first capture and across journaled $mode pauses',
+    async ({ platform, mode }) => {
       vi.useFakeTimers();
       const helper = new FakeMuteHelper();
       helper.reply = 'muted\n';
@@ -1118,7 +1126,10 @@ describe('recorder service', () => {
           createRecordingPolicyController({
             mode,
             detectors: input
-              ? [macOSDetector(helper, input.deviceId), conference]
+              ? [
+                  ...systemDetectors(platform, helper, input.deviceId),
+                  conference,
+                ]
               : [],
             resumeSettleMs: 5,
           }),
@@ -1175,44 +1186,87 @@ describe('recorder service', () => {
       await vi.advanceTimersByTimeAsync(105);
       expect(recorder.snapshot().captureGeneration).toBe(3);
       expect(recorder.append(sessionId, 3, after)).toBe(true);
+      helper.reply = 'muted\n';
+      await vi.advanceTimersByTimeAsync(150);
+      expect(recorder.snapshot()).toMatchObject({
+        status: 'paused',
+        pauseReason: 'mute_detected',
+      });
       recorder.applyIntent(sessionId, 'stop');
       await recorder.stop('user');
       expect(helper.killed).toBe(true);
-      expect(chunks).toHaveLength(2);
+      helper.output('unmuted\n');
+      await vi.advanceTimersByTimeAsync(150);
+      expect(recorder.snapshot()).toMatchObject({
+        status: 'idle',
+        captureGeneration: null,
+      });
+      expect(chunks).toMatchObject([
+        { sequence: 0, startOffsetMs: 0, durationMs: 100, sampleCount: 1_600 },
+        { sequence: 1, durationMs: 100, sampleCount: 1_600 },
+      ]);
       expect(chunks[1]!.startOffsetMs).toBeGreaterThan(600);
       for (const [index, samples] of [before, after].entries()) {
-        expect(new Uint8Array(await readFile(chunks[index]!.path))).toEqual(
-          encodeRecordingChunk(samples),
-        );
+        const chunk = chunks[index]!;
+        const bytes = await readFile(chunk.path);
+        expect(new Uint8Array(bytes)).toEqual(encodeRecordingChunk(samples));
+        expect(digest(bytes)).toBe(chunk.sha256);
+        if (hasFfmpeg) expect(await decodeChunk(chunk)).toEqual(samples);
       }
       using db = new DatabaseSync(join(root, 'recordings/v1/journal.sqlite'), {
         readOnly: true,
       });
+      expect(db.prepare('PRAGMA integrity_check').get()?.integrity_check).toBe(
+        'ok',
+      );
       expect(
         db
           .prepare(
-            'SELECT event, reason FROM recording_events ORDER BY sequence',
+            'SELECT event, reason, captured_samples FROM recording_events ORDER BY sequence',
           )
           .all(),
       ).toEqual([
-        { event: 'pause', reason: 'mute_detected' },
-        { event: 'resume', reason: 'mute_detected' },
-        { event: 'pause', reason: 'mute_detected' },
-        { event: 'resume', reason: 'mute_detected' },
+        { event: 'pause', reason: 'mute_detected', captured_samples: 0 },
+        { event: 'resume', reason: 'mute_detected', captured_samples: 0 },
+        { event: 'pause', reason: 'mute_detected', captured_samples: 1_600 },
+        { event: 'resume', reason: 'mute_detected', captured_samples: 1_600 },
+        { event: 'pause', reason: 'mute_detected', captured_samples: 3_200 },
       ]);
+      expect(
+        db
+          .prepare(
+            'SELECT sequence, start_offset_ms, duration_ms, sample_count, sha256, file_state FROM recording_chunks ORDER BY sequence',
+          )
+          .all(),
+      ).toEqual(
+        chunks.map((chunk) => ({
+          sequence: chunk.sequence,
+          start_offset_ms: chunk.startOffsetMs,
+          duration_ms: chunk.durationMs,
+          sample_count: chunk.sampleCount,
+          sha256: chunk.sha256,
+          file_state: 'available',
+        })),
+      );
     },
   );
 
-  it.each(['Stop', 'withdrawal'] as const)(
-    'closes the starting detector when %s races its first reading',
-    async (action) => {
+  it.each(
+    platforms.flatMap((platform) =>
+      (['Stop', 'withdrawal'] as const).map((action) => ({ platform, action })),
+    ),
+  )(
+    'closes the starting $platform detector when $action races its first reading',
+    async ({ platform, action }) => {
       const helper = new FakeMuteHelper();
       helper.reply = null;
       const { recorder, gate, openSession } = setup({
         createPolicy: (input) =>
           createRecordingPolicyController({
             mode: 'default',
-            detectors: input ? [macOSDetector(helper, input.deviceId)] : [],
+            detectors: input
+              ? systemDetectors(platform, helper, input.deviceId)
+              : [],
           }),
       });
       const starting = recorder.start({ participantId, deviceId: 'default' });
@@ -1287,12 +1341,19 @@ describe('recorder service', () => {
     },
   );
 
-  it.each(['default', 'strict'] as const)(
-    'pauses %s capture on Windows volume 0 and treats a default device change as unknown',
-    async (mode) => {
+  it.each(platformModes)(
+    'pauses $platform $mode capture on volume 0 and rebinds after invalidation only on a new Start',
+    async ({ platform, mode }) => {
       vi.useFakeTimers();
       const helper = new FakeMuteHelper();
       helper.reply = 'volume-zero\n';
+      const nextHelper = new FakeMuteHelper();
+      nextHelper.reply = 'muted\n';
+      const nextSessionId = '8a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d';
+      const newSessionId = vi
+        .fn(() => nextSessionId)
+        .mockReturnValueOnce(sessionId);
+      const selectHelper = vi.fn(() => nextHelper).mockReturnValueOnce(helper);
       const conference = createScriptedDetector({
         id: 'conference',
         kind: 'desktop-meeting-app',
@@ -1302,13 +1363,17 @@ describe('recorder service', () => {
         value: identity,
       }));
       const { recorder } = setup({
+        newSessionId,
         monotonicNow: () => Date.now() - clock,
         authorization: { refresh: renewals, currentIdentity: () => identity },
         createPolicy: (input) =>
           createRecordingPolicyController({
             mode,
             detectors: input
-              ? [windowsDetector(helper, input.deviceId), conference]
+              ? [
+                  ...systemDetectors(platform, selectHelper(), input.deviceId),
+                  conference,
+                ]
               : [],
             resumeSettleMs: 5,
           }),
@@ -1345,6 +1410,43 @@ describe('recorder service', () => {
       );
       await vi.advanceTimersByTimeAsync(1_000);
       expect(helper.requests).toHaveLength(3);
+      expect(selectHelper).toHaveBeenCalledOnce();
+      await recorder.stop('user');
+      expect(
+        await recorder.start({ participantId, deviceId: 'default' }),
+      ).toMatchObject({
+        ok: true,
+        value: {
+          snapshot: {
+            session: { sessionId: nextSessionId },
+            status: 'paused',
+            captureGeneration: null,
+            pauseReason: 'mute_detected',
+          },
+        },
+      });
+      helper.output('unmuted\n');
+      await vi.advanceTimersByTimeAsync(155);
+      expect(recorder.snapshot().captureGeneration).toBeNull();
+      expect(recorder.applyIntent(sessionId, 'resume')).toBeNull();
+      expect(recorder.append(sessionId, 2, tone(1_600, 440))).toBe(false);
+      conference.report('unmuted');
+      nextHelper.reply = 'unmuted\n';
+      await vi.advanceTimersByTimeAsync(150);
+      expect(recorder.snapshot().captureGeneration).toBe(2);
+      nextHelper.emit('close');
+      await vi.advanceTimersByTimeAsync(150);
+      expect(recorder.snapshot()).toMatchObject(
+        mode === 'strict'
+          ? {
+              status: 'paused',
+              pauseReason: 'mute_unavailable',
+              captureGeneration: null,
+            }
+          : { status: 'recording', captureGeneration: 2 },
+      );
+      expect(selectHelper).toHaveBeenCalledTimes(2);
+      expect(nextHelper.requests).toHaveLength(3);
       await recorder.stop('user');
     },
   );
@@ -1366,20 +1468,17 @@ describe('recorder service', () => {
   );
 });
 
-function macOSDetector(helper: FakeMuteHelper, deviceId: string) {
-  return createMacOSSystemMuteDetector({
+function systemDetectors(
+  platform: (typeof platforms)[number],
+  helper: FakeMuteHelper,
+  deviceId: string,
+) {
+  return createSystemMuteDetectors({
+    platform,
     deviceId,
-    helperPath: '/app/tracemate-macos-mute',
-    launch: () => helper,
-    microphoneAllowed: () => true,
-    monotonicNow: () => Date.now(),
-  });
-}
-
-function windowsDetector(helper: FakeMuteHelper, deviceId: string) {
-  return createWindowsSystemMuteDetector({
-    deviceId,
-    helperPath: 'C:\\TraceMate\\tracemate-windows-mute.exe',
+    appPath: '/tracemate',
+    mainDirectory: '/tracemate/out/main',
+    resourcesPath: '/electron/resources',
     launch: () => helper,
     microphoneAllowed: () => true,
     monotonicNow: () => Date.now(),

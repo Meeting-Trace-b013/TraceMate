@@ -9,7 +9,7 @@ import {
   type IpcMainInvokeEvent,
 } from 'electron';
 import { readFile, rm, writeFile } from 'node:fs/promises';
-import { basename, join } from 'node:path';
+import { join } from 'node:path';
 import { loadEnvFile } from 'node:process';
 import { pathToFileURL } from 'node:url';
 import {
@@ -32,8 +32,7 @@ import { createAccountService } from './account-service';
 import { createApiTransport } from './api-client';
 import { checkBackendHealth, resolveApiOrigin } from './backend-health';
 import { createMicrophoneAccess } from './microphone-access';
-import { createMacOSSystemMuteDetector } from './mute/macos-system-mute';
-import { createWindowsSystemMuteDetector } from './mute/windows-system-mute';
+import { createSystemMuteDetectors } from './mute/system-mute';
 import {
   createPolicyBroadcaster,
   createRecordingPolicyHandlers,
@@ -230,35 +229,6 @@ async function launch(): Promise<void> {
   const muteMode =
     process.env.TRACEMATE_RECORDER_MUTE_MODE?.trim() || 'default';
   const validMuteMode = muteMode === 'default' || muteMode === 'strict';
-  // Executables cannot run from inside an ASAR archive. The package keeps
-  // each helper unpacked beside it.
-  const muteHelperPath = (name: string) =>
-    basename(app.getAppPath()) === 'app.asar'
-      ? join(process.resourcesPath, 'app.asar.unpacked', 'out', 'main', name)
-      : join(__dirname, name);
-  const microphoneAllowed = () => microphoneAccess.read().status === 'granted';
-  const systemMuteDetectors = (deviceId: string) => {
-    switch (process.platform) {
-      case 'darwin':
-        return [
-          createMacOSSystemMuteDetector({
-            deviceId,
-            helperPath: muteHelperPath('tracemate-macos-mute'),
-            microphoneAllowed,
-          }),
-        ];
-      case 'win32':
-        return [
-          createWindowsSystemMuteDetector({
-            deviceId,
-            helperPath: muteHelperPath('tracemate-windows-mute.exe'),
-            microphoneAllowed,
-          }),
-        ];
-      default:
-        return [];
-    }
-  };
   const recorder = createRecorderService({
     store,
     authorization,
@@ -271,7 +241,17 @@ async function launch(): Promise<void> {
         },
     createPolicy: (input) =>
       createRecordingPolicyController({
-        detectors: input ? systemMuteDetectors(input.deviceId) : [],
+        detectors: input
+          ? createSystemMuteDetectors({
+              platform: process.platform,
+              deviceId: input.deviceId,
+              appPath: app.getAppPath(),
+              resourcesPath: process.resourcesPath,
+              mainDirectory: __dirname,
+              microphoneAllowed: () =>
+                microphoneAccess.read().status === 'granted',
+            })
+          : [],
         mode: muteMode === 'strict' ? 'strict' : 'default',
       }),
     onPolicyChanged: createPolicyBroadcaster(

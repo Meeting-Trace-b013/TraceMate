@@ -14,14 +14,15 @@ export const macOSMuteProtocol: HelperProtocol = {
   label: 'macOS microphone',
   replies: {
     muted: { state: 'muted', reason: 'The macOS input is muted.' },
+    'volume-zero': { state: 'muted', reason: 'The macOS input volume is 0.' },
     unmuted: { state: 'unmuted', reason: 'The macOS input is unmuted.' },
     unsupported: {
       state: 'unknown',
-      reason: 'This input does not report a macOS mute state.',
+      reason: 'This input does not report both macOS mute and input volume.',
     },
     'read-failed': {
       state: 'unknown',
-      reason: 'macOS could not read the input mute state.',
+      reason: 'macOS could not read the input mute or volume.',
     },
     'device-changed': changed,
     'device-unavailable': changed,
