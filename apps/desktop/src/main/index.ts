@@ -359,6 +359,7 @@ async function launch(): Promise<void> {
     createRecordingPolicyHandlers(
       recorder.policySnapshot,
       recorder.applyIntent,
+      recorder.applyOverride,
     ),
     assertTrustedSender,
   );

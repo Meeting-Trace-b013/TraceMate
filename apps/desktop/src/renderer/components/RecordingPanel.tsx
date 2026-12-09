@@ -2,6 +2,8 @@ import type { MeetingParticipant } from '@tracemate/contracts';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMicrophonePicker } from '../hooks/useMicrophonePicker';
 import { useRecorder } from '../hooks/useRecorder';
+import { useRecordingPolicy } from '../hooks/useRecordingPolicy';
+import { UnknownMuteNotice } from './UnknownMuteNotice';
 import { MicrophonePanel } from './MicrophonePanel';
 import { RecordedTime } from './RecordedTime';
 import { RecorderControls } from './RecorderControls';
@@ -35,6 +37,7 @@ export function RecordingPanel({
     [participant.meetingId, participant.id],
   );
   const recorder = useRecorder();
+  const policy = useRecordingPolicy();
   const { phase, snapshot, error } = recorder.state;
   const [preview, setPreview] = useState(false);
   const [enabling, setEnabling] = useState(false);
@@ -155,6 +158,27 @@ export function RecordingPanel({
         onPause={recorder.pause}
         onResume={recorder.resume}
       />
+      {ownSession &&
+        (snapshot.status === 'recording' || snapshot.status === 'paused') && (
+          <UnknownMuteNotice
+            policy={policy}
+            sessionId={snapshot.session?.sessionId ?? null}
+            onOverride={(action) =>
+              window.traceMate?.requestUnknownOverride(
+                snapshot.session?.sessionId ?? '',
+                action,
+              ) ??
+              Promise.resolve({
+                ok: false as const,
+                error: {
+                  kind: 'configuration' as const,
+                  message: 'TraceMate could not change this setting.',
+                },
+              })
+            }
+            onStayPaused={recorder.pause}
+          />
+        )}
     </section>
   );
 }

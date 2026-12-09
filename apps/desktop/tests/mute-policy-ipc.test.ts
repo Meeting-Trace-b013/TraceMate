@@ -31,6 +31,7 @@ vi.mock('electron', () => ({
 
 const sessionId = '9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d';
 const rendererUrl = 'file:///app/out/renderer/index.html';
+const noOverride = () => null;
 
 async function grantedController() {
   const zoom = createScriptedDetector({
@@ -54,6 +55,7 @@ describe('recording policy handlers', () => {
       () => controller.snapshot(),
       (id, intent) =>
         id === sessionId ? controller.applyIntent(intent) : null,
+      noOverride,
     );
     await expect(
       handlers[bridgeModule.getRecordingPolicyChannel]?.(),
@@ -66,6 +68,7 @@ describe('recording policy handlers', () => {
       () => controller.snapshot(),
       (id, intent) =>
         id === sessionId ? controller.applyIntent(intent) : null,
+      noOverride,
     )[bridgeModule.recordingIntentChannel];
 
     const paused = (await intent?.(sessionId, 'pause')) as {
@@ -101,6 +104,7 @@ describe('recording policy handlers', () => {
         () => controller.snapshot(),
         (id, intent) =>
           id === sessionId ? controller.applyIntent(intent) : null,
+        noOverride,
       )[bridgeModule.recordingIntentChannel];
       await expect(intent?.(sessionId, value)).resolves.toMatchObject({
         ok: false,
@@ -119,9 +123,11 @@ describe('recording policy handlers', () => {
           () => controller.snapshot(),
           (id, intent) =>
             id === sessionId ? controller.applyIntent(intent) : null,
+          noOverride,
         ),
       ),
     ).toEqual([
+      bridgeModule.recordingOverrideChannel,
       bridgeModule.getRecordingPolicyChannel,
       bridgeModule.recordingIntentChannel,
     ]);
@@ -146,6 +152,7 @@ describe('recording policy sender validation', () => {
         () => controller.snapshot(),
         (id, intent) =>
           id === sessionId ? controller.applyIntent(intent) : null,
+        noOverride,
       ),
       (event, action) => {
         if (
