@@ -137,7 +137,7 @@ jobs:
         run: npm test
       - name: Build
         run: npm run build
-      - name: Verify the packaged Electron runtime and macOS mute helper
+      - name: Verify the packaged Electron runtime and system mute helpers
         run: npm run test:package -w @tracemate/desktop
 
   database:

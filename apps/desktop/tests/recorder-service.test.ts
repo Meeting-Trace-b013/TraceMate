@@ -25,6 +25,7 @@ import {
 import type { RecorderSnapshot } from '../src/recorder';
 import { createRecordingPolicyController } from '../src/main/mute/policy-controller';
 import { createMacOSSystemMuteDetector } from '../src/main/mute/macos-system-mute';
+import { createWindowsSystemMuteDetector } from '../src/main/mute/windows-system-mute';
 import { createScriptedDetector } from '../src/main/mute/scripted-detector';
 import {
   meetingId,
@@ -36,7 +37,7 @@ import {
   userId,
 } from './fakes/api';
 import { tone } from './fakes/audio';
-import { FakeMacOSMuteHelper } from './fakes/macos-mute-helper';
+import { FakeMuteHelper } from './fakes/mute-helper';
 
 const sessionId = '9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d';
 const identity = {
@@ -440,7 +441,7 @@ describe('recorder service', () => {
   });
 
   it('keeps capture paused when macOS reports mute during authorization recovery', async () => {
-    const helper = new FakeMacOSMuteHelper();
+    const helper = new FakeMuteHelper();
     const { recorder, fetch, grant, reset, authorization } =
       await setupRecovery((input) =>
         createRecordingPolicyController({
@@ -1100,7 +1101,7 @@ describe('recorder service', () => {
     'uses native %s mute readings before first capture and across journaled pauses',
     async (mode) => {
       vi.useFakeTimers();
-      const helper = new FakeMacOSMuteHelper();
+      const helper = new FakeMuteHelper();
       helper.reply = 'muted\n';
       const conference = createScriptedDetector({
         id: 'conference',
@@ -1205,7 +1206,7 @@ describe('recorder service', () => {
   it.each(['Stop', 'withdrawal'] as const)(
     'closes the starting detector when %s races its first reading',
     async (action) => {
-      const helper = new FakeMacOSMuteHelper();
+      const helper = new FakeMuteHelper();
       helper.reply = null;
       const { recorder, gate, openSession } = setup({
         createPolicy: (input) =>
@@ -1286,6 +1287,68 @@ describe('recorder service', () => {
     },
   );
 
+  it.each(['default', 'strict'] as const)(
+    'pauses %s capture on Windows volume 0 and treats a default device change as unknown',
+    async (mode) => {
+      vi.useFakeTimers();
+      const helper = new FakeMuteHelper();
+      helper.reply = 'volume-zero\n';
+      const conference = createScriptedDetector({
+        id: 'conference',
+        kind: 'desktop-meeting-app',
+      });
+      const renewals = vi.fn(async () => ({
+        ok: true as const,
+        value: identity,
+      }));
+      const { recorder } = setup({
+        monotonicNow: () => Date.now() - clock,
+        authorization: { refresh: renewals, currentIdentity: () => identity },
+        createPolicy: (input) =>
+          createRecordingPolicyController({
+            mode,
+            detectors: input
+              ? [windowsDetector(helper, input.deviceId), conference]
+              : [],
+            resumeSettleMs: 5,
+          }),
+      });
+      vi.setSystemTime(clock);
+      expect(
+        await recorder.start({ participantId, deviceId: 'default' }),
+      ).toMatchObject({
+        ok: true,
+        value: {
+          snapshot: {
+            status: 'paused',
+            pauseReason: 'mute_detected',
+            captureGeneration: null,
+          },
+        },
+      });
+      expect(helper.requests).toEqual(['r']);
+      expect(recorder.append(sessionId, 1, tone(1_600, 400))).toBe(false);
+
+      conference.report('unmuted');
+      helper.reply = 'unmuted\n';
+      await vi.advanceTimersByTimeAsync(155);
+      expect(recorder.snapshot().captureGeneration).toBe(2);
+      expect(recorder.append(sessionId, 2, tone(1_600, 440))).toBe(true);
+
+      helper.reply = 'device-changed\n';
+      await vi.advanceTimersByTimeAsync(150);
+      expect(helper.killed).toBe(true);
+      expect(recorder.snapshot()).toMatchObject(
+        mode === 'strict'
+          ? { status: 'paused', pauseReason: 'mute_unavailable' }
+          : { status: 'recording', captureGeneration: 2 },
+      );
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(helper.requests).toHaveLength(3);
+      await recorder.stop('user');
+    },
+  );
+
   it.each([
     [undefined, 10_000],
     ['', 10_000],
@@ -1303,10 +1366,20 @@ describe('recorder service', () => {
   );
 });
 
-function macOSDetector(helper: FakeMacOSMuteHelper, deviceId: string) {
+function macOSDetector(helper: FakeMuteHelper, deviceId: string) {
   return createMacOSSystemMuteDetector({
     deviceId,
     helperPath: '/app/tracemate-macos-mute',
+    launch: () => helper,
+    microphoneAllowed: () => true,
+    monotonicNow: () => Date.now(),
+  });
+}
+
+function windowsDetector(helper: FakeMuteHelper, deviceId: string) {
+  return createWindowsSystemMuteDetector({
+    deviceId,
+    helperPath: 'C:\\TraceMate\\tracemate-windows-mute.exe',
     launch: () => helper,
     microphoneAllowed: () => true,
     monotonicNow: () => Date.now(),

@@ -41,7 +41,7 @@ Task 2.12 settles these timing and initial-state details as implementation choic
 3. **Conflicting observations.** Each check is evaluated separately, and any muted check pauses. Conflicts between two meeting-app checks are not classified further.
 4. **Mode switching.** The evaluator accepts a mode change at any time. Who may switch modes during a session, and whether the change is journaled as a pause boundary, are open.
 
-Task 2.13.1 uses a detector-local request deadline. A timed-out or lost Core Audio read is an unavailable source under the existing policy. The macOS check reports unknown in that case, and Strict still requires a passing conferencing check as well. [macOS detector](002-mute-observations.md#macos-core-audio-detector)
+Task 2.13.1 uses a detector-local request deadline. A timed-out or lost Core Audio read is an unavailable source under the existing policy. The macOS check reports unknown in that case, and Strict still requires a passing conferencing check as well. [macOS detector](002-mute-observations.md#macos-core-audio-detector) Task 2.13.2 applies the same rule to Windows through the shared helper transport. Its first reply may take up to 5 seconds while the helper process starts. Until then the check is unknown, as for any check without a first reading. A Windows master volume of 0 is a detected mute, not an unknown. [Windows detector](002-mute-observations.md#windows-core-audio-detector)
 
 ## Risks and open details
 

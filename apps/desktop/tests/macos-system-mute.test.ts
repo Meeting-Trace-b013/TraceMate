@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMacOSSystemMuteDetector } from '../src/main/mute/macos-system-mute';
 import type { MuteDetectorEvent } from '../src/main/mute/detector';
-import { FakeMacOSMuteHelper } from './fakes/macos-mute-helper';
+import { FakeMuteHelper } from './fakes/mute-helper';
 import { describeMuteDetectorConformance } from './mute/detector-conformance';
 
 function setup(
   overrides: Partial<Parameters<typeof createMacOSSystemMuteDetector>[0]> = {},
 ) {
-  const helper = new FakeMacOSMuteHelper();
+  const helper = new FakeMuteHelper();
   const launch = vi.fn(() => helper);
   let allowed = true;
   const detector = createMacOSSystemMuteDetector({

@@ -35,7 +35,7 @@ try {
   await cp(distribution, bundle, { recursive: true, verbatimSymlinks: true });
   const resources = join(bundle, isMac ? 'Contents/Resources' : 'resources');
   await createPackageWithOptions(source, join(resources, 'app.asar'), {
-    unpack: '**/tracemate-macos-mute',
+    unpack: '**/{tracemate-macos-mute,tracemate-windows-mute.exe}',
   });
 
   if (isMac) {
@@ -56,6 +56,30 @@ try {
       /^(?:(?:muted|unmuted|unsupported|read-failed|device-changed|device-unavailable)\n){2}$/u,
     );
     log('Packaged macOS helper returned two Core Audio readings.');
+  }
+
+  if (process.platform === 'win32') {
+    const helper = join(
+      resources,
+      'app.asar.unpacked',
+      'out',
+      'main',
+      'tracemate-windows-mute.exe',
+    );
+    // A runner may have no capture endpoint. Assert the protocol, not a state.
+    for (const role of ['console', 'communications']) {
+      const replies = execFileSync(helper, [role], {
+        input: 'rr',
+        encoding: 'utf8',
+        timeout: 15_000,
+        windowsHide: true,
+      });
+      assert.match(
+        replies,
+        /^(?:(?:muted|unmuted|volume-zero|unsupported|read-failed|device-changed|device-unavailable)\n){2}$/u,
+      );
+    }
+    log('Packaged Windows helper returned two Core Audio readings per role.');
   }
 
   const profile = join(tmp, 'profile');

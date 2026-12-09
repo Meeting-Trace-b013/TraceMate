@@ -33,6 +33,7 @@ The [SRS](docs/requirements/SRS.md) and [traceability matrix](docs/requirements/
 - Node.js 24.x and npm 11.x
 - A graphical desktop session for launching Electron
 - Xcode or Command Line Tools on macOS for building the Core Audio helper
+- On Windows, the .NET Framework 4.8 C# compiler that ships with Windows 10 and 11 builds the Core Audio helper. No SDK is needed.
 - Docker Engine or Docker Desktop with the Docker Compose plugin if running PostgreSQL and Redis
 
 ## Install and run

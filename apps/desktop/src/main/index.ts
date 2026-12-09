@@ -33,6 +33,7 @@ import { createApiTransport } from './api-client';
 import { checkBackendHealth, resolveApiOrigin } from './backend-health';
 import { createMicrophoneAccess } from './microphone-access';
 import { createMacOSSystemMuteDetector } from './mute/macos-system-mute';
+import { createWindowsSystemMuteDetector } from './mute/windows-system-mute';
 import {
   createPolicyBroadcaster,
   createRecordingPolicyHandlers,
@@ -229,16 +230,35 @@ async function launch(): Promise<void> {
   const muteMode =
     process.env.TRACEMATE_RECORDER_MUTE_MODE?.trim() || 'default';
   const validMuteMode = muteMode === 'default' || muteMode === 'strict';
-  const macMuteHelper =
+  // Executables cannot run from inside an ASAR archive. The package keeps
+  // each helper unpacked beside it.
+  const muteHelperPath = (name: string) =>
     basename(app.getAppPath()) === 'app.asar'
-      ? join(
-          process.resourcesPath,
-          'app.asar.unpacked',
-          'out',
-          'main',
-          'tracemate-macos-mute',
-        )
-      : join(__dirname, 'tracemate-macos-mute');
+      ? join(process.resourcesPath, 'app.asar.unpacked', 'out', 'main', name)
+      : join(__dirname, name);
+  const microphoneAllowed = () => microphoneAccess.read().status === 'granted';
+  const systemMuteDetectors = (deviceId: string) => {
+    switch (process.platform) {
+      case 'darwin':
+        return [
+          createMacOSSystemMuteDetector({
+            deviceId,
+            helperPath: muteHelperPath('tracemate-macos-mute'),
+            microphoneAllowed,
+          }),
+        ];
+      case 'win32':
+        return [
+          createWindowsSystemMuteDetector({
+            deviceId,
+            helperPath: muteHelperPath('tracemate-windows-mute.exe'),
+            microphoneAllowed,
+          }),
+        ];
+      default:
+        return [];
+    }
+  };
   const recorder = createRecorderService({
     store,
     authorization,
@@ -251,17 +271,7 @@ async function launch(): Promise<void> {
         },
     createPolicy: (input) =>
       createRecordingPolicyController({
-        detectors:
-          process.platform === 'darwin' && input
-            ? [
-                createMacOSSystemMuteDetector({
-                  deviceId: input.deviceId,
-                  helperPath: macMuteHelper,
-                  microphoneAllowed: () =>
-                    microphoneAccess.read().status === 'granted',
-                }),
-              ]
-            : [],
+        detectors: input ? systemMuteDetectors(input.deviceId) : [],
         mode: muteMode === 'strict' ? 'strict' : 'default',
       }),
     onPolicyChanged: createPolicyBroadcaster(

@@ -1,7 +1,8 @@
 import { EventEmitter } from 'node:events';
 import { PassThrough, Writable } from 'node:stream';
 
-export class FakeMacOSMuteHelper extends EventEmitter {
+/** A controlled stand-in for a platform mute helper process. */
+export class FakeMuteHelper extends EventEmitter {
   reply: string | null = 'unmuted\n';
   requests: string[] = [];
   killed = false;
