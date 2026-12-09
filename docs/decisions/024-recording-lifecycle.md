@@ -50,4 +50,4 @@ The Electron main log uses `[recording-authorization]` followed by structured fi
 
 The desktop-only `authorization_unavailable` reason is stored by SQLite v3. The upgrade copies every existing event in the same transaction, with original session IDs and sequences. Cloudflare, pooling, API contracts, and chunk wire formats use their existing settings. [Verification cases](../TEST_STRATEGY.md#transient-recovery-acceptance)
 
-[Manual acceptance](../TEST_STRATEGY.md#recording-lifecycle-manual-check) and [traceability](../requirements/TRACEABILITY.md#task-211--recording-lifecycle-and-crash-recovery)
+[Manual acceptance](../TEST_STRATEGY.md#recording-lifecycle-manual-check), [macOS physical microphone results](../TEST_STRATEGY.md#macos-physical-microphone-acceptance) and [traceability](../requirements/TRACEABILITY.md#task-211--recording-lifecycle-and-crash-recovery)

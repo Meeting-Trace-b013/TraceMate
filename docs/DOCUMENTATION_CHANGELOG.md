@@ -1,5 +1,9 @@
 # Documentation change history
 
+## 0.2.26 · 2026-12-09 · Task 2.11 macOS physical microphone acceptance
+
+Recorded the macOS physical microphone results for `2724e0e`, including Quick Tunnel stability, manual Pause/Resume, successful single-reset recovery, SQLite integrity and terminal retry exhaustion. Extended the acceptance evidence for FR-009, FR-021, FR-022 and FR-024. Task 2.11 remains implemented with cross-platform and hosted verification pending, and the original Cloudflare failure remains unresolved. [Mac hardware acceptance](TEST_STRATEGY.md#macos-physical-microphone-acceptance) and [PR #37](https://github.com/Meeting-Trace-b013/TraceMate/pull/37)
+
 ## 0.2.25 · 2026-12-09 · Task 2.11 transient authorization recovery
 
 Recorded the 57 ms transport failure, the available connector evidence and the isolated connection-pooling comparison. Documented the approved audio suspension and retry rule for FR-008, FR-009, FR-022 and FR-024, the sanitized transport diagnostics, reconnecting state, SQLite v3 journal migration and acceptance checks. The API and shared wire contracts are unaffected. [ADR 024](decisions/024-recording-lifecycle.md#transient-verification-recovery) and [retest evidence](TEST_STRATEGY.md#quick-tunnel-authorization-retest)
