@@ -9,7 +9,7 @@ import {
   type IpcMainInvokeEvent,
 } from 'electron';
 import { readFile, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { loadEnvFile } from 'node:process';
 import { pathToFileURL } from 'node:url';
 import {
@@ -32,6 +32,7 @@ import { createAccountService } from './account-service';
 import { createApiTransport } from './api-client';
 import { checkBackendHealth, resolveApiOrigin } from './backend-health';
 import { createMicrophoneAccess } from './microphone-access';
+import { createMacOSSystemMuteDetector } from './mute/macos-system-mute';
 import {
   createPolicyBroadcaster,
   createRecordingPolicyHandlers,
@@ -228,6 +229,16 @@ async function launch(): Promise<void> {
   const muteMode =
     process.env.TRACEMATE_RECORDER_MUTE_MODE?.trim() || 'default';
   const validMuteMode = muteMode === 'default' || muteMode === 'strict';
+  const macMuteHelper =
+    basename(app.getAppPath()) === 'app.asar'
+      ? join(
+          process.resourcesPath,
+          'app.asar.unpacked',
+          'out',
+          'main',
+          'tracemate-macos-mute',
+        )
+      : join(__dirname, 'tracemate-macos-mute');
   const recorder = createRecorderService({
     store,
     authorization,
@@ -238,9 +249,19 @@ async function launch(): Promise<void> {
           message:
             'Set TRACEMATE_RECORDER_MUTE_MODE to default or strict to enable recording.',
         },
-    createPolicy: () =>
+    createPolicy: (input) =>
       createRecordingPolicyController({
-        detectors: [],
+        detectors:
+          process.platform === 'darwin' && input
+            ? [
+                createMacOSSystemMuteDetector({
+                  deviceId: input.deviceId,
+                  helperPath: macMuteHelper,
+                  microphoneAllowed: () =>
+                    microphoneAccess.read().status === 'granted',
+                }),
+              ]
+            : [],
         mode: muteMode === 'strict' ? 'strict' : 'default',
       }),
     onPolicyChanged: createPolicyBroadcaster(

@@ -52,7 +52,7 @@ export interface RecorderServiceOptions {
   now?: () => number;
   newSessionId?: () => string;
   encode?: (samples: Int16Array) => Uint8Array;
-  createPolicy?: () => RecordingPolicyController;
+  createPolicy?: (input?: StartRecordingInput) => RecordingPolicyController;
   onPolicyChanged?: (snapshot: RecordingPolicySnapshot) => void;
   /**
    * Upper bound on the delay between capturing a sample and its batch
@@ -443,12 +443,12 @@ export function createRecorderService({
     active.reconnecting = false;
     active.resumeRequest = null;
     active.unsubscribePolicy();
-    void active.policy.stop();
+    const policyStopped = active.policy.stop();
     policySnapshot = active.policy.snapshot();
     onPolicyChanged?.(policySnapshot);
     emit();
     sealSegment(active);
-    await active.writes;
+    await Promise.all([active.writes, policyStopped]);
     let finalReason = active.error ? ('storage-failed' as const) : reason;
     try {
       active.writer.finish(
@@ -500,13 +500,28 @@ export function createRecorderService({
         'TraceMate could not verify recording authorization.',
       );
     }
-    const id = newSessionId();
-    const policy = createPolicy();
-    policy.setConsent('granted');
-    const openedAt = monotonicNow();
-    const openedWallTime = now();
+    const policy = createPolicy(input);
+    // A first reading can already block capture. Do not issue a generation
+    // before the detectors finish their initial checks.
     let writer: RecordingSessionWriter;
+    let openedAt: number;
+    let openedWallTime: number;
+    const id = newSessionId();
     try {
+      await policy.start();
+      if (pendingStop) {
+        await policy.stop();
+        return fail('conflict', 'Recording stopped before it began.');
+      }
+      if (authorization.currentIdentity(input.participantId) !== identity) {
+        await policy.stop();
+        return fail(
+          'forbidden',
+          'TraceMate could not verify recording authorization.',
+        );
+      }
+      openedAt = monotonicNow();
+      openedWallTime = now();
       writer = store.openSession({
         ...identity,
         id,
@@ -514,8 +529,10 @@ export function createRecorderService({
         chunkDurationMs: durationMs,
       });
     } catch (error) {
+      await policy.stop();
       return fail('storage', describeStorageFailure(error, true).message);
     }
+    policy.setConsent('granted');
     const active: ActiveSession = {
       id,
       identity,
@@ -555,7 +572,6 @@ export function createRecorderService({
     onPolicyChanged?.(policySnapshot);
     if (snapshot().status === 'stopping')
       return fail('storage', storageError.message);
-    void policy.start().catch(() => void stop('capture-failed', id));
     return {
       ok: true,
       value: {

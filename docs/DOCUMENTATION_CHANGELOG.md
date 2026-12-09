@@ -1,5 +1,9 @@
 # Documentation change history
 
+## 0.2.27 · 2026-12-09 · Task 2.13.1 macOS system microphone mute
+
+Recorded the approved system-mute task split into macOS, Windows, and cross-platform acceptance. Added partial FR-023 delivery evidence for the macOS default input, and simulated FR-024 recorder and authorization checks. Documented independent gain and mute measurements, unsupported and unmapped inputs, the packaged helper check and physical acceptance steps. Full platform acceptance remains open. [ADR 002](decisions/002-mute-observations.md#system-microphone-detection-task-213) and [test strategy](TEST_STRATEGY.md#macos-system-mute-task-2131)
+
 ## 0.2.26 · 2026-12-09 · Task 2.11 macOS physical microphone acceptance
 
 Recorded the macOS physical microphone results for `2724e0e`, including Quick Tunnel stability, manual Pause/Resume, successful single-reset recovery, SQLite integrity and terminal retry exhaustion. Extended the acceptance evidence for FR-009, FR-021, FR-022 and FR-024. Task 2.11 remains implemented with cross-platform and hosted verification pending, and the original Cloudflare failure remains unresolved. [Mac hardware acceptance](TEST_STRATEGY.md#macos-physical-microphone-acceptance) and [PR #37](https://github.com/Meeting-Trace-b013/TraceMate/pull/37)

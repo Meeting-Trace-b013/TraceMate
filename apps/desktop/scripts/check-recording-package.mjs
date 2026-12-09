@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { log } from 'node:console';
 import { cp, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -9,7 +9,7 @@ import process from 'node:process';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath, URL } from 'node:url';
-import { createPackage } from '@electron/asar';
+import { createPackageWithOptions } from '@electron/asar';
 import electron from 'electron';
 
 const desktop = fileURLToPath(new URL('../', import.meta.url));
@@ -34,7 +34,29 @@ try {
   const bundle = join(tmp, isMac ? 'Electron.app' : 'electron');
   await cp(distribution, bundle, { recursive: true, verbatimSymlinks: true });
   const resources = join(bundle, isMac ? 'Contents/Resources' : 'resources');
-  await createPackage(source, join(resources, 'app.asar'));
+  await createPackageWithOptions(source, join(resources, 'app.asar'), {
+    unpack: '**/tracemate-macos-mute',
+  });
+
+  if (isMac) {
+    const helper = join(
+      resources,
+      'app.asar.unpacked',
+      'out',
+      'main',
+      'tracemate-macos-mute',
+    );
+    const replies = execFileSync(helper, {
+      input: 'rr',
+      encoding: 'utf8',
+      timeout: 5_000,
+    });
+    assert.match(
+      replies,
+      /^(?:(?:muted|unmuted|unsupported|read-failed|device-changed|device-unavailable)\n){2}$/u,
+    );
+    log('Packaged macOS helper returned two Core Audio readings.');
+  }
 
   const profile = join(tmp, 'profile');
   const environment = {

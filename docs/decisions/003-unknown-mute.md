@@ -37,9 +37,11 @@ Task 2.12 settles these timing and initial-state details as implementation choic
 **Proposed, needs team approval.** The documents leave these rules open. Task 2.12 implements the documented default for each and changes nothing else:
 
 1. **Unknown non-conferencing checks in Default.** The SRS and Features cover an unavailable conferencing check. Task 2.12 applies the general rule (unknown continues in Default) to the system-microphone and digital-silence checks as well. The alternative is to pause on those checks in both modes.
-2. **Stale observations.** No maximum age is applied. A detector that stops reporting keeps its last reading. A freshness limit that turns old readings into unknown needs agreed thresholds per platform.
+2. **Stale observations.** The shared policy controller applies no maximum age. A detector that stops reporting keeps its last reading unless it reports that its source is unavailable. Platform-wide freshness rules still need team agreement.
 3. **Conflicting observations.** Each check is evaluated separately, and any muted check pauses. Conflicts between two meeting-app checks are not classified further.
 4. **Mode switching.** The evaluator accepts a mode change at any time. Who may switch modes during a session, and whether the change is journaled as a pause boundary, are open.
+
+Task 2.13.1 uses a detector-local request deadline. A timed-out or lost Core Audio read is an unavailable source under the existing policy. The macOS check reports unknown in that case, and Strict still requires a passing conferencing check as well. [macOS detector](002-mute-observations.md#macos-core-audio-detector)
 
 ## Risks and open details
 

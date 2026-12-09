@@ -295,6 +295,51 @@ These scenarios are planned and unverified. Record each OS, device, conferencing
 
 Task 2.12 covers the detector interface and the policy with fakes in `npm test`. [Policy table tests](../apps/desktop/tests/mute-policy.test.ts) replay every muted, unmuted and unknown combination of three checks in Default and Strict, missing consent, a manual Pause held while a mute clears, Stop, a missing meeting-app check and each detector failure becoming unknown. [Timing tests](../apps/desktop/tests/mute-policy-controller.test.ts) use fake timers to check that a pause applies at once, that an automatic resume waits 250 ms, that a control toggling every 50 ms keeps recording paused and that intents and consent apply at once. The [conformance suite](../apps/desktop/tests/mute/detector-conformance.ts) runs against the scripted detector of each kind. Every platform detector must also pass it. The [IPC tests](../apps/desktop/tests/mute-policy-ipc.test.ts) refuse untrusted senders and malformed intents and check that the preload forwards only the snapshot. These tests exercise code paths only. They are not platform evidence for any cell below.
 
+## macOS system mute (Task 2.13.1)
+
+### Native property feasibility
+
+On 2026-12-09, an independent Core Audio probe ran on an arm64 MacBook Pro (Mac17,9) with macOS 26.7.3 (25G342). It enumerated inputs and queried property existence, read status and writability on the input scope at the main element and channel 1. Separate write and readback checks ran with the built-in input idle. Both writes and both restores returned success. No audio was captured.
+
+| Input in this probe     | Main mute                                                | Input gain                                                                                                                                                          |
+| ----------------------- | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| MacBook Pro Microphone  | Readable and writable. Toggled from 0 to 1 and restored. | Main scalar and virtual main gain readable and writable. Setting the main scalar to zero left mute at 0. Toggling mute left gain at 0.7647. Restored original gain. |
+| iPhone Continuity input | Main and channel 1 properties absent                     | Main scalar, virtual main and channel 1 properties absent                                                                                                           |
+| Microsoft Teams Audio   | Readable and writable, reported 0                        | Main scalar and virtual main readable and writable, reported 1.0                                                                                                    |
+
+The built-in input and Microsoft Teams Audio lacked a channel 1 mute property. Microsoft Teams Audio is a virtual Core Audio device. Its test covered the device property only. The sample did not exercise a Teams call or app mute control. Chromium's [default-device path](https://chromium.googlesource.com/chromium/src/%2B/HEAD/media/audio/mac/audio_manager_mac.cc) resolves the Core Audio default input. Its [renderer device IDs](https://chromium.googlesource.com/chromium/chromium/%2B/HEAD/content/public/browser/media_device_id.h) are origin-scoped. Device labels and order can be ambiguous. [Adapter decision](decisions/002-mute-observations.md#macos-core-audio-detector)
+
+The built helper reported `unmuted → muted → unmuted` while the separate acceptance tool toggled the built-in input. The gain stayed at 0.7647059 and the original mute state was restored. A Core Audio request to make the virtual Teams input the system default returned success, but the readback still showed the built-in input. That attempt leaves physical route switching unverified. The automated tests simulate a switch and a disconnect.
+
+### Simulated, build and package checks
+
+Run `npx vitest run apps/desktop/tests/{macos-system-mute,mute-detector,mute-policy,mute-policy-controller,recorder-service,recording-authorization}.test.ts`. The [macOS adapter tests](../apps/desktop/tests/macos-system-mute.test.ts) use a controlled helper and cover valid and partial replies, unsupported input, explicit selection, permission, route changes, malformed output, silent or stale replies, process failure and cleanup. The [recorder tests](../apps/desktop/tests/recorder-service.test.ts) assert that a mute present at Start emits no capture grant, that both modes drop PCM at a mute edge, and that independent detector states, manual Pause, Stop and withdrawal constrain resume. They verify fresh authorization after mute clears, a mute arriving during a transient authorization retry, and the SQLite boundaries, FLAC bytes and gap offsets.
+
+Run `npm run build` and `npm run test:package -w @tracemate/desktop`. On macOS the smoke builds an Electron ASAR with `out/main/tracemate-macos-mute` unpacked and runs two real property requests against that executable. It accepts a well-formed unavailable state on runners without a compatible input. On both platforms the packaged Electron runtime opens the SQLite journal. The local smoke passed on macOS 26.7.3, arm64, with Electron 45.6.0. Use the manual **CI full cross-platform** workflow for the PR revision. These automated checks do not exercise a physical microphone recording session.
+
+### Physical recording acceptance
+
+Use a disposable account and live meeting, a Mac with a supported input, and optionally an external input with a mute control and an input without one. Use brief test words or tones. Record the PR revision, macOS build, Electron version, device choice, observed response times and pass/fail for each step. Keep microphone audio, participant identifiers and the local journal out of Git.
+
+1. Build the branch. In **System Settings → Sound → Input** choose the built-in microphone. Compile the test-only control and record its initial mute and gain, then unmute for the first run. Keep the same default device until the device-switch step.
+
+   ```sh
+   mute_check="$(mktemp -d)/macos-input-mute"
+   xcrun swiftc apps/desktop/tests/native/macos-input-mute.swift -o "$mute_check"
+   "$mute_check"
+   "$mute_check" unmute
+   TRACEMATE_RECORDER_MUTE_MODE=default TRACEMATE_RECORDING_DIAGNOSTICS=1 npm run start:desktop
+   ```
+
+   Run the control from a second terminal or run Electron in the background. Use the same compiled path. For a supported external device, its physical mute button or driver control can replace the test utility if the utility's readback confirms the corresponding Core Audio state.
+
+2. Grant consent, click **Enable microphone**, choose **System default**, and click **Start recording**. Record a short before marker. Run `"$mute_check" mute`. Expect **Recording paused** with the Smart Mute explanation. Confirm captured time freezes while elapsed time advances. Wait at least three seconds and speak a distinctive paused marker. Run `"$mute_check" unmute`. Expect automatic resume after a fresh attendance check. Record an after marker and Stop. Compare the transition with the approximately half-second detection target and record observed latency separately from authorization time.
+3. Open the saved recording folder and listen to or decode each FLAC. Expect only the before and after markers and valid 16 kHz mono files. In the same profile's `recordings/v1/journal.sqlite`, confirm `PRAGMA integrity_check;` returns `ok`, the `recording_events` Pause and Resume rows both have reason `mute_detected` and the same captured-sample checkpoint, and `recording_chunks` have contiguous sequence numbers with a gap in `start_offset_ms` across the pause.
+4. In another recording repeat mute, click TraceMate **Pause**, then unmute. Capture must stay paused until **Resume** and fresh verification. Repeat once with **Stop** while muted, and once while withdrawing consent. Unmute after each terminal action and verify capture stays idle. Start another session with the input already muted and verify captured time stays zero until it clears and authorization is rechecked.
+5. While unmuted in Default, lower the input gain to zero using macOS Sound settings and check the Core Audio readback. If the mute flag remains 0, gain alone should not trigger a mute pause. Restore the initial input volume. Next start with an unsupported input set as System default, or select a named input in the TraceMate picker. Default should follow its existing unknown policy. While recording from System default, switch the macOS default and then try unplugging the current microphone in a separate run. The check must stop reporting a known mute for the old binding. If the recording stream ends, the recorder must stop and preserve saved chunks. A new Start establishes the new default route.
+6. Relaunch with `TRACEMATE_RECORDER_MUTE_MODE=strict`. With the input already muted, Start should show a detected mute. Unmute and expect capture to stay paused while conferencing detection is unavailable. The fake meeting-app test covers Strict resuming when every check passes. Restore the original microphone choice, gain, mute and permissions when done.
+7. To check recovery on real input, use the [controlled attendance socket reset](#transient-recovery-acceptance). While the first retry is held, mute the device. A successful retry may clear **Reconnecting** but must leave recording paused. Unmute and verify a later fresh Resume check before capture continues. Repeat with withdrawal during the pending retry and verify the session stops.
+
 ## Smart Mute platform verification
 
 Use the [ADR 002 coverage matrix](decisions/002-mute-observations.md#required-platform-coverage) as the per-combination tracker. Run Zoom Desktop, Microsoft Teams Desktop and Discord Desktop on Windows and macOS. Run Google Meet, Microsoft Teams Web, Zoom Web and Discord Web on Chrome and Edge on each OS. All 22 combinations are **Planned** at this baseline.
