@@ -202,6 +202,27 @@ The [recorder tests](../apps/desktop/tests/recorder-service.test.ts) use differe
 - **Visual evidence.** The dark Electron renderer used a 900 × 640 outer window and 900 × 608 content viewport, captured at 2× device scale. The 360 × 440 capture uses viewport emulation at 1× and shows the actions wrapping without horizontal scrolling. The fixtures use synthetic labels. [Before](design/recording-lifecycle/before.png), [recording](design/recording-lifecycle/recording.png), [paused](design/recording-lifecycle/paused.png), [compact pause](design/recording-lifecycle/paused-compact.png) and [recovery](design/recording-lifecycle/interrupted.png)
 - **Pending physical checks.** Windows physical input, headset removal, OS indicator observation, human spoken-marker listening, VoiceOver/NVDA, 200% zoom and reduced motion checks await a workstation or tester with those capabilities. Scripted detectors cover policy transitions. Live platform detector checks remain with the adapter tasks.
 
+### Quick Tunnel authorization retest
+
+The macOS tester reported that the v1-to-v2 upgrade preserved all 12 existing chunks. Manual Pause and Resume, exclusion of paused audio, timing gaps, persistent events, Open folder and crash recovery passed with the local API. Strict held capture paused with unavailable detection after manual Resume. Withdrawal removed the controls and kept the microphone off. The same tester reported unexpected `authorization-lost` stops through the Quick Tunnel in Tasks 2.10 and 2.11. The reported HTTP 200 health samples were 3.086 ms on loopback and 435.020 ms through the tunnel. The cause of those stops remains undetermined.
+
+**Controlled and live verification on 2026-12-09.** On macOS 26.7.3 (25G342), Electron 45.6.0, the disposable Quick Tunnel stack returned 90 valid authenticated attendance responses per route with no HTTP failures. Loopback median/p95/max were 7/9/9 ms. Tunnel median/p95/max were 136/276/787 ms. The baseline desktop recorded about 65 seconds through the tunnel. The corrected desktop paused, resumed in the same session and recorded about 90 seconds of synthetic input before manual Stop. Its fresh Resume check took 127 ms. Neither live desktop run reproduced the reported failure.
+
+In a separate controlled run, two successful attendance responses delayed by 1,005 ms and 1,475 ms and a 130 ms event-loop stall reproduced a missed renewal deadline on the baseline. The old code's next request started about 3,112 ms into the test and returned at 4,589 ms, after the approximately 4,508 ms deadline. With the correction the same request started at about 2,008 ms and returned at 3,483 ms, within the lease. A loopback fault proxy in Electron independently injected a 1,750 ms stalled response, HTTP 502 and a dropped socket. The timeout produced `lease_expired` with attendance outcome `network_timeout`. The other runs produced `http_error` with status 502 and `transport_failure`. All three stopped capture and required explicit re-enablement after connectivity recovered. [Authorization regression tests](../apps/desktop/tests/recording-authorization.test.ts)
+
+1. Build the current PR revision with `npm run build`. Use the disposable Quick Tunnel deployment and create a fresh live meeting with a synthetic account. For the loopback comparison, use a second fresh live meeting on the same API and its directly exposed port. The Quick Tunnel development stack defaults to port 3227 on loopback.
+2. On macOS launch the desktop from a terminal for each origin. Substitute the loopback origin for the comparison. Use a new log file per run.
+
+   ```sh
+   TRACEMATE_API_URL="$(npm run --silent deploy:quick -- url)" \
+     TRACEMATE_RECORDING_DIAGNOSTICS=1 npm run start:desktop 2>&1 \
+     | tee "$(mktemp /tmp/tracemate-authorization.XXXXXX)"
+   ```
+
+3. Sign in, grant consent and choose **Enable microphone**, then **Start recording**. Record for at least three minutes. Pause for five seconds, Resume and record for another minute before stopping. Expect the same session after Resume, a successful `resume` authorization check before capture restarts, and steady `poll` checks while paused and active.
+4. In a separate fresh meeting, briefly disconnect the desktop from the API during recording, restore connectivity and verify the session stops and requires another **Enable microphone** and **Start recording**. In another fresh meeting withdraw consent while paused and confirm capture stays off. The same withdrawn attendance cannot be reused for a recording retest.
+5. If any unexpected stop recurs, save only the lines prefixed `[recording-authorization]` from Enable through the stop and any `late_response`, plus the route type, app revision, OS build, whether the recorder was paused and the run time. Compare `requestElapsedMs` with `leaseRemainingAtStartMs`, then inspect `pollOverdueMs` and `pollTimerDelayMs`. A healthy public route can still have a failing authenticated attendance request. Keep API URLs, credentials, tokens and meeting identifiers out of the report.
+
 ## Two-laptop protocol
 
 These scenarios are planned and unverified. Record each OS, device, conferencing app/version and mode. For each relevant adapter, test known self-mute, Mute All, unavailable detection, Arabic and English labels, permission loss, and transition timing. In Default, include an explicit consent disclosure and measure what was saved while unknown. In Strict, prove that unknown blocks capture. Report each pair independently. [Mute decisions](decisions/003-unknown-mute.md)

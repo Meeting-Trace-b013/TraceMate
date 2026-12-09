@@ -73,23 +73,24 @@ cp .env.example .env
 
 On PowerShell, use `Copy-Item .env.example .env`. The API and local Electron launcher load the root file. Shell environment variables take precedence. Restart the affected application after changing its settings.
 
-| Variable                       | Local default             | Purpose                                                                                                                                    |
-| ------------------------------ | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `API_HOST`                     | `127.0.0.1`               | Fastify bind address                                                                                                                       |
-| `API_PORT`                     | `3000`                    | Fastify listen port                                                                                                                        |
-| `API_LOG_LEVEL`                | `info`                    | Pino log level                                                                                                                             |
-| `API_CORS_ORIGIN`              | `http://127.0.0.1:5173`   | Single browser origin allowed by CORS. Set to an empty string to disable CORS. With `NODE_ENV=production`, the unset default is disabled.  |
-| `DATABASE_URL`                 | Unset                     | PostgreSQL connection URL. Set it to enable a pool and run migrations. Use the Compose connection in `.env.example` for local development. |
-| `JWT_SECRET`                   | Unset                     | Optional server signing secret from at least 32 cryptographically random bytes encoded as base64url.                                       |
-| `JWT_SECRET_FILE`              | `~/.tracemate/jwt-secret` | Private persistent fallback signing key location.                                                                                          |
-| `TRACEMATE_API_URL`            | `http://127.0.0.1:3000`   | Backend origin used by Electron. Supports loopback HTTP and HTTPS.                                                                         |
-| `TRACEMATE_RECORDER_CHUNK_MS`  | `10000`                   | Desktop recording chunk length in whole milliseconds, from 1000 to 25000.                                                                  |
-| `TRACEMATE_RECORDER_MUTE_MODE` | `default`                 | Desktop Smart Mute mode. Strict holds capture while conferencing detection is unavailable.                                                 |
-| `POSTGRES_DB`                  | `tracemate`               | Initial local database name                                                                                                                |
-| `POSTGRES_USER`                | `tracemate`               | Initial local database user                                                                                                                |
-| `POSTGRES_PASSWORD`            | `tracemate_local`         | Local development password                                                                                                                 |
-| `POSTGRES_PORT`                | `5432`                    | PostgreSQL host port                                                                                                                       |
-| `REDIS_PORT`                   | `6379`                    | Redis host port                                                                                                                            |
+| Variable                          | Local default             | Purpose                                                                                                                                    |
+| --------------------------------- | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `API_HOST`                        | `127.0.0.1`               | Fastify bind address                                                                                                                       |
+| `API_PORT`                        | `3000`                    | Fastify listen port                                                                                                                        |
+| `API_LOG_LEVEL`                   | `info`                    | Pino log level                                                                                                                             |
+| `API_CORS_ORIGIN`                 | `http://127.0.0.1:5173`   | Single browser origin allowed by CORS. Set to an empty string to disable CORS. With `NODE_ENV=production`, the unset default is disabled.  |
+| `DATABASE_URL`                    | Unset                     | PostgreSQL connection URL. Set it to enable a pool and run migrations. Use the Compose connection in `.env.example` for local development. |
+| `JWT_SECRET`                      | Unset                     | Optional server signing secret from at least 32 cryptographically random bytes encoded as base64url.                                       |
+| `JWT_SECRET_FILE`                 | `~/.tracemate/jwt-secret` | Private persistent fallback signing key location.                                                                                          |
+| `TRACEMATE_API_URL`               | `http://127.0.0.1:3000`   | Backend origin used by Electron. Supports loopback HTTP and HTTPS.                                                                         |
+| `TRACEMATE_RECORDER_CHUNK_MS`     | `10000`                   | Desktop recording chunk length in whole milliseconds, from 1000 to 25000.                                                                  |
+| `TRACEMATE_RECORDER_MUTE_MODE`    | `default`                 | Desktop Smart Mute mode. Strict holds capture while conferencing detection is unavailable.                                                 |
+| `TRACEMATE_RECORDING_DIAGNOSTICS` | Disabled                  | Set to `1` to log sanitized authorization check timings and outcomes in Electron main. Terminal failures are logged by default.            |
+| `POSTGRES_DB`                     | `tracemate`               | Initial local database name                                                                                                                |
+| `POSTGRES_USER`                   | `tracemate`               | Initial local database user                                                                                                                |
+| `POSTGRES_PASSWORD`               | `tracemate_local`         | Local development password                                                                                                                 |
+| `POSTGRES_PORT`                   | `5432`                    | PostgreSQL host port                                                                                                                       |
+| `REDIS_PORT`                      | `6379`                    | Redis host port                                                                                                                            |
 
 For setup, key persistence and the server administrator reset command, see the [account authentication runbook](docs/development/README.md#account-authentication).
 

@@ -380,7 +380,7 @@ export function createRecorderService({
     const request = Symbol();
     active.resumeRequest = request;
     void authorization
-      .refresh(active.identity.participantId)
+      .refresh(active.identity.participantId, 'resume')
       .then((result) => {
         if (
           session !== active ||
@@ -463,7 +463,7 @@ export function createRecorderService({
     input: StartRecordingInput,
     durationMs: number,
   ): Promise<DesktopResult<RecordingStarted>> {
-    const verified = await authorization.refresh(input.participantId);
+    const verified = await authorization.refresh(input.participantId, 'start');
     if (!verified.ok) return verified;
     try {
       await store.initialize();

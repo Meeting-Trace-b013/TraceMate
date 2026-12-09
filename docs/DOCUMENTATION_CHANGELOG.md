@@ -1,5 +1,9 @@
 # Documentation change history
 
+## 0.2.24 · 2026-12-09 · Task 2.11 authorization follow-up
+
+Documented the reproduced renewal scheduling defect, sanitized diagnostics, fresh Resume verification and Quick Tunnel retest for FR-008, FR-009 and FR-024. Recorded the existing macOS acceptance report and the live and controlled comparison. The original tunnel stops remain undiagnosed. Authorization deadlines and fail-closed policy are unchanged. [ADR 024](decisions/024-recording-lifecycle.md#authorization-renewal-through-a-tunnel) and [retest and evidence](TEST_STRATEGY.md#quick-tunnel-authorization-retest)
+
 ## 0.2.23 · 2026-12-09 · Task 2.11 recording lifecycle
 
 Recorded manual Pause, Resume and Stop, Smart Mute integration, separate captured and elapsed time, the v2 SQLite migration and interrupted-session recovery. Updated evidence for FR-008, FR-009, FR-021, FR-022, FR-024 and NFR-001. [ADR 024](decisions/024-recording-lifecycle.md) and [acceptance procedure](TEST_STRATEGY.md#recording-lifecycle-manual-check)

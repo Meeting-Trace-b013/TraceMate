@@ -112,6 +112,62 @@ describe('createApiTransport', () => {
     )({ method: 'GET', path: '/api/v1/projects' });
     expect(response).toEqual({ kind: 'ok', status: 200, body: undefined });
   });
+
+  it.each(['headers', 'body'] as const)(
+    'distinguishes a timeout while waiting for the response %s',
+    async (stage) => {
+      const transport = createApiTransport({
+        origin: () => origin,
+        timeoutMs: 15,
+        fetch: async (_url, init) => {
+          const signal = init!.signal!;
+          if (stage === 'headers') {
+            return new Promise<Response>((_resolve, reject) => {
+              signal.addEventListener('abort', () => reject(signal.reason), {
+                once: true,
+              });
+            });
+          }
+          return new Response(
+            new ReadableStream({
+              start(controller) {
+                signal.addEventListener(
+                  'abort',
+                  () => controller.error(signal.reason),
+                  { once: true },
+                );
+              },
+            }),
+          );
+        },
+      });
+      // AbortSignal's timer is unref'ed. A bounded watchdog keeps this test
+      // alive even when the mock response has no open socket.
+      const watchdog = setTimeout(() => undefined, 100);
+      try {
+        expect(
+          await transport({ method: 'GET', path: '/api/v1/projects' }),
+        ).toEqual({ kind: 'timeout' });
+      } finally {
+        clearTimeout(watchdog);
+      }
+    },
+  );
+
+  it('retains a known HTTP error even with an unreadable proxy response body', async () => {
+    const response = await transportWith(
+      async () =>
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.error(new TypeError('private transport error'));
+            },
+          }),
+          { status: 502 },
+        ),
+    )({ method: 'GET', path: '/api/v1/projects' });
+    expect(response).toEqual({ kind: 'error', status: 502, error: null });
+  });
 });
 
 describe('resolveApiOrigin', () => {

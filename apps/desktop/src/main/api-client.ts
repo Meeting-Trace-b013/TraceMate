@@ -16,6 +16,7 @@ export type ApiResponse =
   | { kind: 'ok'; status: number; body: unknown }
   | { kind: 'error'; status: number; error: APIError | null }
   | { kind: 'network' }
+  | { kind: 'timeout' }
   | { kind: 'configuration' };
 
 export type ApiTransport = (request: ApiRequest) => Promise<ApiResponse>;
@@ -31,8 +32,10 @@ async function readJson(response: Response): Promise<unknown> {
   if (response.status === 204) return null;
   try {
     return await response.json();
-  } catch {
-    return undefined;
+  } catch (error) {
+    // Even if an error body is unreadable, the HTTP status is authoritative.
+    if (!response.ok || error instanceof SyntaxError) return undefined;
+    throw error;
   }
 }
 
@@ -61,27 +64,25 @@ export function createApiTransport({
     if (idempotencyKey) headers['idempotency-key'] = idempotencyKey;
     if (body !== undefined) headers['content-type'] = 'application/json';
 
-    let response: Response;
+    const signal = AbortSignal.timeout(requestTimeoutMs ?? timeoutMs);
     try {
-      response = await fetch(new URL(path, base), {
+      const response = await fetch(new URL(path, base), {
         method,
         headers,
         body: body === undefined ? undefined : JSON.stringify(body),
         redirect: 'error',
-        signal: AbortSignal.timeout(requestTimeoutMs ?? timeoutMs),
+        signal,
       });
+      const payload = await readJson(response);
+      return response.ok
+        ? { kind: 'ok', status: response.status, body: payload }
+        : {
+            kind: 'error',
+            status: response.status,
+            error: isApiError(payload) ? payload : null,
+          };
     } catch {
-      return { kind: 'network' };
+      return signal.aborted ? { kind: 'timeout' } : { kind: 'network' };
     }
-
-    const payload = await readJson(response);
-    if (response.ok) {
-      return { kind: 'ok', status: response.status, body: payload };
-    }
-    return {
-      kind: 'error',
-      status: response.status,
-      error: isApiError(payload) ? payload : null,
-    };
   };
 }

@@ -12,6 +12,7 @@ import {
   type RecordingStore,
 } from '../src/main/recorder/recording-store';
 import { readChunkDurationMs } from '../src/main/recorder/config';
+import { createRecordingAuthorization } from '../src/main/recorder/consent-gate';
 
 import {
   createRecorderService,
@@ -22,7 +23,13 @@ import {
 import type { RecorderSnapshot } from '../src/recorder';
 import { createRecordingPolicyController } from '../src/main/mute/policy-controller';
 import { createScriptedDetector } from '../src/main/mute/scripted-detector';
-import { meetingId, otherUserId, participantId, userId } from './fakes/api';
+import {
+  meetingId,
+  otherUserId,
+  participant,
+  participantId,
+  userId,
+} from './fakes/api';
 import { tone } from './fakes/audio';
 
 const sessionId = '9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d';
@@ -192,6 +199,54 @@ describe('recorder service', () => {
     expect(await auth.recorder.stop('user')).toMatchObject({
       stopReason: 'authorization-lost',
     });
+  });
+
+  it('rejects PCM at the actual lease deadline while an attendance renewal is in flight', async () => {
+    let time = 0;
+    const grant = {
+      ok: true,
+      value: {
+        meetingStatus: 'in_progress',
+        participant: participant({ consentState: 'granted' }),
+      },
+    } as const;
+    const late = deferred<typeof grant>();
+    const attendance = vi.fn(async () => grant);
+    const authorization = createRecordingAuthorization(
+      {
+        getRecordingAccount: async () => ({
+          userId,
+          isCurrent: () => true,
+          isExpired: () => false,
+        }),
+        getOwnAttendance: attendance,
+      },
+      identity.apiOrigin,
+      vi.fn(),
+      () => time,
+    );
+    await authorization.enable({ meetingId, participantId });
+    const { recorder, chunks } = setup({
+      authorization,
+      monotonicNow: () => time,
+    });
+    await recorder.start({ participantId, deviceId: 'default' });
+    time = 100;
+    expect(recorder.append(sessionId, 1, tone(1_600, 440))).toBe(true);
+    time = 1_020;
+    attendance.mockReturnValueOnce(late.promise);
+    const renewal = authorization.refresh();
+    await Promise.resolve();
+    time = 2_500;
+    expect(recorder.append(sessionId, 1, tone(1_600, 880))).toBe(false);
+    late.resolve(grant);
+    expect((await renewal).ok).toBe(false);
+    expect(await recorder.stop('user')).toMatchObject({
+      stopReason: 'authorization-lost',
+      recordedMs: 100,
+      chunksSaved: 1,
+    });
+    expect(chunks[0]?.sampleCount).toBe(1_600);
   });
 
   it('records contiguous chunks, seals the partial one on stop and keeps them on disk', async () => {

@@ -201,6 +201,14 @@ async function launch(): Promise<void> {
       broadcast(microphoneAuthorizationLostChannel, message);
       void recorder.stop('authorization-lost');
     },
+    undefined,
+    (event) => {
+      if (event.event === 'lost') {
+        console.warn('[recording-authorization]', JSON.stringify(event));
+      } else if (process.env.TRACEMATE_RECORDING_DIAGNOSTICS === '1') {
+        console.info('[recording-authorization]', JSON.stringify(event));
+      }
+    },
   );
   const store = createRecordingStore({
     root: join(app.getPath('userData'), 'recordings'),
@@ -301,9 +309,7 @@ async function launch(): Promise<void> {
         },
         async joinMeeting(input) {
           if (input.decision !== 'granted') {
-            authorization.clear(
-              'The microphone was turned off for your consent decision.',
-            );
+            authorization.revokeConsent(input.decision);
             await recorder.stop('authorization-lost');
           }
           return signedInAccounts.joinMeeting(input);
@@ -324,7 +330,7 @@ async function launch(): Promise<void> {
   );
 
   const monitor = setInterval(() => {
-    authorization.poll();
+    authorization.valid();
     recorder.checkCaptureGap();
   }, authorizationCheckIntervalMs);
   app.once('will-quit', () => clearInterval(monitor));

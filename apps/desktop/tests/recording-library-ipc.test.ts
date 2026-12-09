@@ -14,7 +14,11 @@ const id = '9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d';
 const scope = { meetingId, participantId };
 
 function setup() {
-  const account = { userId, isCurrent: vi.fn(() => true) };
+  const account = {
+    userId,
+    isCurrent: vi.fn(() => true),
+    isExpired: () => false,
+  };
   const interrupted = vi.fn(async () => []);
   const folder = vi.fn(async (): Promise<string | null> => '/private/session');
   const openPath = vi.fn(async () => '');
