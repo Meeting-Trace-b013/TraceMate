@@ -32,6 +32,7 @@ The [SRS](docs/requirements/SRS.md) and [traceability matrix](docs/requirements/
 - Git
 - Node.js 24.x and npm 11.x
 - A graphical desktop session for launching Electron
+- Xcode or Command Line Tools on macOS for building the Core Audio helper
 - Docker Engine or Docker Desktop with the Docker Compose plugin if running PostgreSQL and Redis
 
 ## Install and run

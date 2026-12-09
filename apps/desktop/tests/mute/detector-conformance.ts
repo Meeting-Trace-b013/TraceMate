@@ -53,9 +53,10 @@ export function describeMuteDetectorConformance(
       const unsubscribe = detector.subscribe((event) => removed.push(event));
       unsubscribe();
       await detector.start();
+      const receivedWhileRunning = [...kept];
       await detector.stop();
       trigger();
-      expect(kept).toEqual([]);
+      expect(kept).toEqual(receivedWhileRunning);
       expect(removed).toEqual([]);
     });
 

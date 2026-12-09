@@ -6,7 +6,7 @@ import {
 } from '../../recording-policy';
 
 /**
- * The interface every Smart Mute check implements: Windows system mute
+ * The interface every Smart Mute check implements: system microphone mute
  * (Task 2.13), digital silence, desktop meeting apps and the browser
  * extension (Task 2.15). The controller only reads these events, so a new
  * detector plugs in without changing the policy. See ADR 002.
