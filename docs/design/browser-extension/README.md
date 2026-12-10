@@ -1,0 +1,22 @@
+# Google Meet browser check evidence (Task 2.15)
+
+Captured on 2026-12-10 on Windows 10 Pro 22H2 (build 19045.6466) at 125% display scale, in the built Electron 45.6.0 app with the dark theme. The window was 900 × 640 (887 × 578 content) or the 360 × 440 minimum (347 × 378 content). Full-page images show the whole scrolled panel. The app used an isolated user data folder, Chromium's fake audio input and the local API with a synthetic account, project and meeting. Chrome 158 and Edge 158 loaded the unpacked extension and opened a local page with the Google Meet microphone button structure. No live Google Meet call was used. The images contain no token, audio or real names.
+
+The baseline was `origin/dev` at `6cbf8a2`. A Google Meet participant in Strict saw only the generic "Meeting app check is not available" notice and recording could not resume without the override.
+
+| Evidence                                                                            | Observed result                                                                                                                                                 |
+| ----------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Before: Strict recording](before-recording.png), [compact](before-compact.png)     | The meeting app check is always unavailable. There is no per-check list and no way to connect a browser.                                                        |
+| [Joined, extension not yet paired](joined.png)                                      | **Google Meet browser check** appears only because the participant chose Google Meet. It explains what the extension reads and offers **Copy pairing code**.    |
+| [Keyboard focus on Copy pairing code](copy-focus.png)                               | Tab reaches the button after **Enable microphone** with a visible focus ring. Enter copies and shows the one-minute confirmation.                               |
+| [Extension popup in Chrome](extension-popup.png)                                    | After pasting the code: **Connected to TraceMate on this computer.** The code field is cleared.                                                                 |
+| [Recording, unmuted](recording-unmuted.png)                                         | **Mute checks** lists the Windows microphone and **Google Meet in the browser** as **Unmuted** with Meet's button text. **Button text stays on this computer.** |
+| [Muted in Meet](paused-muted.png)                                                   | Strict paused with **Smart Mute detected a muted microphone**. The browser check shows **Muted** and the new button text.                                       |
+| [Arabic Meet interface](recording-arabic.png)                                       | The Arabic button text is isolated in its own direction and the `(ctrl + d)` hint stays whole.                                                                  |
+| [Meet tab closed, Strict](strict-tab-closed.png)                                    | The browser check is **Unknown**: no Google Meet tab is reporting. Strict pauses with the Task 2.14 notice and override. The extension is still connected.      |
+| [Meet tab closed, Default](default-tab-closed.png)                                  | Recording continues and the Default notice names the browser check.                                                                                             |
+| [Extension removed during the call](extension-removed.png)                          | About five seconds later: **Google Meet stopped reporting** and **Extension not connected**. Strict stays paused.                                               |
+| [Compact: mute checks](compact-mute-checks.png), [extension](compact-extension.png) | At 360 × 440 the state moves under the label, the Arabic text wraps before its hint, and nothing overflows horizontally.                                        |
+| [200% zoom: mute checks](zoom200-mute-checks.png)                                   | Text reflows without horizontal scrolling.                                                                                                                      |
+
+A screen reader pass, macOS and a live Google Meet call are still pending. [Live run and manual acceptance](../../TEST_STRATEGY.md#browser-extension-task-215)
