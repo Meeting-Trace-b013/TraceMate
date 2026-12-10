@@ -41,6 +41,9 @@ export const rules = Object.freeze([
   { pattern: /^apps\/api\/tests\//, areas: ['database'] },
   { pattern: /^apps\/api\//, areas: ['database', 'deployment'] },
   { pattern: /^apps\/desktop\//, areas: ['platforms'] },
+  // The browser extension is platform-independent TypeScript that Linux
+  // verification lints, tests and builds. Chrome and Edge are checked by hand.
+  { pattern: /^apps\/browser-extension\//, areas: [] },
   { pattern: /^packages\//, areas: ['database', 'deployment', 'platforms'] },
   { pattern: /^infra\//, areas: ['database', 'deployment'] },
   { pattern: /^scripts\/deploy\//, areas: ['deployment'] },
