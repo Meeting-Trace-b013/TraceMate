@@ -81,6 +81,28 @@ describe('binary chunk transport', () => {
     });
   });
 
+  it('never lets extra headers replace the token, the key or the content type', async () => {
+    await transport()({
+      method: 'PUT',
+      path: '/p',
+      token: 'real',
+      idempotencyKey: 'real-key',
+      binaryBody: bytes,
+      headers: {
+        Authorization: 'Bearer forged',
+        'Idempotency-Key': 'forged-key',
+        'content-type': 'text/plain',
+        'x-chunk-start-ms': '9',
+      },
+    });
+    expect(seen[0]!.headers).toMatchObject({
+      authorization: 'Bearer real',
+      'idempotency-key': 'real-key',
+      'content-type': 'application/octet-stream',
+      'x-chunk-start-ms': '9',
+    });
+  });
+
   it('sends the same bytes and headers again on a retry', async () => {
     const send = () =>
       transport()({

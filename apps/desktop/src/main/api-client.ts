@@ -86,7 +86,20 @@ export function createApiTransport({
     const headers: Record<string, string> = { accept: 'application/json' };
     if (token) headers.authorization = `Bearer ${token}`;
     if (idempotencyKey) headers['idempotency-key'] = idempotencyKey;
-    if (extraHeaders) Object.assign(headers, extraHeaders);
+    if (extraHeaders) {
+      // Extra headers never replace the token, the key or the content type.
+      for (const [name, value] of Object.entries(extraHeaders)) {
+        if (
+          ![
+            'accept',
+            'authorization',
+            'content-type',
+            'idempotency-key',
+          ].includes(name.toLowerCase())
+        )
+          headers[name] = value;
+      }
+    }
     if (body !== undefined) headers['content-type'] = 'application/json';
     if (binaryBody !== undefined)
       headers['content-type'] = 'application/octet-stream';

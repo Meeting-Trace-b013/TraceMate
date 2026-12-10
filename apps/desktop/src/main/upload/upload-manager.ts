@@ -161,6 +161,15 @@ interface ScopeState {
 
 const maxRetryNowSpacingMs = 2_000;
 
+/**
+ * A chunk can end a moment after the server's clock when the two clocks differ
+ * slightly, and the server answers 422 `invalid_recording_timing`. The same
+ * bytes pass once its time catches up, so a timing rejection gets this many
+ * attempts (about 15 to 30 seconds with the default backoff) before it counts
+ * as permanent.
+ */
+const timingAttempts = 5;
+
 function scopeKey(scope: UploadScope): string {
   return `${scope.apiOrigin}|${scope.accountId}|${scope.meetingId}|${scope.participantId}`;
 }
@@ -559,7 +568,14 @@ export function createUploadManager(
         state.gate = 'signed_out';
         return 'stop';
       }
-      if (kind === 'network' || kind === 'server-unavailable') {
+      // Only a definite answer about this participant blocks the queue. Every
+      // other failure is temporary: a 408 or 429 reaches here as
+      // `invalid-response`, so it retries with backoff like a 5xx.
+      if (
+        kind !== 'not-found' &&
+        kind !== 'forbidden' &&
+        kind !== 'configuration'
+      ) {
         failTransient(
           state,
           head,
@@ -767,6 +783,14 @@ export function createUploadManager(
       return 'transient';
     }
     const code = response.error?.code;
+    if (
+      response.status === 422 &&
+      code === 'invalid_recording_timing' &&
+      head.attempts + 1 < timingAttempts
+    ) {
+      failTransient(state, head, 'server_busy', false, null, response.status);
+      return 'transient';
+    }
     const result =
       request === 'open'
         ? classifyOpenResponse(response.status, code)
@@ -862,13 +886,21 @@ export function createUploadManager(
     const hold = journal.holdFor(scope);
     if (!hold) return;
     if (!isConferenceApp(hold.conferenceApp)) return;
-    const result = await accounts.deliverConsent({
-      meetingId: scope.meetingId,
-      conferenceApp: hold.conferenceApp as ConferenceApp,
-      decision: hold.decision,
-      noticeVersion: hold.noticeVersion,
-      requestId: hold.requestId,
-    });
+    let result: Awaited<ReturnType<typeof accounts.deliverConsent>>;
+    try {
+      result = await accounts.deliverConsent({
+        meetingId: scope.meetingId,
+        conferenceApp: hold.conferenceApp as ConferenceApp,
+        decision: hold.decision,
+        noticeVersion: hold.noticeVersion,
+        requestId: hold.requestId,
+      });
+    } catch {
+      result = {
+        ok: false,
+        error: { kind: 'network', message: 'The request failed.' },
+      };
+    }
     if (signal.aborted && !result.ok) return;
     if (result.ok && result.value.participant.consentState === hold.decision) {
       completeHold(scope, hold.requestId, hold.decision);
@@ -876,7 +908,10 @@ export function createUploadManager(
     }
     emitLog({ event: 'hold_pending' });
     const kind = result.ok ? 'conflict' : result.error.kind;
-    if (kind === 'network' || kind === 'server-unavailable') {
+    // The meeting stays blocked until the server has the decision, so every
+    // failure except a sign-out (which the next sign-in resumes) is retried
+    // with backoff. A 408 or 429 arrives here as `invalid-response`.
+    if (kind !== 'signed-out') {
       state.holdFailures += 1;
       state.offline = kind === 'network';
       schedule(state, nextRetryDelayMs(state.holdFailures, random, backoff));
@@ -992,8 +1027,18 @@ export function createUploadManager(
         state.offline = false;
         if (state.gate === 'signed_out') state.gate = null;
       }
+      // Tell the renderer the old account's queue is gone before it can show
+      // stale counts. It receives no counts for an account that signed out.
+      if (onStatus) {
+        for (const state of states.values()) {
+          try {
+            onStatus(idleUploadStatus(state.scope));
+          } catch {
+            // A failed status read must not stop an upload.
+          }
+        }
+      }
       knownAccountId = null;
-      for (const state of states.values()) emit(state);
       if (!disposed) void resumeAll();
     },
 

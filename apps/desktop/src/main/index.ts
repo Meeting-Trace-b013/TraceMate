@@ -393,7 +393,10 @@ async function launch(): Promise<void> {
   void store
     .initialize()
     .then(() => uploads.start())
-    .catch(() => undefined);
+    .catch(() => {
+      // Reason code only. A dead queue must not be silent.
+      console.warn('[upload]', JSON.stringify({ event: 'start_failed' }));
+    });
 
   function canOpenMicrophone() {
     const { status } = recorder.snapshot();
@@ -488,7 +491,16 @@ async function launch(): Promise<void> {
             if (accountId) uploads.holdConsentChange(input, { accountId });
             await recorder.stop('authorization-lost');
           }
-          const result = await signedInAccounts.joinMeeting(input);
+          let result: Awaited<ReturnType<typeof signedInAccounts.joinMeeting>>;
+          try {
+            result = await signedInAccounts.joinMeeting(input);
+          } catch (error) {
+            // The decision may not have reached the server. Keep the meeting
+            // blocked and retry it.
+            if (accountId && input.decision !== 'granted')
+              uploads.consentDeliveryFailed(input, { accountId });
+            throw error;
+          }
           if (!accountId) return result;
           if (input.decision === 'granted') {
             const { consent, participant } = result.ok
@@ -509,11 +521,13 @@ async function launch(): Promise<void> {
             result.value.participant.consentState === input.decision
           ) {
             uploads.consentChangeDelivered(input, { accountId });
-          } else if (
-            !result.ok &&
-            (result.error.kind === 'network' ||
-              result.error.kind === 'server-unavailable')
-          ) {
+          } else if (!result.ok && result.error.kind !== 'signed-out') {
+            // Any other failure leaves the hold in place. It is retried until
+            // the server has the decision. A sign-out resumes at sign-in.
+            uploads.consentDeliveryFailed(input, { accountId });
+          } else if (result.ok) {
+            // The server answered with another consent state. Retry the
+            // stored decision.
             uploads.consentDeliveryFailed(input, { accountId });
           }
           return result;

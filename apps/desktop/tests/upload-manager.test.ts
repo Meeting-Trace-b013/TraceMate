@@ -357,7 +357,6 @@ describe('upload manager', () => {
       ['409 conflict', err(409, 'chunk_conflict'), 'chunk_conflict'],
       ['413', err(413, 'body_too_large'), 'invalid_audio'],
       ['422 invalid FLAC', err(422, 'invalid_flac'), 'invalid_audio'],
-      ['422 timing', err(422, 'invalid_recording_timing'), 'timing_rejected'],
     ])(
       'marks one chunk failed on %s and keeps sending the rest',
       async (_name, response, reason) => {
@@ -380,6 +379,74 @@ describe('upload manager', () => {
         await expect(readFile(chunkPath(0))).resolves.toBeDefined();
       },
     );
+  });
+
+  describe('timing rejection', () => {
+    const timing = () => err(422, 'invalid_recording_timing');
+
+    it('retries a chunk that ends after the server clock with the same bytes and headers, then uploads it', async () => {
+      h.api.scriptWhen(isPut, timing(), timing());
+      await start(3);
+      await drainAll(3);
+      expect(await counts()).toMatchObject({
+        uploaded: 3,
+        failed: 0,
+        waiting: 0,
+      });
+      const [first, second, third] = h.api.puts();
+      expect(h.api.puts()).toHaveLength(5);
+      expect(second?.headers).toEqual(first?.headers);
+      expect(third?.headers).toEqual(first?.headers);
+      expect(Buffer.from(third?.binaryBody ?? [])).toEqual(
+        Buffer.from(first?.binaryBody ?? []),
+      );
+    });
+
+    it('fails the chunk after five rejections, keeps its audio and sends the rest', async () => {
+      h.api.scriptWhen(isPut, ...Array.from({ length: 5 }, timing));
+      const manager = await start(3);
+      await drainAll(3);
+      expect(await counts()).toMatchObject({
+        uploaded: 2,
+        failed: 1,
+        waiting: 0,
+      });
+      expect(h.api.puts()).toHaveLength(7);
+      expect(await manager.status(scopeInput)).toMatchObject({
+        phase: 'failed',
+        reason: 'timing_rejected',
+      });
+      await expect(readFile(chunkPath(0))).resolves.toBeDefined();
+    });
+
+    it('retries an open request rejected for timing with the same key, then uploads', async () => {
+      h.api.scriptWhen(isPost, timing(), timing());
+      await start(2);
+      await drainAll(3);
+      const posts = h.api.posts();
+      expect(posts).toHaveLength(3);
+      expect(new Set(posts.map((post) => post.idempotencyKey)).size).toBe(1);
+      expect(await counts()).toMatchObject({ uploaded: 2, failed: 0 });
+    });
+
+    it('blocks the session once after five open rejections and keeps the audio', async () => {
+      h.api.scriptWhen(isPost, ...Array.from({ length: 5 }, timing));
+      await h.record({ sessionId: sessionOne, count: 2 });
+      const manager = h.manager();
+      await manager.start();
+      await drainAll(4);
+      expect(h.api.posts()).toHaveLength(5);
+      expect(h.api.puts()).toHaveLength(0);
+      expect(
+        h.logs.filter((event) => event.event === 'session_blocked'),
+      ).toHaveLength(1);
+      expect(await manager.status(scopeInput)).toMatchObject({
+        phase: 'blocked',
+        reason: 'timing_rejected',
+        failed: 2,
+      });
+      await expect(readFile(chunkPath(0))).resolves.toBeDefined();
+    });
   });
 
   describe('ordering and concurrency', () => {
@@ -692,6 +759,67 @@ describe('upload manager', () => {
       expect((await journal()).holdFor(scope)).toBeNull();
     });
 
+    it.each([
+      ['a 429 reported as invalid-response', false],
+      ['a thrown error', true],
+    ])(
+      'retries a withdrawal after %s until the server has it',
+      async (_name, thrown) => {
+        const gate = deferred<ApiResponse>();
+        h.api.scriptWhen(isPut, () => gate.promise);
+        const manager = await start(3);
+        await settle(() => h.api.puts().length === 1);
+        let calls = 0;
+        h.accounts.deliverConsent.mockImplementation(async () => {
+          calls += 1;
+          if (calls < 3) {
+            if (thrown) throw new Error('boom');
+            return {
+              ok: false,
+              error: { kind: 'invalid-response', message: 'HTTP 429' },
+            };
+          }
+          return {
+            ok: true,
+            value: {
+              participant: participant({ consentState: 'withdrawn' }),
+              consent: null,
+            },
+          };
+        });
+        manager.holdConsentChange(withdrawal, { accountId: userId });
+        gate.resolve({ kind: 'network' });
+        manager.consentDeliveryFailed(withdrawal, { accountId: userId });
+        await drainAll(4);
+        expect(calls).toBe(3);
+        expect(h.api.puts()).toHaveLength(1);
+        expect(await manager.status(scopeInput)).toMatchObject({
+          phase: 'blocked',
+          reason: 'consent_withdrawn',
+        });
+        expect((await journal()).holdFor(scope)).toBeNull();
+      },
+    );
+
+    it('retries the consent check after a 429 instead of blocking the queue', async () => {
+      h.accounts.attendance
+        .mockImplementationOnce(async () => ({
+          ok: false,
+          error: { kind: 'invalid-response', message: 'HTTP 429' },
+        }))
+        .mockImplementationOnce(async () => ({
+          ok: false,
+          error: { kind: 'invalid-response', message: 'HTTP 429' },
+        }));
+      const manager = await start(2);
+      await drainAll(3);
+      expect(await counts()).toMatchObject({ uploaded: 2, waiting: 0 });
+      expect(await manager.status(scopeInput)).toMatchObject({
+        phase: 'idle',
+        reason: null,
+      });
+    });
+
     it('keeps an undelivered withdrawal across a restart and delivers it before the first send', async () => {
       await h.record({ sessionId: sessionOne, count: 2 });
       const first = h.manager();
@@ -826,6 +954,24 @@ describe('upload manager', () => {
       manager.accountChanged();
       await settle(() => h.api.stored().length === 3);
       expect(h.api.stored()).toHaveLength(3);
+    });
+
+    it('tells the renderer the old queue is gone when the account changes', async () => {
+      const manager = await start(1);
+      await settle(() => h.api.stored().length === 1);
+      await settle(undefined, 20);
+      h.statuses.length = 0;
+      manager.suspend();
+      h.state.signedIn = false;
+      manager.accountChanged();
+      expect(h.statuses[0]).toMatchObject({
+        meetingId,
+        participantId,
+        phase: 'idle',
+        saved: 0,
+        uploaded: 0,
+        waiting: 0,
+      });
     });
 
     it('sends nothing after sign-out until someone signs in', async () => {
@@ -1039,11 +1185,6 @@ describe('upload manager', () => {
         'recording_already_open',
         err(409, 'recording_already_open'),
         'session_conflict',
-      ],
-      [
-        'invalid_recording_timing',
-        err(422, 'invalid_recording_timing'),
-        'timing_rejected',
       ],
       [
         'recording_consent_required',
