@@ -201,9 +201,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/deploy/verify-local.
 
 On macOS use `pwsh` instead of `powershell`. Add `-SkipCode` to run only the deployment checks. Also run `npm run test:db` ([development notes](README.md)). Record the output in the pull request as the evidence, and say that CI did not run.
 
+Task 2.23 provides [local runners for macOS and Windows](TWO_LAPTOP_ACCEPTANCE.md#local-automated-runs) that use separate disposable Docker projects for the database, deployment and recording checks. The shared meeting server has its own lifetime and data.
+
 ## Worker boundary
 
-Python workers are not services yet: the speech worker is a library and command-line scorer, and extraction has no code. The stack therefore starts none, and nothing here claims a worker is production-ready. When a worker is ready it joins the Compose network under a `workers` profile (a commented stub is in `infra/docker-compose.yml`) with this contract:
+The speech and extraction workers run as standalone Python packages and command-line tools. The deployed stack starts the API and its storage dependencies. A future worker service joins the Compose network under a `workers` profile (a commented stub is in `infra/docker-compose.yml`) with this contract:
 
 - It publishes no port and is never reachable through the tunnel.
 - It gets only the settings it needs: the PostgreSQL and Redis addresses on the private network and its own provider keys from `infra/.env.server`. It never gets the JWT key.

@@ -5,6 +5,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { randomBytes, randomUUID, createHash } from 'node:crypto';
 import {
   appendFileSync,
+  chmodSync,
   cpSync,
   mkdtempSync,
   readdirSync,
@@ -209,6 +210,9 @@ try {
 
   const damaged = join(root, 'backup-damaged');
   cpSync(bundle, damaged, { recursive: true });
+  // Recursive copy on macOS can create the destination with the host umask.
+  // Keep the negative fixture private so it reaches checksum verification.
+  chmodSync(damaged, 0o700);
   appendFileSync(join(damaged, 'audio.tar.age'), 'damaged');
   const rejected = run(['verify', damaged, identity]);
   assert.equal(rejected.status, 1);
