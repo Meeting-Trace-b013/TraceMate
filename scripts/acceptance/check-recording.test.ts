@@ -21,7 +21,7 @@ describe('acceptance recording verification', () => {
   beforeEach(() => {
     profile = mkdtempSync(join(tmpdir(), 'tracemate-verify-recording-'));
     const root = join(profile, 'recordings', 'v1');
-    mkdirSync(root, { recursive: true });
+    mkdirSync(join(root, 'audio'), { recursive: true });
     db = new DatabaseSync(join(root, 'journal.sqlite'));
     migrateRecordingDatabase(db);
     db.exec(`INSERT INTO recording_sessions
@@ -38,7 +38,7 @@ describe('acceptance recording verification', () => {
       [1, 2500],
     ]) {
       const file = `${sequence}.flac`;
-      writeFileSync(join(root, file), bytes);
+      writeFileSync(join(root, 'audio', file), bytes);
       db.prepare(
         `INSERT INTO recording_chunks
         (session_id, sequence, start_offset_ms, duration_ms, sample_count,
@@ -91,7 +91,7 @@ describe('acceptance recording verification', () => {
   });
 
   it('rejects changed bytes, a different decoded sample count or samples accepted while paused', () => {
-    const chunk = join(profile, 'recordings', 'v1', '0.flac');
+    const chunk = join(profile, 'recordings', 'v1', 'audio', '0.flac');
     writeFileSync(chunk, Buffer.alloc(bytes.length));
     const decode = vi.fn(() => 32_000);
     expect(() => checkRecording(profile, scope, decode)).toThrow('SHA-256');

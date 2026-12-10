@@ -8,7 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import { seed, verify } from '../deploy/smoke.mjs';
 import { countLeaks } from '../deploy/deploy.mjs';
-import { createStack, repo, requireHealth } from './stack.mjs';
+import { createStack, loopbackPort, repo, requireHealth } from './stack.mjs';
 
 const { values } = parseArgs({
   options: {
@@ -251,10 +251,24 @@ if (!ffmpegOk || !ffprobeOk)
 if (dockerOk && composeOk) {
   const stackDir = join(directory, 'docker');
   mkdirSync(stackDir, { mode: 0o700 });
-  const stack = createStack(stackDir, 'backup-test');
+  // The backup stops and restarts the API, so its port must survive a Docker restart.
+  const stack = createStack(
+    stackDir,
+    'backup-test',
+    '127.0.0.1',
+    await loopbackPort(),
+  );
   async function smokeAfterRestart(smokeFile) {
     for (let attempt = 0; attempt < 30; attempt++) {
       try {
+        const container = stack.compose(['ps', '-q', 'api'], 'pipe');
+        const health = execFileSync(
+          'docker',
+          ['inspect', '-f', '{{.State.Health.Status}}', container],
+          { encoding: 'utf8' },
+        ).trim();
+        if (health !== 'healthy')
+          throw new Error('Waiting for container health.');
         const origin = stack.apiOrigin();
         await requireHealth(origin);
         await verify(origin, smokeFile);

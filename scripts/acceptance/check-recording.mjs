@@ -156,6 +156,11 @@ function checkEvents(events, samples) {
 
 export function checkRecording(profile, scope, decode = decodeLength) {
   const root = realpathSync(join(profile, 'recordings', 'v1'));
+  const audio = realpathSync(join(root, 'audio'));
+  assert.ok(
+    remainingPath(root, audio),
+    'Audio directory escapes the recording root.',
+  );
   using db = new DatabaseSync(join(root, 'journal.sqlite'), { readOnly: true });
   assert.equal(
     db.prepare('PRAGMA integrity_check').get().integrity_check,
@@ -202,7 +207,7 @@ export function checkRecording(profile, scope, decode = decodeLength) {
     let samples = 0;
     const gapsMs = [];
     for (const [index, chunk] of chunks.entries()) {
-      checkChunk(root, chunk, index, end, decode);
+      checkChunk(audio, chunk, index, end, decode);
       if (index > 0 && chunk.start_offset_ms > end)
         gapsMs.push(chunk.start_offset_ms - end);
       end = chunk.start_offset_ms + chunk.duration_ms;

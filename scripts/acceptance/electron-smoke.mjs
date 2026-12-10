@@ -3,25 +3,13 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdirSync } from 'node:fs';
-import { createServer } from 'node:net';
 import { join } from 'node:path';
 import process from 'node:process';
 import { setTimeout as delay } from 'node:timers/promises';
 import electron from 'electron';
 import { checkRecording } from './check-recording.mjs';
 import { seedMeeting } from './server.mjs';
-import { repo } from './stack.mjs';
-
-async function freePort() {
-  const server = createServer();
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  const { port } = server.address();
-  await new Promise((resolve, reject) =>
-    server.close((error) => (error ? reject(error) : resolve())),
-  );
-  return port;
-}
+import { loopbackPort, repo } from './stack.mjs';
 
 async function until(label, check) {
   const deadline = Date.now() + 15_000;
@@ -95,7 +83,7 @@ async function debuggerFor(port) {
 async function smoke(origin, directory) {
   const fixture = await seedMeeting(origin);
   const account = fixture.accounts.find(({ device }) => device === 'mac');
-  const port = await freePort();
+  const port = await loopbackPort();
   const profile = join(directory, 'synthetic-electron');
   mkdirSync(profile, { mode: 0o700 });
   const env = {
