@@ -1,10 +1,13 @@
 import type { MeetingParticipant } from '@tracemate/contracts';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useBrowserExtension } from '../hooks/useBrowserExtension';
 import { useMicrophonePicker } from '../hooks/useMicrophonePicker';
 import { useRecorder } from '../hooks/useRecorder';
 import { useRecordingPolicy } from '../hooks/useRecordingPolicy';
+import { BrowserExtensionPanel } from './BrowserExtensionPanel';
 import { UnknownMuteNotice } from './UnknownMuteNotice';
 import { MicrophonePanel } from './MicrophonePanel';
+import { MuteChecks } from './MuteChecks';
 import { RecordedTime } from './RecordedTime';
 import { RecorderControls } from './RecorderControls';
 
@@ -38,6 +41,8 @@ export function RecordingPanel({
   );
   const recorder = useRecorder();
   const policy = useRecordingPolicy();
+  const usesMeet = participant.conferenceApp === 'google_meet';
+  const extension = useBrowserExtension(usesMeet);
   const { phase, snapshot, error } = recorder.state;
   const [preview, setPreview] = useState(false);
   const [enabling, setEnabling] = useState(false);
@@ -179,6 +184,25 @@ export function RecordingPanel({
             onStayPaused={recorder.pause}
           />
         )}
+      {ownSession &&
+        (snapshot.status === 'recording' || snapshot.status === 'paused') && (
+          <MuteChecks policy={policy} />
+        )}
+      {usesMeet && (
+        <BrowserExtensionPanel
+          status={extension}
+          onCopy={() =>
+            window.traceMate?.copyExtensionPairingCode() ??
+            Promise.resolve({
+              ok: false as const,
+              error: {
+                kind: 'configuration' as const,
+                message: 'TraceMate could not copy the pairing code.',
+              },
+            })
+          }
+        />
+      )}
     </section>
   );
 }
