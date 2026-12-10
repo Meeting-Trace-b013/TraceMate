@@ -1,0 +1,26 @@
+{
+  "manifest_version": 3,
+  "name": "TraceMate Smart Mute",
+  "short_name": "TraceMate",
+  "version": "0.1.0",
+  "description": "Tells the TraceMate desktop app on this computer whether you are muted in Google Meet. Nothing else is read or sent.",
+  "minimum_chrome_version": "120",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAp2ogK2nbeLJB0A8p8dTdNnzPn0+XzRDcuAo3ell7PghIjhrFsmL02rgCguLIhYxLNPtJDLG/oOVLMTkz3Gc60q4PnJpUsLYbwVR7sjLEn7U5cVjRiSNqifhLTFnHwOPKZHWND01Rz6nketMu7KbxIyVT1I5L47sqixutCFi/sJtebkEBr/XuI/n60eeJQrrWEg1xkV+7+vix39G3GEV2/59B8J9ap0KXH5iT+s7zQ73G1Qe7VUFx5lJnYm+K4anC/vKZECHRp2Xxj0gjiK/K4cBVg8W464PcYo2NAfFkwRre979/yhnfNU2yRWVk/rRkkP8NSlh/Sr5nthofBsP5twIDAQAB",
+  "permissions": ["storage", "alarms"],
+  "host_permissions": ["http://127.0.0.1/*"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://meet.google.com/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle",
+      "all_frames": false
+    }
+  ],
+  "action": {
+    "default_title": "TraceMate",
+    "default_popup": "popup.html"
+  }
+}

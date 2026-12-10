@@ -1,3 +1,4 @@
+import type { ConferenceApp } from '@tracemate/contracts';
 import type { DesktopResult, RecordingScope } from '../../bridge';
 import {
   attendanceRequestTimeoutMs,
@@ -69,6 +70,8 @@ interface Lease {
   expiresAt: number;
   account: RecordingAccount | null;
   identity: RecordingIdentity | null;
+  /** The participant's conferencing app at the latest verification. */
+  conferenceApp: ConferenceApp | null;
   check: Check | null;
   request: Promise<DesktopResult<RecordingIdentity>> | null;
   timer: ReturnType<typeof setTimeout> | null;
@@ -356,6 +359,7 @@ export function createRecordingAuthorization(
       accountId: account.userId,
       apiOrigin,
     });
+    target.conferenceApp = participant.conferenceApp ?? null;
     target.expiresAt = verifiedAt + authorizationLeaseMs;
     clearRecovery(target);
     report(target, recovery ? 'recovered' : 'verified', null);
@@ -459,6 +463,7 @@ export function createRecordingAuthorization(
         expiresAt: now() + authorizationLeaseMs,
         account: null,
         identity: null,
+        conferenceApp: null,
         check: null,
         request: null,
         timer: null,
@@ -473,6 +478,16 @@ export function createRecordingAuthorization(
     },
     refresh,
     currentIdentity,
+    /**
+     * The conferencing app the server records for the verified participant,
+     * so main can register that app's mute check (Task 2.15). Null without a
+     * current verification.
+     */
+    conferenceApp(participantId: string): ConferenceApp | null {
+      return currentIdentity(participantId)
+        ? (lease?.conferenceApp ?? null)
+        : null;
+    },
     valid: () => currentIdentity() !== null,
     revokeConsent(decision: 'declined' | 'withdrawn'): void {
       if (lease)

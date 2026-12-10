@@ -362,3 +362,33 @@ describe('microphone authorization', () => {
     },
   );
 });
+
+describe('conferencing app for the mute checks (Task 2.15)', () => {
+  it('reports the app the server records for the verified participant only', async () => {
+    const { authorization, getOwnAttendance } = setup();
+    expect(authorization.conferenceApp(participantId)).toBeNull();
+    getOwnAttendance.mockResolvedValue({
+      ok: true,
+      value: {
+        meetingStatus: 'in_progress',
+        participant: participant({
+          consentState: 'granted',
+          conferenceApp: 'google_meet',
+        }),
+      },
+    });
+    await authorization.enable(scope);
+    expect(authorization.conferenceApp(participantId)).toBe('google_meet');
+    expect(
+      authorization.conferenceApp('66666666-6666-4666-8666-666666666666'),
+    ).toBeNull();
+
+    // A later verification picks up a changed app.
+    getOwnAttendance.mockResolvedValue(granted);
+    await authorization.refresh(participantId, 'resume');
+    expect(authorization.conferenceApp(participantId)).toBe('zoom');
+
+    authorization.disable(scope);
+    expect(authorization.conferenceApp(participantId)).toBeNull();
+  });
+});

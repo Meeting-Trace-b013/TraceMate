@@ -48,7 +48,7 @@
     "test": "vitest run",
     "pretest:db": "npm run build:packages",
     "test:db": "vitest run --config vitest.database.config.ts",
-    "build": "tsc -b apps/api && npm run build -w @tracemate/desktop"
+    "build": "tsc -b apps/api && npm run build -w @tracemate/desktop && npm run build -w @tracemate/browser-extension"
   },
   "overrides": {
     "drizzle-kit": {

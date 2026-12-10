@@ -1,0 +1,73 @@
+:root {
+  color-scheme: light dark;
+  font-family: system-ui, sans-serif;
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+body {
+  margin: 0;
+  inline-size: 320px;
+}
+
+main {
+  padding: 16px;
+}
+
+h1 {
+  margin: 0 0 4px;
+  font-size: 16px;
+}
+
+.intro,
+.hint {
+  margin: 0 0 12px;
+  opacity: 0.8;
+}
+
+.status {
+  margin: 0 0 12px;
+  padding: 8px 10px;
+  border-inline-start: 3px solid currentcolor;
+  font-weight: 600;
+}
+
+label {
+  display: block;
+  margin-block-end: 4px;
+  font-weight: 600;
+}
+
+input {
+  box-sizing: border-box;
+  inline-size: 100%;
+  margin-block-end: 6px;
+  padding: 6px 8px;
+  font: inherit;
+}
+
+.error {
+  margin: 0 0 12px;
+  color: #b3261e;
+}
+
+@media (prefers-color-scheme: dark) {
+  .error {
+    color: #f2b8b5;
+  }
+}
+
+.actions {
+  display: flex;
+  gap: 8px;
+}
+
+button {
+  padding: 6px 12px;
+  font: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid Highlight;
+  outline-offset: 2px;
+}

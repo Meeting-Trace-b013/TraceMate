@@ -22,20 +22,22 @@ Each cell tracks one required combination for FR-023. **Planned** means the adap
 | Microsoft Teams Desktop | Planned | Planned |
 | Discord Desktop         | Planned | Planned |
 
-| Web client          | Windows Chrome | Windows Edge | macOS Chrome | macOS Edge |
-| ------------------- | -------------- | ------------ | ------------ | ---------- |
-| Google Meet         | Planned        | Planned      | Planned      | Planned    |
-| Microsoft Teams Web | Planned        | Planned      | Planned      | Planned    |
-| Zoom Web            | Planned        | Planned      | Planned      | Planned    |
-| Discord Web         | Planned        | Planned      | Planned      | Planned    |
+| Web client          | Windows Chrome | Windows Edge | macOS Chrome | macOS Edge  |
+| ------------------- | -------------- | ------------ | ------------ | ----------- |
+| Google Meet         | Implemented    | Implemented  | Implemented  | Implemented |
+| Microsoft Teams Web | Planned        | Planned      | Planned      | Planned     |
+| Zoom Web            | Planned        | Planned      | Planned      | Planned     |
+| Discord Web         | Planned        | Planned      | Planned      | Planned     |
 
 Use the [platform test protocol](../TEST_STRATEGY.md#smart-mute-platform-verification). Default and Strict must satisfy their [separate mute policies](003-unknown-mute.md) on each required combination.
+
+**Google Meet (Task 2.15).** The extension and its desktop check exist for all four browser cells. On Windows 10 the unpacked extension ran in Chrome 158.0.8127.108 and Edge 158.0.4370.61 against a synthetic Meet page with the real desktop app, in Default and Strict, in English and Arabic. No live Google Meet call and no macOS browser has been run, so no cell is **Verified**. [ADR 026](026-browser-extension-link.md) · [Run and procedure](../TEST_STRATEGY.md#browser-extension-task-215)
 
 ## Detector interface (Task 2.12)
 
 Task 2.12 implements the shared interface in the desktop main process. Every check is a `MuteDetector` in [detector.ts](../../apps/desktop/src/main/mute/detector.ts) with a stable id, one of four kinds (`system-microphone`, `digital-silence`, `desktop-meeting-app`, `browser-meeting-app`), a label, `start`, `stop` and an event subscription. A detector reports `muted`, `unmuted` or `unknown` with a short reason, the time of the reading and, where it reads a control, the exact control text. It can also report `unavailable` or `error`. Main validates every event. An error, an unavailable source, a failed start, a malformed report, a detector that is stopped and a check that has not reported yet all become `unknown`. None of them counts as unmuted. Error details are not kept, because they may contain raw platform output. Control text is shown only in the local recorder and is never sent to the server. A reading older than the check's current reading is ignored.
 
-System microphone detection and the browser extension (Task 2.15) use this interface. Each detector runs the shared [conformance suite](../../apps/desktop/tests/mute/detector-conformance.ts). A scripted detector drives the tests and demos. Task 2.14 tracks the unknown-state flow. [Policy evaluation](003-unknown-mute.md#policy-evaluation-task-212)
+System microphone detection and the browser extension ([Task 2.15](026-browser-extension-link.md)) use this interface. Each detector runs the shared [conformance suite](../../apps/desktop/tests/mute/detector-conformance.ts). A scripted detector drives the tests and demos. Task 2.14 tracks the unknown-state flow. [Policy evaluation](003-unknown-mute.md#policy-evaluation-task-212)
 
 ## System microphone detection (Task 2.13)
 
@@ -83,4 +85,4 @@ The Task 2.13.3 checklist remains open until physical recording acceptance on ma
 
 ## Risks and open details
 
-Windows UI Automation, the pending macOS input-volume check and conferencing Accessibility adapters, and the MV3 bridge need feasibility evidence for each supported combination. Aim for roughly half a second where feasible. Teams and Discord on macOS may take about two seconds per Features. Device silence is a hardware signal, never proof of conferencing mute.
+Windows UI Automation, the pending macOS input-volume check and conferencing Accessibility adapters need feasibility evidence for each supported combination. Task 2.15 prototypes the MV3 bridge for Google Meet ([ADR 026](026-browser-extension-link.md)). Teams Web, Zoom Web and Discord Web still need adapters and evidence. Aim for roughly half a second where feasible. Teams and Discord on macOS may take about two seconds per Features. Device silence is a hardware signal, never proof of conferencing mute.

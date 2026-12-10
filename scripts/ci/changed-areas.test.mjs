@@ -53,6 +53,16 @@ describe('classifyChanges', () => {
     });
   });
 
+  it('checks the browser extension on Linux only', () => {
+    for (const path of [
+      'apps/browser-extension/src/meet/labels.ts',
+      'apps/browser-extension/manifest.json',
+      'apps/browser-extension/tests/fixtures/meet-call-en-muted.html',
+    ]) {
+      expect(selected([path]), path).toEqual({ ...none, docsOnly: false });
+    }
+  });
+
   it('runs PostgreSQL and deployment for API runtime, migrations and infrastructure changes', () => {
     for (const path of [
       'apps/api/src/modules/meetings/store.ts',

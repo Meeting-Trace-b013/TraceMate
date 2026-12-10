@@ -45,6 +45,8 @@ Both system microphone detectors use a local request deadline. A lost or timed-o
 
 Task 2.14 adds the Strict unknown-state notice and the participant override. It leaves the rules above unchanged and records its own choices in [ADR 025](025-unknown-mute-notice.md).
 
+Task 2.15 adds the Google Meet browser check for participants who chose Google Meet. It uses the rules above unchanged. For that participant the missing meeting-app blocker no longer applies, and Strict waits on the browser check instead. The browser tracker applies its own freshness rule to open item 2: a tab that stops reporting for 6 seconds becomes unknown. A closed tab, a lost extension and a link that is not running are unknown at once or within that window. [ADR 026](026-browser-extension-link.md#desktop-semantics)
+
 ## Risks and open details
 
 Default can capture speech unheard by the meeting when conferencing state is unavailable. Strict can omit intended speech. Explain both before consent. Define stale, conflicting, denied and forged-signal classifications and detailed mode switching before enabling supported adapters.

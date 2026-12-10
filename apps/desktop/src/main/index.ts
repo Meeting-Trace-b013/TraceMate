@@ -1,6 +1,7 @@
 import {
   app,
   BrowserWindow,
+  clipboard,
   ipcMain,
   safeStorage,
   session,
@@ -8,7 +9,7 @@ import {
   systemPreferences,
   type IpcMainInvokeEvent,
 } from 'electron';
-import { readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { loadEnvFile } from 'node:process';
 import { pathToFileURL } from 'node:url';
@@ -32,6 +33,22 @@ import { createAccountService } from './account-service';
 import { createApiTransport } from './api-client';
 import { checkBackendHealth, resolveApiOrigin } from './backend-health';
 import { createMicrophoneAccess } from './microphone-access';
+import {
+  browserDetectorsFor,
+  createBrowserExtensionDetector,
+  createBrowserMeetingTracker,
+} from './mute/browser-extension-detector';
+import {
+  createBrowserExtensionBroadcaster,
+  createBrowserExtensionHandlers,
+} from './mute/browser-extension-ipc';
+import {
+  createLoopbackExtensionLink,
+  readExtensionLinkConfig,
+  type ExtensionLinkLogEvent,
+} from './mute/extension-link';
+import { defaultExtensionLinkPort } from './mute/extension-protocol';
+import { loadOrCreateExtensionToken } from './mute/extension-token';
 import { createSystemMuteDetectors } from './mute/system-mute';
 import {
   createPolicyBroadcaster,
@@ -143,6 +160,23 @@ function assertTrustedSender(event: IpcMainInvokeEvent, action: string): void {
   }
 }
 
+/** Writes a file only the current user can read, replacing it atomically. */
+async function writePrivateFile(path: string, data: string): Promise<void> {
+  const temporary = `${path}.tmp`;
+  await writeFile(temporary, data, { mode: 0o600 });
+  await chmod(temporary, 0o600);
+  await rename(temporary, path);
+}
+
+/** Link diagnostics carry fixed codes only, never the token or a report. */
+function logExtensionLink(event: ExtensionLinkLogEvent): void {
+  if (event.event === 'failed') {
+    console.warn('[extension-link] could not start:', event.code);
+  } else if (process.env.TRACEMATE_EXTENSION_DIAGNOSTICS === '1') {
+    console.info('[extension-link]', JSON.stringify(event));
+  }
+}
+
 function reportLaunchError(error: unknown): void {
   console.error('TraceMate could not launch:', error);
   app.exit(1);
@@ -226,6 +260,60 @@ async function launch(): Promise<void> {
   // Allow sign-in and meeting access even if recording storage is unavailable.
   // Starting a recording retries initialization and returns a storage error.
   void store.initialize().catch(() => undefined);
+  // The browser extension link (Task 2.15, ADR 026). It listens on loopback
+  // for the whole app run, so a recording session sees the extension's
+  // current reading at once.
+  const extensionConfig = readExtensionLinkConfig(process.env);
+  const extensionLink = createLoopbackExtensionLink({
+    port: extensionConfig.ok
+      ? extensionConfig.value.port
+      : defaultExtensionLinkPort,
+    allowedOrigins: extensionConfig.ok
+      ? extensionConfig.value.allowedOrigins
+      : [],
+    loadToken: () =>
+      loadOrCreateExtensionToken({
+        path: join(app.getPath('userData'), 'extension-link.json'),
+        files: {
+          read: (path) => readFile(path, 'utf8'),
+          write: writePrivateFile,
+        },
+      }),
+    log: logExtensionLink,
+  });
+  const browserMeeting = createBrowserMeetingTracker({ link: extensionLink });
+  const broadcastExtension = createBrowserExtensionBroadcaster(
+    () => BrowserWindow.getAllWindows().map((window) => window.webContents),
+    rendererUrl,
+  );
+  let extensionStatusKey = '';
+  browserMeeting.subscribe(() => {
+    const status = browserMeeting.status();
+    // Heartbeats only move lastSeenAt, so they do not wake the renderer.
+    const key = JSON.stringify([status.link, status.connected, status.meeting]);
+    if (key === extensionStatusKey) return;
+    extensionStatusKey = key;
+    broadcastExtension(status);
+  });
+  if (extensionConfig.ok) {
+    void extensionLink.start().catch(() => undefined);
+  } else {
+    console.warn('[extension-link]', extensionConfig.message);
+  }
+  app.once('will-quit', () => {
+    browserMeeting.dispose();
+    void extensionLink.stop();
+  });
+  registerTrustedHandlers(
+    ipcMain,
+    createBrowserExtensionHandlers({
+      status: browserMeeting.status,
+      pairingCode: extensionLink.pairingCode,
+      clipboard,
+    }),
+    assertTrustedSender,
+  );
+
   const muteMode =
     process.env.TRACEMATE_RECORDER_MUTE_MODE?.trim() || 'default';
   const validMuteMode = muteMode === 'default' || muteMode === 'strict';
@@ -242,15 +330,22 @@ async function launch(): Promise<void> {
     createPolicy: (input) =>
       createRecordingPolicyController({
         detectors: input
-          ? createSystemMuteDetectors({
-              platform: process.platform,
-              deviceId: input.deviceId,
-              appPath: app.getAppPath(),
-              resourcesPath: process.resourcesPath,
-              mainDirectory: __dirname,
-              microphoneAllowed: () =>
-                microphoneAccess.read().status === 'granted',
-            })
+          ? [
+              ...createSystemMuteDetectors({
+                platform: process.platform,
+                deviceId: input.deviceId,
+                appPath: app.getAppPath(),
+                resourcesPath: process.resourcesPath,
+                mainDirectory: __dirname,
+                microphoneAllowed: () =>
+                  microphoneAccess.read().status === 'granted',
+              }),
+              ...browserDetectorsFor(
+                authorization.conferenceApp(input.participantId),
+                () =>
+                  createBrowserExtensionDetector({ tracker: browserMeeting }),
+              ),
+            ]
           : [],
         mode: muteMode === 'strict' ? 'strict' : 'default',
       }),
