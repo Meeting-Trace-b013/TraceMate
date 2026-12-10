@@ -92,7 +92,79 @@ const migrations = [
     CHECK ((event = 'end') = (end_reason IS NOT NULL)),
     PRIMARY KEY (session_id, sequence)
   ) STRICT;`,
+  // Schema v5 (Task 3.6, ADR 027): the upload queue. Additive. The v4
+  // recording_chunks.upload_state column and every existing row are untouched.
+  // 'uploaded' there is written together with the receipt below. Nothing here
+  // stores a token, header, raw response, audio or meeting content.
+  `ALTER TABLE recording_sessions ADD COLUMN mute_mode TEXT CHECK (mute_mode IN ('default', 'strict'));
+
+  CREATE TABLE upload_grants (
+    api_origin TEXT NOT NULL,
+    account_id TEXT NOT NULL,
+    meeting_id TEXT NOT NULL,
+    participant_id TEXT NOT NULL,
+    consent_id TEXT NOT NULL,
+    recorded_at TEXT NOT NULL,
+    PRIMARY KEY (api_origin, account_id, participant_id)
+  ) STRICT;
+
+  CREATE TABLE upload_holds (
+    api_origin TEXT NOT NULL,
+    account_id TEXT NOT NULL,
+    meeting_id TEXT NOT NULL,
+    decision TEXT NOT NULL CHECK (decision IN ('declined', 'withdrawn')),
+    notice_version TEXT NOT NULL,
+    request_id TEXT NOT NULL,
+    conference_app TEXT NOT NULL,
+    requested_at TEXT NOT NULL,
+    PRIMARY KEY (api_origin, account_id, meeting_id)
+  ) STRICT;
+
+  CREATE TABLE upload_sessions (
+    api_origin TEXT NOT NULL,
+    account_id TEXT NOT NULL,
+    meeting_id TEXT NOT NULL,
+    participant_id TEXT NOT NULL,
+    consent_id TEXT NOT NULL,
+    idempotency_key TEXT NOT NULL,
+    anchor_session_id TEXT NOT NULL REFERENCES recording_sessions(id),
+    started_at TEXT NOT NULL,
+    clock_uncertainty_ms INTEGER NOT NULL CHECK (clock_uncertainty_ms >= 0),
+    mute_mode TEXT NOT NULL CHECK (mute_mode IN ('default', 'strict')),
+    api_session_id TEXT,
+    opened_at TEXT,
+    blocked_reason TEXT,
+    PRIMARY KEY (api_origin, account_id, participant_id),
+    CHECK ((api_session_id IS NULL) = (opened_at IS NULL))
+  ) STRICT;
+
+  CREATE TABLE upload_chunks (
+    session_id TEXT NOT NULL,
+    sequence INTEGER NOT NULL,
+    api_origin TEXT NOT NULL,
+    account_id TEXT NOT NULL,
+    participant_id TEXT NOT NULL,
+    api_sequence INTEGER NOT NULL CHECK (api_sequence >= 0),
+    state TEXT NOT NULL CHECK (state IN ('queued', 'uploaded', 'failed')),
+    attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+    next_attempt_at TEXT,
+    last_error TEXT,
+    failed_reason TEXT,
+    uploaded_at TEXT,
+    receipt_at TEXT,
+    queued_at TEXT NOT NULL,
+    PRIMARY KEY (session_id, sequence),
+    FOREIGN KEY (session_id, sequence) REFERENCES recording_chunks(session_id, sequence),
+    UNIQUE (api_origin, account_id, participant_id, api_sequence),
+    CHECK ((state = 'uploaded') = (uploaded_at IS NOT NULL)),
+    CHECK ((state = 'failed') = (failed_reason IS NOT NULL))
+  ) STRICT;
+
+  CREATE INDEX upload_chunks_queue ON upload_chunks (api_origin, account_id, participant_id, state, api_sequence);`,
 ];
+
+/** The schema version this build writes. */
+export const recordingSchemaVersion = migrations.length;
 
 export function recordingTransaction<T>(db: DatabaseSync, write: () => T): T {
   db.exec('BEGIN IMMEDIATE');

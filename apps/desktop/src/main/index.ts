@@ -23,6 +23,7 @@ import {
   recorderStateChangedChannel,
   recordingChunkSavedChannel,
   requestMicrophoneAccessChannel,
+  uploadStatusChangedChannel,
 } from '../bridge';
 import {
   createAccountHandlers,
@@ -76,6 +77,8 @@ import {
   type RecorderService,
 } from './recorder/recorder-service';
 import { createRecordingStore } from './recorder/recording-store';
+import { createUploadHandlers } from './upload/upload-ipc';
+import { createUploadManager } from './upload/upload-manager';
 import {
   canEncryptSessions,
   createEncryptedVault,
@@ -220,8 +223,9 @@ async function launch(): Promise<void> {
       })
     : createMemoryVault();
   const apiOrigin = resolveApiOrigin();
+  const apiTransport = createApiTransport({ origin: () => apiOrigin });
   const signedInAccounts = createAccountService({
-    transport: createApiTransport({ origin: () => apiOrigin }),
+    transport: apiTransport,
     vault,
   });
 
@@ -355,6 +359,42 @@ async function launch(): Promise<void> {
     ),
   });
 
+  // The upload queue (Task 3.6, ADR 027). It reads saved chunks from the
+  // journal and sends them. It never calls the recorder.
+  const uploads = createUploadManager({
+    apiOrigin: apiOrigin?.origin ?? null,
+    journal: () => store.uploadJournal(),
+    accounts: {
+      current: () => signedInAccounts.getUploadAccount(),
+      attendance: (meetingId, signal) =>
+        signedInAccounts.getOwnAttendance(meetingId, undefined, {
+          timeoutMs: 5_000,
+          signal,
+        }),
+      deliverConsent: (input) => signedInAccounts.joinMeeting(input),
+    },
+    transport: apiTransport,
+    fallbackMuteMode: muteMode === 'strict' ? 'strict' : 'default',
+    onStatus: (status) => broadcast(uploadStatusChangedChannel, status),
+    log: (event) => {
+      // IDs, sequence numbers, status classes and reason codes only.
+      if (
+        event.event === 'uploaded' ||
+        event.event === 'replayed' ||
+        event.event === 'session_opened'
+      ) {
+        if (process.env.TRACEMATE_UPLOAD_DIAGNOSTICS === '1')
+          console.info('[upload]', JSON.stringify(event));
+      } else {
+        console.warn('[upload]', JSON.stringify(event));
+      }
+    },
+  });
+  void store
+    .initialize()
+    .then(() => uploads.start())
+    .catch(() => undefined);
+
   function canOpenMicrophone() {
     const { status } = recorder.snapshot();
     return (
@@ -416,19 +456,70 @@ async function launch(): Promise<void> {
       ...createAccountHandlers({
         ...signedInAccounts,
         async signIn(input) {
+          // Uploads stop before the old session is revoked, and the queue is
+          // rebuilt for whoever is signed in afterwards.
+          uploads.suspend();
           authorization.clear();
           await recorder.stop('signed-out');
           recorder.forgetLastSession();
-          return signedInAccounts.signIn(input);
+          try {
+            return await signedInAccounts.signIn(input);
+          } finally {
+            uploads.accountChanged();
+          }
+        },
+        async register(input) {
+          uploads.suspend();
+          try {
+            return await signedInAccounts.register(input);
+          } finally {
+            uploads.accountChanged();
+          }
         },
         async joinMeeting(input) {
+          const accountId =
+            uploads.currentAccountId() ??
+            (await signedInAccounts.getRecordingAccount())?.userId ??
+            null;
           if (input.decision !== 'granted') {
             authorization.revokeConsent(input.decision);
+            // Block this meeting's uploads before the request is sent. They
+            // stay blocked until the server has the decision, even offline.
+            if (accountId) uploads.holdConsentChange(input, { accountId });
             await recorder.stop('authorization-lost');
           }
-          return signedInAccounts.joinMeeting(input);
+          const result = await signedInAccounts.joinMeeting(input);
+          if (!accountId) return result;
+          if (input.decision === 'granted') {
+            const { consent, participant } = result.ok
+              ? result.value
+              : { consent: null, participant: null };
+            if (consent?.decision === 'granted' && participant) {
+              uploads.recordGrant(
+                {
+                  accountId,
+                  meetingId: participant.meetingId,
+                  participantId: participant.id,
+                },
+                consent,
+              );
+            }
+          } else if (
+            result.ok &&
+            result.value.participant.consentState === input.decision
+          ) {
+            uploads.consentChangeDelivered(input, { accountId });
+          } else if (
+            !result.ok &&
+            (result.error.kind === 'network' ||
+              result.error.kind === 'server-unavailable')
+          ) {
+            uploads.consentDeliveryFailed(input, { accountId });
+          }
+          return result;
         },
         async signOut() {
+          uploads.suspend();
           authorization.clear();
           broadcast(
             microphoneAuthorizationLostChannel,
@@ -436,7 +527,11 @@ async function launch(): Promise<void> {
           );
           await recorder.stop('signed-out');
           recorder.forgetLastSession();
-          return signedInAccounts.signOut();
+          try {
+            return await signedInAccounts.signOut();
+          } finally {
+            uploads.accountChanged();
+          }
         },
       }),
     },
@@ -463,8 +558,15 @@ async function launch(): Promise<void> {
     if (snapshot.status === 'stopping') authorization.clear();
     broadcast(recorderStateChangedChannel, snapshot);
   });
-  recorder.onChunkSaved((chunk) =>
-    broadcast(recordingChunkSavedChannel, toRendererChunk(chunk)),
+  recorder.onChunkSaved((chunk) => {
+    broadcast(recordingChunkSavedChannel, toRendererChunk(chunk));
+    // Deferred inside the manager. The recorder never waits for the network.
+    uploads.notifyChunk(chunk.sessionId);
+  });
+  registerTrustedHandlers(
+    ipcMain,
+    createUploadHandlers(uploads),
+    assertTrustedSender,
   );
   registerTrustedHandlers(
     ipcMain,
@@ -494,7 +596,10 @@ async function launch(): Promise<void> {
     authorization.clear();
     void recorder
       .stop('app-quit')
-      .then(() => store.close())
+      .then(() => {
+        uploads.dispose();
+        return store.close();
+      })
       .catch(() => undefined)
       .finally(() => {
         sealedForQuit = true;

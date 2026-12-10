@@ -99,6 +99,8 @@ describe('local recording persistence', () => {
       status: 'closed',
       interrupted_at: null,
       elapsed_ms: null,
+      // Schema v5 (Task 3.6). The test opens the session without a mode.
+      mute_mode: null,
     });
     expect(read.prepare('SELECT * FROM recording_chunks').get()).toEqual({
       session_id: sessionId,
@@ -183,7 +185,7 @@ describe('local recording persistence', () => {
     ]);
     using read = db();
     expect(read.prepare('PRAGMA user_version').get()).toEqual({
-      user_version: 4,
+      user_version: 5,
     });
     expect(read.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
     expect(

@@ -1,0 +1,1140 @@
+/**
+ * The upload queue (Task 3.6, ADR 027). It sends each saved chunk to the API
+ * as soon as it is written and rebuilds itself from the SQLite journal after a
+ * restart. It runs in the main process beside the recorder and never calls
+ * it: uploading cannot start, pause or slow the microphone.
+ *
+ * Rules, in the order they are checked before every send:
+ *   1. The signed-in account and pinned API origin match the queue's scope.
+ *   2. No consent change is waiting to reach the server (FR-008, ADR 004).
+ *   3. The server still shows this participant's consent as granted.
+ *   4. An API recording session is open and mapped to the local session.
+ *   5. The chunk's file exists and its length and SHA-256 match the journal.
+ * One upload is in flight per participant, in API sequence order. A transient
+ * failure stops that participant's queue until its backoff ends, so chunks
+ * never overtake each other.
+ */
+import { randomUUID } from 'node:crypto';
+import type {
+  ConferenceApp,
+  OwnAttendance,
+  RecordingSessionCreate,
+} from '@tracemate/contracts';
+import type {
+  DesktopResult,
+  JoinMeetingInput,
+  JoinMeetingResult,
+} from '../../bridge';
+import {
+  idleUploadStatus,
+  type UploadPhase,
+  type UploadReason,
+  type UploadScopeInput,
+  type UploadStatus,
+} from '../../upload';
+import type { UploadAccount } from '../account-service';
+import type { ApiResponse, ApiTransport } from '../api-client';
+import { isConferenceApp } from '../api-validation';
+import {
+  classifyChunkResponse,
+  classifyOpenResponse,
+  defaultBackoff,
+  isStalled,
+  nextRetryDelayMs,
+  parseRetryAfter,
+  type BackoffSettings,
+} from './retry-policy';
+import type { QueuedChunk, UploadJournal, UploadScope } from './upload-journal';
+
+/** What the log may hold: IDs, sequence numbers, status classes and codes. */
+export interface UploadLogEvent {
+  event:
+    | 'uploaded'
+    | 'replayed'
+    | 'retry'
+    | 'chunk_failed'
+    | 'session_opened'
+    | 'session_blocked'
+    | 'gated'
+    | 'signed_out'
+    | 'hold_delivered'
+    | 'hold_pending';
+  sessionId?: string;
+  sequence?: number;
+  apiSequence?: number;
+  httpStatus?: number;
+  reason?: UploadReason;
+  attempts?: number;
+  delayMs?: number;
+}
+
+export interface UploadManagerOptions {
+  /** The pinned API origin. Null disables the queue. */
+  apiOrigin: string | null;
+  journal: () => Promise<UploadJournal>;
+  accounts: {
+    current(): Promise<UploadAccount | null>;
+    attendance(
+      meetingId: string,
+      signal: AbortSignal,
+    ): Promise<DesktopResult<OwnAttendance>>;
+    /** Delivers a decline or withdrawal through the normal consent path. */
+    deliverConsent(
+      input: JoinMeetingInput,
+    ): Promise<DesktopResult<JoinMeetingResult>>;
+  };
+  transport: ApiTransport;
+  fallbackMuteMode: 'default' | 'strict';
+  now?: () => number;
+  random?: () => number;
+  newKey?: () => string;
+  backoff?: BackoffSettings;
+  /** Participants uploading at once. The API has eight slots in all. */
+  maxActiveScopes?: number;
+  /** How long a consent check stays fresh. */
+  consentRecheckMs?: number;
+  chunkTimeoutMs?: number;
+  openTimeoutMs?: number;
+  onStatus?: (status: UploadStatus) => void;
+  log?: (event: UploadLogEvent) => void;
+}
+
+export interface UploadManager {
+  /** Rebuilds the queue from the journal. Call once the journal is open. */
+  start(): Promise<void>;
+  /** A chunk was saved. Returns at once. Never awaits the network. */
+  notifyChunk(sessionId: string): void;
+  /**
+   * A sign-in, sign-out or account switch is starting. Blocks every send and
+   * aborts every request in flight, synchronously, until `accountChanged`.
+   */
+  suspend(): void;
+  /** The account change finished. Rebuilds the queue for whoever is signed in. */
+  accountChanged(): void;
+  /** The account the queue last served, for synchronous gating. */
+  currentAccountId(): string | null;
+  /**
+   * A decline or withdrawal begins. Blocks the meeting's uploads before the
+   * request is sent, and keeps them blocked until the server has it.
+   */
+  holdConsentChange(
+    input: JoinMeetingInput,
+    identity: { accountId: string },
+  ): void;
+  /** The server confirmed the consent change. */
+  consentChangeDelivered(
+    input: JoinMeetingInput,
+    identity: { accountId: string },
+  ): void;
+  /** The consent request could not reach the server. Retries it later. */
+  consentDeliveryFailed(
+    input: JoinMeetingInput,
+    identity: { accountId: string },
+  ): void;
+  /** The server confirmed a grant. Remembers its consent record. */
+  recordGrant(
+    identity: { accountId: string; meetingId: string; participantId: string },
+    consent: { id: string; recordedAt: string },
+  ): void;
+  /** A hint that the network may be back. Retries sooner. */
+  hintNetworkOnline(): void;
+  /** Retry now: clears waiting delays for this participant. */
+  retryNow(scope: UploadScopeInput): Promise<UploadStatus>;
+  status(scope: UploadScopeInput): Promise<UploadStatus>;
+  dispose(): void;
+}
+
+interface ScopeState {
+  scope: UploadScope;
+  running: boolean;
+  rerun: boolean;
+  timer: ReturnType<typeof setTimeout> | null;
+  timerAt: number | null;
+  abort: AbortController | null;
+  /** A reason uploads are paused that is not stored in the journal. */
+  gate: UploadReason | null;
+  offline: boolean;
+  uploading: boolean;
+  lastValidatedAt: number | null;
+  holdFailures: number;
+}
+
+const maxRetryNowSpacingMs = 2_000;
+
+function scopeKey(scope: UploadScope): string {
+  return `${scope.apiOrigin}|${scope.accountId}|${scope.meetingId}|${scope.participantId}`;
+}
+
+function meetingKey(
+  scope: Pick<UploadScope, 'apiOrigin' | 'accountId' | 'meetingId'>,
+): string {
+  return `${scope.apiOrigin}|${scope.accountId}|${scope.meetingId}`;
+}
+
+function isChunkReceipt(
+  value: unknown,
+  expected: { sessionId: string; sequence: number; sha256: string },
+): value is { receivedAt: string } {
+  if (!value || typeof value !== 'object') return false;
+  const body = value as Record<string, unknown>;
+  return (
+    body.sessionId === expected.sessionId &&
+    body.sequence === expected.sequence &&
+    body.sha256 === expected.sha256 &&
+    typeof body.receivedAt === 'string'
+  );
+}
+
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
+
+export function createUploadManager(
+  options: UploadManagerOptions,
+): UploadManager {
+  const {
+    apiOrigin,
+    transport,
+    accounts,
+    fallbackMuteMode,
+    now = () => Date.now(),
+    random = Math.random,
+    newKey = () => randomUUID(),
+    backoff = defaultBackoff,
+    maxActiveScopes = 2,
+    consentRecheckMs = 60_000,
+    chunkTimeoutMs = 30_000,
+    openTimeoutMs = 15_000,
+    onStatus,
+    log,
+  } = options;
+
+  const states = new Map<string, ScopeState>();
+  /** Meetings with a consent change in flight or undelivered, in memory. */
+  const heldMeetings = new Set<string>();
+  const waiters: (() => void)[] = [];
+  let journalRef: UploadJournal | null = null;
+  let activeScopes = 0;
+  let generation = 0;
+  let disposed = false;
+  let lastOnlineHintAt = Number.NEGATIVE_INFINITY;
+  const pendingNotify = new Set<string>();
+  let notifyTimer: ReturnType<typeof setTimeout> | null = null;
+  let knownAccountId: string | null = null;
+  let suspended = false;
+  /** Journal writes requested before the journal opened. Run by `start`. */
+  const pendingOps: ((journal: UploadJournal) => void)[] = [];
+  function withJournal(run: (journal: UploadJournal) => void) {
+    if (journalRef) run(journalRef);
+    else pendingOps.push(run);
+  }
+
+  const emitLog = (event: UploadLogEvent) => {
+    try {
+      log?.(event);
+    } catch {
+      // Logging must never affect uploads.
+    }
+  };
+
+  function stateFor(scope: UploadScope): ScopeState {
+    const key = scopeKey(scope);
+    let state = states.get(key);
+    if (!state) {
+      state = {
+        scope,
+        running: false,
+        rerun: false,
+        timer: null,
+        timerAt: null,
+        abort: null,
+        gate: null,
+        offline: false,
+        uploading: false,
+        lastValidatedAt: null,
+        holdFailures: 0,
+      };
+      states.set(key, state);
+    }
+    return state;
+  }
+
+  function clearTimer(state: ScopeState) {
+    if (state.timer) clearTimeout(state.timer);
+    state.timer = null;
+    state.timerAt = null;
+  }
+
+  function schedule(state: ScopeState, delayMs: number) {
+    if (disposed) return;
+    clearTimer(state);
+    const wait = Math.max(0, Math.round(delayMs));
+    state.timerAt = now() + wait;
+    state.timer = setTimeout(() => {
+      state.timer = null;
+      state.timerAt = null;
+      void drain(state);
+    }, wait);
+    state.timer.unref?.();
+  }
+
+  function statusOf(
+    scopeInput: UploadScopeInput,
+    accountId: string,
+  ): UploadStatus {
+    const journal = journalRef;
+    if (!journal || !apiOrigin) return idleUploadStatus(scopeInput);
+    const scope: UploadScope = {
+      apiOrigin,
+      accountId,
+      meetingId: scopeInput.meetingId,
+      participantId: scopeInput.participantId,
+    };
+    const state = states.get(scopeKey(scope));
+    const counts = journal.counts(scope);
+    const session = journal.session(scope);
+    const held =
+      heldMeetings.has(meetingKey(scope)) || journal.holdFor(scope) !== null;
+    let { waiting, failed } = counts;
+    let phase: UploadPhase;
+    let reason: UploadReason | null = null;
+
+    if (session?.blockedReason) {
+      // The session will not send again. Its unsent chunks are not "waiting".
+      failed += waiting;
+      waiting = 0;
+      phase = 'blocked';
+      reason = session.blockedReason;
+    } else if (held) {
+      phase = 'blocked';
+      reason = 'consent_change_pending';
+    } else if (state?.gate) {
+      phase = 'blocked';
+      reason = state.gate;
+    } else if (waiting > 0 && state?.offline) {
+      phase = 'offline';
+      reason = counts.headError ?? 'offline';
+    } else if (waiting > 0 && counts.headAttempts > 0) {
+      phase = 'retrying';
+      reason = counts.headError ?? 'server_unavailable';
+    } else if (state?.uploading) {
+      phase = 'uploading';
+    } else if (waiting > 0) {
+      phase = 'waiting';
+    } else if (failed > 0) {
+      phase = 'failed';
+      reason = counts.failedReason;
+    } else {
+      phase = 'idle';
+    }
+    if (phase !== 'failed' && failed > 0 && reason === null) {
+      reason = counts.failedReason;
+    }
+    const stalled =
+      waiting > 0 &&
+      isStalled(counts.headAttempts, backoff) &&
+      phase !== 'blocked';
+    return {
+      meetingId: scope.meetingId,
+      participantId: scope.participantId,
+      saved: counts.saved,
+      uploaded: counts.uploaded,
+      waiting,
+      failed,
+      phase,
+      stalled,
+      reason,
+      retryInMs: state?.timerAt ? Math.max(0, state.timerAt - now()) : null,
+    };
+  }
+
+  function emit(state: ScopeState) {
+    // Only the signed-in account's queue is ever reported.
+    if (!onStatus || state.scope.accountId !== knownAccountId) return;
+    try {
+      onStatus(statusOf(state.scope, state.scope.accountId));
+    } catch {
+      // A failed status read must not stop an upload.
+    }
+  }
+
+  async function acquire() {
+    if (activeScopes < maxActiveScopes) {
+      activeScopes += 1;
+      return;
+    }
+    await new Promise<void>((resolve) => waiters.push(resolve));
+  }
+
+  function release() {
+    const next = waiters.shift();
+    if (next) next();
+    else activeScopes = Math.max(0, activeScopes - 1);
+  }
+
+  async function drain(state: ScopeState): Promise<void> {
+    if (disposed) return;
+    if (state.running) {
+      state.rerun = true;
+      return;
+    }
+    state.running = true;
+    await acquire();
+    try {
+      do {
+        state.rerun = false;
+        await pass(state);
+      } while (state.rerun && !disposed);
+    } catch {
+      // The next trigger retries. Nothing here may stop the recorder.
+      state.uploading = false;
+    } finally {
+      state.running = false;
+      state.uploading = false;
+      release();
+      afterPass(state);
+    }
+  }
+
+  function afterPass(state: ScopeState) {
+    emit(state);
+    const journal = journalRef;
+    if (!journal || disposed || state.gate || state.timer) return;
+    try {
+      if (journal.session(state.scope)?.blockedReason) return;
+      const head = journal.head(state.scope);
+      if (head?.nextAttemptAt)
+        schedule(state, Math.max(0, head.nextAttemptAt - now()));
+    } catch {
+      // Re-evaluated on the next trigger.
+    }
+  }
+
+  /** True while this pass may still use the network for the scope. */
+  function allowed(
+    state: ScopeState,
+    account: UploadAccount,
+    signal: AbortSignal,
+    pass: number,
+  ): boolean {
+    return (
+      !disposed &&
+      !suspended &&
+      pass === generation &&
+      !signal.aborted &&
+      account.isCurrent() &&
+      account.userId === state.scope.accountId &&
+      !heldMeetings.has(meetingKey(state.scope))
+    );
+  }
+
+  async function pass(state: ScopeState): Promise<void> {
+    const journal = journalRef;
+    const { scope } = state;
+    if (!journal || !apiOrigin || scope.apiOrigin !== apiOrigin || suspended)
+      return;
+    const passGeneration = generation;
+    const account = await accounts.current();
+    if (
+      !account ||
+      !account.isCurrent() ||
+      account.userId !== scope.accountId
+    ) {
+      state.gate = 'signed_out';
+      emitLog({ event: 'signed_out' });
+      return;
+    }
+    knownAccountId = account.userId;
+    if (state.gate === 'signed_out') state.gate = null;
+    const controller = new AbortController();
+    state.abort = controller;
+    const signal = controller.signal;
+    const ok = () => allowed(state, account, signal, passGeneration);
+
+    try {
+      journal.enqueue(scope.apiOrigin, scope.accountId);
+
+      // 2. A consent change must reach the server first.
+      const hold = journal.holdFor(scope);
+      if (hold || heldMeetings.has(meetingKey(scope))) {
+        state.gate = 'consent_change_pending';
+        await deliverHold(state, account, signal);
+        if (journal.holdFor(scope) || !ok()) return;
+      }
+      if (state.gate === 'consent_change_pending') state.gate = null;
+
+      for (;;) {
+        if (!ok()) return;
+        const session0 = journal.session(scope);
+        if (session0?.blockedReason) return;
+        const head = journal.head(scope);
+        if (!head) return;
+        if (head.nextAttemptAt !== null && head.nextAttemptAt > now()) return;
+
+        // 3. Current consent, re-read after a restart or a long pause.
+        const consent = await revalidate(state, account, signal, head);
+        if (consent !== 'ok' || !ok()) return;
+
+        // 4. The API session.
+        const session = await ensureSession(state, account, signal, head);
+        if (!session || !ok()) return;
+
+        // 5. The file.
+        const file = await journal.readVerified(head);
+        if (!ok()) return;
+        if (!file.ok) {
+          journal.markFileState(
+            head,
+            file.reason === 'file_missing' ? 'missing' : 'corrupt',
+          );
+          journal.failChunk(head, file.reason);
+          emitLog({
+            event: 'chunk_failed',
+            sessionId: head.sessionId,
+            sequence: head.sequence,
+            apiSequence: head.apiSequence,
+            reason: file.reason,
+          });
+          emit(state);
+          continue;
+        }
+
+        const offset =
+          Date.parse(head.localStartedAt) -
+          Date.parse(session.startedAt) +
+          head.startOffsetMs;
+        if (!Number.isSafeInteger(offset) || offset < 0) {
+          journal.failChunk(head, 'timing_rejected');
+          emit(state);
+          continue;
+        }
+
+        state.uploading = true;
+        emit(state);
+        const response = await transport({
+          method: 'PUT',
+          path: `/api/v1/recording-sessions/${session.apiSessionId}/chunks/${head.apiSequence}`,
+          token: account.accessToken,
+          binaryBody: file.bytes,
+          headers: {
+            'x-chunk-sha256': head.sha256,
+            'x-chunk-start-ms': String(offset),
+            'x-chunk-duration-ms': String(head.durationMs),
+          },
+          timeoutMs: chunkTimeoutMs,
+          signal,
+        });
+        state.uploading = false;
+        if (signal.aborted) return;
+        const outcome = await handleChunkResponse(
+          state,
+          account,
+          head,
+          session.apiSessionId ?? '',
+          response,
+        );
+        if (outcome === 'stop') return;
+      }
+    } finally {
+      if (state.abort === controller) state.abort = null;
+    }
+  }
+
+  /** Reads consent again when it has not been read recently. */
+  async function revalidate(
+    state: ScopeState,
+    account: UploadAccount,
+    signal: AbortSignal,
+    head: QueuedChunk,
+  ): Promise<'ok' | 'stop'> {
+    const { scope } = state;
+    if (
+      state.lastValidatedAt !== null &&
+      now() - state.lastValidatedAt < consentRecheckMs
+    )
+      return 'ok';
+    const result = await accounts.attendance(scope.meetingId, signal);
+    if (signal.aborted) return 'stop';
+    if (!result.ok) {
+      const kind = result.error.kind;
+      if (kind === 'signed-out') {
+        state.gate = 'signed_out';
+        return 'stop';
+      }
+      if (kind === 'network' || kind === 'server-unavailable') {
+        failTransient(
+          state,
+          head,
+          kind === 'network' ? 'offline' : 'server_unavailable',
+          kind === 'network',
+          null,
+        );
+        return 'stop';
+      }
+      state.gate = 'consent_not_current';
+      emitLog({ event: 'gated', reason: 'consent_not_current' });
+      return 'stop';
+    }
+    const { participant } = result.value;
+    if (
+      !participant ||
+      participant.id !== scope.participantId ||
+      participant.meetingId !== scope.meetingId ||
+      participant.userId !== account.userId
+    ) {
+      state.gate = 'consent_not_current';
+      emitLog({ event: 'gated', reason: 'consent_not_current' });
+      return 'stop';
+    }
+    if (participant.consentState === 'withdrawn') {
+      blockPermanent(state, 'consent_withdrawn');
+      return 'stop';
+    }
+    if (participant.consentState !== 'granted') {
+      state.gate = 'consent_not_current';
+      emitLog({ event: 'gated', reason: 'consent_not_current' });
+      return 'stop';
+    }
+    if (state.gate === 'consent_not_current') state.gate = null;
+    state.lastValidatedAt = now();
+    return 'ok';
+  }
+
+  function blockPermanent(state: ScopeState, reason: UploadReason) {
+    const journal = journalRef;
+    if (!journal) return;
+    if (journal.session(state.scope)) journal.blockSession(state.scope, reason);
+    else state.gate = reason;
+    emitLog({ event: 'session_blocked', reason });
+  }
+
+  /** Opens the API recording session once and maps the local one to it. */
+  async function ensureSession(
+    state: ScopeState,
+    account: UploadAccount,
+    signal: AbortSignal,
+    head: QueuedChunk,
+  ): Promise<{ apiSessionId: string; startedAt: string } | null> {
+    const journal = journalRef;
+    const { scope } = state;
+    if (!journal) return null;
+    let row = journal.session(scope);
+    const grant = journal.grantFor(scope);
+    if (!row) {
+      if (!grant) {
+        state.gate = 'consent_reference_missing';
+        emitLog({ event: 'gated', reason: 'consent_reference_missing' });
+        return null;
+      }
+      const anchor = journal.anchor(scope);
+      if (!anchor) {
+        state.gate = 'rejected';
+        return null;
+      }
+      // The key and the request are saved before they are sent, so a retry
+      // after a crash or a lost response replays the same request.
+      row = journal.beginSession(scope, {
+        consentId: grant,
+        idempotencyKey: newKey(),
+        anchorSessionId: anchor.id,
+        startedAt: anchor.startedAt,
+        clockUncertaintyMs: anchor.clockUncertaintyMs,
+        muteMode: anchor.muteMode ?? fallbackMuteMode,
+      });
+    }
+    if (row.blockedReason) return null;
+    if (state.gate === 'consent_reference_missing') state.gate = null;
+    if (grant && grant !== row.consentId) {
+      // A newer grant replaced the one this API session is bound to. The
+      // contract has no way to replace the session (ADR 018, ADR 027).
+      journal.blockSession(scope, 'consent_not_current');
+      return null;
+    }
+    if (row.apiSessionId) {
+      return { apiSessionId: row.apiSessionId, startedAt: row.startedAt };
+    }
+
+    const body: RecordingSessionCreate = {
+      consentId: row.consentId,
+      startedAt: row.startedAt,
+      clockUncertaintyMs: row.clockUncertaintyMs,
+      mediaType: 'audio/flac',
+      sampleRateHz: 16_000,
+      channelCount: 1,
+      muteMode: row.muteMode,
+    };
+    state.uploading = true;
+    const response = await transport({
+      method: 'POST',
+      path: `/api/v1/participants/${scope.participantId}/recording-sessions`,
+      token: account.accessToken,
+      body,
+      idempotencyKey: row.idempotencyKey,
+      timeoutMs: openTimeoutMs,
+      signal,
+    });
+    state.uploading = false;
+    if (signal.aborted) return null;
+
+    if (response.kind === 'ok') {
+      const created = response.body as Record<string, unknown> | null;
+      if (
+        (response.status === 200 || response.status === 201) &&
+        created &&
+        typeof created.id === 'string' &&
+        uuid.test(created.id) &&
+        created.participantId === scope.participantId &&
+        created.status === 'open'
+      ) {
+        journal.markSessionOpened(
+          scope,
+          created.id,
+          new Date(now()).toISOString(),
+        );
+        state.offline = false;
+        emitLog({ event: 'session_opened', httpStatus: response.status });
+        return { apiSessionId: created.id, startedAt: row.startedAt };
+      }
+      failTransient(state, head, 'server_unavailable', false, null);
+      return null;
+    }
+    await handleFailure(state, account, head, response, 'open');
+    return null;
+  }
+
+  async function handleChunkResponse(
+    state: ScopeState,
+    account: UploadAccount,
+    head: QueuedChunk,
+    apiSessionId: string,
+    response: ApiResponse,
+  ): Promise<'next' | 'stop'> {
+    const journal = journalRef;
+    if (!journal) return 'stop';
+    if (response.kind === 'ok') {
+      if (
+        (response.status === 200 || response.status === 201) &&
+        isChunkReceipt(response.body, {
+          sessionId: apiSessionId,
+          sequence: head.apiSequence,
+          sha256: head.sha256,
+        })
+      ) {
+        // 201 is a first receipt, 200 a replay of one. Both are durable.
+        const changed = journal.markUploaded(head, response.body.receivedAt);
+        state.offline = false;
+        emitLog({
+          event: response.status === 200 ? 'replayed' : 'uploaded',
+          sessionId: head.sessionId,
+          sequence: head.sequence,
+          apiSequence: head.apiSequence,
+          httpStatus: response.status,
+        });
+        if (changed) emit(state);
+        return 'next';
+      }
+      // A success that does not match the chunk: keep it queued and retry.
+      failTransient(state, head, 'server_unavailable', false, null);
+      return 'stop';
+    }
+    const handled = await handleFailure(
+      state,
+      account,
+      head,
+      response,
+      'chunk',
+    );
+    return handled === 'chunk' ? 'next' : 'stop';
+  }
+
+  async function handleFailure(
+    state: ScopeState,
+    account: UploadAccount,
+    head: QueuedChunk,
+    response: Exclude<ApiResponse, { kind: 'ok' }>,
+    request: 'open' | 'chunk',
+  ): Promise<'transient' | 'sign-in' | 'session' | 'chunk'> {
+    const journal = journalRef;
+    if (!journal) return 'transient';
+    if (response.kind !== 'error') {
+      // Network loss, a timeout or an unusable origin: try the same bytes later.
+      const offline = response.kind === 'network';
+      failTransient(
+        state,
+        head,
+        offline ? 'offline' : 'server_unavailable',
+        offline,
+        null,
+      );
+      return 'transient';
+    }
+    const code = response.error?.code;
+    const result =
+      request === 'open'
+        ? classifyOpenResponse(response.status, code)
+        : classifyChunkResponse(response.status, code);
+    switch (result.kind) {
+      case 'transient':
+        failTransient(
+          state,
+          head,
+          result.reason,
+          false,
+          parseRetryAfter(response.retryAfter, now()),
+          response.status,
+        );
+        return 'transient';
+      case 'sign-in':
+        // Stop sending and keep the queue. The same account signing in again
+        // resumes it (accountChanged).
+        state.gate = 'signed_out';
+        emitLog({ event: 'signed_out', httpStatus: 401 });
+        await account.reject();
+        return 'sign-in';
+      case 'session':
+        journal.blockSession(state.scope, result.reason);
+        emitLog({
+          event: 'session_blocked',
+          reason: result.reason,
+          httpStatus: response.status,
+        });
+        emit(state);
+        return 'session';
+      case 'chunk':
+        // Only an upload can fail one chunk. An open request that fails this
+        // way blocks the whole session.
+        if (request === 'open') {
+          journal.blockSession(state.scope, result.reason);
+          emit(state);
+          return 'session';
+        }
+        journal.failChunk(head, result.reason);
+        emitLog({
+          event: 'chunk_failed',
+          sessionId: head.sessionId,
+          sequence: head.sequence,
+          apiSequence: head.apiSequence,
+          httpStatus: response.status,
+          reason: result.reason,
+        });
+        emit(state);
+        return 'chunk';
+      case 'received':
+        return 'chunk';
+    }
+  }
+
+  function failTransient(
+    state: ScopeState,
+    head: QueuedChunk,
+    reason: UploadReason,
+    offline: boolean,
+    retryAfterMs: number | null,
+    httpStatus?: number,
+  ) {
+    const journal = journalRef;
+    if (!journal) return;
+    const failures = head.attempts + 1;
+    const delay = nextRetryDelayMs(failures, random, backoff, retryAfterMs);
+    journal.recordFailure(head, reason, now() + delay);
+    state.offline = offline;
+    schedule(state, delay);
+    emitLog({
+      event: 'retry',
+      sessionId: head.sessionId,
+      sequence: head.sequence,
+      apiSequence: head.apiSequence,
+      reason,
+      attempts: failures,
+      delayMs: delay,
+      ...(httpStatus ? { httpStatus } : {}),
+    });
+    emit(state);
+  }
+
+  /** Sends a stored decline or withdrawal, with its stored Idempotency-Key. */
+  async function deliverHold(
+    state: ScopeState,
+    account: UploadAccount,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const journal = journalRef;
+    if (!journal) return;
+    const { scope } = state;
+    const hold = journal.holdFor(scope);
+    if (!hold) return;
+    if (!isConferenceApp(hold.conferenceApp)) return;
+    const result = await accounts.deliverConsent({
+      meetingId: scope.meetingId,
+      conferenceApp: hold.conferenceApp as ConferenceApp,
+      decision: hold.decision,
+      noticeVersion: hold.noticeVersion,
+      requestId: hold.requestId,
+    });
+    if (signal.aborted && !result.ok) return;
+    if (result.ok && result.value.participant.consentState === hold.decision) {
+      completeHold(scope, hold.requestId, hold.decision);
+      return;
+    }
+    emitLog({ event: 'hold_pending' });
+    const kind = result.ok ? 'conflict' : result.error.kind;
+    if (kind === 'network' || kind === 'server-unavailable') {
+      state.holdFailures += 1;
+      state.offline = kind === 'network';
+      schedule(state, nextRetryDelayMs(state.holdFailures, random, backoff));
+    }
+    void account;
+  }
+
+  function completeHold(
+    identity: Pick<UploadScope, 'apiOrigin' | 'accountId' | 'meetingId'>,
+    requestId: string,
+    decision: 'declined' | 'withdrawn',
+  ) {
+    const journal = journalRef;
+    if (!journal) return;
+    journal.clearHold(identity, requestId);
+    heldMeetings.delete(meetingKey(identity));
+    emitLog({ event: 'hold_delivered' });
+    for (const participant of journal.participantsOf(identity)) {
+      const state = stateFor(participant);
+      if (decision === 'withdrawn') blockPermanent(state, 'consent_withdrawn');
+      else state.gate = 'consent_not_current';
+      state.holdFailures = 0;
+      emit(state);
+    }
+  }
+
+  function wake(scope: UploadScope) {
+    void drain(stateFor(scope));
+  }
+
+  async function resumeAll(): Promise<void> {
+    const journal = journalRef;
+    if (!journal || !apiOrigin || disposed || suspended) return;
+    const account = await accounts.current();
+    if (!account || !account.isCurrent() || suspended) return;
+    knownAccountId = account.userId;
+    journal.enqueue(apiOrigin, account.userId);
+    const seen = new Map<string, UploadScope>();
+    for (const scope of journal.scopes(apiOrigin, account.userId))
+      seen.set(scopeKey(scope), scope);
+    for (const hold of journal.holds(apiOrigin, account.userId)) {
+      heldMeetings.add(
+        meetingKey({
+          apiOrigin,
+          accountId: account.userId,
+          meetingId: hold.meetingId,
+        }),
+      );
+      for (const scope of journal.participantsOf({
+        apiOrigin,
+        accountId: account.userId,
+        meetingId: hold.meetingId,
+      }))
+        seen.set(scopeKey(scope), scope);
+    }
+    for (const scope of seen.values()) wake(scope);
+  }
+
+  return {
+    async start() {
+      journalRef = await options.journal();
+      for (const run of pendingOps.splice(0)) run(journalRef);
+      if (pendingNotify.size) pendingNotify.clear();
+      await resumeAll();
+    },
+
+    notifyChunk(sessionId) {
+      if (disposed) return;
+      pendingNotify.add(sessionId);
+      if (notifyTimer) return;
+      // Deferred, so the recorder's write path does no queue work at all.
+      notifyTimer = setTimeout(() => {
+        notifyTimer = null;
+        const journal = journalRef;
+        const ids = [...pendingNotify];
+        pendingNotify.clear();
+        if (!journal) return;
+        for (const id of ids) {
+          try {
+            const scope = journal.scopeOfSession(id);
+            if (!scope || scope.apiOrigin !== apiOrigin) continue;
+            if (knownAccountId !== null && scope.accountId !== knownAccountId)
+              continue;
+            wake(scope);
+          } catch {
+            // The next trigger enqueues from the journal again.
+          }
+        }
+      }, 0);
+      notifyTimer.unref?.();
+    },
+
+    suspend() {
+      suspended = true;
+      generation += 1;
+      for (const state of states.values()) {
+        state.abort?.abort();
+        clearTimer(state);
+        state.uploading = false;
+      }
+    },
+
+    currentAccountId: () => knownAccountId,
+
+    accountChanged() {
+      suspended = false;
+      generation += 1;
+      for (const state of states.values()) {
+        state.abort?.abort();
+        clearTimer(state);
+        state.lastValidatedAt = null;
+        state.uploading = false;
+        state.offline = false;
+        if (state.gate === 'signed_out') state.gate = null;
+      }
+      knownAccountId = null;
+      for (const state of states.values()) emit(state);
+      if (!disposed) void resumeAll();
+    },
+
+    holdConsentChange(input, identity) {
+      if (!apiOrigin) return;
+      const id = {
+        apiOrigin,
+        accountId: identity.accountId,
+        meetingId: input.meetingId.toLowerCase(),
+      };
+      // Synchronous: no upload can start after this line, and one in flight
+      // is aborted, before the consent request leaves this computer.
+      heldMeetings.add(meetingKey(id));
+      for (const state of states.values()) {
+        if (meetingKey(state.scope) === meetingKey(id)) state.abort?.abort();
+      }
+      if (input.decision === 'granted') return;
+      const requestedAt = new Date(now()).toISOString();
+      withJournal((journal) => {
+        journal.setHold(id, {
+          decision: input.decision as 'declined' | 'withdrawn',
+          noticeVersion: input.noticeVersion,
+          requestId: input.requestId,
+          conferenceApp: input.conferenceApp,
+          requestedAt,
+        });
+        for (const participant of journal.participantsOf(id))
+          emit(stateFor(participant));
+      });
+    },
+
+    consentChangeDelivered(input, identity) {
+      if (!apiOrigin || input.decision === 'granted') return;
+      completeHold(
+        {
+          apiOrigin,
+          accountId: identity.accountId,
+          meetingId: input.meetingId.toLowerCase(),
+        },
+        input.requestId,
+        input.decision,
+      );
+    },
+
+    consentDeliveryFailed(input, identity) {
+      const journal = journalRef;
+      if (!journal || !apiOrigin || disposed) return;
+      const id = {
+        apiOrigin,
+        accountId: identity.accountId,
+        meetingId: input.meetingId.toLowerCase(),
+      };
+      if (!journal.holdFor(id)) return;
+      for (const participant of journal.participantsOf(id)) {
+        const state = stateFor(participant);
+        state.holdFailures += 1;
+        schedule(state, nextRetryDelayMs(state.holdFailures, random, backoff));
+        emit(state);
+      }
+    },
+
+    recordGrant(identity, consent) {
+      if (!apiOrigin) return;
+      const scope: UploadScope = {
+        apiOrigin,
+        accountId: identity.accountId,
+        meetingId: identity.meetingId.toLowerCase(),
+        participantId: identity.participantId.toLowerCase(),
+      };
+      withJournal((journal) => {
+        journal.recordGrant(
+          scope,
+          consent.id.toLowerCase(),
+          consent.recordedAt,
+        );
+        heldMeetings.delete(meetingKey(scope));
+        const state = stateFor(scope);
+        if (
+          state.gate === 'consent_reference_missing' ||
+          state.gate === 'consent_not_current'
+        )
+          state.gate = null;
+        state.lastValidatedAt = null;
+        wake(scope);
+      });
+    },
+
+    hintNetworkOnline() {
+      const journal = journalRef;
+      if (!journal || disposed) return;
+      const time = now();
+      if (time - lastOnlineHintAt < maxRetryNowSpacingMs) return;
+      lastOnlineHintAt = time;
+      for (const state of states.values()) {
+        if (!state.timer && !state.offline) continue;
+        journal.clearWaits(state.scope);
+        clearTimer(state);
+        wake(state.scope);
+      }
+    },
+
+    async retryNow(input) {
+      const journal = journalRef;
+      const account = await accounts.current();
+      if (!journal || !apiOrigin || !account?.isCurrent())
+        return idleUploadStatus(input);
+      const scope: UploadScope = {
+        apiOrigin,
+        accountId: account.userId,
+        meetingId: input.meetingId.toLowerCase(),
+        participantId: input.participantId.toLowerCase(),
+      };
+      const state = stateFor(scope);
+      journal.clearWaits(scope);
+      clearTimer(state);
+      state.lastValidatedAt = null;
+      if (
+        state.gate === 'consent_not_current' ||
+        state.gate === 'consent_reference_missing'
+      )
+        state.gate = null;
+      wake(scope);
+      return statusOf(input, account.userId);
+    },
+
+    async status(input) {
+      const account = await accounts.current();
+      if (!account?.isCurrent()) return idleUploadStatus(input);
+      return statusOf(input, account.userId);
+    },
+
+    dispose() {
+      disposed = true;
+      generation += 1;
+      if (notifyTimer) clearTimeout(notifyTimer);
+      notifyTimer = null;
+      for (const state of states.values()) {
+        state.abort?.abort();
+        clearTimer(state);
+      }
+      for (const resolve of waiters.splice(0)) resolve();
+    },
+  };
+}

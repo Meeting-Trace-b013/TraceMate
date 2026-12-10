@@ -6,6 +6,7 @@ import { useRecorder } from '../hooks/useRecorder';
 import { useRecordingPolicy } from '../hooks/useRecordingPolicy';
 import { BrowserExtensionPanel } from './BrowserExtensionPanel';
 import { UnknownMuteNotice } from './UnknownMuteNotice';
+import { UploadStatusPanel } from './UploadStatusPanel';
 import { MicrophonePanel } from './MicrophonePanel';
 import { MuteChecks } from './MuteChecks';
 import { RecordedTime } from './RecordedTime';
@@ -162,6 +163,10 @@ export function RecordingPanel({
         }}
         onPause={recorder.pause}
         onResume={recorder.resume}
+      />
+      <UploadStatusPanel
+        meetingId={participant.meetingId}
+        participantId={participant.id}
       />
       {ownSession &&
         (snapshot.status === 'recording' || snapshot.status === 'paused') && (
