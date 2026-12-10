@@ -1,5 +1,9 @@
 # Documentation change history
 
+## 0.4.0 · 2026-12-10 · Task 2.23 cumulative two-laptop acceptance
+
+Added the Phase 2 implementation and verification matrix, local platform runners, a disposable shared meeting, and a physical protocol for both laptops. The protocol extends acceptance evidence for FR-008, FR-009, FR-021 through FR-025 and NFR-001 while distinguishing standalone stages from production integration. Physical acceptance remains pending until both operating systems report results at the shared revision. [Protocol and Windows handoff](development/TWO_LAPTOP_ACCEPTANCE.md)
+
 ## 0.3.2 · 2026-12-10 · Task 2.15 browser extension prototype
 
 Recorded the Google Meet browser extension prototype and its loopback link in [ADR 026](decisions/026-browser-extension-link.md): the comparison with Native Messaging, the link checks, the token, how the extension reads Meet, the desktop semantics for missing or silent reports, the measured results, the rules that need team approval and the Task 3.10 hand-off. Set the four Google Meet cells in [ADR 002](decisions/002-mute-observations.md#required-platform-coverage) to Implemented, not Verified, and noted the browser check in ADR 003. Added the Task 2.15 traceability section and evidence for FR-023, FR-025, NFR-001 and NFR-003, the automated checks, the Windows live run against a local Meet-structured page and the live Meet acceptance steps in the test strategy, the visual evidence, and the extension in the SRS client summary, architecture, implementation and evaluation chapters, design system and README. Requirement wording and delivery statuses are unchanged. The entry points move from 0.3.0, which 0.3.1 did not update. A live Google Meet call, macOS, a screen reader and hosted CI remain pending. [Traceability](requirements/TRACEABILITY.md#task-215--browser-extension-prototype-google-meet) · [Test strategy](TEST_STRATEGY.md#browser-extension-task-215)

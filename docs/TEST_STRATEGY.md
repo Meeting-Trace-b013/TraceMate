@@ -280,6 +280,8 @@ These runs confirm recovery behavior for the controlled resets. The exact cause 
 
 ## Two-laptop protocol
 
+Task 2.23 provides the [cumulative Phase 2 matrix, platform runners and observed two-laptop procedure](development/TWO_LAPTOP_ACCEPTANCE.md). The broader protocol below also lists downstream integration and model evaluation that require later work.
+
 These scenarios are planned and unverified. Record each OS, device, conferencing app/version and mode. For each relevant adapter, test known self-mute, Mute All, unavailable detection, Arabic and English labels, permission loss, and transition timing. In Default, include an explicit consent disclosure and measure what was saved while unknown. In Strict, prove that unknown blocks capture. Report each pair independently. [Mute decisions](decisions/003-unknown-mute.md)
 
 1. Use two consenting testers and disposable accounts in one project on a shared test server. Record the app revision, OS, conferencing client/version if present, device/headset, codec, model versions and clock-sample uncertainty. Use an isolated meeting with synthetic content. Keep the reference script outside the worker input.

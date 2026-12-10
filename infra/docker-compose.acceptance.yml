@@ -1,0 +1,13 @@
+# Always supply a disposable project name and private env file via the runner.
+services:
+  postgres:
+    ports: !override
+      - '127.0.0.1::5432'
+  redis:
+    ports: !reset []
+  migrate:
+    image: tracemate-api:acceptance
+  api:
+    image: tracemate-api:acceptance
+    ports: !override
+      - '${TRACEMATE_ACCEPTANCE_BIND:-127.0.0.1}:${TRACEMATE_ACCEPTANCE_PORT:-0}:3000'
