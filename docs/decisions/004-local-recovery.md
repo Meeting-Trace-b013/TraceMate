@@ -17,3 +17,5 @@ Task 2.10 implements session and chunk journaling, file publication and integrit
 ## Risks and open details
 
 Validate durability order, disk quotas, SQLite recovery and encryption. Block queued sends immediately on withdrawal. Apply local cleanup three days after confirmed upload.
+
+**Task 3.6 hand-off.** [ADR 027](027-upload-queue.md) implements the offline upload retry, recovery uploads and the immediate block of queued sends on withdrawal, and records each receipt time. Local cleanup three days after confirmed upload, encryption and quotas are not implemented and remain open.

@@ -53,6 +53,6 @@ Stop closes the preview and capture streams. Rejected, failed, or stalled PCM de
 ## Risks and open details
 
 - Task 2.10 adds the SQLite journal and file reconciliation. Task 2.11 adds Pause, Resume and interrupted-session handling. Samples buffered only in memory may be lost on a forced exit. [ADR 024](024-recording-lifecycle.md)
-- Task 3.6 uploads saved chunks. Local session IDs are not API recording-session IDs, so the upload step must open an API session with the stored estimate and map the sequences.
+- Task 3.6 uploads saved chunks ([ADR 027](027-upload-queue.md)). Local session IDs are not API recording-session IDs, so main opens an API session with the stored estimate and maps the sequences.
 - Local encryption, storage quotas and deletion after upload remain open.
 - The recorder is connected to the Smart Mute policy. Native detector and cross-platform hardware acceptance are tracked separately. [Manual acceptance](../TEST_STRATEGY.md#recording-lifecycle-manual-check)
