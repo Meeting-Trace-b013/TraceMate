@@ -282,7 +282,7 @@ describe('recording and FLAC intake over HTTP and PostgreSQL', () => {
 
   function recordingInput(
     consentId: string,
-    startedAt = new Date().toISOString(),
+    startedAt: string,
   ): RecordingSessionCreate {
     return {
       consentId,
@@ -442,7 +442,13 @@ describe('recording and FLAC intake over HTTP and PostgreSQL', () => {
     expect(added.status).toBe(201);
     const theirParticipant = await attend(meeting.id, member.token);
     const theirGrant = await decide(theirParticipant, member.token, 'granted');
-    const theirInput = recordingInput(theirGrant.body.id);
+    expect(theirGrant.status).toBe(201);
+    // The database validates capture timing on its own clock. The runner and
+    // a Docker-hosted PostgreSQL can disagree even during an immediate replay.
+    const theirInput = recordingInput(
+      theirGrant.body.id,
+      theirGrant.body.recordedAt,
+    );
     const other = await openSession(theirParticipant, member.token, theirInput);
     expect(other.status).toBe(201);
     expect(other.body.id).not.toBe(session.id);
@@ -1168,7 +1174,7 @@ describe('recording and FLAC intake over HTTP and PostgreSQL', () => {
         await openSession(
           participantId,
           owner.token,
-          recordingInput(grant.body.id),
+          recordingInput(grant.body.id, grant.body.recordedAt),
         )
       ).status,
     ).toBe(201);

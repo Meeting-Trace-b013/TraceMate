@@ -1,0 +1,246 @@
+/* global AbortSignal, console, fetch, WebSocket */
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdirSync } from 'node:fs';
+import { createServer } from 'node:net';
+import { join } from 'node:path';
+import process from 'node:process';
+import { setTimeout as delay } from 'node:timers/promises';
+import electron from 'electron';
+import { checkRecording } from './check-recording.mjs';
+import { seedMeeting } from './server.mjs';
+import { repo } from './stack.mjs';
+
+async function freePort() {
+  const server = createServer();
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const { port } = server.address();
+  await new Promise((resolve, reject) =>
+    server.close((error) => (error ? reject(error) : resolve())),
+  );
+  return port;
+}
+
+async function until(label, check) {
+  const deadline = Date.now() + 15_000;
+  do {
+    if (await check()) return;
+    await delay(100);
+  } while (Date.now() < deadline);
+  throw new Error(`Electron did not reach: ${label}.`);
+}
+
+async function debuggerFor(port) {
+  let target;
+  await until('isolated renderer', async () => {
+    try {
+      const response = await fetch(`http://127.0.0.1:${port}/json/list`, {
+        signal: AbortSignal.timeout(500),
+      });
+      target = (await response.json()).find(
+        ({ type, url }) => type === 'page' && url.startsWith('file:'),
+      );
+      return Boolean(target);
+    } catch {
+      return false;
+    }
+  });
+  const ws = new WebSocket(target.webSocketDebuggerUrl);
+  await once(ws, 'open', { signal: AbortSignal.timeout(5_000) });
+  let id = 0;
+  return {
+    async evaluate(expression) {
+      const current = ++id;
+      const signal = AbortSignal.timeout(5_000);
+      return new Promise((resolve, reject) => {
+        function finish(error, value) {
+          signal.removeEventListener('abort', abort);
+          ws.removeEventListener('message', receive);
+          if (error) reject(error);
+          else resolve(value);
+        }
+        function abort() {
+          finish(new Error('Renderer command timed out.'));
+        }
+        function receive(event) {
+          const message = JSON.parse(event.data);
+          if (message.id !== current) return;
+          if (message.error || message.result.exceptionDetails) {
+            finish(new Error('Renderer command failed.'));
+          } else {
+            finish(null, message.result.result.value);
+          }
+        }
+        signal.addEventListener('abort', abort, { once: true });
+        ws.addEventListener('message', receive);
+        ws.send(
+          JSON.stringify({
+            id: current,
+            method: 'Runtime.evaluate',
+            params: {
+              expression,
+              awaitPromise: true,
+              returnByValue: true,
+            },
+          }),
+        );
+      });
+    },
+    close: () => ws.close(),
+  };
+}
+
+async function smoke(origin, directory) {
+  const fixture = await seedMeeting(origin);
+  const account = fixture.accounts.find(({ device }) => device === 'mac');
+  const port = await freePort();
+  const profile = join(directory, 'synthetic-electron');
+  mkdirSync(profile, { mode: 0o700 });
+  const env = {
+    ...process.env,
+    TRACEMATE_API_URL: origin,
+    TRACEMATE_RECORDER_MUTE_MODE: 'default',
+    TRACEMATE_RECORDER_CHUNK_MS: '1000',
+  };
+  delete env.ELECTRON_RUN_AS_NODE;
+  const app = spawn(
+    electron,
+    [
+      join(repo, 'apps/desktop'),
+      `--user-data-dir=${profile}`,
+      '--remote-debugging-address=127.0.0.1',
+      `--remote-debugging-port=${port}`,
+      '--use-fake-device-for-media-stream',
+      '--use-fake-ui-for-media-stream',
+    ],
+    { cwd: repo, env, stdio: 'ignore', windowsHide: true },
+  );
+  const exit = once(app, 'exit');
+  void exit.catch(() => undefined);
+  let client;
+  try {
+    client = await debuggerFor(port);
+    const read = (expression) => client.evaluate(expression);
+    const wait = (label, expression) => until(label, () => read(expression));
+    const button = (label) =>
+      `[...document.querySelectorAll('button')].find(b => b.textContent.trim() === ${JSON.stringify(label)} && !b.disabled && b.getAttribute('aria-disabled') !== 'true')`;
+    async function click(label, expression = button(label)) {
+      await wait(label, `Boolean(${expression})`);
+      await read(`${expression}.click()`);
+    }
+
+    await wait(
+      'sign-in form',
+      'Boolean(document.querySelector(\'input[type="email"]\'))',
+    );
+    await read(`(() => {
+      for (const [type, value] of Object.entries(${JSON.stringify({ email: account.email, password: account.password })})) {
+        const field = document.querySelector('input[type="' + type + '"]');
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, value);
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+    })()`);
+    await click('Sign in');
+    await click(
+      'owner project',
+      `document.querySelector('[data-role="owner"]')?.closest('button')`,
+    );
+    await click('Join');
+    assert.equal(
+      await read('Boolean(document.querySelector("#microphone-title"))'),
+      false,
+      'Microphone controls require consent.',
+    );
+    await click(
+      'Other conferencing app',
+      `document.querySelector('input[name="conference-app"][value="other"]')`,
+    );
+    await click(
+      'Decline',
+      `document.querySelector('[data-decision="declined"]:enabled')`,
+    );
+    await wait(
+      'declined consent',
+      `Boolean(document.querySelector('[data-consent="declined"]'))`,
+    );
+    assert.equal(
+      await read('Boolean(document.querySelector("#microphone-title"))'),
+      false,
+    );
+    await click('Review recording consent');
+    await click(
+      'Agree',
+      `document.querySelector('[data-decision="granted"]:enabled')`,
+    );
+    await click('Enable microphone');
+    // Use the named Chromium fake device. Checking real OS default mute is a separate physical case.
+    await wait(
+      'synthetic microphone choice',
+      `Boolean([...document.querySelectorAll('#microphone-select option')].find(o => o.value && !['default','communications'].includes(o.value)))`,
+    );
+    await read(`(() => {
+      const select = document.querySelector('#microphone-select');
+      select.value = [...select.options].find(o => o.value && !['default','communications'].includes(o.value)).value;
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    await click('Start recording');
+    await wait(
+      'saved synthetic audio',
+      'window.traceMate.getRecorderState().then(s => s.chunksSaved >= 1)',
+    );
+    await click('Pause');
+    await wait(
+      'manual pause',
+      'window.traceMate.getRecorderState().then(s => s.pauseReason === "manual")',
+    );
+    await delay(1_200);
+    await click('Resume');
+    await wait(
+      'resumed capture',
+      'window.traceMate.getRecorderState().then(s => s.status === "recording" && s.captureGeneration > 1)',
+    );
+    await delay(1_200);
+    await click('Stop recording');
+    await wait(
+      'completed recording',
+      'window.traceMate.getRecorderState().then(s => s.status === "idle" && s.chunksSaved >= 2)',
+    );
+    await click('Withdraw recording consent');
+    await wait(
+      'withdrawn consent',
+      `Boolean(document.querySelector('[data-consent="withdrawn"]'))`,
+    );
+    assert.equal(
+      await read('Boolean(document.querySelector("#microphone-title"))'),
+      false,
+    );
+  } finally {
+    client?.close();
+    app.kill('SIGKILL');
+    await exit;
+  }
+  const result = checkRecording(profile, {
+    origin,
+    meetingId: fixture.meeting.id,
+    accountId: account.userId,
+  });
+  const [session] = result.sessions;
+  assert.ok(
+    session.gapsMs.some((ms) => ms >= 900),
+    'Expected a gap for manual pause.',
+  );
+  assert.deepEqual(
+    session.events.map(({ event, reason }) => [event, reason]),
+    [
+      ['pause', 'manual'],
+      ['resume', 'manual'],
+    ],
+  );
+  console.log(
+    JSON.stringify({ input: 'Chromium synthetic audio', result }, null, 2),
+  );
+}
+
+await smoke(process.argv[2], process.argv[3]);

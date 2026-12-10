@@ -5,3 +5,5 @@ Use the npm scripts in the [root package manifest](../package.json) for workspac
 The [CI job selection and aggregate checks](ci/) decide which GitHub Actions jobs a change needs and whether the required **TraceMate CI** check passes. The [GitHub checklist sync](../docs/development/GIT_WORKFLOW.md#sync-the-shared-task-checklist) uses `checklist/sync.mjs` in GitHub Actions and `checklist/Code.js` in Google Apps Script.
 
 The [server deployment helpers](../docs/development/DEPLOYMENT.md) are `deploy/deploy.mjs` (the `npm run deploy:*` commands), `deploy/smoke.mjs` (live check with disposable accounts) and `deploy/verify-local.ps1` (local replacement for the CI deployment job).
+
+The [two-laptop acceptance runners](../docs/development/TWO_LAPTOP_ACCEPTANCE.md) are under `acceptance/`. Run the platform wrapper from a clean checkout. The shared server, relay and recording verifier have separate entry points.
