@@ -30,8 +30,12 @@ import {
   openRecordingFolderChannel,
   recorderStateChangedChannel,
   recordingChunkSavedChannel,
+  getBrowserExtensionChannel,
+  copyExtensionPairingCodeChannel,
+  browserExtensionChangedChannel,
   type DesktopBridge,
 } from '../bridge';
+import type { BrowserExtensionStatus } from '../browser-extension';
 import type { RecorderSnapshot, RecordingChunk } from '../recorder';
 import type { RecordingPolicySnapshot } from '../recording-policy';
 
@@ -126,6 +130,11 @@ const bridge: DesktopBridge = {
     subscribe<RecorderSnapshot>(recorderStateChangedChannel, listener),
   onRecordingChunkSaved: (listener) =>
     subscribe<RecordingChunk>(recordingChunkSavedChannel, listener),
+  getBrowserExtension: () => ipcRenderer.invoke(getBrowserExtensionChannel),
+  copyExtensionPairingCode: () =>
+    ipcRenderer.invoke(copyExtensionPairingCodeChannel),
+  onBrowserExtensionChanged: (listener) =>
+    subscribe<BrowserExtensionStatus>(browserExtensionChangedChannel, listener),
 };
 
 contextBridge.exposeInMainWorld('traceMate', bridge);

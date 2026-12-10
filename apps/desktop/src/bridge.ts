@@ -11,6 +11,7 @@ import type {
   ProjectRoleKey,
   UtcTimestamp,
 } from '@tracemate/contracts';
+import type { BrowserExtensionStatus } from './browser-extension';
 import type {
   InterruptedRecording,
   RecorderSnapshot,
@@ -52,7 +53,11 @@ export interface MicrophoneAccess {
 }
 
 export interface DesktopBridge
-  extends AccountBridge, RecordingPolicyBridge, RecorderBridge {
+  extends
+    AccountBridge,
+    RecordingPolicyBridge,
+    RecorderBridge,
+    BrowserExtensionBridge {
   checkBackend(): Promise<BackendHealth>;
   getMicrophoneAccess(): Promise<MicrophoneAccess>;
   requestMicrophoneAccess(): Promise<MicrophoneAccess>;
@@ -86,6 +91,27 @@ export interface RecordingPolicyBridge {
   /** Calls the listener with each changed snapshot. Returns an unsubscribe. */
   onRecordingPolicyChanged(
     listener: (snapshot: RecordingPolicySnapshot) => void,
+  ): () => void;
+}
+
+export const getBrowserExtensionChannel = 'tracemate:get-browser-extension';
+export const copyExtensionPairingCodeChannel =
+  'tracemate:copy-extension-pairing-code';
+/** Main to renderer only: a new browser extension status. */
+export const browserExtensionChangedChannel =
+  'tracemate:browser-extension-changed';
+
+/**
+ * The Google Meet browser extension (Task 2.15). The renderer reads the
+ * connection status and asks main to copy the pairing code. It never
+ * receives the code or the token itself.
+ */
+export interface BrowserExtensionBridge {
+  getBrowserExtension(): Promise<BrowserExtensionStatus>;
+  /** Main writes the code to the clipboard and clears it after a minute. */
+  copyExtensionPairingCode(): Promise<DesktopResult<null>>;
+  onBrowserExtensionChanged(
+    listener: (status: BrowserExtensionStatus) => void,
   ): () => void;
 }
 

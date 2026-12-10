@@ -257,6 +257,7 @@ describe('preload bridge', () => {
       'onRecorderStateChanged',
       'onRecordingChunkSaved',
       'onMicrophoneAuthorizationLost',
+      'onBrowserExtensionChanged',
     ]);
     await Promise.all(
       Object.entries(bridge)
@@ -282,6 +283,8 @@ describe('preload bridge', () => {
       bridgeModule.openRecordingFolderChannel,
       bridgeModule.enableMicrophoneChannel,
       bridgeModule.disableMicrophoneChannel,
+      bridgeModule.getBrowserExtensionChannel,
+      bridgeModule.copyExtensionPairingCodeChannel,
     ]);
     expect([...used].every((channel) => handled.has(channel))).toBe(true);
     expect(used.size).toBe(handled.size);
