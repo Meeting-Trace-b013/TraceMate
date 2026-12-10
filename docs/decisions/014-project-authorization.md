@@ -56,3 +56,13 @@ Project settings use the existing fields: speech language (`arabic`, `english`, 
 [Database design](../architecture/DATABASE_DESIGN.md), [API contract](../api/CONTRACT_NOTES.md#projects-and-membership), [authorization module](../../apps/api/src/modules/projects/), [integration suite](../../apps/api/tests/projects.integration.ts)
 
 Task 2.5 adds `recordings.writeOwn` for all four project roles. Each write also checks ownership of the attendance and current matching recording consent. [ADR 018](018-audio-chunk-intake.md)
+
+Task 3.2 adds the following capabilities. Current membership also gates recording session status. The session owner can read their own status using `recordings.writeOwn`.
+
+| Capability                | OWNER | LEADER | REVIEWER | MEMBER |
+| ------------------------- | ----- | ------ | -------- | ------ |
+| `recordings.readCoverage` | Yes   | Yes    | No       | No     |
+| `processing.request`      | Yes   | Yes    | No       | No     |
+| `processing.read`         | Yes   | Yes    | Yes      | Yes    |
+
+[ADR 027](027-processing-jobs.md)

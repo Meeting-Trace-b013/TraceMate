@@ -1,3 +1,11 @@
+import type {
+  CaptureGap,
+  JsonValue,
+  ProcessingJob,
+  ProcessingStage,
+  ProjectAiSettings,
+  RecordingClockSample,
+} from '@tracemate/contracts';
 import { sql } from 'drizzle-orm';
 import {
   bigint,
@@ -275,7 +283,16 @@ export const recordingSessions = pgTable(
       mode: 'number',
     }).notNull(),
     muteMode: text('mute_mode', { enum: ['default', 'strict'] }).notNull(),
-    status: text({ enum: ['open', 'quarantined'] })
+    expectedChunkCount: bigint('expected_chunk_count', { mode: 'number' }),
+    captureGaps: jsonb('capture_gaps')
+      .$type<CaptureGap[]>()
+      .notNull()
+      .default([]),
+    clockSamples: jsonb('clock_samples')
+      .$type<RecordingClockSample[]>()
+      .notNull()
+      .default([]),
+    status: text({ enum: ['open', 'finalized', 'quarantined'] })
       .notNull()
       .default('open'),
   },
@@ -295,7 +312,13 @@ export const recordingSessions = pgTable(
     ),
     check(
       'recording_sessions_status_valid',
-      sql`${table.status} IN ('open', 'quarantined')`,
+      sql`${table.status} IN ('open', 'finalized', 'quarantined')`,
+    ),
+    check(
+      'recording_sessions_manifest_valid',
+      sql`(${table.status} <> 'finalized' OR ${table.expectedChunkCount} IS NOT NULL)
+        AND (${table.status} <> 'open' OR ${table.expectedChunkCount} IS NULL)
+        AND (${table.expectedChunkCount} IS NULL OR ${table.expectedChunkCount} BETWEEN 0 AND 9007199254740991)`,
     ),
     check(
       'recording_sessions_mute_mode_valid',
@@ -340,4 +363,88 @@ export const audioChunks = pgTable(
     ),
     check('audio_chunks_sha256_valid', sql`${table.sha256} ~ '^[0-9a-f]{64}$'`),
   ],
+);
+
+export const processingJobs = pgTable(
+  'processing_jobs',
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    meetingId: uuid('meeting_id')
+      .notNull()
+      .references(() => meetings.id),
+    requestedBy: uuid('requested_by')
+      .notNull()
+      .references(() => users.id),
+    speechSettings: jsonb('speech_settings')
+      .$type<Pick<ProjectAiSettings, 'speechLanguage' | 'vocabulary'>>()
+      .notNull(),
+    status: text().$type<ProcessingJob['status']>().notNull().default('queued'),
+    stage: text().$type<ProcessingStage>().notNull().default('preparing'),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    availableAt: timestamp('available_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    progressPercent: smallint('progress_percent').notNull().default(0),
+    attempt: smallint().notNull().default(0),
+    leaseToken: uuid('lease_token'),
+    leaseUntil: timestamp('lease_until', { withTimezone: true }),
+    failure: jsonb().$type<NonNullable<ProcessingJob['failure']>>(),
+  },
+  (table) => [
+    unique('processing_jobs_one_initial_job').on(table.meetingId),
+    index('processing_jobs_dispatch_idx')
+      .on(table.stage, table.availableAt, table.id)
+      .where(sql`${table.status} = 'queued'`),
+    index('processing_jobs_expired_idx')
+      .on(table.stage, table.leaseUntil)
+      .where(sql`${table.leaseUntil} IS NOT NULL`),
+    check(
+      'processing_jobs_stage_valid',
+      sql`${table.stage} IN ('preparing', 'transcribing', 'synchronizing', 'extracting', 'summarizing', 'validating')`,
+    ),
+    check(
+      'processing_jobs_state_valid',
+      sql`${table.progressPercent} BETWEEN 0 AND 100 AND ${table.attempt} >= 0
+        AND (${table.status} IN ('queued', 'succeeded', 'failed', 'cancelled') OR ${table.status} = ${table.stage})
+        AND ((${table.status} = ${table.stage}) = (${table.leaseToken} IS NOT NULL))
+        AND ((${table.leaseToken} IS NULL) = (${table.leaseUntil} IS NULL))
+        AND ((${table.status} = 'succeeded') = (${table.progressPercent} = 100))
+        AND ((${table.status} = 'failed') = (${table.failure} IS NOT NULL))`,
+    ),
+  ],
+);
+
+export const jobInputs = pgTable(
+  'job_inputs',
+  {
+    jobId: uuid('job_id')
+      .notNull()
+      .references(() => processingJobs.id),
+    sessionId: uuid('session_id').notNull(),
+    sequence: bigint({ mode: 'number' }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.jobId, table.sessionId, table.sequence] }),
+    index('job_inputs_session_idx').on(table.sessionId),
+    foreignKey({
+      name: 'job_inputs_audio_chunk_fk',
+      columns: [table.sessionId, table.sequence],
+      foreignColumns: [audioChunks.sessionId, audioChunks.sequence],
+    }),
+  ],
+);
+
+export const processingCheckpoints = pgTable(
+  'processing_checkpoints',
+  {
+    jobId: uuid('job_id')
+      .notNull()
+      .references(() => processingJobs.id),
+    stage: text().$type<ProcessingStage>().notNull(),
+    key: text().notNull(),
+    payload: jsonb().$type<NonNullable<JsonValue>>().notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.jobId, table.stage, table.key] })],
 );

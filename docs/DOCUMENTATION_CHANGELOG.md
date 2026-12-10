@@ -1,5 +1,9 @@
 # Documentation change history
 
+## 0.4.1 · 2026-12-10 · Task 3.2 processing jobs
+
+Recorded complete-input server finalization, job and checkpoint storage, Redis recovery, current consent and the optional speech adapter. Extended the FR-011 and FR-012 evidence and recorded the limits of the controlled worker experiment. The requirement baseline behavior remains in effect. [ADR 027](decisions/027-processing-jobs.md), [traceability](requirements/TRACEABILITY.md#task-32--processing-jobs)
+
 ## 0.4.0 · 2026-12-10 · Task 2.23 cumulative two-laptop acceptance
 
 Added the Phase 2 implementation and verification matrix, local platform runners, a disposable shared meeting, and a physical protocol for both laptops. The protocol extends acceptance evidence for FR-008, FR-009, FR-021 through FR-025 and NFR-001 while distinguishing standalone stages from production integration. Physical acceptance remains pending until both operating systems report results at the shared revision. [Protocol and Windows handoff](development/TWO_LAPTOP_ACCEPTANCE.md)

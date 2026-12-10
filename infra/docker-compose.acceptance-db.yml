@@ -1,0 +1,5 @@
+# Only the disposable local test runner needs host-side Redis access.
+services:
+  redis:
+    ports: !override
+      - '127.0.0.1::6379'

@@ -203,15 +203,11 @@ On macOS use `pwsh` instead of `powershell`. Add `-SkipCode` to run only the dep
 
 Task 2.23 provides [local runners for macOS and Windows](TWO_LAPTOP_ACCEPTANCE.md#local-automated-runs) that use separate disposable Docker projects for the database, deployment and recording checks. The shared meeting server has its own lifetime and data.
 
-## Worker boundary
+## Processing jobs and worker boundary
 
-The speech and extraction workers run as standalone Python packages and command-line tools. The deployed stack starts the API and its storage dependencies. A future worker service joins the Compose network under a `workers` profile (a commented stub is in `infra/docker-compose.yml`) with this contract:
+Run the usual migration step before deploying the updated API. The Compose configuration provides `REDIS_URL` on the service network. The API can keep serving requests during a Redis outage. Accepted jobs remain in PostgreSQL and dispatch resumes when Redis returns. Include PostgreSQL and its matching audio volume in the normal encrypted backup. Private speech checkpoints, when enabled, are part of that database backup.
 
-- It publishes no port and is never reachable through the tunnel.
-- It gets only the settings it needs: the PostgreSQL and Redis addresses on the private network and its own provider keys from `infra/.env.server`. It never gets the JWT key.
-- It reads audio only through the API's ADR 018 receipts and quarantine checks, and rechecks current consent before publishing. Task 2.6 adds no audio read path.
-- Retries must be safe to repeat (NFR-005).
-- Starting it is a separate profile, so the API and tunnel run without it.
+The speech and extraction workers run as standalone Python packages. The stock API image does preparation and waits for worker integration. For a host-side development run, install the [speech worker](../../services/speech-worker/README.md) in its own Python environment and set `API_SPEECH_PYTHON` to its absolute Python executable, plus the existing `TM_SPEECH_ENGINES` and provider configuration. The subprocess receives verified audio through a private pipe and its own provider settings. It publishes no port. The adapter stops at a private transcription checkpoint. Deployment of the downstream pipeline remains planned. [ADR 027](../decisions/027-processing-jobs.md)
 
 ## Verification status
 

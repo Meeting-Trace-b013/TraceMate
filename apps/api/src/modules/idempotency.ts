@@ -15,9 +15,11 @@ export interface Failure {
   code: string;
   message: string;
 }
+type SuccessStatus = 200 | 201 | 202;
+
 interface Success<T> {
   kind: 'success';
-  status: 200 | 201;
+  status: SuccessStatus;
   body: T;
 }
 export type Outcome<T> = Success<T> | Failure;
@@ -51,7 +53,7 @@ export interface IdempotencyScope {
 
 export type IdempotentResult<T> =
   | Outcome<T>
-  | { kind: 'replay'; status: 200 | 201; body: T }
+  | { kind: 'replay'; status: SuccessStatus; body: T }
   | { kind: 'key_conflict' };
 
 function replayRetry<T>(
@@ -67,7 +69,7 @@ function replayRetry<T>(
   }
   return {
     kind: 'replay',
-    status: record.responseStatus as 200 | 201,
+    status: record.responseStatus as SuccessStatus,
     body: record.responseBody as T,
   };
 }

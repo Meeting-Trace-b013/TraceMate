@@ -66,9 +66,13 @@ export interface AudioStorage {
   save(bytes: Buffer): Promise<string>;
   discard(key: string): Promise<void>;
   verify(key: string, length: number, digest: string): Promise<void>;
+  readVerified(key: string, length: number, digest: string): Promise<Buffer>;
 }
 
-type StoredFiles = Pick<AudioStorage, 'save' | 'discard' | 'verify'>;
+type StoredFiles = Pick<
+  AudioStorage,
+  'save' | 'discard' | 'verify' | 'readVerified'
+>;
 
 async function readVolumeMarker(root: string, namespace: string) {
   let handle;
@@ -276,6 +280,9 @@ function fileStorage(path: string): StoredFiles {
       await syncDirectory(path);
     },
     async verify(key, length, digest) {
+      await this.readVerified(key, length, digest);
+    },
+    async readVerified(key, length, digest) {
       const handle = await open(
         join(path, key + '.flac'),
         constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
@@ -302,6 +309,7 @@ function fileStorage(path: string): StoredFiles {
         }
         if (offset !== length || sha256(bytes.subarray(0, length)) !== digest)
           throw new Error('Stored audio checksum does not match.');
+        return bytes.subarray(0, length);
       } finally {
         await handle.close();
       }

@@ -61,6 +61,7 @@ services:
     stop_grace_period: 30s
     environment:
       <<: *api-environment
+      REDIS_URL: redis://redis:6379
       NODE_ENV: production
       API_HOST: 0.0.0.0
       API_PORT: '3000'
@@ -91,15 +92,6 @@ services:
       timeout: 3s
       retries: 12
       start_period: 10s
-
-  # Python workers are not deployed yet (the speech worker is a library and the extraction
-  # worker has no code). A future worker joins this network, reads work from PostgreSQL or
-  # Redis, receives provider keys from the server environment only and publishes no port:
-  #
-  # speech-worker:
-  #   profiles: [workers]
-  #   build: { context: .., dockerfile: services/speech-worker/Dockerfile }
-  #   depends_on: { api: { condition: service_healthy } }
 
   # Stable address through a named tunnel. Needs a Cloudflare account and TUNNEL_TOKEN.
   tunnel-stable:

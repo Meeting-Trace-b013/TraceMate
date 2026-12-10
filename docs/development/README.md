@@ -23,23 +23,24 @@ npm run db:migrate
 
 Run the migration command before starting work that needs the schema. For schema changes, edit the Drizzle declarations in `apps/api/src/db/schema.ts`, run `npm run db:generate -- --name=describe_schema_change`, and review the generated SQL. Commit the SQL and Drizzle metadata together. Apply them to a disposable database and repeat the migration command before opening the PR. Add subsequent changes as new migrations. The API starts independently of this command.
 
-To reproduce the infrastructure job, use a separate Compose project with Docker running and free loopback ports. The integration tests create and drop uniquely named databases on that disposable PostgreSQL instance. `TEST_DATABASE_URL` must point to that instance with permission to create databases. The final command removes only the isolated project's volumes.
+To reproduce the infrastructure job, use a separate Compose project with Docker running and free loopback ports. The integration tests create and drop uniquely named databases on that disposable PostgreSQL instance. `TEST_DATABASE_URL` must point to that instance with permission to create databases. Set `TEST_REDIS_URL` to the same disposable stack. The final command removes only the isolated project's volumes.
 
 ```sh
 docker compose -p tracemate-smoke -f infra/docker-compose.yml config --quiet
 docker compose -p tracemate-smoke -f infra/docker-compose.yml up -d --wait --wait-timeout 90
 docker compose -p tracemate-smoke -f infra/docker-compose.yml exec -T postgres sh -c 'psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT 1"'
-TEST_DATABASE_URL=postgresql://tracemate:tracemate_local@127.0.0.1:5432/tracemate npm run test:db
+TEST_DATABASE_URL=postgresql://tracemate:tracemate_local@127.0.0.1:5432/tracemate \
+TEST_REDIS_URL=redis://127.0.0.1:6379 npm run test:db
 docker compose -p tracemate-smoke -f infra/docker-compose.yml down --volumes
 ```
 
-If you changed the Compose defaults or ports, adjust the test URL as well. In PowerShell, set the test URL with `$env:TEST_DATABASE_URL = 'postgresql://tracemate:tracemate_local@127.0.0.1:5432/tracemate'` before running the test command. Run cleanup after success or failure. The migration command limits lock waits to five seconds. If another migration holds the lock, let it finish before retrying. For other failures, check PostgreSQL access and the unapplied SQL.
+If you changed the Compose defaults or ports, adjust the test URL as well. In PowerShell, set the test URL with `$env:TEST_DATABASE_URL = 'postgresql://tracemate:tracemate_local@127.0.0.1:5432/tracemate'` before running the test command. Set `$env:TEST_REDIS_URL = 'redis://127.0.0.1:6379'` in PowerShell. To include the speech subprocess fixture, install the speech worker package in a virtual environment and point `TEST_SPEECH_PYTHON` at that environment’s Python executable. CI includes this fixture. Run cleanup after success or failure. The migration command limits lock waits to five seconds. If another migration holds the lock, let it finish before retrying. For other failures, check PostgreSQL access and the unapplied SQL.
 
 ## Projects and roles
 
 After signing in, create a project with `POST /api/v1/projects` and an `Idempotency-Key` header. The caller becomes the only owner. The owner adds registered accounts with `POST /api/v1/projects/{projectId}/members` and changes roles with `PUT /api/v1/projects/{projectId}/members/{userId}`. An account outside the project receives 404 for every project route. [OpenAPI](../api/openapi.yaml) and [ADR 014](../decisions/014-project-authorization.md)
 
-Run the project tests with `npm test` for the unit tests and `npm run test:db` for the PostgreSQL suites. In PowerShell, set `$env:TEST_DATABASE_URL` as described above when PostgreSQL uses a non-default port. Docker Compose reads `.env` from the `infra` folder. Set `$env:POSTGRES_PORT` in the shell to change the published PostgreSQL port.
+Run the project tests with `npm test` for the unit tests and `npm run test:db` for the PostgreSQL and Redis integration suites. Set both test URLs as described above. Docker Compose reads `.env` from the `infra` folder. Set `$env:POSTGRES_PORT` in the shell to change the published PostgreSQL port.
 
 ## Account authentication
 

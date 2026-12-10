@@ -285,13 +285,20 @@ if (dockerOk && composeOk) {
       stack.startDatabase,
     );
     if (started && installed && ffmpegOk) {
-      run('PostgreSQL integration tests', [...npm, 'run', 'test:db'], {
-        env: { TEST_DATABASE_URL: stack.databaseUrl() },
-      });
+      run(
+        'PostgreSQL and Redis integration tests',
+        [...npm, 'run', 'test:db'],
+        {
+          env: {
+            TEST_DATABASE_URL: stack.databaseUrl(),
+            TEST_REDIS_URL: stack.redisUrl(),
+          },
+        },
+      );
     } else {
       skipped(
-        'PostgreSQL integration tests',
-        'PostgreSQL, npm dependencies and FFmpeg are required.',
+        'PostgreSQL and Redis integration tests',
+        'PostgreSQL, Redis, npm dependencies and FFmpeg are required.',
       );
     }
     const deployed = await check(

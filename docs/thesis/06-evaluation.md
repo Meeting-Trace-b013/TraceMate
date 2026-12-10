@@ -35,3 +35,7 @@ On one Windows 10 Pro 22H2 laptop (build 19045.6466), Chrome 158 and Edge 158 lo
 ### Two-laptop cumulative regression
 
 Task 2.23 runs the package, database, desktop and worker checks independently on each platform. The physical protocol uses one live TraceMate meeting with two consenting participants and records an elapsed-time run sheet. Each laptop preserves its own audio and SQLite timeline. Analysis compares cue timing and primary voice markers to the observed policy, withdrawal and failure transitions. Automated fixtures and independent FLAC decoding supply reproducible local evidence. Physical hardware, live conferencing behavior and cross-track properties require separate runs. [Acceptance matrix and protocol](../development/TWO_LAPTOP_ACCEPTANCE.md)
+
+### Server processing job recovery
+
+Task 3.2 uses disposable PostgreSQL and Redis and synthetic uploaded audio to test one-job admission under concurrent requests, coverage and consent constraints, stage progress and restart recovery. The speech bridge runs a deterministic placeholder model for transport and checkpoint evidence. The experiment does not measure model quality, publication of downstream results or physical recording acceptance. [Test strategy](../TEST_STRATEGY.md#processing-jobs-task-32)

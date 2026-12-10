@@ -23,6 +23,7 @@ import {
   runIdempotent,
   type Outcome,
 } from '../idempotency.js';
+import { revokeProcessingInputs } from '../processing/store.js';
 import { pageSize } from '../projects/inputs.js';
 
 const noticeVersion = 'recording-v1';
@@ -369,12 +370,8 @@ export function recordConsent(
         await tx
           .update(recordingSessions)
           .set({ status: 'quarantined' })
-          .where(
-            and(
-              eq(recordingSessions.participantId, participantId),
-              eq(recordingSessions.status, 'open'),
-            ),
-          );
+          .where(eq(recordingSessions.participantId, participantId));
+        await revokeProcessingInputs(tx, participantId);
       }
       return { kind: 'success', status: 201, body: toConsent(event) };
     },

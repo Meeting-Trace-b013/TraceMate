@@ -852,7 +852,7 @@ paths:
         and reported capture gaps are empty. Finalized status means the manifest
         is sealed. Use the missing ranges to determine upload completeness.
         This operation exposes metadata and coverage only.
-      x-tracemate-status: proposed
+      x-tracemate-status: implemented
       x-authorization:
         Participant owner or meeting manager with recording status
         access
@@ -1000,7 +1000,9 @@ paths:
         precede upload completion. Repeat with identical manifest for current coverage. Conflicting
         counts or gap lists return 409. Meeting Finalize & process is a separate leader operation
         after complete coverage. Report available per-session time samples for server alignment.
-      x-tracemate-status: proposed
+        Send up to 256 KiB of JSON. Gaps are ordered and non-overlapping, and clock sample offsets increase.
+        The upload window still applies to missing chunks in a sealed manifest.
+      x-tracemate-status: implemented
       x-authorization: Participant owner with current matching consent
       requestBody:
         required: true
@@ -1025,6 +1027,12 @@ paths:
           '$ref': '#/components/responses/NotFound'
         '409':
           '$ref': '#/components/responses/Conflict'
+        '413':
+          '$ref': '#/components/responses/TooLarge'
+        '415':
+          '$ref': '#/components/responses/UnsupportedMediaType'
+        '503':
+          '$ref': '#/components/responses/Unavailable'
         default:
           '$ref': '#/components/responses/Unexpected'
   '/meetings/{meetingId}/recording-coverage':
@@ -1045,7 +1053,7 @@ paths:
         receipts. Declined consent does not count as a missing recording. Recorder
         heartbeats are separate from upload readiness. Check this status before
         Finalize & process. The processing write rechecks eligibility atomically.
-      x-tracemate-status: proposed
+      x-tracemate-status: implemented
       x-authorization: Project owner or leader
       responses:
         '200':
@@ -1080,9 +1088,11 @@ paths:
         Finalize and process an ended meeting after every expected eligible recording
         has a complete sealed manifest. Recheck meeting recording coverage at the
         write. Missing expected inputs return 409. Freeze the set of input chunks
-        and enqueue the job. Replays reuse the original job.
+        and durably queue the job. The same key replays the original response.
+        Further authorized requests for the same meeting return the existing job.
+        The request has no body. Redis outages delay delivery of accepted jobs.
         Partial-input processing remains outside this operation pending approval.
-      x-tracemate-status: proposed
+      x-tracemate-status: implemented
       x-authorization: Project owner or leader
       parameters:
         - '$ref': '#/components/parameters/IdempotencyKey'
@@ -1122,8 +1132,8 @@ paths:
       description:
         Read the authorized job and coverage status. Poll at a bounded
         interval.
-      x-tracemate-status: proposed
-      x-authorization: Project member with processing status access
+      x-tracemate-status: implemented
+      x-authorization: Current project member
       responses:
         '200':
           description: Success.
@@ -2958,8 +2968,8 @@ components:
             - failed
             - cancelled
           description: >-
-            succeeded corresponds to Completed. Cancelled is reserved as an outcome
-            without a client cancel operation in this draft.
+            Succeeded corresponds to Completed. Consent withdrawal can cancel a
+            job that includes the participant's recording.
         inputCoverage:
           type: string
           enum:

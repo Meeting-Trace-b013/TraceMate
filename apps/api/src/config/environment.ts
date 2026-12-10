@@ -24,6 +24,8 @@ export interface ApiConfig {
   database?: DatabaseConfig;
   signingKey?: SigningKeySettings;
   audioStorageDirectory?: string;
+  redisUrl?: string;
+  speechPython?: string;
   audioUploadSlots?: number;
   audioBodyTimeoutMs?: number;
 }
@@ -82,6 +84,26 @@ export function readApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
       throw new Error('API_AUDIO_STORAGE_DIRECTORY must be an absolute path.');
     }
     config.audioStorageDirectory = audioStorageDirectory;
+  }
+  const speechPython = env.API_SPEECH_PYTHON?.trim();
+  if (speechPython) {
+    if (!isAbsolute(speechPython))
+      throw new Error('API_SPEECH_PYTHON must be an absolute path.');
+    config.speechPython = speechPython;
+  }
+  const redisUrl = env.REDIS_URL?.trim();
+  if (redisUrl) {
+    const url = URL.parse(redisUrl);
+    if (
+      !url ||
+      !url.hostname ||
+      !['redis:', 'rediss:'].includes(url.protocol) ||
+      (url.pathname !== '' && !/^\/\d*$/.test(url.pathname)) ||
+      url.search ||
+      url.hash
+    )
+      throw new Error('REDIS_URL must be a Redis connection URL.');
+    config.redisUrl = redisUrl;
   }
   const database = readDatabaseConfig(env);
   if (env.NODE_ENV === 'production' && (!database || !audioStorageDirectory)) {

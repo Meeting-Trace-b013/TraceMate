@@ -178,6 +178,18 @@ export interface CaptureGap {
   kind: 'paused' | 'interrupted';
 }
 
+export interface RecordingClockSample {
+  offsetMs: number;
+  estimatedServerTime: UtcTimestamp;
+  uncertaintyMs: number;
+}
+
+export interface RecordingFinalize {
+  expectedChunkCount: number;
+  captureGaps: CaptureGap[];
+  clockSamples: RecordingClockSample[];
+}
+
 export interface RecordingSession {
   id: EntityId;
   participantId: EntityId;

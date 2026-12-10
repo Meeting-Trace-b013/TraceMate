@@ -6,6 +6,16 @@ import { createDatabase, type ApiDatabase } from './db/connection.js';
 import { registerAuthentication } from './modules/auth/http.js';
 import { loadSigningKey } from './modules/auth/signing-key.js';
 import { registerMeetings } from './modules/meetings/http.js';
+import {
+  createCoordinator,
+  prepareInputs,
+  readWorkerAudio,
+  type CoordinatorOptions,
+  type StageHandlers,
+} from './modules/processing/coordinator.js';
+import { registerProcessing } from './modules/processing/http.js';
+import { createProcessingQueue } from './modules/processing/queue.js';
+import { speechHandler } from './modules/processing/speech.js';
 import { registerProjects } from './modules/projects/http.js';
 import { registerRecordings } from './modules/recordings/http.js';
 import { registerErrorHandling } from './plugins/error-handling.js';
@@ -20,7 +30,10 @@ declare module 'fastify' {
   }
 }
 
-export function buildServer(config = readApiConfig()) {
+export function buildServer(
+  config = readApiConfig(),
+  processing: { handlers?: StageHandlers; options?: CoordinatorOptions } = {},
+) {
   const app = Fastify({
     logger: {
       level: config.logLevel,
@@ -56,16 +69,41 @@ export function buildServer(config = readApiConfig()) {
   registerAuthentication(app, database, signingKey);
   registerProjects(app, database);
   registerMeetings(app, database, signingKey);
-  const closeRecordings = registerRecordings(
+  const recordings = registerRecordings(
     app,
     database,
     config.audioStorageDirectory,
     config.audioUploadSlots ?? audioUploadDefaults.slots,
     config.audioBodyTimeoutMs ?? audioUploadDefaults.bodyTimeoutMs,
   );
+  const coordinator =
+    database && config.redisUrl && config.audioStorageDirectory
+      ? createCoordinator(
+          database,
+          createProcessingQueue(database, config.redisUrl, () =>
+            app.log.warn('Processing queue connection is unavailable.'),
+          ),
+          {
+            preparing: prepareInputs,
+            transcribing: config.speechPython
+              ? speechHandler(config.speechPython)
+              : undefined,
+            ...processing.handlers,
+          },
+          readWorkerAudio(database, recordings.getStorage),
+          () =>
+            app.log.warn(
+              'Processing coordinator will retry after an infrastructure error.',
+            ),
+          processing.options,
+        )
+      : undefined;
+  registerProcessing(app, database, Boolean(coordinator));
+  if (coordinator) app.addHook('onReady', async () => coordinator.start());
   if (database) {
     app.addHook('onClose', async () => {
-      closeRecordings();
+      await coordinator?.close();
+      recordings.close();
       await database.$client.end();
     });
   }

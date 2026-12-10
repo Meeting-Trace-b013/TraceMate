@@ -114,3 +114,7 @@ Rates are micro-averaged: total errors divided by total reference words across t
 ```sh
 tm-speech-eval score examples/synthetic/manifest.json --hypotheses examples/synthetic/hypotheses
 ```
+
+## Processing coordinator adapter
+
+With `API_SPEECH_PYTHON` set to the Python environment that contains this package, the API runs the private `tracemate_speech.processing` module once for each frozen session. It decodes verified FLAC in session time and calls `SpeechStage.run` with the job's frozen language and vocabulary. The API keeps a checkpoint for each finished session. Configure engines and VAD with the existing environment variables. The database integration uses `placeholder` with energy VAD. Checkpoints are private and meeting-level synchronization and publishing remain pipeline work. [ADR 027](../../docs/decisions/027-processing-jobs.md)

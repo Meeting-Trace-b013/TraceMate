@@ -103,6 +103,9 @@ export function loadStack(directory) {
     'infra/docker-compose.yml',
     '-f',
     'infra/docker-compose.acceptance.yml',
+    ...(config.project.startsWith('tracemate-backup-test-')
+      ? ['-f', 'infra/docker-compose.acceptance-db.yml']
+      : []),
     '--profile',
     'server',
   ];
@@ -129,6 +132,7 @@ export function loadStack(directory) {
     apiOrigin: () => `http://${config.bind}:${port('api', 3000)}`,
     databaseUrl: () =>
       `postgresql://tracemate_acceptance:${config.password}@127.0.0.1:${port('postgres', 5432)}/tracemate_acceptance`,
+    redisUrl: () => `redis://127.0.0.1:${port('redis', 6379)}`,
     startDatabase: () =>
       compose([
         'up',

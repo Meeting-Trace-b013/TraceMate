@@ -1,6 +1,6 @@
 # TraceMate software requirements specification
 
-**Requirements baseline 0.4.0.** [TraceMate — Features, November 30, 2026](TraceMate-Features-2026-11-30.pdf) defines product behavior. ADR 001 establishes consent-gated, independent participant microphones. The current stack uses Electron, React, TypeScript and plain CSS on the desktop, Node.js and Fastify for the API, PostgreSQL and Redis centrally, and separate Python AI workers. The source PDF's historical stack choices are recorded as such in the [architecture baseline](../architecture/overview.md). The [traceability matrix](TRACEABILITY.md) records delivery and evidence independently of requirement authority.
+**Requirements baseline 0.4.1.** [TraceMate — Features, November 30, 2026](TraceMate-Features-2026-11-30.pdf) defines product behavior. ADR 001 establishes consent-gated, independent participant microphones. The current stack uses Electron, React, TypeScript and plain CSS on the desktop, Node.js and Fastify for the API, PostgreSQL and Redis centrally, and separate Python AI workers. The source PDF's historical stack choices are recorded as such in the [architecture baseline](../architecture/overview.md). The [traceability matrix](TRACEABILITY.md) records delivery and evidence independently of requirement authority.
 
 ## Scope and operating context
 
@@ -38,6 +38,10 @@ Meeting states are **SCHEDULED**, **LIVE**, and **ENDED**. Recorder presence is 
 Extraction types are **TASK**, **DECISION**, **AGREEMENT**, **PROBLEM**, **QUESTION**, and **PROGRESS**. TASK carries an owner, deadline and priority when known. PROBLEM carries severity. Items must link to valid evidence to become official. Incomplete suggestions can be flagged for review and correction. Approval can publish a task. Progress suggestions require review before changing a task.
 
 The board has **To do**, **In progress**, **Blocked**, and **Completed**, with **Cancelled** available on demand. The wire draft preserves the prior `done` value for Completed and `in_progress` for Live. See the [wire vocabulary](../api/CONTRACT_NOTES.md#wire-vocabulary).
+
+### Server processing delivery
+
+Task 3.2 implements the complete-input server portions of FR-011 and FR-012. An authorized request freezes the manifest, and the job API tracks queue and stage progress through automatic retry and restart. Explicit reruns and publication of downstream results remain planned. Tasks 2.23 and 2.24 remain deferred. [Evidence](TRACEABILITY.md#task-32--processing-jobs)
 
 ## Interfaces and constraints
 

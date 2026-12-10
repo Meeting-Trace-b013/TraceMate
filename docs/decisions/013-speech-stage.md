@@ -22,3 +22,5 @@ The stage owns the shared behavior:
 The prototype's measured approach carries over unchanged, and Tasks 2.17 and 2.18 can compare engines and language modes with the same stage. Duplicate pickup across laptops needs several tracks and remains with Task 3.14. Reading chunks from storage, the Redis job, and persisting checkpoints belong to the processing coordinator (Task 3.2) and pipeline integration (Task 3.11). Real model quality, Groq quotas and local model performance are unverified until the benchmark runs on consented recordings.
 
 [Speech worker](../../services/speech-worker/README.md)
+
+Task 3.2 adds an opt-in Python adapter and a durable checkpoint per completed recording session. The worker uses the frozen project speech settings and its configured engine chain. Integrated synchronization and publication remain with Task 3.11. [ADR 027](027-processing-jobs.md)
