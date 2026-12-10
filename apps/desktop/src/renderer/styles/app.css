@@ -738,3 +738,53 @@ button.link:hover:not(:disabled) {
 .browser-extension button[aria-disabled='true']:hover {
   background: #253750;
 }
+
+/* Upload status (Task 3.6). Logical properties keep it RTL safe.
+   A bold state word and a leading-edge bar carry meaning, not colour alone. */
+.upload-status {
+  margin-block: 0.85rem 0;
+  padding-inline-start: 0.75rem;
+  border-inline-start: 0.35rem solid var(--border);
+}
+
+.upload-status h3 {
+  margin: 0 0 0.35rem;
+  font-size: 0.875rem;
+}
+
+.upload-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1.25rem;
+  margin: 0 0 0.5rem;
+}
+
+.upload-counts div {
+  display: flex;
+  gap: 0.4rem;
+}
+
+.upload-counts dt {
+  color: var(--muted);
+}
+
+.upload-counts dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.upload-message p {
+  margin: 0 0 0.5rem;
+}
+
+.upload-message:focus-visible {
+  outline: 2px solid #9cc2f5;
+  outline-offset: 2px;
+}
+
+.upload-message[data-phase='offline'],
+.upload-message[data-phase='retrying'],
+.upload-message[data-urgent='true'] {
+  border-inline-start: 0.35rem solid var(--status-warning);
+  padding-inline-start: 0.5rem;
+}

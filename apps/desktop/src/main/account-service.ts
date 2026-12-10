@@ -36,6 +36,17 @@ export interface RecordingAccount {
   isExpired(): boolean;
 }
 
+/**
+ * The signed-in account for the upload queue. Main only: the bearer token
+ * never leaves the main process, and the queue sends it to the pinned API
+ * origin and nowhere else.
+ */
+export interface UploadAccount extends RecordingAccount {
+  readonly accessToken: string;
+  /** Ends this sign-in after a 401, exactly as any other rejected request. */
+  reject(): Promise<void>;
+}
+
 /** Main-only request metadata. Keep raw errors and response bodies out of it. */
 export interface AttendanceObservation {
   outcome:
@@ -160,6 +171,7 @@ export function createAccountService({
   now = Date.now,
 }: AccountServiceOptions): AccountService & {
   getRecordingAccount(): Promise<RecordingAccount | null>;
+  getUploadAccount(): Promise<UploadAccount | null>;
   getOwnAttendance(
     meetingId: string,
     observe?: (observation: AttendanceObservation) => void,
@@ -384,6 +396,18 @@ export function createAccountService({
             userId: session.user.id,
             isCurrent: () => current === session && !isExpired(session),
             isExpired: () => isExpired(session),
+          }
+        : null;
+    },
+    async getUploadAccount() {
+      const session = await activeSession();
+      return session
+        ? {
+            userId: session.user.id,
+            accessToken: session.accessToken,
+            isCurrent: () => current === session && !isExpired(session),
+            isExpired: () => isExpired(session),
+            reject: () => forget(session),
           }
         : null;
     },

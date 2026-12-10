@@ -26,6 +26,10 @@ import {
   migrateRecordingDatabase,
   recordingTransaction,
 } from './recording-database';
+import {
+  createUploadJournal,
+  type UploadJournal,
+} from '../upload/upload-journal';
 
 export interface RecordingIdentity {
   readonly apiOrigin: string;
@@ -38,6 +42,8 @@ export interface RecordingSessionInput extends RecordingIdentity {
   id: string;
   openedAt: string;
   chunkDurationMs: number;
+  /** The mute mode in force, for the API recording session (Task 3.6). */
+  muteMode?: MuteMode;
 }
 
 export interface ChunkInput {
@@ -135,6 +141,7 @@ export function createRecordingStore({
   const audio = join(directory, 'audio');
   const files = createChunkFiles(platform, fileSystem);
   let database: DatabaseSync | null = null;
+  let queue: UploadJournal | null = null;
   let initializing: Promise<void> | null = null;
 
   async function findChunk(row: ChunkRow): Promise<FileState> {
@@ -234,6 +241,7 @@ export function createRecordingStore({
         'UPDATE recording_sessions SET interrupted_at = ? WHERE status = ?',
       ).run(new Date().toISOString(), 'open');
       database = db;
+      queue = createUploadJournal(db, audio);
     } catch (error) {
       db.close();
       throw error;
@@ -254,6 +262,13 @@ export function createRecordingStore({
       await initializing?.catch(() => undefined);
       database?.close();
       database = null;
+      queue = null;
+    },
+    /** The upload queue's journal, once the recording journal is open. */
+    async uploadJournal(): Promise<UploadJournal> {
+      await initialize();
+      if (!queue) throw new Error('Recording database is unavailable.');
+      return queue;
     },
     async interrupted(
       scope: RecordingIdentity,
@@ -325,8 +340,8 @@ export function createRecordingStore({
       const folder = sessionDirectory(input);
       db.prepare(
         `INSERT INTO recording_sessions
-           (id, api_origin, account_id, meeting_id, participant_id, opened_at, chunk_duration_ms, elapsed_ms)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 0)`,
+           (id, api_origin, account_id, meeting_id, participant_id, opened_at, chunk_duration_ms, elapsed_ms, mute_mode)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)`,
       ).run(
         sessionId,
         input.apiOrigin,
@@ -335,6 +350,7 @@ export function createRecordingStore({
         input.participantId,
         input.openedAt,
         input.chunkDurationMs,
+        input.muteMode ?? null,
       );
 
       let busy = false;

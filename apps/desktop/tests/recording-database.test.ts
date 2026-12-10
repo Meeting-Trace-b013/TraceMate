@@ -2,12 +2,20 @@ import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
 import { migrateRecordingDatabase } from '../src/main/recorder/recording-database';
 
+/** Takes a fully migrated test database back to its schema v4 shape. */
+const dropV5 = `
+  DROP TABLE upload_chunks;
+  DROP TABLE upload_sessions;
+  DROP TABLE upload_holds;
+  DROP TABLE upload_grants;
+  ALTER TABLE recording_sessions DROP COLUMN mute_mode;`;
+
 describe('recording database migrations', () => {
   it('creates the versioned schema and enforces foreign keys on every open', () => {
     using db = new DatabaseSync(':memory:');
     migrateRecordingDatabase(db);
     expect(db.prepare('PRAGMA user_version').get()).toEqual({
-      user_version: 4,
+      user_version: 5,
     });
     expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
     expect(db.prepare('PRAGMA foreign_keys').get()).toEqual({
@@ -24,7 +32,7 @@ describe('recording database migrations', () => {
 
     migrateRecordingDatabase(db);
     expect(db.prepare('PRAGMA user_version').get()).toEqual({
-      user_version: 4,
+      user_version: 5,
     });
   });
 
@@ -33,6 +41,7 @@ describe('recording database migrations', () => {
     migrateRecordingDatabase(db);
     // Give the fixture the old v2 constraint before inserting existing rows.
     db.exec(`
+      ${dropV5}
       DROP TABLE recording_overrides;
       DROP TABLE recording_events;
       CREATE TABLE recording_events (
@@ -73,6 +82,7 @@ describe('recording database migrations', () => {
     migrateRecordingDatabase(db);
     // Put the fixture back at schema v3, as Task 2.11 shipped it.
     db.exec(`
+      ${dropV5}
       DROP TABLE recording_overrides;
       PRAGMA user_version = 3;
       INSERT INTO recording_sessions (id, api_origin, account_id, meeting_id, participant_id, opened_at, chunk_duration_ms, elapsed_ms)
@@ -86,10 +96,11 @@ describe('recording database migrations', () => {
     migrateRecordingDatabase(db);
 
     expect(db.prepare('PRAGMA user_version').get()).toEqual({
-      user_version: 4,
+      user_version: 5,
     });
+    // Schema v5 adds one nullable column. Every existing value is unchanged.
     expect(db.prepare('SELECT * FROM recording_sessions').all()).toEqual(
-      sessions,
+      sessions.map((row) => ({ ...row, mute_mode: null })),
     );
     expect(db.prepare('SELECT * FROM recording_events').all()).toEqual(events);
     expect(db.prepare('SELECT * FROM recording_overrides').all()).toEqual([]);
