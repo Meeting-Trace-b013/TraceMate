@@ -664,6 +664,116 @@ Run on Windows and macOS, in Chrome and Edge, with a Google account that can hos
 
 Record the OS, browser, extension and TraceMate commit and the result of each step, then update the [ADR 002 cells](decisions/002-mute-observations.md#required-platform-coverage). **Not run in this task:** a live Google Meet call (steps 3–9 with real Meet and the host step), macOS, a screen reader and hosted CI.
 
+## Upload queue (Task 3.6)
+
+[ADR 027](decisions/027-upload-queue.md) records the design. Status: **implemented, verified locally on Windows. Not verified** on macOS hardware, in the two-laptop run (Task 3.18), through a stable tunnel, with a screen reader or in hosted CI.
+
+### Automated checks
+
+All run in `npm test` with fake timers, real file I/O and a real SQLite journal. A fake API follows the intake rules of [ADR 018](decisions/018-audio-chunk-intake.md). Nothing uses the microphone, a model or the network.
+
+| File                                                                               | Tests | Covers                                                                                                                                                                                                                                                                                                                                                                         |
+| ---------------------------------------------------------------------------------- | ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| [upload-retry-policy.test.ts](../apps/desktop/tests/upload-retry-policy.test.ts)   | 39    | Backoff range, cap and jitter, `Retry-After` seconds and dates, stall threshold, and the class of every status and error code.                                                                                                                                                                                                                                                 |
+| [upload-journal.test.ts](../apps/desktop/tests/upload-journal.test.ts)             | 13    | Schema v5 upgrade from v4 and from the Task 2.10 v1 fixture with every row kept, table constraints, queue order across sessions, verified reads, one receipt, and consent holds.                                                                                                                                                                                               |
+| [upload-manager.test.ts](../apps/desktop/tests/upload-manager.test.ts)             | 70    | Session opening and its persisted key, raw bytes and headers, every response class, bounded timing retries, ordering and one in flight, missing and corrupt files, consent gates and holds, offline withdrawal and its retry after a 429 or an exception, sign-out and account switch, origin scope, restart, crash after commit, second session mapping, stall and Retry now. |
+| [upload-transport.test.ts](../apps/desktop/tests/upload-transport.test.ts)         | 8     | The exact bytes and headers over a real local HTTP server, extra headers that cannot replace the token, `Retry-After`, the API error code and a refused redirect.                                                                                                                                                                                                              |
+| [upload-recorder.test.ts](../apps/desktop/tests/upload-recorder.test.ts)           | 3     | The real recorder and queue together: capture continues through an outage, uploads happen during the meeting, and an Interrupted session uploads after a restart without capture starting.                                                                                                                                                                                     |
+| [upload-ipc.test.ts](../apps/desktop/tests/upload-ipc.test.ts)                     | 6     | Trusted senders, exact fields, and counts and reason codes only (no path, token, header or audio) through the preload bridge.                                                                                                                                                                                                                                                  |
+| [upload-status-panel.test.tsx](../apps/desktop/tests/upload-status-panel.test.tsx) | 31    | Counts, every reason with its next step, accessible names, live regions, logical CSS and right-to-left rendering.                                                                                                                                                                                                                                                              |
+
+The tests that changed with the schema (`recording-database`, `recording-store`, `account-ipc`) lost only their v4-only assertions (`user_version: 4`, the channel list and the session columns). The reason is the intentional move to schema v5.
+
+### Local verification instead of CI
+
+Hosted GitHub Actions minutes were exhausted, so a run that fails to start is an external limit and is never reported as passed. The same commands as `.github/workflows/ci.yml` ran locally on Windows 11 with Node 24. The PR description records the exit code and counts for the final commit. `npm run test:db` is not needed because no API, database, contract or shared package changed. Baseline for comparison: `dev` runs 1,098 tests with 3 skipped. This task adds 170 (1,268 passed, 3 skipped, 73 files).
+
+The unrelated browser-extension test `stops observing, polling and sending when stopped` failed in 2 of the first 4 full runs on this branch. Watchers from earlier tests kept observing `document.body` and reported into the next test's array when happy-dom delivered their mutations late. The test teardown now stops every watcher it started, and the full suite then passed 7 times in a row.
+
+### Real API on Windows (2026-12-10)
+
+The real `UploadManager`, journal and HTTP transport ran against the real intake route and PostgreSQL 17 (Docker, host port 5433) with synthetic FLAC chunks and a real consent grant. The API ran in its production Linux image built from the same tree, because its audio storage checks `process.getuid()` and file modes and cannot run natively on Windows. **15 of 15 checks passed:**
+
+- Three chunks stored once each, in order, with the server's SHA-256 equal to the local file's, and one open session for the participant.
+- A replay of a stored chunk returned 200 and added no row. Different bytes for a stored sequence returned 409.
+- With the API stopped, two chunks waited (status `offline`, none lost). After it returned, they arrived in order with no duplicate. The server's receive order was 0 to 4.
+- A new manager on the same journal after a restart showed five uploaded, none waiting, and sent nothing again.
+- After a real withdrawal, the server refused a chunk with 403. The manager sent one request for a new chunk, got that 403, blocked the session without retry and stored no audio. The log held no token or `Bearer` value.
+
+The script was a one-off local run and is not part of the repository. The manual steps below reproduce the same behavior through the app.
+
+### Desktop package smoke
+
+`npm run test:package -w @tracemate/desktop` runs the packaged ASAR on Windows x64 and asserts schema v5 with empty upload tables. It passed after the expected version changed from 4 to 5.
+
+### Manual Windows acceptance
+
+**Prerequisites.** Windows 10 or 11, a microphone, Docker Desktop running, FFmpeg not required locally, `npm ci` done. Use a disposable account and synthetic speech. The API runs in Docker because its audio storage cannot run natively on Windows. Run every command in PowerShell from the repository root.
+
+1. Start the API in the disposable development stack, then start the desktop app against it. Use a 5-second chunk so uploads show quickly.
+
+   ```powershell
+   npm run deploy:quick -- up
+   $env:TRACEMATE_API_URL = "http://127.0.0.1:3227"
+   $env:TRACEMATE_RECORDER_CHUNK_MS = "5000"
+   npm run dev -w @tracemate/desktop
+   ```
+
+   Port 3227 is the default. Use the `API_PORT` in `infra/.env.quick` if you changed it.
+
+2. In the app, follow steps 1 to 6 of the [sign-in and join check](#desktop-sign-in-and-join-manual-check) until you have joined a live meeting and granted consent. Press **Start** and speak for about 30 seconds.
+   **Expect:** the saved count rises every 5 seconds and the uploaded count follows within a second or two. Waiting stays near zero.
+
+3. Simulate network loss while recording. In a second PowerShell window:
+
+   ```powershell
+   docker stop tracemate-quick-dev-api-1
+   ```
+
+   Keep speaking for 15 to 20 seconds.
+   **Expect:** recording continues and the timer keeps running. Saved rises, uploaded stays, **waiting grows**, and the panel says uploads are waiting for the connection.
+
+4. Restore the API.
+
+   ```powershell
+   docker start tracemate-quick-dev-api-1
+   ```
+
+   **Expect:** within about a minute (or at once after **Retry now**) waiting falls to zero and uploaded equals saved.
+
+5. Check the stored chunks, in order, with no duplicates:
+
+   ```powershell
+   docker exec tracemate-quick-dev-postgres-1 sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT sequence, duration_ms, byte_length, received_at FROM audio_chunks ORDER BY received_at, sequence"'
+   ```
+
+   **Expect:** one row per sequence, sequences 0, 1, 2 and so on with no gap, and `received_at` increasing with the sequence.
+
+6. Force-kill the app while uploads are waiting. Stop the API again, speak for about 10 seconds, then in the second window:
+
+   ```powershell
+   docker stop tracemate-quick-dev-api-1
+   Stop-Process -Name electron -Force
+   docker start tracemate-quick-dev-api-1
+   ```
+
+   Relaunch with the same `npm run dev -w @tracemate/desktop` command and sign in if asked.
+   **Expect:** the session shows as Interrupted and **the microphone does not start** (the level meter stays idle and the timer is stopped). The waiting chunks upload in order. Run the step 5 query again: no gaps and no repeated sequence.
+
+7. Withdraw consent while offline. Join and start again, stop the API (`docker stop tracemate-quick-dev-api-1`), speak for 5 seconds, then withdraw consent in the app.
+   **Expect:** recording stops at once, the panel shows a consent change waiting to reach the server, and nothing is sent. Start the API. The withdrawal reaches the server first, and no later chunk is stored. Check:
+
+   ```powershell
+   docker exec tracemate-quick-dev-postgres-1 sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT decision, recorded_at FROM consent_records ORDER BY recorded_at DESC LIMIT 3"'
+   docker exec tracemate-quick-dev-postgres-1 sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT max(received_at) FROM audio_chunks"'
+   ```
+
+   **Expect:** the newest decision is `withdrawn` and the newest `received_at` is earlier than its `recorded_at`.
+
+8. Stop the stack: `npm run deploy:quick -- down`.
+
+Record the Windows version, microphone, app commit and each result. **Not run in this task:** the [Electron visual verification](design/VISUAL_VERIFICATION.md) of the upload status block (before and after screenshots at 900 × 640 and 360 × 440, a keyboard-only pass and 200% zoom), because it needs an interactive signed-in session with a live meeting, consent and a running microphone that could not be driven from the command line here. The block is covered by 31 component tests (labels, live regions, logical CSS and right-to-left rendering) and is still to be reviewed on screen. Also not run: steps 2 to 8 through the packaged app on a physical microphone (the same behavior is covered by the real-API run above and the automated checks), macOS, a screen reader and hosted CI. These steps are the Windows part of the [two-laptop protocol](development/TWO_LAPTOP_ACCEPTANCE.md) for Task 3.18.
+
 ## Smart Mute platform verification
 
 Use the [ADR 002 coverage matrix](decisions/002-mute-observations.md#required-platform-coverage) as the per-combination tracker. Run Zoom Desktop, Microsoft Teams Desktop and Discord Desktop on Windows and macOS. Run Google Meet, Microsoft Teams Web, Zoom Web and Discord Web on Chrome and Edge on each OS. The four Google Meet cells are **Implemented** since [Task 2.15](#browser-extension-task-215). The other 18 combinations are **Planned**.

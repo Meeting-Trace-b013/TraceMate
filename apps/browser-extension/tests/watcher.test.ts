@@ -33,14 +33,19 @@ function setMuted(muted: boolean): void {
 
 describe('Meet watcher', () => {
   let sent: MeetingReading[];
+  let started: Array<{ stop(): void }>;
 
   beforeEach(() => {
+    started = [];
     vi.useFakeTimers({ now: 1_000_000 });
     document.body.innerHTML = fixture('meet-call-en-unmuted');
     sent = [];
   });
 
   afterEach(() => {
+    // A watcher left observing document.body would keep reporting into the
+    // next test's `sent` when happy-dom delivers its mutations late.
+    for (const watcher of started) watcher.stop();
     vi.useRealTimers();
     document.body.innerHTML = '';
   });
@@ -55,6 +60,7 @@ describe('Meet watcher', () => {
       createObserver: (callback) => new MutationObserver(callback),
     });
     watcher.start();
+    started.push(watcher);
     return { watcher, read: observed };
   }
 

@@ -20,6 +20,7 @@ import type {
   StartRecordingInput,
   StopRecordingInput,
 } from './recorder';
+import type { UploadScopeInput, UploadStatus } from './upload';
 import type {
   ManualIntent,
   OverrideAction,
@@ -57,6 +58,7 @@ export interface DesktopBridge
     AccountBridge,
     RecordingPolicyBridge,
     RecorderBridge,
+    UploadBridge,
     BrowserExtensionBridge {
   checkBackend(): Promise<BackendHealth>;
   getMicrophoneAccess(): Promise<MicrophoneAccess>;
@@ -92,6 +94,28 @@ export interface RecordingPolicyBridge {
   onRecordingPolicyChanged(
     listener: (snapshot: RecordingPolicySnapshot) => void,
   ): () => void;
+}
+
+export const getUploadStatusChannel = 'tracemate:get-upload-status';
+export const retryUploadsChannel = 'tracemate:retry-uploads';
+export const networkOnlineChannel = 'tracemate:network-online';
+/** Main to renderer only: a changed upload status for the signed-in account. */
+export const uploadStatusChangedChannel = 'tracemate:upload-status-changed';
+
+/**
+ * The upload queue (Task 3.6, ADR 027). The renderer reads counts and a short
+ * reason, and can ask for a retry. Main sends the audio. The renderer never
+ * receives a token, a file path or audio bytes.
+ */
+export interface UploadBridge {
+  getUploadStatus(
+    scope: UploadScopeInput,
+  ): Promise<DesktopResult<UploadStatus>>;
+  /** Clears waiting delays for this participant. Affects only this account. */
+  retryUploads(scope: UploadScopeInput): Promise<DesktopResult<UploadStatus>>;
+  /** A hint that the browser reports the network is back. */
+  reportNetworkOnline(): Promise<DesktopResult<null>>;
+  onUploadStatusChanged(listener: (status: UploadStatus) => void): () => void;
 }
 
 export const getBrowserExtensionChannel = 'tracemate:get-browser-extension';

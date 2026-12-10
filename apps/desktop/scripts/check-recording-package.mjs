@@ -103,7 +103,7 @@ try {
       try {
         using db = new DatabaseSync(journal, { readOnly: true });
         version = db.prepare('PRAGMA user_version').get()?.user_version;
-        if (version === 4) {
+        if (version === 5) {
           assert.equal(
             db.prepare('SELECT count(*) AS count FROM recording_events').get()
               ?.count,
@@ -128,6 +128,18 @@ try {
               .get()?.count,
             0,
           );
+          for (const table of [
+            'upload_grants',
+            'upload_holds',
+            'upload_sessions',
+            'upload_chunks',
+          ]) {
+            assert.equal(
+              db.prepare(`SELECT count(*) AS count FROM ${table}`).get()?.count,
+              0,
+              `${table} must exist and start empty.`,
+            );
+          }
           assert.equal(
             db.prepare('PRAGMA integrity_check').get()?.integrity_check,
             'ok',
@@ -139,7 +151,7 @@ try {
       }
       await delay(100);
     }
-    assert.equal(version, 4, 'Packaged Electron did not migrate the journal.');
+    assert.equal(version, 5, 'Packaged Electron did not migrate the journal.');
     log(
       `ASAR package initialized the SQLite journal on ${process.platform} ${process.arch}.`,
     );

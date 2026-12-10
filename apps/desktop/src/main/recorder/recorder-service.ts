@@ -557,6 +557,7 @@ export function createRecorderService({
         id,
         openedAt: new Date(openedWallTime).toISOString(),
         chunkDurationMs: durationMs,
+        muteMode: policy.snapshot().mode,
       });
     } catch (error) {
       await policy.stop();

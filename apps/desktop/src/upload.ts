@@ -1,0 +1,95 @@
+/**
+ * Upload queue types shared by main, preload and renderer (Task 3.6, ADR 027).
+ * This file holds types and constants only, so the renderer can import it
+ * without pulling in main-process code. The renderer reads counts and a short
+ * reason code. It never receives a token, header, file path or audio.
+ */
+
+/**
+ * Why uploads are not moving. These are codes, never raw server text. The
+ * renderer maps each to a short message and a next step.
+ */
+export type UploadReason =
+  // Temporary. The queue keeps trying.
+  | 'offline'
+  | 'server_unavailable'
+  | 'server_busy'
+  | 'signed_out'
+  | 'consent_change_pending'
+  | 'consent_not_current'
+  // Permanent for the session or chunk. Audio stays on this computer.
+  | 'consent_withdrawn'
+  | 'consent_reference_missing'
+  | 'not_permitted'
+  | 'window_closed'
+  | 'meeting_not_live'
+  | 'session_conflict'
+  | 'session_unknown'
+  | 'timing_rejected'
+  | 'invalid_audio'
+  | 'chunk_conflict'
+  | 'rejected'
+  | 'file_missing'
+  | 'file_corrupt';
+
+/** Reasons that clear on their own: the queue is only waiting. */
+export const temporaryUploadReasons: readonly UploadReason[] = [
+  'offline',
+  'server_unavailable',
+  'server_busy',
+  'signed_out',
+  'consent_change_pending',
+  'consent_not_current',
+];
+
+/**
+ * Where the queue is. `blocked` and `failed` need the participant or a
+ * teammate to act. The others resolve by themselves.
+ */
+export type UploadPhase =
+  | 'idle'
+  | 'uploading'
+  | 'waiting'
+  | 'offline'
+  | 'retrying'
+  | 'blocked'
+  | 'failed';
+
+/** The queue for one meeting and participant of the signed-in account. */
+export interface UploadStatus {
+  meetingId: string;
+  participantId: string;
+  /** Chunks saved on this computer for this meeting. */
+  saved: number;
+  /** Chunks the server has confirmed with a durable receipt. */
+  uploaded: number;
+  /** Saved chunks still to send, including those waiting to retry. */
+  waiting: number;
+  /** Chunks that will not be sent. The audio is still on this computer. */
+  failed: number;
+  phase: UploadPhase;
+  /** Many consecutive failures. The chunk stays queued and keeps retrying. */
+  stalled: boolean;
+  reason: UploadReason | null;
+  /** Milliseconds until the next automatic attempt, when one is scheduled. */
+  retryInMs: number | null;
+}
+
+export interface UploadScopeInput {
+  meetingId: string;
+  participantId: string;
+}
+
+export function idleUploadStatus(scope: UploadScopeInput): UploadStatus {
+  return {
+    ...scope,
+    saved: 0,
+    uploaded: 0,
+    waiting: 0,
+    failed: 0,
+    phase: 'idle',
+    stalled: false,
+    reason: null,
+    retryInMs: null,
+  };
+}

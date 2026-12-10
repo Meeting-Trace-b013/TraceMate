@@ -30,6 +30,10 @@ import {
   openRecordingFolderChannel,
   recorderStateChangedChannel,
   recordingChunkSavedChannel,
+  getUploadStatusChannel,
+  retryUploadsChannel,
+  networkOnlineChannel,
+  uploadStatusChangedChannel,
   getBrowserExtensionChannel,
   copyExtensionPairingCodeChannel,
   browserExtensionChangedChannel,
@@ -38,6 +42,7 @@ import {
 import type { BrowserExtensionStatus } from '../browser-extension';
 import type { RecorderSnapshot, RecordingChunk } from '../recorder';
 import type { RecordingPolicySnapshot } from '../recording-policy';
+import type { UploadStatus } from '../upload';
 
 /**
  * Subscribe a renderer listener to a main-to-renderer channel. The listener
@@ -130,6 +135,19 @@ const bridge: DesktopBridge = {
     subscribe<RecorderSnapshot>(recorderStateChangedChannel, listener),
   onRecordingChunkSaved: (listener) =>
     subscribe<RecordingChunk>(recordingChunkSavedChannel, listener),
+  getUploadStatus: (scope) =>
+    ipcRenderer.invoke(getUploadStatusChannel, {
+      meetingId: scope.meetingId,
+      participantId: scope.participantId,
+    }),
+  retryUploads: (scope) =>
+    ipcRenderer.invoke(retryUploadsChannel, {
+      meetingId: scope.meetingId,
+      participantId: scope.participantId,
+    }),
+  reportNetworkOnline: () => ipcRenderer.invoke(networkOnlineChannel),
+  onUploadStatusChanged: (listener) =>
+    subscribe<UploadStatus>(uploadStatusChangedChannel, listener),
   getBrowserExtension: () => ipcRenderer.invoke(getBrowserExtensionChannel),
   copyExtensionPairingCode: () =>
     ipcRenderer.invoke(copyExtensionPairingCodeChannel),

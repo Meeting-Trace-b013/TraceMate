@@ -15,11 +15,24 @@ export interface ApiRequest {
   token?: string;
   body?: unknown;
   idempotencyKey?: string;
+  /**
+   * Raw bytes sent as application/octet-stream (audio chunk upload). Mutually
+   * exclusive with `body`. The same bytes and headers go out on every retry.
+   */
+  binaryBody?: Uint8Array;
+  /** Extra request headers for the chunk upload. Never carries the token. */
+  headers?: Readonly<Record<string, string>>;
 }
 
 export type ApiResponse =
   | { kind: 'ok'; status: number; body: unknown }
-  | { kind: 'error'; status: number; error: APIError | null }
+  | {
+      kind: 'error';
+      status: number;
+      error: APIError | null;
+      /** The raw Retry-After header, for the upload queue's backoff. */
+      retryAfter?: string;
+    }
   | {
       kind: 'network' | 'timeout';
       transportDiagnostic?: TransportDiagnostic;
@@ -62,6 +75,8 @@ export function createApiTransport({
     token,
     body,
     idempotencyKey,
+    binaryBody,
+    headers: extraHeaders,
     timeoutMs: requestTimeoutMs,
     signal: cancellation,
   }) => {
@@ -71,7 +86,23 @@ export function createApiTransport({
     const headers: Record<string, string> = { accept: 'application/json' };
     if (token) headers.authorization = `Bearer ${token}`;
     if (idempotencyKey) headers['idempotency-key'] = idempotencyKey;
+    if (extraHeaders) {
+      // Extra headers never replace the token, the key or the content type.
+      for (const [name, value] of Object.entries(extraHeaders)) {
+        if (
+          ![
+            'accept',
+            'authorization',
+            'content-type',
+            'idempotency-key',
+          ].includes(name.toLowerCase())
+        )
+          headers[name] = value;
+      }
+    }
     if (body !== undefined) headers['content-type'] = 'application/json';
+    if (binaryBody !== undefined)
+      headers['content-type'] = 'application/octet-stream';
 
     const timeout = AbortSignal.timeout(requestTimeoutMs ?? timeoutMs);
     const signal = cancellation
@@ -82,7 +113,12 @@ export function createApiTransport({
       const response = await fetch(new URL(path, base), {
         method,
         headers,
-        body: body === undefined ? undefined : JSON.stringify(body),
+        body:
+          binaryBody !== undefined
+            ? (binaryBody as Uint8Array<ArrayBuffer>)
+            : body === undefined
+              ? undefined
+              : JSON.stringify(body),
         redirect: 'error',
         signal,
       });
@@ -94,6 +130,9 @@ export function createApiTransport({
             kind: 'error',
             status: response.status,
             error: isApiError(payload) ? payload : null,
+            ...(response.headers.get('retry-after')
+              ? { retryAfter: response.headers.get('retry-after') ?? '' }
+              : {}),
           };
     } catch (error) {
       return {
