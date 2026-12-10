@@ -23,6 +23,6 @@ A predicted item matches a labelled item when both have the same type and share 
 
 ## Consequences
 
-Date rules, owner matching and evidence checks are testable without a model, and a new provider needs no change outside the client. The work-week convention and the Africa/Cairo date are provisional and follow the Task 2.20 labels. Same-job evidence lookup in the database, duplicate-task and progress status-change suggestions against existing board tasks, and the summary belong to pipeline integration (Task 3.11) and the review and task services. Real model quality and quotas are unverified until the evaluation runs on the labelled set.
+Date rules, owner matching and evidence checks are testable without a model, and a new provider needs no change outside the client. The work-week convention and the Africa/Cairo date are provisional and follow the Task 2.20 labels. Same-job evidence lookup in the database and duplicate-task and progress status-change suggestions against existing board tasks belong to pipeline integration (Task 3.11) and the review and task services. The meeting summary (Task 3.16) uses the same model chain, parts and evidence check, and drops topics and next steps without a valid line. Mapping the project summary-language setting to the summary language is part of Task 3.11. Real model quality and quotas are unverified until the evaluation runs on the labelled set.
 
 [Extraction worker](../../services/extraction-worker/README.md)

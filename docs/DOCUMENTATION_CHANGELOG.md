@@ -1,5 +1,9 @@
 # Documentation change history
 
+## 0.5.1 · 2026-12-10 · Task 3.16 meeting summary
+
+Added the meeting summary step to the extraction worker for [FR-028](requirements/SRS.md#fr-028): overview, topics and next steps in Arabic or English, `auto` language by Arabic and English letter count with Arabic winning ties, approximately 12,000-character parts with one model call per part, and removal of any topic or next step without a valid evidence line. The prompt is versioned `tm-summary-1`. Set FR-028 to Implemented in the [traceability matrix](requirements/TRACEABILITY.md#task-316--meeting-summary), updated the [extraction worker README](../services/extraction-worker/README.md#summarize-a-meeting) and the ADR 020 consequences. Requirement wording is unchanged. Evidence is the local worker test suite with scripted replies. Wiring the FR-018 summary-language setting, the app view, a CLI command and real model output remain pending.
+
 ## 0.4.0 · 2026-12-10 · Task 2.23 cumulative two-laptop acceptance
 
 Added the Phase 2 implementation and verification matrix, local platform runners, a disposable shared meeting, and a physical protocol for both laptops. The protocol extends acceptance evidence for FR-008, FR-009, FR-021 through FR-025 and NFR-001 while distinguishing standalone stages from production integration. Physical acceptance remains pending until both operating systems report results at the shared revision. [Protocol and Windows handoff](development/TWO_LAPTOP_ACCEPTANCE.md)
