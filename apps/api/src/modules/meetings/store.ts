@@ -8,7 +8,7 @@ import type {
   MeetingTransition,
   OwnAttendance,
 } from '@tracemate/contracts';
-import { and, asc, eq, gt, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray, sql } from 'drizzle-orm';
 import type { ApiDatabase } from '../../db/connection.js';
 import {
   consentNotices,
@@ -427,7 +427,8 @@ export function recordConsent(
           .where(
             and(
               eq(recordingSessions.participantId, participantId),
-              eq(recordingSessions.status, 'open'),
+              // A sealed session is quarantined too (Task 3.2, ADR 030).
+              inArray(recordingSessions.status, ['open', 'finalized']),
             ),
           );
       }
