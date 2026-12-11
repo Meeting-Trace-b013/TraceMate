@@ -294,6 +294,29 @@ describe('journal behavior', () => {
     ).toEqual({ upload_state: 'uploaded' });
   });
 
+  it('reports the latest receipt time as lastUploadedAt (Task 3.8)', () => {
+    db.exec(session(a, '2026-12-10T10:00:00Z'));
+    db.exec(chunk(a, 0, 'x/0.flac'));
+    db.exec(chunk(a, 1, 'x/1.flac'));
+    const times = [
+      '2026-12-10T10:00:00.000Z',
+      '2026-12-10T10:00:05.000Z',
+      '2026-12-10T10:00:09.000Z',
+    ];
+    const journal = createUploadJournal(db, root, () => times.shift()!);
+    journal.enqueue(origin, userId);
+    const id = {
+      apiOrigin: origin,
+      accountId: userId,
+      meetingId,
+      participantId,
+    };
+    expect(journal.counts(id).lastUploadedAt).toBeNull();
+    journal.markUploaded({ sessionId: a, sequence: 0 }, null);
+    journal.markUploaded({ sessionId: a, sequence: 1 }, null);
+    expect(journal.counts(id).lastUploadedAt).toBe('2026-12-10T10:00:09.000Z');
+  });
+
   it('keeps a withdrawal hold over a later decline, and clears holds on a newer grant', () => {
     const journal = createUploadJournal(db, root);
     const id = { apiOrigin: origin, accountId: userId, meetingId };

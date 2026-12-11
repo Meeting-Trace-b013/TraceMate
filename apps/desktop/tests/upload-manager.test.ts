@@ -1404,6 +1404,7 @@ describe('upload manager', () => {
       expect(text).not.toMatch(/authorization|x-chunk/iu);
       expect(Object.keys(await manager.status(scopeInput)).sort()).toEqual([
         'failed',
+        'lastUploadedAt',
         'meetingId',
         'participantId',
         'phase',

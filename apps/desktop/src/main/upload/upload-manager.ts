@@ -352,6 +352,7 @@ export function createUploadManager(
       stalled,
       reason,
       retryInMs: state?.timerAt ? Math.max(0, state.timerAt - now()) : null,
+      lastUploadedAt: counts.lastUploadedAt,
     };
   }
 

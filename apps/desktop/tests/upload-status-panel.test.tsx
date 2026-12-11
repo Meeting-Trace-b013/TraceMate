@@ -6,6 +6,8 @@ import { createRoot, type Root } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  isFullyUploaded,
+  reasonCopy,
   UploadStatusPanel,
   UploadStatusView,
   uploadMessage,
@@ -33,10 +35,11 @@ const html = (value: UploadStatus) =>
   renderToStaticMarkup(<UploadStatusView status={value} onRetry={() => {}} />);
 
 describe('upload status messages', () => {
-  it('shows nothing before any audio is saved and for an idle queue with nothing to say', () => {
+  it('shows nothing before any audio is saved', () => {
     expect(html(base)).toBe('');
+    // Task 3.8: an idle queue with chunks still unsent says nothing new.
     expect(
-      uploadMessage(status({ phase: 'idle', waiting: 0, uploaded: 5 })),
+      uploadMessage(status({ phase: 'idle', waiting: 0, uploaded: 4 })),
     ).toBeNull();
   });
 
@@ -45,7 +48,8 @@ describe('upload status messages', () => {
     expect(markup).toContain('<dt>Saved</dt><dd>5</dd>');
     expect(markup).toContain('<dt>Uploaded</dt><dd>3</dd>');
     expect(markup).toContain('<dt>Waiting</dt><dd>2</dd>');
-    expect(markup).not.toContain('Not uploaded');
+    // Task 3.8 shows the not-uploaded count at zero too.
+    expect(markup).toContain('<dt>Not uploaded</dt><dd>0</dd>');
     // Counts are not inside role=status or role=alert, so a changing count is
     // never announced.
     const live = [
@@ -181,6 +185,153 @@ describe('upload status messages', () => {
     host.dir = 'rtl';
     host.innerHTML = markup;
     expect(host.querySelector('.upload-counts dd')?.textContent).toBe('5');
+  });
+});
+
+describe('richer upload status (Task 3.8)', () => {
+  const allReasons = Object.keys(reasonCopy) as UploadReason[];
+
+  it('has what happened and a plain next step for every reason code', () => {
+    expect(allReasons.sort()).toEqual(
+      [
+        'offline',
+        'server_unavailable',
+        'server_busy',
+        'signed_out',
+        'consent_change_pending',
+        'consent_not_current',
+        'consent_withdrawn',
+        'consent_reference_missing',
+        'not_permitted',
+        'window_closed',
+        'meeting_not_live',
+        'session_conflict',
+        'session_unknown',
+        'timing_rejected',
+        'invalid_audio',
+        'chunk_conflict',
+        'rejected',
+        'file_missing',
+        'file_corrupt',
+      ].sort(),
+    );
+    for (const reason of allReasons) {
+      const { text, next } = reasonCopy[reason];
+      expect(text.length).toBeGreaterThan(20);
+      expect(next.length).toBeGreaterThan(10);
+      // No number reaches the live region, so a count is never announced.
+      expect(next).not.toMatch(/\d/u);
+      expect(text).not.toMatch(/\d/u);
+    }
+  });
+
+  it.each([
+    ['offline', 'offline', /Check your network connection/u],
+    ['blocked', 'signed_out', /Sign in with the same account/u],
+    ['blocked', 'consent_withdrawn', /Your choice is respected/u],
+    ['blocked', 'timing_rejected', /clock to update automatically/u],
+    ['blocked', 'session_conflict', /Ask your project leader/u],
+    ['blocked', 'consent_reference_missing', /Ask your project leader/u],
+    ['failed', 'file_missing', /Do not move or delete files/u],
+  ] as const)('%s with %s shows its next step', (phase, reason, step) => {
+    const markup = html(status({ phase, reason, failed: 1 }));
+    expect(markup).toMatch(step);
+    expect(markup).toContain('Next step:');
+  });
+
+  it('gives a stall its own next step', () => {
+    const message = uploadMessage(
+      status({
+        phase: 'retrying',
+        stalled: true,
+        reason: 'server_unavailable',
+      }),
+    )!;
+    expect(message.next).toMatch(/Retry now/u);
+  });
+
+  it('says clearly when everything on this computer is uploaded', () => {
+    const done = status({ phase: 'idle', saved: 6, uploaded: 6, waiting: 0 });
+    expect(isFullyUploaded(done)).toBe(true);
+    const message = uploadMessage(done)!;
+    expect(message).toMatchObject({
+      label: 'All uploaded',
+      urgent: false,
+      canRetry: false,
+    });
+    expect(message.text).toBe(
+      'Everything recorded on this computer for this meeting is uploaded.',
+    );
+    expect(html(done)).toMatch(
+      /<div role="status"[^>]*><p dir="auto"><strong>All uploaded\./u,
+    );
+    // Not while anything is waiting or failed, and not before anything saved.
+    for (const over of [
+      { waiting: 1, uploaded: 5 },
+      { failed: 1, uploaded: 5 },
+      { saved: 0, uploaded: 0 },
+    ])
+      expect(
+        isFullyUploaded({
+          ...status({ phase: 'idle', saved: 6, uploaded: 6, waiting: 0 }),
+          ...over,
+        }),
+      ).toBe(false);
+  });
+
+  it('shows the last successful upload and the next try outside the live regions', () => {
+    const lastUploadedAt = '2026-12-11T10:00:00.000Z';
+    const receivedAt = Date.parse('2026-12-11T10:01:00.000Z');
+    const markup = renderToStaticMarkup(
+      <UploadStatusView
+        status={status({
+          phase: 'retrying',
+          reason: 'server_busy',
+          retryInMs: 8_000,
+          lastUploadedAt,
+        })}
+        onRetry={() => {}}
+        receivedAt={receivedAt}
+      />,
+    );
+    expect(markup).toContain('<dt>Last upload</dt>');
+    expect(markup).toContain(`<time dateTime="${lastUploadedAt}">`);
+    expect(markup).toContain('<dt>Next try</dt>');
+    expect(markup).toContain('<time dateTime="2026-12-11T10:01:08.000Z">');
+    const live = [
+      ...markup.matchAll(/<div role="(?:status|alert)"[^>]*>(.*?)<\/div>/gu),
+    ];
+    for (const [, inner] of live) expect(inner).not.toMatch(/<time|\d/u);
+  });
+
+  it('says None yet before any upload and hides the next try when nothing waits', () => {
+    const markup = html(
+      status({
+        phase: 'blocked',
+        reason: 'window_closed',
+        waiting: 0,
+        failed: 2,
+        retryInMs: null,
+      }),
+    );
+    expect(markup).toContain('<dt>Last upload</dt><dd>None yet</dd>');
+    expect(markup).not.toContain('Next try');
+  });
+
+  it('gives the renderer counts, times and a reason code only', () => {
+    expect(Object.keys(base).sort()).toEqual([
+      'failed',
+      'lastUploadedAt',
+      'meetingId',
+      'participantId',
+      'phase',
+      'reason',
+      'retryInMs',
+      'saved',
+      'stalled',
+      'uploaded',
+      'waiting',
+    ]);
   });
 });
 

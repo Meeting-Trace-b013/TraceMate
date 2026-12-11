@@ -71,6 +71,8 @@ export interface UploadCounts {
   headError: UploadReason | null;
   /** The code of the most recent permanently failed chunk. */
   failedReason: UploadReason | null;
+  /** When this computer last recorded a server receipt (ISO 8601), if ever. */
+  lastUploadedAt: string | null;
 }
 
 export type VerifiedChunk =
@@ -579,7 +581,8 @@ export function createUploadJournal(
           `SELECT
              COUNT(*) AS saved,
              COUNT(*) FILTER (WHERE u.state = 'uploaded' OR (u.state IS NULL AND c.upload_state = 'uploaded')) AS uploaded,
-             COUNT(*) FILTER (WHERE u.state = 'failed') AS failed
+             COUNT(*) FILTER (WHERE u.state = 'failed') AS failed,
+             MAX(u.uploaded_at) AS last_uploaded_at
            FROM recording_chunks c
            JOIN recording_sessions s ON s.id = c.session_id
            LEFT JOIN upload_chunks u ON u.session_id = c.session_id AND u.sequence = c.sequence
@@ -614,6 +617,10 @@ export function createUploadJournal(
         failedReason: lastFailed
           ? (text(lastFailed.failed_reason) as UploadReason)
           : null,
+        lastUploadedAt:
+          typeof row?.last_uploaded_at === 'string'
+            ? row.last_uploaded_at
+            : null,
       };
     },
 

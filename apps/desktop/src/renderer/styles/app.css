@@ -924,3 +924,30 @@ button.link:hover:not(:disabled) {
   margin: 0;
 }
 
+/* Richer upload status (Task 3.8). Times sit outside the live regions. */
+.upload-times {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1.25rem;
+  margin: 0 0 0.5rem;
+  font-size: 0.8125rem;
+}
+
+.upload-times div {
+  display: flex;
+  gap: 0.4rem;
+}
+
+.upload-times dt {
+  color: var(--muted);
+}
+
+.upload-times dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.upload-message[data-phase='idle'] {
+  border-inline-start: 0.35rem solid #73dcac;
+  padding-inline-start: 0.5rem;
+}
