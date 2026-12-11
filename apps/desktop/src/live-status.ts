@@ -14,6 +14,33 @@ import type {
   PauseReason,
 } from '@tracemate/contracts';
 
+/**
+ * Every wire pause reason, as a record so a new `PauseReason` value fails to
+ * compile until it is listed here and labelled (live-status-labels.ts).
+ */
+const knownPauseReasons: Record<PauseReason, true> = {
+  mute_detected: true,
+  mute_unavailable: true,
+  manual: true,
+  device_interrupted: true,
+  permission_lost: true,
+};
+
+/**
+ * A pause reason as the leader's panel holds it (Task 3.9). `other` stands for
+ * a code this desktop does not know yet, such as one a newer API adds. The raw
+ * code never reaches the renderer.
+ */
+export type LivePauseReason = PauseReason | 'other';
+
+export function toLivePauseReason(value: unknown): LivePauseReason | null {
+  if (value === null || value === undefined) return null;
+  return typeof value === 'string' &&
+    Object.prototype.hasOwnProperty.call(knownPauseReasons, value)
+    ? (value as PauseReason)
+    : 'other';
+}
+
 /** `not_reported` is a participant whose laptop has never reported. */
 export type RecorderStatusKey =
   'recording' | 'paused' | 'idle' | 'no_signal' | 'not_reported';
@@ -31,9 +58,10 @@ export interface LiveStatusRow {
   conferenceApp: ConferenceApp | null;
   recorder: RecorderStatusKey;
   /**
-   * Kept for Task 3.9, which shows it to the leader. Task 3.8 never renders it.
+   * Why the recorder is paused, shown to the leader next to "Paused" (Task
+   * 3.9). Always null unless `recorder` is `paused`.
    */
-  pauseReason: PauseReason | null;
+  pauseReason: LivePauseReason | null;
   muteMode: MuteMode | null;
   /** The latest reported counts, or null when nothing was ever reported. */
   counts: LiveStatusCounts | null;
@@ -100,8 +128,12 @@ export function toLiveStatusRow(
   return {
     ...base,
     recorder: presence.status,
-    // The server sends a reason only with paused (ADR 028).
-    pauseReason: presence.status === 'paused' ? presence.pauseReason : null,
+    // The server sends a reason only with paused (ADR 028). Any other status
+    // drops a reason, so a stale one can never be shown.
+    pauseReason:
+      presence.status === 'paused'
+        ? toLivePauseReason(presence.pauseReason)
+        : null,
     muteMode: presence.muteMode,
     counts: {
       saved: presence.chunksSaved,
@@ -129,6 +161,12 @@ export function sortLiveStatusRows(rows: LiveStatusRow[]): LiveStatusRow[] {
 export interface LiveStatusSummary {
   recording: number;
   paused: number;
+  /**
+   * Paused rows by reason, in a fixed order, zero buckets left out (Task 3.9).
+   * A paused row without a reason is counted in `paused` only; the server
+   * always sends one, so this does not happen in practice.
+   */
+  pausedByReason: { reason: LivePauseReason; count: number }[];
   idle: number;
   noSignal: number;
   notReported: number;
@@ -141,10 +179,22 @@ export interface LiveStatusSummary {
   waitingUploads: number;
 }
 
+/** The order of the paused breakdown: the most common and actionable first. */
+export const pauseReasonOrder: readonly LivePauseReason[] = [
+  'mute_detected',
+  'manual',
+  'mute_unavailable',
+  'device_interrupted',
+  'permission_lost',
+  'other',
+];
+
 export function summarizeLiveStatus(rows: LiveStatusRow[]): LiveStatusSummary {
+  const byReason = new Map<LivePauseReason, number>();
   const summary: LiveStatusSummary = {
     recording: 0,
     paused: 0,
+    pausedByReason: [],
     idle: 0,
     noSignal: 0,
     notReported: 0,
@@ -158,6 +208,11 @@ export function summarizeLiveStatus(rows: LiveStatusRow[]): LiveStatusSummary {
         break;
       case 'paused':
         summary.paused += 1;
+        if (row.pauseReason)
+          byReason.set(
+            row.pauseReason,
+            (byReason.get(row.pauseReason) ?? 0) + 1,
+          );
         break;
       case 'idle':
         summary.idle += 1;
@@ -174,5 +229,9 @@ export function summarizeLiveStatus(rows: LiveStatusRow[]): LiveStatusSummary {
       summary.waitingUploads += row.counts.waiting;
     }
   }
+  summary.pausedByReason = pauseReasonOrder.flatMap((reason) => {
+    const count = byReason.get(reason) ?? 0;
+    return count > 0 ? [{ reason, count }] : [];
+  });
   return summary;
 }

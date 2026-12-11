@@ -19,6 +19,8 @@ import {
   canSeeLiveStatus,
   conferenceAppLabel,
   consentLabels,
+  pauseReasonCopy,
+  pauseReasonText,
   recorderStatusLabels,
   reportAgeLabel,
   summaryCountsText,
@@ -82,6 +84,30 @@ describe('live status row mapping', () => {
       expect(row.pauseReason).toBe(reason);
     },
   );
+
+  it.each(['recording', 'idle', 'no_signal'] as const)(
+    'drops a stale pause reason from a %s row (Task 3.9)',
+    (status) => {
+      const row = toLiveStatusRow(
+        participant({
+          recorderPresence: presence({ status, pauseReason: 'manual' }),
+        }),
+      );
+      expect(row.pauseReason).toBeNull();
+    },
+  );
+
+  it('turns a reason this version does not know into "other", never the code (Task 3.9)', () => {
+    const row = toLiveStatusRow(
+      participant({
+        recorderPresence: presence({
+          status: 'paused',
+          pauseReason: 'coffee_break' as PauseReason,
+        }),
+      }),
+    );
+    expect(row.pauseReason).toBe('other');
+  });
 
   it('maps a participant who never reported to Not reported yet, not No signal', () => {
     expect(toLiveStatusRow(participant({ recorderPresence: null }))).toEqual({
@@ -147,11 +173,40 @@ describe('live status summary', () => {
       idle: 1,
       noSignal: 1,
       notReported: 2,
+      pausedByReason: [{ reason: 'manual', count: 1 }],
       reportingLaptops: 5,
       waitingUploads: 2 + 3 + 0 + 1 + 4,
     });
     expect(summaryCountsText(summarizeLiveStatus(rows))).toBe(
-      '2 recording, 1 paused, 1 idle, 1 no signal, 2 not reported yet',
+      '2 recording, 1 paused (1 by participant), 1 idle, 1 no signal, 2 not reported yet',
+    );
+  });
+
+  it('orders the paused breakdown and leaves out empty reasons (Task 3.9)', () => {
+    const paused = (pauseReason: string) =>
+      toLiveStatusRow(
+        participant({
+          recorderPresence: presence({
+            status: 'paused',
+            pauseReason: pauseReason as PauseReason,
+          }),
+        }),
+      );
+    const summary = summarizeLiveStatus([
+      paused('manual'),
+      paused('mute_detected'),
+      paused('permission_lost'),
+      paused('mute_detected'),
+      paused('later_code'),
+    ]);
+    expect(summary.pausedByReason).toEqual([
+      { reason: 'mute_detected', count: 2 },
+      { reason: 'manual', count: 1 },
+      { reason: 'permission_lost', count: 1 },
+      { reason: 'other', count: 1 },
+    ]);
+    expect(summaryCountsText(summary)).toBe(
+      '0 recording, 5 paused (2 muted, 1 by participant, 1 permission lost or unverified, 1 other reason), 0 idle, 0 no signal, 0 not reported yet',
     );
   });
 
@@ -167,6 +222,7 @@ describe('live status summary', () => {
       idle: 0,
       noSignal: 0,
       notReported: 0,
+      pausedByReason: [],
       reportingLaptops: 0,
       waitingUploads: 0,
     });
@@ -181,6 +237,61 @@ describe('live status labels', () => {
       idle: 'Idle',
       no_signal: 'No signal',
       not_reported: 'Not reported yet',
+    });
+  });
+
+  it.each<[PauseReason, string, string]>([
+    ['mute_detected', 'Muted', 'muted'],
+    ['mute_unavailable', 'Mute status unknown', 'mute status unknown'],
+    ['manual', 'By participant', 'by participant'],
+    [
+      'device_interrupted',
+      'Microphone disconnected',
+      'microphone disconnected',
+    ],
+    [
+      'permission_lost',
+      'Recording permission lost or can’t be verified',
+      'permission lost or unverified',
+    ],
+  ])(
+    'words the pause reason %s for the leader (Task 3.9)',
+    (reason, label, summary) => {
+      const copy = pauseReasonText(reason);
+      expect(copy.label).toBe(label);
+      expect(copy.summary).toBe(summary);
+      expect(copy.hint).toMatch(/Ask /u);
+      expect(`${copy.label} ${copy.hint}`).not.toContain(reason);
+    },
+  );
+
+  it('has words for exactly the contract pause reasons', () => {
+    expect(Object.keys(pauseReasonCopy).sort()).toEqual(
+      [...pauseReasons].sort(),
+    );
+  });
+
+  it('does not claim which mute check fired', () => {
+    expect(pauseReasonCopy.mute_detected.label).toBe('Muted');
+    expect(pauseReasonCopy.mute_detected.label).not.toMatch(
+      /Zoom|Teams|Meet|app|microphone/iu,
+    );
+  });
+
+  // ADR 028 proposal 1: the desktop sends permission_lost both when microphone
+  // or consent permission is really lost and for its authorization_unavailable
+  // (the consent check could not be confirmed). The words must hold for both.
+  it('words permission_lost so it also covers an unverifiable authorization', () => {
+    const copy = pauseReasonCopy.permission_lost;
+    expect(copy.label).toMatch(/lost or can’t be verified/u);
+    expect(copy.hint).toMatch(/lost, or could not confirm/u);
+    expect(copy.hint).toMatch(/connection/u);
+  });
+
+  it('has a neutral fallback for a reason it does not know', () => {
+    expect(pauseReasonText('other')).toMatchObject({
+      label: 'Other reason',
+      summary: 'other reason',
     });
   });
 
@@ -249,11 +360,11 @@ describe('participant list validation for the panel', () => {
       { recorderPresence: presence({ status: 'gone' as never }) },
     ],
     [
-      'an unknown pause reason',
+      'a malformed pause reason',
       {
         recorderPresence: presence({
           status: 'paused',
-          pauseReason: 'nap' as never,
+          pauseReason: 'Not a code!' as never,
         }),
       },
     ],
@@ -271,6 +382,20 @@ describe('participant list validation for the panel', () => {
     expect(
       isListedParticipant({ ...valid, ...over } as MeetingParticipant),
     ).toBe(false);
+  });
+
+  // Task 3.9: a well-formed code from a newer API is accepted (and shown as
+  // "Other reason") instead of failing the whole page and stopping the panel.
+  it('accepts a pause reason from a newer API', () => {
+    expect(
+      isListedParticipant({
+        ...valid,
+        recorderPresence: presence({
+          status: 'paused',
+          pauseReason: 'nap' as never,
+        }),
+      }),
+    ).toBe(true);
   });
 
   it('still lets the join flow read a participant from an older API without a name', () => {

@@ -184,14 +184,26 @@ function isCount(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 }
 
+/**
+ * A pause reason code: one this desktop knows, or a well-formed code a newer
+ * API may add. The panel shows an unknown one as "other reason" (Task 3.9)
+ * instead of treating the whole list as unreadable.
+ */
+function isPauseReasonCode(value: unknown): boolean {
+  return (
+    isOneOf(pauseReasons, value) ||
+    (isString(value) && /^[a-z][a-z0-9_]{0,63}$/u.test(value))
+  );
+}
+
 /** The full presence shape (ADR 028). `paused` needs a reason. */
 export function isRecorderPresence(value: unknown): value is RecorderPresence {
   if (!isObject(value)) return false;
   const status = value.status;
   const reasonOk =
     status === 'paused'
-      ? isOneOf(pauseReasons, value.pauseReason)
-      : value.pauseReason === null || isOneOf(pauseReasons, value.pauseReason);
+      ? isPauseReasonCode(value.pauseReason)
+      : value.pauseReason === null || isPauseReasonCode(value.pauseReason);
   return (
     isOneOf(['idle', 'recording', 'paused', 'no_signal'] as const, status) &&
     reasonOk &&
