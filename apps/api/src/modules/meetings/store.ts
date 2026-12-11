@@ -15,6 +15,7 @@ import {
   consentRecords,
   meetings,
   participants,
+  recorderPresence,
   recordingSessions,
 } from '../../db/schema.js';
 import {
@@ -24,6 +25,7 @@ import {
   type Outcome,
 } from '../idempotency.js';
 import { pageSize } from '../projects/inputs.js';
+import { derivePresence, readPresence } from './presence.js';
 
 const noticeVersion = 'recording-v1';
 
@@ -47,6 +49,8 @@ function toMeeting(row: typeof meetings.$inferSelect): Meeting {
 
 function toParticipant(
   row: typeof participants.$inferSelect,
+  presence: typeof recorderPresence.$inferSelect | null,
+  nowMs: number,
 ): MeetingParticipant {
   return {
     id: row.id,
@@ -55,7 +59,7 @@ function toParticipant(
     joinedAt: row.joinedAt.toISOString(),
     conferenceApp: row.conferenceApp,
     consentState: row.consentState,
-    recorderPresence: null,
+    recorderPresence: derivePresence(presence, nowMs),
   };
 }
 
@@ -97,9 +101,14 @@ export async function getOwnAttendance(
   id: string,
   projectId: string,
   userId: string,
+  nowMs: number,
 ): Promise<OwnAttendance | undefined> {
   const [row] = await database
-    .select({ meetingStatus: meetings.status, participant: participants })
+    .select({
+      meetingStatus: meetings.status,
+      participant: participants,
+      presence: recorderPresence,
+    })
     .from(meetings)
     .leftJoin(
       participants,
@@ -109,11 +118,17 @@ export async function getOwnAttendance(
         eq(participants.userId, userId),
       ),
     )
+    .leftJoin(
+      recorderPresence,
+      eq(recorderPresence.participantId, participants.id),
+    )
     .where(meetingScope(id, projectId));
   if (!row) return undefined;
   return {
     meetingStatus: row.meetingStatus,
-    participant: row.participant ? toParticipant(row.participant) : null,
+    participant: row.participant
+      ? toParticipant(row.participant, row.presence, nowMs)
+      : null,
   };
 }
 
@@ -217,6 +232,7 @@ export function joinMeeting(
   projectId: string,
   userId: string,
   conferenceApp: ConferenceApp,
+  nowMs: number,
 ): Promise<Outcome<MeetingParticipant>> {
   return database.transaction(async (tx) => {
     const [meeting] = await tx
@@ -245,11 +261,24 @@ export function joinMeeting(
         })
         .returning();
       if (created)
-        return { kind: 'success', status: 201, body: toParticipant(created) };
+        return {
+          kind: 'success',
+          status: 201,
+          body: toParticipant(created, null, nowMs),
+        };
     }
     const [existing] = await tx.select().from(participants).where(scope);
-    if (existing)
-      return { kind: 'success', status: 200, body: toParticipant(existing) };
+    if (existing) {
+      const presence = await readPresence(tx, existing.id, nowMs);
+      return {
+        kind: 'success',
+        status: 200,
+        body: {
+          ...toParticipant(existing, null, nowMs),
+          recorderPresence: presence,
+        },
+      };
+    }
     return notLive();
   });
 }
@@ -260,10 +289,15 @@ export async function listParticipants(
   projectId: string,
   after: string | null,
   encodeNext: (id: string) => string,
+  nowMs: number,
 ) {
   const rows = await database
-    .select()
+    .select({ participant: participants, presence: recorderPresence })
     .from(participants)
+    .leftJoin(
+      recorderPresence,
+      eq(recorderPresence.participantId, participants.id),
+    )
     .where(
       and(
         eq(participants.meetingId, meetingId),
@@ -273,7 +307,9 @@ export async function listParticipants(
     )
     .orderBy(asc(participants.id))
     .limit(pageSize + 1);
-  const items = rows.slice(0, pageSize).map(toParticipant);
+  const items = rows
+    .slice(0, pageSize)
+    .map((row) => toParticipant(row.participant, row.presence, nowMs));
   const last = items.at(-1);
   return {
     items,

@@ -56,3 +56,5 @@ Project settings use the existing fields: speech language (`arabic`, `english`, 
 [Database design](../architecture/DATABASE_DESIGN.md), [API contract](../api/CONTRACT_NOTES.md#projects-and-membership), [authorization module](../../apps/api/src/modules/projects/), [integration suite](../../apps/api/tests/projects.integration.ts)
 
 Task 2.5 adds `recordings.writeOwn` for all four project roles. Each write also checks ownership of the attendance and current matching recording consent. [ADR 018](018-audio-chunk-intake.md)
+
+Task 3.3 adds `presence.reportOwn` for all four project roles. The route has no participant ID, so it writes only the caller's own attendance, and it also checks current granted consent and a live meeting. Presence is read by owners and leaders through `attendance.read` and by each participant through `meetings.join`. [ADR 028](028-recorder-presence.md)

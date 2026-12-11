@@ -72,7 +72,7 @@ flowchart LR
   Det --> Policy["Recording policy"]
 ```
 
-While participating, the client reports presence every five seconds. The server derives No signal after twenty seconds without a heartbeat. Recorder presence and mute policy are separate from meeting state, recording manifest state and upload coverage. SQLite logs sessions, chunk metadata, upload receipts and pause/resume events. Capture finishes the open chunk on orderly quit. Crash recovery marks the local session Interrupted, restarts eligible transfers and leaves the microphone idle. [ADR 004](../decisions/004-local-recovery.md)
+While participating, the client reports presence every five seconds and at once when its status or pause reason changes (Task 3.3, [ADR 028](../decisions/028-recorder-presence.md)). Electron main sends it and the renderer does not. The server stores the latest report per participant with its own receive time and derives No signal when a report is more than twenty seconds old, without a background job. Owners and leaders read it on the participant list. Recorder presence and mute policy are separate from meeting state, recording manifest state and upload coverage. SQLite logs sessions, chunk metadata, upload receipts and pause/resume events. Capture finishes the open chunk on orderly quit. Crash recovery marks the local session Interrupted, restarts eligible transfers and leaves the microphone idle. [ADR 004](../decisions/004-local-recovery.md)
 
 ### Capture and audio formats
 

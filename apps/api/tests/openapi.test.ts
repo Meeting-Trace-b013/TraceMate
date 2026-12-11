@@ -329,6 +329,7 @@ describe('v1 design contracts', () => {
       'recordConsent',
       'openRecordingSession',
       'uploadAudioChunk',
+      'reportRecordingPresence',
     ]);
     for (const [path, resource] of Object.entries(api.paths ?? {})) {
       for (const method of ['get', 'post', 'put', 'patch', 'delete'] as const) {
@@ -567,6 +568,35 @@ describe('v1 design contracts', () => {
         status: 'no_signal',
       }),
     ).toBe(false);
+  });
+
+  it('keeps raw mute text and device details out of a heartbeat (Task 3.3)', () => {
+    const recording = {
+      ...pausedHeartbeat,
+      status: 'recording',
+      pauseReason: null,
+    };
+    expect(validate('RecordingHeartbeat', recording)).toBe(true);
+    for (const extra of [
+      { buttonText: 'Unmute (Ctrl+D)' },
+      { deviceLabel: 'Realtek Microphone' },
+      { lastHeartbeatAt: now },
+    ])
+      expect(validate('RecordingHeartbeat', { ...recording, ...extra })).toBe(
+        false,
+      );
+    for (const status of ['idle', 'recording', 'paused'] as const) {
+      expect(validate('RecorderPresence', { ...pausedPresence, status })).toBe(
+        true,
+      );
+    }
+    expect(
+      validate('RecorderPresence', {
+        ...pausedPresence,
+        status: 'no_signal',
+        pauseReason: null,
+      }),
+    ).toBe(true);
   });
 
   it('requires a missing-evidence warning on pending candidates without references', () => {

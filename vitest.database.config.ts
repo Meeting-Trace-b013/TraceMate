@@ -6,6 +6,7 @@ export default defineConfig({
       'apps/api/tests/database.integration.ts',
       'apps/api/tests/projects.integration.ts',
       'apps/api/tests/meetings.integration.ts',
+      'apps/api/tests/presence.integration.ts',
       'apps/api/tests/recordings.integration.ts',
     ],
   },

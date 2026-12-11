@@ -1,6 +1,6 @@
 # Design decisions
 
-The [November 30 Features specification](../requirements/TraceMate-Features-2026-11-30.pdf) and the approved current stack determine scope. **Accepted** records approved behavior with its source. **Proposed** records a design to validate. **Deferred** leaves a decision open. **Superseded** identifies a retired proposal and its replacement. Delivery and verification are tracked separately. The tracked register uses ADRs 001–027. The external D1–D12 identifiers were unavailable and have no inferred mapping.
+The [November 30 Features specification](../requirements/TraceMate-Features-2026-11-30.pdf) and the approved current stack determine scope. **Accepted** records approved behavior with its source. **Proposed** records a design to validate. **Deferred** leaves a decision open. **Superseded** identifies a retired proposal and its replacement. Delivery and verification are tracked separately. The tracked register uses ADRs 001–028. The external D1–D12 identifiers were unavailable and have no inferred mapping.
 
 | ADR | Decision                                                                    | Status                                          |
 | --- | --------------------------------------------------------------------------- | ----------------------------------------------- |
@@ -31,6 +31,7 @@ The [November 30 Features specification](../requirements/TraceMate-Features-2026
 | 025 | [Unknown mute notice and participant override](025-unknown-mute-notice.md)  | Implemented for Task 2.14; scope rules proposed |
 | 026 | [Browser extension prototype and local link](026-browser-extension-link.md) | Implemented for Task 2.15; rules proposed       |
 | 027 | [Upload queue with retry and resume](027-upload-queue.md)                   | Implemented for Task 3.6; rules proposed        |
+| 028 | [Live recorder presence](028-recorder-presence.md)                          | Implemented for Task 3.3; rules proposed        |
 
 The approved source settles functional behavior. A merged draft or passing contract test supplies no evidence of working recording, model quality or desktop support. The former manual-only demo proposal, earlier WebM transport example and older leader-upload or meeting-bot PoCs are historical. The current main API uses Node.js and Fastify. [Stack and verification](../architecture/overview.md)
 

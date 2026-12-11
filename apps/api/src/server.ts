@@ -6,6 +6,7 @@ import { createDatabase, type ApiDatabase } from './db/connection.js';
 import { registerAuthentication } from './modules/auth/http.js';
 import { loadSigningKey } from './modules/auth/signing-key.js';
 import { registerMeetings } from './modules/meetings/http.js';
+import type { Clock } from './modules/meetings/presence.js';
 import { registerProjects } from './modules/projects/http.js';
 import { registerRecordings } from './modules/recordings/http.js';
 import { registerErrorHandling } from './plugins/error-handling.js';
@@ -20,7 +21,15 @@ declare module 'fastify' {
   }
 }
 
-export function buildServer(config = readApiConfig()) {
+export interface ServerOptions {
+  /** Replaces the wall clock for recorder presence. Tests move time with it. */
+  clock?: Clock;
+}
+
+export function buildServer(
+  config = readApiConfig(),
+  options: ServerOptions = {},
+) {
   const app = Fastify({
     logger: {
       level: config.logLevel,
@@ -55,7 +64,7 @@ export function buildServer(config = readApiConfig()) {
   const signingKey = database ? loadSigningKey(config.signingKey) : undefined;
   registerAuthentication(app, database, signingKey);
   registerProjects(app, database);
-  registerMeetings(app, database, signingKey);
+  registerMeetings(app, database, signingKey, options.clock);
   const closeRecordings = registerRecordings(
     app,
     database,
