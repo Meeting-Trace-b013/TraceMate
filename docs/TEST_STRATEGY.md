@@ -776,7 +776,7 @@ Record the Windows version, microphone, app commit and each result. **Not run in
 
 ## Recorder presence (Task 3.3)
 
-[ADR 028](decisions/028-recorder-presence.md) records the design. Status: **implemented. Verified by automated tests and by PowerShell steps against a real API on one Windows laptop. Not verified** with a leader panel (Task 3.8), a physical microphone through the desktop, two laptops, macOS or hosted CI.
+[ADR 028](decisions/028-recorder-presence.md) records the design. Status: **implemented. Verified by automated tests, by PowerShell steps against a real API and by the desktop table in step 6, all on one Windows laptop. Not verified** with a leader panel (Task 3.8), the connection-loss check, two laptops, macOS or hosted CI.
 
 ### Automated checks
 
@@ -795,7 +795,7 @@ Run on Windows 11 with Node 24, PostgreSQL 17 in Docker on host port 5433. `npm 
 
 ### Manual Windows steps
 
-Written for Windows PowerShell 5.1, and the API steps (2 to 5) ran as written on 2026-12-11 against an API on a scratch database. Steps 6 and 7 use the desktop and were **not run** by the author. Open each new PowerShell window in the repository root.
+Written for Windows PowerShell 5.1, and the API steps (2 to 5) ran as written on 2026-12-11 against an API on a scratch database. The maintainer ran the desktop table in step 6 on one Windows laptop on 2026-12-11 and reported that every row matched. The author did not run it, and the microphone model was not recorded. The connection-loss check in step 6 was not reported. Open each new PowerShell window in the repository root.
 
 1. **Setup.** Use a separate database so cleanup is one command. In window 1:
 
@@ -982,7 +982,7 @@ Written for Windows PowerShell 5.1, and the API steps (2 to 5) ran as written on
 
    Nothing else changed. `npm run infra:down` stops PostgreSQL and Redis if you want them off.
 
-Record the Windows version, microphone, commit and each result. **Not run in this task:** steps 6 and 7 through the desktop with a physical microphone, the same on macOS, two laptops, a screen reader and hosted CI. The [Electron visual verification](design/VISUAL_VERIFICATION.md) does not apply, because no renderer screen changed.
+Record the Windows version, microphone, commit and each result. **Not run or not reported:** the connection-loss check in step 6, the same steps on macOS, two laptops, a screen reader and hosted CI. The [Electron visual verification](design/VISUAL_VERIFICATION.md) does not apply, because no renderer screen changed.
 
 ## Smart Mute platform verification
 
