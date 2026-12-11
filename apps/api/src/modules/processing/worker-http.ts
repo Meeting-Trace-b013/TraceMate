@@ -14,7 +14,7 @@ import {
   readChunkForJob,
   type AudioReadHooks,
 } from './audio-read.js';
-import { isRetryableLockError } from './store.js';
+import { isRetryableLockError, isStatementTimeout } from './store.js';
 import { isProcessingStage } from './state.js';
 import {
   claimJob,
@@ -133,7 +133,10 @@ export function buildWorkerApi(
           'The worker request is invalid.',
         );
       request.log.error('Worker request failed.');
-      if (isRetryableLockError(error)) reply.header('retry-after', '2');
+      // A lock wait or a statement that ran out of time (the audio read sets
+      // both limits) is worth retrying, so the worker is told when.
+      if (isRetryableLockError(error) || isStatementTimeout(error))
+        reply.header('retry-after', '2');
       return sendError(
         reply,
         503,

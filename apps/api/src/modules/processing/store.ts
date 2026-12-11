@@ -103,14 +103,24 @@ export function getCoverage(
   );
 }
 
-/** A lock wait, a deadlock or a serialization failure that a retry can pass. */
-export function isRetryableLockError(error: unknown): boolean {
+/** True when the error, or one of its causes, carries one of these PostgreSQL codes. */
+function hasDatabaseCode(error: unknown, codes: readonly string[]): boolean {
   for (let cause = error, depth = 0; cause && depth < 5; depth++) {
     const code = (cause as { code?: unknown }).code;
-    if (code === '55P03' || code === '40P01' || code === '40001') return true;
+    if (typeof code === 'string' && codes.includes(code)) return true;
     cause = (cause as { cause?: unknown }).cause;
   }
   return false;
+}
+
+/** A lock wait, a deadlock or a serialization failure that a retry can pass. */
+export function isRetryableLockError(error: unknown): boolean {
+  return hasDatabaseCode(error, ['55P03', '40P01', '40001']);
+}
+
+/** A statement that ran past its `statement_timeout` (query_canceled). */
+export function isStatementTimeout(error: unknown): boolean {
+  return hasDatabaseCode(error, ['57014']);
 }
 
 /**

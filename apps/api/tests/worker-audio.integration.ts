@@ -814,6 +814,23 @@ describe.skipIf(process.platform === 'win32')(
     });
 
     // ---------------------------------------------------------------------
+    describe('Cache-Control on every answer', () => {
+      it('sends no-store on the bytes and on each refusal, from the listener hook', async () => {
+        const t = await running(1, 1);
+        const answers = [
+          await audio(t.jobId, t.a.sessionId, 0, t.lease),
+          await audio(t.jobId, t.a.sessionId, 0, t.lease, { token: null }),
+          await audio(t.jobId, t.a.sessionId, 0),
+          await audio(t.jobId, t.a.sessionId, 99, t.lease),
+          await audio(t.jobId, 'not-a-session', 0, t.lease),
+        ];
+        expect(answers.map((r) => r.status)).toEqual([200, 401, 400, 404, 400]);
+        for (const answer of answers)
+          expect(answer.headers.get('cache-control')).toBe('no-store');
+      });
+    });
+
+    // ---------------------------------------------------------------------
     describe('a withdrawal or a quarantine', () => {
       it('answers 409 consent_withdrawn, keeps the job running and notes it internally', async () => {
         const t = await running(2, 1);
@@ -925,6 +942,72 @@ describe.skipIf(process.platform === 'win32')(
           await locker.query('ROLLBACK').catch(() => undefined);
           await locker.end();
         }
+      });
+
+      it('answers 503 with Retry-After when the participant lock outlasts lock_timeout, then recovers', async () => {
+        const t = await running(2, 1);
+        const jobBefore = await jobRow(t.jobId);
+        const lockerUrl = new URL(databaseUrl!);
+        lockerUrl.pathname = `/${databaseName}`;
+        const locker = new Client({ connectionString: lockerUrl.href });
+        await locker.connect();
+        try {
+          await locker.query('BEGIN');
+          await locker.query(
+            'SELECT id FROM participants WHERE id = $1 FOR UPDATE',
+            [t.a.participantId],
+          );
+          // lock_timeout is 5 s inside the read, so this takes about 5 s.
+          const started = Date.now();
+          const response = await audio(t.jobId, t.a.sessionId, 0, t.lease);
+          const waited = Date.now() - started;
+          expect(waited).toBeGreaterThanOrEqual(4_500);
+          expect(response.status).toBe(503);
+          expect(response.body.code).toBe('processing_unavailable');
+          expect(response.headers.get('retry-after')).toBe('2');
+          expect(response.headers.get('cache-control')).toBe('no-store');
+          expect(response.buffer.includes(t.a.bytes[0]!)).toBe(false);
+        } finally {
+          await locker.query('ROLLBACK').catch(() => undefined);
+          await locker.end();
+        }
+        // The job is untouched and the next read, with the lock gone, is served.
+        const jobAfter = await jobRow(t.jobId);
+        expect(jobAfter.status).toBe(jobBefore.status);
+        expect(jobAfter.leaseOwner).toBe(jobBefore.leaseOwner);
+        expect(jobAfter.leaseUntil).toEqual(jobBefore.leaseUntil);
+        expect(jobAfter.errorCode).toBeNull();
+        const retry = await audio(t.jobId, t.a.sessionId, 0, t.lease);
+        expect(retry.status).toBe(200);
+        expect(retry.buffer.equals(t.a.bytes[0]!)).toBe(true);
+      }, 30_000);
+
+      it('answers 503 with Retry-After for a statement timeout, and frees the read slot', async () => {
+        const t = await running(2, 1);
+        // A real statement_timeout (10 s) cannot be reached here: a lock wait
+        // ends first, at lock_timeout. So the hook raises the error PostgreSQL
+        // raises (query_canceled, 57014) wrapped the way the driver wraps it.
+        gates.afterVerify = () =>
+          Promise.reject(
+            Object.assign(new Error('Failed query'), {
+              cause: Object.assign(
+                new Error('canceling statement due to statement timeout'),
+                { code: '57014' },
+              ),
+            }),
+          );
+        // More failures than read slots: a leaked slot would turn one into 429.
+        for (let i = 0; i < 4; i++) {
+          const response = await audio(t.jobId, t.a.sessionId, 0, t.lease);
+          expect(response.status).toBe(503);
+          expect(response.body.code).toBe('processing_unavailable');
+          expect(response.headers.get('retry-after')).toBe('2');
+          expect(response.buffer.includes(t.a.bytes[0]!)).toBe(false);
+        }
+        delete gates.afterVerify;
+        expect((await audio(t.jobId, t.a.sessionId, 0, t.lease)).status).toBe(
+          200,
+        );
       });
 
       it('can still send a chunk authorized just before a withdrawal commits (the residual window)', async () => {

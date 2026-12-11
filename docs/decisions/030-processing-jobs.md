@@ -118,6 +118,8 @@ Every read runs the same checks in the same order (`processing/audio-read.ts`):
 
 The lease and frozen-input checks use plain reads and take no lock on the job row. Reading is not a heartbeat and does not extend the lease.
 
+The authorization transaction sets `lock_timeout` to 5 s and `statement_timeout` to 10 s. When either is hit (for example a withdrawal that holds the participant row for more than 5 s), the read answers `503 processing_unavailable` with `Retry-After: 2`, like every other worker route, sends no bytes, leaves the job and its lease alone and frees its read slot. A statement timeout is mapped the same way as a lock timeout (`isStatementTimeout` next to `isRetryableLockError`). Every answer on the worker listener, refusals included, carries `Cache-Control: no-store` from the listener's `onRequest` hook.
+
 **Cost.** Two short read transactions per chunk (the lease, membership, volume ownership and consent reads), one file read, one SHA-256 over at most 2 MiB. A two-hour meeting with two tracks is about 480 chunks of 30 s. The checks are not a throughput limit. The limit is the number of reads in flight.
 
 **Concurrency.** `WORKER_API_READ_SLOTS` (default 4, 1 to 32, proposed) caps reads in flight. A slot is taken before the checks and held until the response is flushed or the client leaves, and a full house answers `429 audio_read_busy` with `Retry-After: 1`. The counter is separate from the eight upload slots, which a read never takes (the integration suite uploads while every read slot is held).
