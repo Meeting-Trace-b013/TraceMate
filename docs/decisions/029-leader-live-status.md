@@ -80,11 +80,11 @@ The recording panel's upload section ([UploadStatusPanel.tsx](../../apps/desktop
 
 1. **`displayName` on `MeetingParticipant`** (above).
 2. **No signal also means stopped** (ADR 028 proposal 3). A leader cannot tell a deliberate Stop from a lost laptop after 20 seconds. Keeping Idle would need reports to continue after Stop.
-3. **Ended meeting view.** The panel stops at the end and keeps the last rows. The authoritative "all recordings are in" view belongs to coverage and finalization (Task 3.2).
+3. **Ended meeting view.** The panel stops at the end and keeps the last rows. The authoritative "all recordings are in" view belongs to coverage and finalization. The server side is Task 3.2 (implemented, [ADR 030](030-processing-jobs.md)). The desktop side, which would call the sealing route and show coverage, is a desktop task that is not assigned yet.
 
 ## Limits and what is not claimed
 
-- The waiting total is based on heartbeats. It is not coverage. Finalize & process and the recording-coverage route are Task 3.2. Part 1 of Task 3.2 now implements them on the server ([ADR 030](030-processing-jobs.md)). The panel does not use them yet.
+- The waiting total is based on heartbeats. It is not coverage. Finalize & process and the recording-coverage route are Task 3.2. Task 3.2 implements them on the server ([ADR 030](030-processing-jobs.md)). The panel does not use them yet, and no desktop task is assigned to seal manifests or to read coverage. When one is, the upload queue must treat 409 `outside_recording_manifest` as non-retryable ([ADR 027](027-upload-queue.md)).
 - The pause reason has no duration ("paused for 3 min"); that needs new data.
 - `device_interrupted` is never produced by today's desktop (above).
 - No meeting create, start or end screen exists in the desktop. Testers use the PowerShell steps in the [test strategy](../TEST_STRATEGY.md#recorder-presence-task-33).
