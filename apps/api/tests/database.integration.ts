@@ -143,7 +143,7 @@ describe('PostgreSQL persistence', () => {
       .values(accountRow)
       .returning();
     expect(accounts).toEqual([{ ...accountRow, id: expect.any(String) }]);
-    expect((await knownMigrations()).rowCount).toBe(7);
+    expect((await knownMigrations()).rowCount).toBe(8);
 
     await expect(
       database.insert(users).values(accountRow),
@@ -165,7 +165,7 @@ describe('PostgreSQL persistence', () => {
       .returning();
     await applyMigrations(config);
     expect(await database.select().from(users)).toEqual([original]);
-    expect((await knownMigrations()).rowCount).toBe(7);
+    expect((await knownMigrations()).rowCount).toBe(8);
   });
 
   it('upgrades the Task 2.1 schema without modifying existing accounts', async () => {
@@ -198,7 +198,51 @@ describe('PostgreSQL persistence', () => {
       await applyMigrations(config);
       expect(await database.select().from(users)).toEqual([original]);
       expect(await database.select().from(authSessions)).toEqual([]);
+      expect((await knownMigrations()).rowCount).toBe(8);
+    } finally {
+      await rm(folder, { recursive: true, force: true });
+    }
+  });
+
+  it('upgrades the previous schema (0006) to the processing-job schema without touching existing rows', async () => {
+    const folder = await mkdtemp(join(tmpdir(), 'tracemate-pre-processing-'));
+    try {
+      await mkdir(join(folder, 'meta'));
+      const journal = JSON.parse(
+        await readFile(join(migrationsFolder, 'meta', '_journal.json'), 'utf8'),
+      ) as { entries: { tag: string }[] };
+      const previous = journal.entries.slice(0, 7);
+      await writeFile(
+        join(folder, 'meta', '_journal.json'),
+        JSON.stringify({ ...journal, entries: previous }),
+      );
+      for (const { tag } of previous)
+        await copyFile(
+          join(migrationsFolder, `${tag}.sql`),
+          join(folder, `${tag}.sql`),
+        );
+      await applyMigrations(config, folder);
       expect((await knownMigrations()).rowCount).toBe(7);
+      const [original] = await database
+        .insert(users)
+        .values(accountRow)
+        .returning();
+
+      await applyMigrations(config);
+      expect((await knownMigrations()).rowCount).toBe(8);
+      expect(await database.select().from(users)).toEqual([original]);
+      const tables = await database.execute(
+        sql`select table_name from information_schema.tables
+            where table_schema = 'public'
+              and table_name in ('processing_jobs', 'job_inputs', 'job_input_sessions')`,
+      );
+      expect(tables.rowCount).toBe(3);
+      // The widened status check is the only change to an existing table.
+      const check = await database.execute(
+        sql`select pg_get_constraintdef(oid) as definition from pg_constraint
+            where conname = 'recording_sessions_status_valid'`,
+      );
+      expect(JSON.stringify(check.rows)).toContain('finalized');
     } finally {
       await rm(folder, { recursive: true, force: true });
     }
@@ -249,7 +293,7 @@ describe('PostgreSQL persistence', () => {
     }
 
     await applyMigrations(migrationConfig);
-    expect((await knownMigrations()).rowCount).toBe(7);
+    expect((await knownMigrations()).rowCount).toBe(8);
   }, 15_000);
 
   it('rolls back a failed migration and allows the checked-in migration to run afterward', async () => {
@@ -287,7 +331,7 @@ describe('PostgreSQL persistence', () => {
       expect((await knownMigrations()).rowCount).toBe(0);
 
       await applyMigrations(config);
-      expect((await knownMigrations()).rowCount).toBe(7);
+      expect((await knownMigrations()).rowCount).toBe(8);
     } finally {
       await rm(folder, { recursive: true, force: true });
     }
