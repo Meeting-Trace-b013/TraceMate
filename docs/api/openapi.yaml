@@ -666,8 +666,9 @@ paths:
       description:
         List current attendance and consent state by participant ID in pages of
         50. The response contains no consent history. Each item carries the
-        latest recorder presence, derived as no_signal after twenty seconds
-        without a report, or null for a participant who has never reported.
+        participant's display name and the latest recorder presence, derived as
+        no_signal after twenty seconds without a report, or null for a
+        participant who has never reported.
       x-tracemate-status: implemented
       x-authorization: Project owner or leader
       parameters:
@@ -2531,6 +2532,7 @@ components:
         - id
         - meetingId
         - userId
+        - displayName
         - joinedAt
         - consentState
         - conferenceApp
@@ -2542,6 +2544,15 @@ components:
           '$ref': '#/components/schemas/EntityId'
         userId:
           '$ref': '#/components/schemas/EntityId'
+        displayName:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description:
+            The participant's account display name, read from the account at
+            response time. The owner and leader see it for every participant on
+            the participant list. The own-attendance and join routes return only
+            the caller's own name (ADR 029, Task 3.8).
         joinedAt:
           '$ref': '#/components/schemas/UtcTimestamp'
         consentState:

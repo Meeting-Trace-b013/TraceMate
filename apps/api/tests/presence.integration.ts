@@ -269,7 +269,11 @@ describe('recorder presence HTTP API (FR-019)', { timeout: 60_000 }, () => {
       expect(before.get(meeting.b.id)?.recorderPresence).toBeNull();
     }
     expect((await own(meeting.path, meeting.a.token)).body.participant).toEqual(
-      expect.objectContaining({ id: a.id, recorderPresence: null }),
+      expect.objectContaining({
+        id: a.id,
+        displayName: 'member-a',
+        recorderPresence: null,
+      }),
     );
 
     const stored = await report(meeting.path, meeting.a.token);
@@ -642,6 +646,9 @@ describe('recorder presence HTTP API (FR-019)', { timeout: 60_000 }, () => {
         pauseReason: 'manual',
       });
       expect(seen.get(meeting.reviewer.id)?.recorderPresence).toBeNull();
+      // Task 3.8: the leader panel names each participant from the account.
+      expect(seen.get(meeting.a.id)?.displayName).toBe('member-a');
+      expect(seen.get(meeting.b.id)?.displayName).toBe('member-b');
     }
     // A member and a reviewer cannot list the others' presence.
     for (const viewer of [meeting.a, meeting.b, meeting.reviewer]) {

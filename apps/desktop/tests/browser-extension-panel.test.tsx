@@ -242,6 +242,7 @@ describe('recording panel', () => {
       id: '0f8e7d6c-5b4a-4392-8170-6f5e4d3c2b1a',
       meetingId: '1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d',
       userId: '2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e',
+      displayName: 'Mona Adel',
       joinedAt: '2026-12-10T10:00:00.000Z',
       consentState: 'granted',
       conferenceApp,

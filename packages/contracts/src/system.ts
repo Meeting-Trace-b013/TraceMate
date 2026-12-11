@@ -129,6 +129,8 @@ export interface MeetingParticipant {
   id: EntityId;
   meetingId: EntityId;
   userId: EntityId;
+  /** The account's display name (Task 3.8, ADR 029). */
+  displayName: string;
   joinedAt: UtcTimestamp;
   consentState: 'pending' | ConsentRecord['decision'];
   conferenceApp: ConferenceApp | null;
