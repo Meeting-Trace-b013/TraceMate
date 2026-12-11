@@ -216,6 +216,20 @@ export interface AudioChunkMetadata {
   receivedAt: UtcTimestamp;
 }
 
+/** One time sample anchored to the monotonic start of a recording (ADR 010). */
+export interface RecordingClockSample {
+  offsetMs: number;
+  estimatedServerTime: UtcTimestamp;
+  uncertaintyMs: number;
+}
+
+/** The manifest a participant seals when capture ends (ADR 005). */
+export interface RecordingFinalize {
+  expectedChunkCount: number;
+  captureGaps: CaptureGap[];
+  clockSamples: RecordingClockSample[];
+}
+
 export interface RecordingStatus {
   session: RecordingSession;
   missingSequenceRanges: SequenceRange[];
@@ -400,4 +414,13 @@ export interface APIError {
   error: string;
   message: string;
   code: string;
+}
+
+/**
+ * The 409 body of a processing request that coverage blocks. It lists the
+ * expected participants who are missing or incomplete, in the coverage shape.
+ */
+export interface ProcessingBlocked extends APIError {
+  code: 'recordings_incomplete';
+  coverage: MeetingRecordingCoverage;
 }
