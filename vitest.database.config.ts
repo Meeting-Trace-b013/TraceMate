@@ -15,6 +15,7 @@ export default defineConfig({
       'apps/api/tests/recordings.integration.ts',
       'apps/api/tests/processing.integration.ts',
       'apps/api/tests/worker-api.integration.ts',
+      'apps/api/tests/worker-audio.integration.ts',
     ],
   },
 });
