@@ -190,6 +190,9 @@ async function claim() {
   for (;;) {
     const result = await call('POST', '/claims', {
       workerId: options.workerId,
+    }).catch(() => {
+      log(`Cannot reach ${options.url}. Is the worker listener running?`);
+      return process.exit(5);
     });
     if (result.status === 200) return result.body;
     if (result.status !== 204) {
@@ -285,6 +288,12 @@ try {
   }
   expect(await call('POST', '/jobs/complete'), 'complete');
   log('Completed the job.');
+} catch (error) {
+  if (error instanceof Error && error.message === 'network') {
+    log('The connection to the API failed. Stopping.');
+    process.exit(5);
+  }
+  throw error;
 } finally {
   clearInterval(heartbeat);
 }
