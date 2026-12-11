@@ -58,3 +58,11 @@ Project settings use the existing fields: speech language (`arabic`, `english`, 
 Task 2.5 adds `recordings.writeOwn` for all four project roles. Each write also checks ownership of the attendance and current matching recording consent. [ADR 018](018-audio-chunk-intake.md)
 
 Task 3.3 adds `presence.reportOwn` for all four project roles. The route has no participant ID, so it writes only the caller's own attendance, and it also checks current granted consent and a live meeting. Presence is read by owners and leaders through `attendance.read` and by each participant through `meetings.join`. [ADR 028](028-recorder-presence.md)
+
+Task 3.2 adds three capabilities ([ADR 030](030-processing-jobs.md)). `recordings.readCoverage` (owner and leader) reads the meeting's recording coverage and a participant's session status. `processing.request` (owner and leader) requests Finalize & process, and the route rechecks it under the meeting row lock. `processing.read` (all four roles) reads a processing job and the latest job of a meeting. Sealing a manifest has no new capability. It uses `recordings.writeOwn` and the same ownership and current-consent checks as an upload.
+
+| Capability                | OWNER | LEADER | REVIEWER | MEMBER |
+| ------------------------- | ----- | ------ | -------- | ------ |
+| `recordings.readCoverage` | Yes   | Yes    | No       | No     |
+| `processing.request`      | Yes   | Yes    | No       | No     |
+| `processing.read`         | Yes   | Yes    | Yes      | Yes    |

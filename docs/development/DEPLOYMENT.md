@@ -14,15 +14,15 @@ Member laptops  ──HTTPS──▶  Cloudflare Tunnel  ──▶  Leader's lap
 
 ## What runs
 
-| Service         | Purpose                                                                  | Started by                |
-| --------------- | ------------------------------------------------------------------------ | ------------------------- |
-| `postgres`      | Accounts, projects, meetings, consent, receipts                          | `infra:up`, `deploy:up`   |
-| `redis`         | Reserved for worker queues. The API does not use it yet                  | `infra:up`, `deploy:up`   |
-| `migrate`       | One-shot `node dist/db/migrate-cli.js`. The API starts only if it passes | `deploy:up`               |
-| `api`           | Fastify API with FFmpeg for FLAC validation                              | `deploy:up`               |
-| `tunnel-quick`  | Temporary `https://<random>.trycloudflare.com` address                   | `deploy:quick -- tunnel`  |
-| `tunnel-stable` | Stable address through a named tunnel (needs a domain)                   | `deploy:tunnel -- stable` |
-| Python workers  | **Not deployed.** See [Worker boundary](#worker-boundary)                | —                         |
+| Service         | Purpose                                                                                                                  | Started by                |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------ | ------------------------- |
+| `postgres`      | Accounts, projects, meetings, consent, receipts                                                                          | `infra:up`, `deploy:up`   |
+| `redis`         | Kept in the stack. Jobs do not use it: PostgreSQL is the only job queue ([ADR 030](../decisions/030-processing-jobs.md)) | `infra:up`, `deploy:up`   |
+| `migrate`       | One-shot `node dist/db/migrate-cli.js`. The API starts only if it passes                                                 | `deploy:up`               |
+| `api`           | Fastify API with FFmpeg for FLAC validation                                                                              | `deploy:up`               |
+| `tunnel-quick`  | Temporary `https://<random>.trycloudflare.com` address                                                                   | `deploy:quick -- tunnel`  |
+| `tunnel-stable` | Stable address through a named tunnel (needs a domain)                                                                   | `deploy:tunnel -- stable` |
+| Python workers  | **Not deployed.** See [Worker boundary](#worker-boundary)                                                                | —                         |
 
 | Mode                     | Compose project       | Local API on the host             | Remote access                                                            |
 | ------------------------ | --------------------- | --------------------------------- | ------------------------------------------------------------------------ |
@@ -208,8 +208,8 @@ Task 2.23 provides [local runners for macOS and Windows](TWO_LAPTOP_ACCEPTANCE.m
 The speech and extraction workers run as standalone Python packages and command-line tools. The deployed stack starts the API and its storage dependencies. A future worker service joins the Compose network under a `workers` profile (a commented stub is in `infra/docker-compose.yml`) with this contract:
 
 - It publishes no port and is never reachable through the tunnel.
-- It gets only the settings it needs: the PostgreSQL and Redis addresses on the private network and its own provider keys from `infra/.env.server`. It never gets the JWT key.
-- It reads audio only through the API's ADR 018 receipts and quarantine checks, and rechecks current consent before publishing. Task 2.6 adds no audio read path.
+- It gets only the settings it needs: the address of the API's private worker listener on the private network and its own provider keys from `infra/.env.server`. It never gets the JWT key, a PostgreSQL or Redis address, or the audio volume ([ADR 030](../decisions/030-processing-jobs.md), planned for part 2).
+- It reads audio only through the API's ADR 018 receipts and quarantine checks, one chunk at a time (planned for part 3), and rechecks current consent before publishing. Task 2.6 adds no audio read path.
 - Retries must be safe to repeat (NFR-005).
 - Starting it is a separate profile, so the API and tunnel run without it.
 

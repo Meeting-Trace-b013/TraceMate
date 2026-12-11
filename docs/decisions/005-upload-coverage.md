@@ -16,4 +16,4 @@ The [proposed recording-coverage read](../api/CONTRACT_NOTES.md#meeting-recordin
 
 ## Risks and open details
 
-Decide offline stop propagation, how to handle abandoned or withdrawn tracks, and arrival handling for future sealed manifests. [ADR 018](018-audio-chunk-intake.md) sets the Task 2.5 upload window. Partial-input processing is a separate proposal and requires a product decision. A job failure after complete upload is a processing outcome.
+Decide offline stop propagation, how to handle abandoned or withdrawn tracks, and arrival handling for future sealed manifests. [ADR 018](018-audio-chunk-intake.md) sets the Task 2.5 upload window. Partial-input processing is a separate proposal and requires a product decision. A job failure after complete upload is a processing outcome. [ADR 030](030-processing-jobs.md) implements sealing, coverage and Finalize for Task 3.2 part 1 and proposes that a capture gap, paused or interrupted, does not make a sealed session incomplete.

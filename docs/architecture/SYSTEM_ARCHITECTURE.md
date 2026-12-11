@@ -1,6 +1,6 @@
 # System architecture
 
-The [November 30 Features specification](../requirements/TraceMate-Features-2026-11-30.pdf) defines product behavior. The current [stack and foundation](overview.md) establish Electron, React, TypeScript and plain CSS, the Node.js/Fastify API, PostgreSQL and Redis, and separate Python workers. The shell, health endpoint, local infrastructure, PostgreSQL persistence and account session API are implemented. [ADR 012](../decisions/012-account-sessions.md) This diagram describes the required product and draft implementation boundaries.
+The [November 30 Features specification](../requirements/TraceMate-Features-2026-11-30.pdf) defines product behavior. The current [stack and foundation](overview.md) establish Electron, React, TypeScript and plain CSS, the Node.js/Fastify API, PostgreSQL (which is also the job queue, [ADR 030](../decisions/030-processing-jobs.md)), Redis for other coordination, and separate Python workers. The shell, health endpoint, local infrastructure, PostgreSQL persistence and account session API are implemented. [ADR 012](../decisions/012-account-sessions.md) This diagram describes the required product and draft implementation boundaries.
 
 ```mermaid
 flowchart LR
@@ -27,7 +27,7 @@ flowchart LR
   subgraph Server["Leader laptop on Docker"]
     API["Node.js and Fastify"]
     DB["PostgreSQL including pgvector"]
-    Redis["Redis job delivery"]
+    WorkerAPI["Private worker API (same process)"]
     Audio["Private FLAC, archive and evidence storage"]
     Speech["Python speech and alignment worker"]
     AI["Python extraction, summary and validation"]
@@ -36,9 +36,8 @@ flowchart LR
     Chat["Project-scoped grounded chat"]
     API --> DB
     API --> Audio
-    API --> Redis
-    Redis --> Speech
-    Audio --> Speech
+    API --> WorkerAPI
+    WorkerAPI -->|"claim, progress, one chunk at a time"| Speech
     Speech --> AI
     Speech --> DB
     AI --> DB
@@ -99,14 +98,13 @@ The Fastify API implements scheduling, attendance and consent decisions. Postgre
 
 The leader hosts Docker services with a protected named tunnel for staging and a temporary Quick Tunnel for the separate disposable development project. Task 2.6 implements this for the API: one image runs the migration and the API, volumes persist PostgreSQL, Redis, audio and the JWT key, only the API is reachable through the tunnel, and workers are not deployed yet. [ADR 019](../decisions/019-leader-hosted-deployment.md) and [deployment guide](../development/DEPLOYMENT.md) The login flow accepts and validates local, LAN and tunnel addresses. Features describes tunnel-only remote access in its diagram and also lists local and LAN addresses in its settings. Loopback HTTP supports development health and account testing. Use authenticated HTTPS for remote access and settle LAN transport policy before rollout. Keep the JWT signing secret and provider credentials on the server. [Features pp. 8–10](../requirements/TraceMate-Features-2026-11-30.pdf#page=8)
 
-The Fastify API owns identity, role checks, meeting lifecycle, consent, upload admission, job state, review, task publication and chat access. Keep PostgreSQL as the durable source and pass references via Redis. The worker library and relay strategy for downstream processing still need an implementation decision. Task 2.5 stores original FLAC on a dedicated private volume and commits PostgreSQL receipts after file durability. [ADR 018](../decisions/018-audio-chunk-intake.md) Use the job manifest with immutable chunk references, recheck consent before publishing, and make receipts and stage writes safe to repeat.
+The Fastify API owns identity, role checks, meeting lifecycle, consent, upload admission, job state, review, task publication and chat access. PostgreSQL is the durable source and the only job queue: a worker claims a job with a lease (`FOR UPDATE SKIP LOCKED`) through a private worker API, a separate Fastify listener in the same Node process that shares the database pool and the single audio-volume owner. Workers never touch PostgreSQL, Redis or the audio volume, and no worker route exists on the public port. [ADR 030](../decisions/030-processing-jobs.md) records the decision. Job creation and the frozen inputs are implemented (Task 3.2 part 1). The worker API, leases and audio reads are planned for parts 2 and 3. Task 2.5 stores original FLAC on a dedicated private volume and commits PostgreSQL receipts after file durability. [ADR 018](../decisions/018-audio-chunk-intake.md) Use the job manifest with immutable chunk references, recheck consent before publishing, and make receipts and stage writes safe to repeat.
 
 ```mermaid
 sequenceDiagram
   participant D as Participant desktop
   participant A as Fastify API
   participant L as Leader
-  participant Q as Redis
   participant W as Python workers
   participant R as Authorized reviewer
   D->>A: Join, grant consent and open a track
@@ -117,8 +115,8 @@ sequenceDiagram
   L->>A: End meeting
   D->>A: Seal recording manifest and finish eligible uploads
   L->>A: Finalize and process after complete coverage
-  A->>Q: Enqueue immutable input manifest reference
-  Q->>W: Deliver job
+  A->>A: Freeze inputs and create the queued job in PostgreSQL
+  W->>A: Claim the job with a lease through the worker API
   W-->>A: Persist stage progress and evidence-linked results
   R->>A: Review suggestions and approve qualifying tasks
   A-->>R: Return review and official task result

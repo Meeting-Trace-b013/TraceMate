@@ -93,8 +93,8 @@ services:
       start_period: 10s
 
   # Python workers are not deployed yet (the speech worker is a library and the extraction
-  # worker has no code). A future worker joins this network, reads work from PostgreSQL or
-  # Redis, receives provider keys from the server environment only and publishes no port:
+  # worker has no code). A future worker joins this network, claims work through the API's private worker
+  # listener (PostgreSQL is the only job queue, ADR 030), receives provider keys from the server environment only and publishes no port:
   #
   # speech-worker:
   #   profiles: [workers]
