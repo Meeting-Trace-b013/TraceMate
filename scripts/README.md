@@ -9,3 +9,5 @@ The [server deployment helpers](../docs/development/DEPLOYMENT.md) are `deploy/d
 The [two-laptop acceptance runners](../docs/development/TWO_LAPTOP_ACCEPTANCE.md) are under `acceptance/`. Run the platform wrapper from a clean checkout. The shared server, relay and recording verifier have separate entry points.
 
 `dev/seed-meeting.mjs` seeds one ended meeting with synthetic tone recordings on a local development API so Finalize & process can be tried by hand ([manual steps](../docs/TEST_STRATEGY.md#processing-jobs-and-finalize-task-32)). It refuses any address that is not loopback, creates disposable accounts and prints their tokens.
+
+`dev/fake-worker.mjs` is a development-only worker that drives a job through the private worker API with dummy checkpoints. It can fail or die at a chosen stage to test leases and reruns ([worker API](../docs/api/WORKER_API.md), [manual steps](../docs/TEST_STRATEGY.md#private-worker-api-leases-and-reruns-task-32-part-2)). It does no transcription, extraction or summary, reads no audio and is not part of any image.

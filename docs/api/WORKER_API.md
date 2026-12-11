@@ -27,7 +27,7 @@ The sweep period (15 s) is a constant, not a setting. `npm run deploy:init` and 
 
 Every request carries `Authorization: Bearer <WORKER_API_TOKEN>`. The API compares it in constant time. A missing or wrong token gets `401 worker_unauthorized` with `WWW-Authenticate: Bearer`. A user's access token is **not** a worker token and is refused here. The worker token is refused on the public port.
 
-All routes live under `/internal/v1/processing`. Responses carry `Cache-Control: no-store`.
+All routes live under `/internal/v1/processing`. Responses carry `Cache-Control: no-store`. Send a JSON body with `Content-Type: application/json` on every POST and PUT. A call that has nothing to say (a heartbeat) sends `{}`. A request with another content type, including the form type some HTTP clients add to an empty POST, is `415 invalid_input`. The Python `requests` library adds no content type to a POST without a body, so it is not affected.
 
 ## The lease
 
@@ -246,6 +246,8 @@ class LeaseLost(Exception):
 
 def call(method, path, job=None, **kwargs):
     headers = {"X-Worker-Id": WORKER_ID, "X-Fencing-Token": str(job["fencingToken"])} if job else {}
+    if method != "GET":
+        kwargs.setdefault("json", {})  # every POST and PUT sends a JSON body
     response = http.request(method, API + path, headers=headers, timeout=15, **kwargs)
     if response.status_code == 409 and response.json().get("code") == "lease_lost":
         raise LeaseLost()
