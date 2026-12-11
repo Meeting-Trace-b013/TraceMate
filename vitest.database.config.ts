@@ -2,6 +2,11 @@ import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
   test: {
+    // Each file creates its own disposable databases and hashes passwords with
+    // bcrypt (cost 12), so running them side by side on a small machine pushes
+    // the slowest tests past the default 5 s timeout. One file at a time is
+    // slower in total (about 4 minutes) and stays green at the default timeouts.
+    fileParallelism: false,
     include: [
       'apps/api/tests/database.integration.ts',
       'apps/api/tests/projects.integration.ts',
