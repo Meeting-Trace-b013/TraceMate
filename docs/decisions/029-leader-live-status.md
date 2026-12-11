@@ -1,12 +1,33 @@
 # ADR 029 · Leader live status panel and participant display names
 
-**Status** Implemented for Task 3.8 on 2026-12-11. Automated checks pass and the panel ran in the built Electron app on one Windows laptop against synthetic heartbeats ([evidence](../TEST_STRATEGY.md#leader-live-status-panel-task-38)). Nothing here is marked Verified: the two-laptop run, macOS, a screen reader and hosted CI have not run. The `displayName` field below is a **contract change that needs team approval**. The rules in [Implemented choices](#implemented-choices) are choices within [ADR 028](028-recorder-presence.md), [ADR 027](027-upload-queue.md), [ADR 014](014-project-authorization.md) and [ADR 015](015-meetings-and-consent.md). [FR-019](../requirements/SRS.md#fr-019), [FR-010](../requirements/SRS.md#fr-010), [NFR-001](../requirements/SRS.md#nfr-001) and [NFR-003](../requirements/SRS.md#nfr-003) apply. The functional source is Features page 3 ("Live recording status") and page 5 ("Upload status").
+**Status** Implemented for Task 3.8 on 2026-12-11. Task 3.9 added the pause reason on 2026-12-11 ([below](#pause-reason-task-39)). Automated checks pass and the panel ran in the built Electron app on one Windows laptop against synthetic heartbeats ([evidence](../TEST_STRATEGY.md#leader-live-status-panel-task-38)). Nothing here is marked Verified: the two-laptop run, macOS, a screen reader and hosted CI have not run. The `displayName` field below is a **contract change that needs team approval**. The rules in [Implemented choices](#implemented-choices) are choices within [ADR 028](028-recorder-presence.md), [ADR 027](027-upload-queue.md), [ADR 014](014-project-authorization.md) and [ADR 015](015-meetings-and-consent.md). [FR-019](../requirements/SRS.md#fr-019), [FR-010](../requirements/SRS.md#fr-010), [NFR-001](../requirements/SRS.md#nfr-001) and [NFR-003](../requirements/SRS.md#nfr-003) apply. The functional source is Features page 3 ("Live recording status") and page 5 ("Upload status").
 
 ## Behavior
 
 An owner or leader opens **Live status** from a live meeting in the meeting list. The view shows one row per participant: display name, consent state, conference app, recorder status (Recording, Paused, Idle, No signal, or Not reported yet), mute mode, the latest saved, uploaded and waiting counts, and the time since the last report. A summary line above the table counts each status and sums the waiting uploads reported by laptops. The summary says that sum comes from heartbeats and is not a final count. Members and reviewers never see the entry point. If the server still answers 403, the view says the panel is not available for the role instead of showing an error.
 
-Paused is shown **without** its reason. The reason stays in the typed row model and in one small component (`RecorderStatus`) so Task 3.9 only has to render it there.
+Paused shows its reason, for example "Paused · Muted" (Task 3.9, [below](#pause-reason-task-39)).
+
+## Pause reason (Task 3.9)
+
+Features page 3 asks the leader to see why a participant is paused. The panel uses the `pauseReason` the participant list already returns. Task 3.9 changed no API, contract, migration or heartbeat.
+
+| Code                 | Table, after "Paused · "                       | Summary bucket                | Hint (tooltip and legend)                                                                                                                                                                    |
+| -------------------- | ---------------------------------------------- | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `mute_detected`      | Muted                                          | muted                         | TraceMate found them muted and stopped recording until they unmute. Ask them to unmute if they should be heard.                                                                              |
+| `mute_unavailable`   | Mute status unknown                            | mute status unknown           | Strict mode paused because TraceMate could not check whether they are muted. Ask them to follow the notice on their screen.                                                                  |
+| `manual`             | By participant                                 | by participant                | They paused recording themselves. Ask them to resume when they should be recorded.                                                                                                           |
+| `device_interrupted` | Microphone disconnected                        | microphone disconnected       | Their microphone stopped sending audio. Ask them to check their microphone or headset.                                                                                                       |
+| `permission_lost`    | Recording permission lost or can’t be verified | permission lost or unverified | TraceMate lost, or could not confirm, permission to record: microphone access, or a consent check that could not reach the server. Ask them to check their connection and microphone access. |
+| Any other code       | Other reason                                   | other reason                  | Their app reported a reason this version of TraceMate does not know. Ask the participant.                                                                                                    |
+
+- **Only when paused.** `RecorderStatus` adds the reason only to Paused. Recording, Idle, No signal and Not reported yet never show one, even if a stale reason is present. The row model also drops a reason from any status other than paused. Paused with no reason shows "Paused" alone.
+- **Wording.** "Muted" does not name the mute check that fired, because the code does not carry it. The manual label is "By participant" so the cell does not read "Paused · Paused by participant". The `permission_lost` words cover both a real loss and the desktop's `authorization_unavailable`, which [ADR 028](028-recorder-presence.md) proposal 1 sends under this code. No hint names a button, device or detector.
+- **Unknown codes.** The validator in main accepts a well-formed unknown code (lower case, digits and underscores, up to 64 characters), so a newer API does not turn the whole panel stale. Main maps it to `other` before it reaches the renderer, so the raw code is never shown. The words are a `Record<PauseReason, …>`, so a new contract value does not compile until it has words.
+- **Summary.** The paused count is broken down by reason, for example "3 paused (2 muted, 1 by participant)". Empty reasons are left out, in a fixed order: muted, by participant, mute status unknown, microphone disconnected, permission lost, other.
+- **Legend.** The legend under the table adds one line for each reason currently shown.
+- **Layout.** The recorder cell wraps between 7 and 14 rem, so the longest reason takes two lines instead of widening the table. At 1280 × 720 with 24 rows the table has no horizontal scroll.
+- **Today's desktop.** It sends `manual`, `mute_detected`, `mute_unavailable` and `permission_lost` (for `authorization_unavailable`). It never sends `device_interrupted`: a lost microphone ends the session (`device-lost`), the laptop sends one Idle report and the leader sees Idle, then No signal. The label exists for the contract and for other clients. `permission_lost` from this desktop lasts only while one consent check is retried, and a longer failure stops recording; in a Windows run the server held it for 100 to 200 ms and the leader's five-second poll did not see it ([run](../TEST_STRATEGY.md#pause-reasons-task-39)).
 
 ## Display names (contract change, needs team approval)
 
@@ -53,6 +74,7 @@ The recording panel's upload section ([UploadStatusPanel.tsx](../../apps/desktop
 4. The waiting total includes the last known counts of laptops showing No signal, because their audio may still be waiting.
 5. A participant who pressed Stop shows Idle and then No signal about 20 seconds later, as ADR 028 specifies. The No signal tooltip and the legend say "No report in 20 s: stopped, closed the app or lost connection."
 6. The UploadStatusPanel copy was split into what happened and a next step. Retired assertions: an idle queue with every chunk uploaded used to show nothing and now shows **All uploaded**, and the not-uploaded count used to appear only above zero.
+7. Task 3.9 replaced the Task 3.8 test that the reason is never rendered with tests that it is rendered only when paused. The validator test that rejected an unknown pause reason now rejects only a malformed one and accepts a well-formed unknown code (shown as Other reason).
 
 ## Proposed, needs team approval
 
@@ -63,7 +85,8 @@ The recording panel's upload section ([UploadStatusPanel.tsx](../../apps/desktop
 ## Limits and what is not claimed
 
 - The waiting total is based on heartbeats. It is not coverage. Finalize & process and the recording-coverage route are Task 3.2 and were not built.
-- The pause reason is not shown to the leader (Task 3.9).
+- The pause reason has no duration ("paused for 3 min"); that needs new data.
+- `device_interrupted` is never produced by today's desktop (above).
 - No meeting create, start or end screen exists in the desktop. Testers use the PowerShell steps in the [test strategy](../TEST_STRATEGY.md#recorder-presence-task-33).
 - One meeting is watched at a time per app.
 - The two-laptop run, macOS, a screen reader and hosted CI have not run.

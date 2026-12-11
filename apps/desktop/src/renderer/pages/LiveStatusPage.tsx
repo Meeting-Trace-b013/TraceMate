@@ -15,6 +15,7 @@ import {
   consentLabels,
   formatClockTime,
   muteModeLabels,
+  pauseReasonText,
   recorderStatusNotes,
   reportAgeLabel,
   summaryCountsText,
@@ -154,7 +155,7 @@ export function LiveStatusView({
                     <th scope="row">
                       <bdi dir="auto">{row.displayName}</bdi>
                     </th>
-                    <td>
+                    <td className="recorder-cell">
                       <RecorderStatus
                         status={row.recorder}
                         pauseReason={row.pauseReason}
@@ -180,6 +181,15 @@ export function LiveStatusView({
             </table>
           </div>
           <dl className="live-status-legend detail">
+            {summary.pausedByReason.map(({ reason }) => {
+              const text = pauseReasonText(reason);
+              return (
+                <div key={reason}>
+                  <dt>Paused · {text.label}</dt>
+                  <dd>{text.hint}</dd>
+                </div>
+              );
+            })}
             <div>
               <dt>No signal</dt>
               <dd>{recorderStatusNotes.no_signal}</dd>

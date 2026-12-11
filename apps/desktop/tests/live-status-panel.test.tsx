@@ -21,6 +21,7 @@ import {
   LiveStatusPage,
   LiveStatusView,
 } from '../src/renderer/pages/LiveStatusPage';
+import { RecorderStatus } from '../src/renderer/components/RecorderStatus';
 import { MeetingsPage } from '../src/renderer/pages/MeetingsPage';
 import { meeting, meetingId, participant, project } from './fakes/api';
 
@@ -109,21 +110,93 @@ describe('live status view', () => {
     expect(markup).toContain('Participants (5)');
   });
 
-  it.each<PauseReason>([
-    'mute_detected',
-    'mute_unavailable',
-    'manual',
-    'device_interrupted',
-    'permission_lost',
-  ])('shows Paused without the reason %s (Task 3.9)', (reason) => {
+  // Task 3.9 replaces the Task 3.8 check that a reason was never shown: the
+  // leader now sees it next to "Paused", in words and never as the wire code.
+  it.each<[PauseReason, string, RegExp]>([
+    ['mute_detected', 'Muted', /unmute/u],
+    ['mute_unavailable', 'Mute status unknown', /Strict mode/u],
+    ['manual', 'By participant', /paused recording themselves/u],
+    ['device_interrupted', 'Microphone disconnected', /microphone/u],
+    [
+      'permission_lost',
+      'Recording permission lost or can’t be verified',
+      /could not confirm/u,
+    ],
+  ])(
+    'shows the pause reason %s as "Paused · %s" with a hint (Task 3.9)',
+    (reason, label, hint) => {
+      const markup = html(
+        snapshot([presence({ status: 'paused', pauseReason: reason })]),
+      );
+      const cell = markup.match(/<span class="recorder-status"[^>]*>[^<]*/u);
+      expect(cell?.[0]).toContain(`>Paused · ${label}`);
+      expect(cell?.[0]).toMatch(new RegExp(`title="[^"]*${hint.source}`, 'u'));
+      expect(text(markup)).not.toContain(reason);
+      expect(text(markup)).toContain(`Paused · ${label}`);
+      expect(markup).toContain('<dt>Paused · ');
+    },
+  );
+
+  it.each(['recording', 'idle', 'no_signal'] as const)(
+    'never shows a reason next to %s, even a stale one (Task 3.9)',
+    (status) => {
+      const markup = html(
+        snapshot([presence({ status, pauseReason: 'mute_detected' })]),
+      );
+      expect(text(markup)).not.toMatch(/·|Muted/u);
+      expect(markup).not.toContain('data-pause-reason');
+    },
+  );
+
+  it.each(['recording', 'idle', 'no_signal', 'not_reported'] as const)(
+    'RecorderStatus ignores a reason passed with %s (Task 3.9)',
+    (status) => {
+      const markup = renderToStaticMarkup(
+        <RecorderStatus status={status} pauseReason="manual" />,
+      );
+      expect(markup).not.toContain('·');
+      expect(markup).not.toMatch(/by participant/iu);
+    },
+  );
+
+  it('shows Paused alone when a paused row has no reason (Task 3.9)', () => {
+    const markup = renderToStaticMarkup(
+      <RecorderStatus status="paused" pauseReason={null} />,
+    );
+    expect(markup).toMatch(/>Paused<\/span>$/u);
+    expect(markup).not.toContain('title=');
+  });
+
+  it('shows an unknown reason as "Other reason" without its code (Task 3.9)', () => {
     const markup = html(
-      snapshot([presence({ status: 'paused', pauseReason: reason })]),
+      snapshot([
+        presence({
+          status: 'paused',
+          pauseReason: 'coffee_break' as PauseReason,
+        }),
+      ]),
     );
-    expect(markup).toContain('data-recorder="paused"');
-    expect(markup).not.toContain(reason);
+    expect(markup).not.toContain('coffee_break');
+    expect(text(markup)).toContain('Paused · Other reason');
+    expect(text(markup)).toContain('1 paused (1 other reason)');
+  });
+
+  it('breaks the paused count down by reason, leaving out empty ones (Task 3.9)', () => {
+    const markup = html(
+      snapshot([
+        presence({ status: 'paused', pauseReason: 'mute_detected' }),
+        presence({ status: 'paused', pauseReason: 'manual' }),
+        presence({ status: 'paused', pauseReason: 'mute_detected' }),
+        presence(),
+      ]),
+    );
+    expect(text(markup)).toContain(
+      '1 recording, 3 paused (2 muted, 1 by participant), 0 idle',
+    );
     expect(text(markup)).not.toMatch(
-      /muted|unavailable|manual|interrupted|permission|reason/iu,
+      /0 (mute status|microphone|permission|other)/u,
     );
+    expect(markup.match(/<dt>Paused · /gu)).toHaveLength(2);
   });
 
   it('summarises counts above the table and labels the upload total as not authoritative', () => {
