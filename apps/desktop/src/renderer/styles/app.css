@@ -788,3 +788,139 @@ button.link:hover:not(:disabled) {
   border-inline-start: 0.35rem solid var(--status-warning);
   padding-inline-start: 0.5rem;
 }
+
+/* Leader live status panel (Task 3.8). The table needs room, so this screen
+   widens the shell. Logical properties keep it RTL safe. Each state is a word;
+   colour and the leading-edge bar only add to it. */
+.app-shell.wide {
+  width: min(100% - 2rem, 78rem);
+}
+
+.item-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.live-status-state p {
+  margin: 0.75rem 0 0;
+  padding-inline-start: 0.6rem;
+  border-inline-start: 0.35rem solid var(--border);
+  line-height: 1.5;
+}
+
+.live-status-state[data-tone='warning'] p {
+  border-inline-start-color: var(--status-warning);
+}
+
+.live-status-state[data-tone='stopped'] p {
+  border-inline-start-color: var(--muted);
+}
+
+.live-status-updated {
+  margin-block-start: 0.5rem;
+}
+
+.live-status-summary {
+  margin-block: 0.75rem;
+}
+
+.live-status-summary p {
+  margin: 0 0 0.35rem;
+  line-height: 1.5;
+}
+
+.numeric {
+  font-variant-numeric: tabular-nums;
+}
+
+.live-status-table {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+}
+
+.live-status-table:focus-visible {
+  outline: 2px solid #a9ceff;
+  outline-offset: 2px;
+}
+
+.live-status-table table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.875rem;
+}
+
+.live-status-table caption {
+  padding: 0.6rem 0.75rem;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  text-align: start;
+}
+
+.live-status-table th,
+.live-status-table td {
+  padding: 0.5rem 0.75rem;
+  border-block-start: 1px solid var(--border);
+  text-align: start;
+  vertical-align: top;
+  white-space: nowrap;
+}
+
+.live-status-table thead th {
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.live-status-table thead abbr {
+  text-decoration: none;
+}
+
+.live-status-table tbody th {
+  font-weight: 600;
+  white-space: normal;
+  min-inline-size: 9rem;
+}
+
+.recorder-status {
+  display: inline-block;
+  padding-inline-start: 0.45rem;
+  border-inline-start: 0.25rem solid #6f7f96;
+  font-weight: 600;
+}
+
+.recorder-status[data-recorder='recording'] {
+  border-inline-start-color: var(--status-recording);
+}
+
+.recorder-status[data-recorder='paused'],
+.recorder-status[data-recorder='no_signal'] {
+  border-inline-start-color: var(--status-warning);
+}
+
+.recorder-status[data-recorder='not_reported'] {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.live-status-legend {
+  display: grid;
+  gap: 0.25rem;
+  margin-block: 0.75rem 0;
+}
+
+.live-status-legend div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.live-status-legend dt {
+  font-weight: 600;
+}
+
+.live-status-legend dd {
+  margin: 0;
+}
+
