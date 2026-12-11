@@ -1,6 +1,7 @@
 import type { CaptureGap, RecordingClockSample } from '@tracemate/contracts';
 import { sql } from 'drizzle-orm';
 import {
+  type AnyPgColumn,
   bigint,
   check,
   foreignKey,
@@ -433,6 +434,11 @@ const jobStatuses = [
   'failed',
   'cancelled',
 ] as const;
+const rerunModes = [
+  'resume_from_checkpoint',
+  'from_start',
+  'analysis_only',
+] as const;
 const jobStages = [
   'preparing',
   'transcribing',
@@ -487,6 +493,17 @@ export const processingJobs = pgTable(
       .$type<{ participantId: string; at: string }[]>()
       .notNull()
       .default(sql`'[]'::jsonb`),
+    /**
+     * The fencing token. Every claim increments it, so a worker that lost its
+     * lease cannot write even if the same worker name claims the job again.
+     */
+    leaseEpoch: bigint('lease_epoch', { mode: 'number' }).notNull().default(0),
+    /** A rerun is a new row. These three columns link it to the job it replaced. */
+    previousJobId: uuid('previous_job_id').references(
+      (): AnyPgColumn => processingJobs.id,
+    ),
+    rerunMode: text('rerun_mode', { enum: rerunModes }),
+    supersededAt: timestamp('superseded_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
       .default(sql`clock_timestamp()`),
@@ -499,6 +516,10 @@ export const processingJobs = pgTable(
     uniqueIndex('processing_jobs_one_active_per_meeting')
       .on(table.meetingId)
       .where(sql`${table.status} NOT IN ('succeeded', 'failed', 'cancelled')`),
+    // A job is rerun at most once, so two racing reruns cannot both succeed.
+    uniqueIndex('processing_jobs_one_rerun_per_job')
+      .on(table.previousJobId)
+      .where(sql`${table.previousJobId} IS NOT NULL`),
     index('processing_jobs_status_lease_idx').on(
       table.status,
       table.leaseUntil,
@@ -543,6 +564,17 @@ export const processingJobs = pgTable(
         AND (${table.errorCode} IS NULL) = (${table.errorMessage} IS NULL)
         AND (${table.errorCode} IS NULL OR (${table.errorCode} ~ '^[a-z][a-z0-9_]{0,63}$'
           AND char_length(${table.errorMessage}) BETWEEN 1 AND 500))`,
+    ),
+    check('processing_jobs_epoch_range', sql`${table.leaseEpoch} >= 0`),
+    check(
+      'processing_jobs_rerun_valid',
+      sql`(${table.previousJobId} IS NULL) = (${table.rerunMode} IS NULL)
+        AND (${table.rerunMode} IS NULL OR ${table.rerunMode} IN ('resume_from_checkpoint', 'from_start', 'analysis_only'))`,
+    ),
+    // Only a finished job is superseded.
+    check(
+      'processing_jobs_superseded_valid',
+      sql`${table.supersededAt} IS NULL OR ${table.status} IN ('succeeded', 'failed', 'cancelled')`,
     ),
     check(
       'processing_jobs_checkpoints_size',

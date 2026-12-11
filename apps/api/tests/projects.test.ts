@@ -48,6 +48,7 @@ describe('project capability matrix', () => {
         'presence.reportOwn',
         'recordings.readCoverage',
         'processing.request',
+        'processing.rerun',
         'processing.read',
       ],
       leader: [
@@ -61,6 +62,7 @@ describe('project capability matrix', () => {
         'presence.reportOwn',
         'recordings.readCoverage',
         'processing.request',
+        'processing.rerun',
         'processing.read',
       ],
       reviewer: [

@@ -206,6 +206,9 @@ const examples = {
     createdAt: now,
     progressPercent: null,
     failure: null,
+    previousJobId: null,
+    rerunMode: null,
+    supersededAt: null,
   } satisfies ProcessingJob,
   TranscriptSegment: {
     id,
@@ -337,6 +340,7 @@ describe('v1 design contracts', () => {
       'requestProcessing',
       'getProcessingJob',
       'getLatestProcessingJob',
+      'rerunProcessing',
     ]);
     for (const [path, resource] of Object.entries(api.paths ?? {})) {
       for (const method of ['get', 'post', 'put', 'patch', 'delete'] as const) {

@@ -304,6 +304,14 @@ export type ProcessingStage =
   | 'summarizing'
   | 'validating';
 
+export type ProcessingRerunMode =
+  'resume_from_checkpoint' | 'from_start' | 'analysis_only';
+
+/** The body of the rerun request (Task 3.2, ADR 030). */
+export interface ProcessingRerun {
+  mode: ProcessingRerunMode;
+}
+
 export interface ProcessingJob {
   id: EntityId;
   meetingId: EntityId;
@@ -321,6 +329,12 @@ export interface ProcessingJob {
   createdAt: UtcTimestamp;
   progressPercent: number | null;
   failure: { stage: ProcessingStage; code: string; message: string } | null;
+  /** The job this one replaced, or null for the job Finalize created. */
+  previousJobId: EntityId | null;
+  /** How this job reuses the earlier one, or null for the first job. */
+  rerunMode: ProcessingRerunMode | null;
+  /** When a rerun replaced this job, or null while it is the latest. */
+  supersededAt: UtcTimestamp | null;
 }
 
 export interface TranscriptSegment {
