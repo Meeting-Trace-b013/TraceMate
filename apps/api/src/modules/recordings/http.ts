@@ -11,13 +11,24 @@ import {
 import { requireKey, sendIdempotent, sendOutcome } from '../projects/http.js';
 import { createUploadAdmission } from './admission.js';
 import { createFlacValidator } from './flac.js';
-import { maxChunkBytes, readChunk, readRecordingSession } from './inputs.js';
+import {
+  maxChunkBytes,
+  readChunk,
+  readRecordingFinalize,
+  readRecordingSession,
+} from './inputs.js';
 import {
   initializeAudioStorage,
   sha256,
   type AudioStorage,
 } from './storage.js';
-import { openRecordingSession, recordingMissing, storeChunk } from './store.js';
+import {
+  openRecordingSession,
+  recordingMissing,
+  recordingStatus,
+  sealRecordingSession,
+  storeChunk,
+} from './store.js';
 
 function unavailable(reply: FastifyReply) {
   return sendError(
@@ -114,7 +125,10 @@ export function registerRecordings(
     );
 
     routes.decorateRequest('recordingOwner', null);
-    function authorizeResource(resource: 'participantId' | 'sessionId') {
+    function authorizeResource(
+      resource: 'participantId' | 'sessionId',
+      requireStorage = true,
+    ) {
       return async (request: FastifyRequest, reply: FastifyReply) => {
         if (!database || !request.identity) return unavailable(reply);
         const id = (request.params as Record<string, unknown>)[resource];
@@ -159,7 +173,8 @@ export function registerRecordings(
             'recording_consent_required',
             'Current matching recording consent is required.',
           );
-        if (!storage) return unavailable(reply);
+        // Sealing a manifest writes no file, so it does not need the volume.
+        if (requireStorage && !storage) return unavailable(reply);
         request.recordingOwner = {
           participantId: row.participantId,
           projectId: row.projectId,
@@ -270,6 +285,76 @@ export function registerRecordings(
             ),
           );
         }),
+    );
+
+    routes.put(
+      '/api/v1/recording-sessions/:sessionId/finalization',
+      {
+        bodyLimit: 256 * 1024,
+        onRequest: [
+          app.authenticate,
+          authorizeResource('sessionId', false),
+          mime('application/json'),
+        ],
+      },
+      async (request, reply) => {
+        if (!database || !request.recordingOwner) return unavailable(reply);
+        const input = readRecordingFinalize(request.body);
+        if (!input) return invalid(reply);
+        const { sessionId } = request.params as { sessionId: string };
+        return sendOutcome(
+          reply,
+          await sealRecordingSession(
+            database,
+            request.recordingOwner,
+            sessionId.toLowerCase(),
+            input,
+          ),
+        );
+      },
+    );
+
+    routes.get(
+      '/api/v1/recording-sessions/:sessionId',
+      { onRequest: [app.authenticate] },
+      async (request, reply) => {
+        if (!database || !request.identity) return unavailable(reply);
+        const { sessionId } = request.params as { sessionId: unknown };
+        if (!isUuid(sessionId)) return invalid(reply);
+        const [row] = await database
+          .select({
+            session: recordingSessions,
+            userId: participants.userId,
+            projectId: participants.projectId,
+          })
+          .from(recordingSessions)
+          .innerJoin(
+            participants,
+            eq(participants.id, recordingSessions.participantId),
+          )
+          .where(eq(recordingSessions.id, sessionId.toLowerCase()));
+        if (!row)
+          return sendError(
+            reply,
+            404,
+            recordingMissing.code,
+            recordingMissing.message,
+          );
+        // The owner reads their own session. An owner or leader reads any
+        // session of the project. Outsiders get the same 404.
+        await authorizeProject(
+          database,
+          request,
+          reply,
+          row.projectId,
+          row.userId === request.identity.user.id
+            ? 'recordings.writeOwn'
+            : 'recordings.readCoverage',
+          recordingMissing,
+        );
+        if (reply.sent) return;
+        return recordingStatus(database, row.session);
+      },
     );
     done();
   });
