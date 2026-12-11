@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+/* global AbortSignal, clearInterval, console, fetch, process, setInterval, setTimeout */
+
 // DEVELOPMENT ONLY. A fake processing worker for tests and manual checks of the
 // private worker API (docs/api/WORKER_API.md, ADR 030). It claims one job and
 // walks it through the stages with dummy checkpoints. It does no transcription,

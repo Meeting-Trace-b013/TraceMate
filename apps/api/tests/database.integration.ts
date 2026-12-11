@@ -143,7 +143,7 @@ describe('PostgreSQL persistence', () => {
       .values(accountRow)
       .returning();
     expect(accounts).toEqual([{ ...accountRow, id: expect.any(String) }]);
-    expect((await knownMigrations()).rowCount).toBe(8);
+    expect((await knownMigrations()).rowCount).toBe(9);
 
     await expect(
       database.insert(users).values(accountRow),
@@ -165,7 +165,7 @@ describe('PostgreSQL persistence', () => {
       .returning();
     await applyMigrations(config);
     expect(await database.select().from(users)).toEqual([original]);
-    expect((await knownMigrations()).rowCount).toBe(8);
+    expect((await knownMigrations()).rowCount).toBe(9);
   });
 
   it('upgrades the Task 2.1 schema without modifying existing accounts', async () => {
@@ -198,7 +198,7 @@ describe('PostgreSQL persistence', () => {
       await applyMigrations(config);
       expect(await database.select().from(users)).toEqual([original]);
       expect(await database.select().from(authSessions)).toEqual([]);
-      expect((await knownMigrations()).rowCount).toBe(8);
+      expect((await knownMigrations()).rowCount).toBe(9);
     } finally {
       await rm(folder, { recursive: true, force: true });
     }
@@ -229,7 +229,7 @@ describe('PostgreSQL persistence', () => {
         .returning();
 
       await applyMigrations(config);
-      expect((await knownMigrations()).rowCount).toBe(8);
+      expect((await knownMigrations()).rowCount).toBe(9);
       expect(await database.select().from(users)).toEqual([original]);
       const tables = await database.execute(
         sql`select table_name from information_schema.tables
@@ -244,6 +244,90 @@ describe('PostgreSQL persistence', () => {
       );
       expect(JSON.stringify(check.rows)).toContain('finalized');
     } finally {
+      await rm(folder, { recursive: true, force: true });
+    }
+  });
+
+  it('upgrades the processing-job schema (0007) to the worker API schema and keeps an existing job', async () => {
+    const folder = await mkdtemp(join(tmpdir(), 'tracemate-pre-worker-api-'));
+    const client = new Client({ connectionString: config.connectionString });
+    try {
+      await mkdir(join(folder, 'meta'));
+      const journal = JSON.parse(
+        await readFile(join(migrationsFolder, 'meta', '_journal.json'), 'utf8'),
+      ) as { entries: { tag: string }[] };
+      const previous = journal.entries.slice(0, 8);
+      expect(previous.at(-1)?.tag).toBe('0007_processing_jobs');
+      await writeFile(
+        join(folder, 'meta', '_journal.json'),
+        JSON.stringify({ ...journal, entries: previous }),
+      );
+      for (const { tag } of previous)
+        await copyFile(
+          join(migrationsFolder, `${tag}.sql`),
+          join(folder, `${tag}.sql`),
+        );
+      await applyMigrations(config, folder);
+      expect((await knownMigrations()).rowCount).toBe(8);
+
+      // A job written by the previous release. The foreign keys and the input
+      // trigger are switched off for this one session, so the row can stand
+      // alone without building a whole meeting around it.
+      const jobId = randomUUID();
+      await client.connect();
+      await client.query('SET session_replication_role = replica');
+      await client.query(
+        `INSERT INTO processing_jobs (id, meeting_id, requested_by, status, progress_percent, current_stage, attempt_count)
+         VALUES ($1, $2, $3, 'queued', 0, NULL, 0)`,
+        [jobId, randomUUID(), randomUUID()],
+      );
+      await client.query('RESET session_replication_role');
+
+      await applyMigrations(config);
+      expect((await knownMigrations()).rowCount).toBe(9);
+      const { rows } = await client.query(
+        `SELECT status, lease_epoch, previous_job_id, rerun_mode, superseded_at
+         FROM processing_jobs WHERE id = $1`,
+        [jobId],
+      );
+      expect(rows).toEqual([
+        {
+          status: 'queued',
+          lease_epoch: '0',
+          previous_job_id: null,
+          rerun_mode: null,
+          superseded_at: null,
+        },
+      ]);
+      const constraints = await client.query(
+        `SELECT conname FROM pg_constraint
+         WHERE conrelid = 'processing_jobs'::regclass
+           AND conname IN ('processing_jobs_rerun_valid', 'processing_jobs_superseded_valid',
+                           'processing_jobs_epoch_range', 'processing_jobs_previous_job_id_processing_jobs_id_fk')
+         ORDER BY conname`,
+      );
+      expect(constraints.rows.map(({ conname }) => conname)).toEqual([
+        'processing_jobs_epoch_range',
+        'processing_jobs_previous_job_id_processing_jobs_id_fk',
+        'processing_jobs_rerun_valid',
+        'processing_jobs_superseded_valid',
+      ]);
+      // A job that is still queued cannot be marked as replaced.
+      await expect(
+        client.query(
+          `UPDATE processing_jobs SET superseded_at = now() WHERE id = $1`,
+          [jobId],
+        ),
+      ).rejects.toMatchObject({ code: '23514' });
+      // The identity trigger keeps the rerun link fixed once a job exists.
+      await expect(
+        client.query(
+          `UPDATE processing_jobs SET rerun_mode = 'from_start' WHERE id = $1`,
+          [jobId],
+        ),
+      ).rejects.toMatchObject({ code: '23000' });
+    } finally {
+      await client.end().catch(() => undefined);
       await rm(folder, { recursive: true, force: true });
     }
   });
@@ -293,7 +377,7 @@ describe('PostgreSQL persistence', () => {
     }
 
     await applyMigrations(migrationConfig);
-    expect((await knownMigrations()).rowCount).toBe(8);
+    expect((await knownMigrations()).rowCount).toBe(9);
   }, 15_000);
 
   it('rolls back a failed migration and allows the checked-in migration to run afterward', async () => {
@@ -331,7 +415,7 @@ describe('PostgreSQL persistence', () => {
       expect((await knownMigrations()).rowCount).toBe(0);
 
       await applyMigrations(config);
-      expect((await knownMigrations()).rowCount).toBe(8);
+      expect((await knownMigrations()).rowCount).toBe(9);
     } finally {
       await rm(folder, { recursive: true, force: true });
     }
