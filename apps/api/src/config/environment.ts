@@ -25,6 +25,8 @@ export const workerApiDefaults = {
   leaseSeconds: 60,
   maxAttempts: 3,
   sweepIntervalMs: 15_000,
+  /** Audio reads in flight at once, separate from the upload slots (ADR 030). */
+  readSlots: 4,
 } as const;
 
 export interface WorkerApiConfig {
@@ -33,6 +35,7 @@ export interface WorkerApiConfig {
   port: number;
   leaseSeconds: number;
   maxAttempts: number;
+  readSlots: number;
 }
 
 /** Why the worker listener is off, so the entry point can say so without the token. */
@@ -103,6 +106,9 @@ function readWorkerApi(
   const maxAttempts =
     readBoundedInteger(env, 'WORKER_API_MAX_ATTEMPTS', 1, 10) ??
     workerApiDefaults.maxAttempts;
+  const readSlots =
+    readBoundedInteger(env, 'WORKER_API_READ_SLOTS', 1, 32) ??
+    workerApiDefaults.readSlots;
   if (config.workerApiStatus !== 'enabled') return;
   const host = env.WORKER_API_HOST?.trim() || workerApiDefaults.host;
   if (workerPort === publicPort && host === config.host)
@@ -113,6 +119,7 @@ function readWorkerApi(
     port: workerPort,
     leaseSeconds,
     maxAttempts,
+    readSlots,
   };
 }
 
