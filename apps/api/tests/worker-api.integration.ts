@@ -96,6 +96,7 @@ describe(
     };
     const extraApps: ReturnType<typeof buildServer>[] = [];
     const directories: string[] = [];
+    const databases: string[] = [];
     let nextUser = 0;
 
     const db = () => app.database!;
@@ -169,6 +170,8 @@ describe(
         for (const extra of extraApps) await extra.close();
         for (const directory of directories)
           await rm(directory, { recursive: true, force: true });
+        for (const name of databases)
+          await admin.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
       } finally {
         await admin
           .query(`DROP DATABASE IF EXISTS "${databaseName}" WITH (FORCE)`)
@@ -1594,9 +1597,15 @@ describe(
             joinPath(tmpdir(), 'tracemate-audio-'),
           );
           directories.push(directory);
+          // The suite database holds seeded chunk receipts without files, which
+          // a new volume would rightly refuse, so this test gets its own database.
+          const shutdownDatabase = `tracemate_workerapi_${randomUUID().replaceAll('-', '')}`;
+          await admin.query(`CREATE DATABASE "${shutdownDatabase}"`);
+          databases.push(shutdownDatabase);
+          await applyMigrations(configFor(shutdownDatabase).database!);
           const env = { API_AUDIO_STORAGE_DIRECTORY: directory };
           const first = buildServer(
-            configFor(databaseName, env),
+            configFor(shutdownDatabase, env),
             serverOptions,
           );
           await first.listen({ host: '127.0.0.1', port: 0 });
@@ -1604,7 +1613,7 @@ describe(
           extraApps.push(first);
           // One process owns the volume. A second one is refused.
           const second = buildServer(
-            configFor(databaseName, env),
+            configFor(shutdownDatabase, env),
             serverOptions,
           );
           await expect(second.ready()).rejects.toThrow(/owns the audio volume/);
@@ -1614,7 +1623,7 @@ describe(
           extraApps.pop();
           expect(first.workerApp!.server.listening).toBe(false);
           const third = buildServer(
-            configFor(databaseName, env),
+            configFor(shutdownDatabase, env),
             serverOptions,
           );
           extraApps.push(third);

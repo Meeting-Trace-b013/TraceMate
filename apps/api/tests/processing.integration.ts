@@ -681,6 +681,9 @@ describe(
           createdAt: expect.any(String),
           progressPercent: 0,
           failure: null,
+          previousJobId: null,
+          rerunMode: null,
+          supersededAt: null,
         });
         const inputs = await db()
           .select()
@@ -1035,6 +1038,9 @@ describe(
             code: 'worker_error',
             message: 'The extraction stage stopped.',
           },
+          previousJobId: null,
+          rerunMode: null,
+          supersededAt: null,
         });
         const text = JSON.stringify(read.body);
         for (const secret of [
