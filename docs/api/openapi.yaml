@@ -855,7 +855,7 @@ paths:
         and reported capture gaps are empty. Finalized status means the manifest
         is sealed. Use the missing ranges to determine upload completeness.
         This operation exposes metadata and coverage only.
-      x-tracemate-status: proposed
+      x-tracemate-status: implemented
       x-authorization:
         Participant owner or meeting manager with recording status
         access
@@ -1003,7 +1003,11 @@ paths:
         precede upload completion. Repeat with identical manifest for current coverage. Conflicting
         counts or gap lists return 409. Meeting Finalize & process is a separate leader operation
         after complete coverage. Report available per-session time samples for server alignment.
-      x-tracemate-status: proposed
+        A capture gap, paused or interrupted, never makes a session incomplete (ADR 030, proposed).
+        Chunks may still arrive after sealing, up to the sealed count; a chunk at or beyond it returns
+        409 outside_recording_manifest. A quarantined session returns 403. This route does not need
+        the audio volume.
+      x-tracemate-status: implemented
       x-authorization: Participant owner with current matching consent
       requestBody:
         required: true
@@ -1048,7 +1052,9 @@ paths:
         receipts. Declined consent does not count as a missing recording. Recorder
         heartbeats are separate from upload readiness. Check this status before
         Finalize & process. The processing write rechecks eligibility atomically.
-      x-tracemate-status: proposed
+        A participant whose current consent is withdrawn is excluded like a declined
+        one and is not named (ADR 030, proposed). Capture gaps do not block.
+      x-tracemate-status: implemented
       x-authorization: Project owner or leader
       responses:
         '200':
@@ -1085,7 +1091,11 @@ paths:
         write. Missing expected inputs return 409. Freeze the set of input chunks
         and enqueue the job. Replays reuse the original job.
         Partial-input processing remains outside this operation pending approval.
-      x-tracemate-status: proposed
+        The body is empty or an empty JSON object. Another key after a job exists returns 409
+        processing_already_requested; an unended meeting returns 409 meeting_not_ended. If the
+        meeting row is locked by a slow upload, the write gives up after about three seconds with
+        503 processing_busy and a Retry-After header; retry with the same Idempotency-Key.
+      x-tracemate-status: implemented
       x-authorization: Project owner or leader
       parameters:
         - '$ref': '#/components/parameters/IdempotencyKey'
@@ -1105,9 +1115,61 @@ paths:
         '404':
           '$ref': '#/components/responses/NotFound'
         '409':
-          '$ref': '#/components/responses/Conflict'
+          description: >-
+            Missing or incomplete recordings (recordings_incomplete, with the coverage list),
+            the meeting has not ended, or a job already exists.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - '$ref': '#/components/schemas/ProcessingBlocked'
+                  - '$ref': '#/components/schemas/APIError'
         '503':
-          '$ref': '#/components/responses/Unavailable'
+          description: The meeting is busy. Retry after the indicated delay.
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying.
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            application/json:
+              schema:
+                '$ref': '#/components/schemas/APIError'
+        default:
+          '$ref': '#/components/responses/Unexpected'
+  '/meetings/{meetingId}/processing-jobs/latest':
+    parameters:
+      - name: meetingId
+        in: path
+        required: true
+        schema:
+          '$ref': '#/components/schemas/EntityId'
+    get:
+      operationId: getLatestProcessingJob
+      tags:
+        - Processing
+      summary: Get the latest processing job of a meeting
+      description: >-
+        Read the newest job of the meeting, so a client that lost the job identifier can resume
+        polling. Returns 404 processing_job_not_found when none exists.
+      x-tracemate-status: implemented
+      x-authorization: Project member with processing status access
+      responses:
+        '200':
+          description: Success.
+          content:
+            application/json:
+              schema:
+                '$ref': '#/components/schemas/ProcessingJob'
+        '400':
+          '$ref': '#/components/responses/BadRequest'
+        '401':
+          '$ref': '#/components/responses/Unauthenticated'
+        '403':
+          '$ref': '#/components/responses/Forbidden'
+        '404':
+          '$ref': '#/components/responses/NotFound'
         default:
           '$ref': '#/components/responses/Unexpected'
   '/processing-jobs/{jobId}':
@@ -1125,7 +1187,7 @@ paths:
       description:
         Read the authorized job and coverage status. Poll at a bounded
         interval.
-      x-tracemate-status: proposed
+      x-tracemate-status: implemented
       x-authorization: Project member with processing status access
       responses:
         '200':
@@ -2957,6 +3019,27 @@ components:
             - missing_chunks
             - unfinished_session
             - interrupted_capture
+    ProcessingBlocked:
+      type: object
+      additionalProperties: false
+      required:
+        - error
+        - message
+        - code
+        - coverage
+      properties:
+        error:
+          type: string
+          minLength: 1
+        message:
+          type: string
+          minLength: 1
+        code:
+          type: string
+          enum:
+            - recordings_incomplete
+        coverage:
+          '$ref': '#/components/schemas/MeetingRecordingCoverage'
     ProcessingJob:
       type: object
       additionalProperties: false

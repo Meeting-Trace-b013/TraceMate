@@ -7,3 +7,5 @@ The [CI job selection and aggregate checks](ci/) decide which GitHub Actions job
 The [server deployment helpers](../docs/development/DEPLOYMENT.md) are `deploy/deploy.mjs` (the `npm run deploy:*` commands), `deploy/smoke.mjs` (live check with disposable accounts) and `deploy/verify-local.ps1` (local replacement for the CI deployment job).
 
 The [two-laptop acceptance runners](../docs/development/TWO_LAPTOP_ACCEPTANCE.md) are under `acceptance/`. Run the platform wrapper from a clean checkout. The shared server, relay and recording verifier have separate entry points.
+
+`dev/seed-meeting.mjs` seeds one ended meeting with synthetic tone recordings on a local development API so Finalize & process can be tried by hand ([manual steps](../docs/TEST_STRATEGY.md#processing-jobs-and-finalize-task-32)). It refuses any address that is not loopback, creates disposable accounts and prints their tokens.

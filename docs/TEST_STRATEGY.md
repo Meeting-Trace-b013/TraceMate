@@ -35,14 +35,14 @@ The [checklist sync tests](../scripts/checklist/sync.test.mjs) exercise merged P
 
 Use small committed synthetic fixtures and deterministic fakes for time, devices, credentials, external meeting APIs and model responses. Prefer assertions on observable outputs and failures. Keep live meetings, physical microphones, provider credentials and GPU inference for dedicated manual or integration runs outside the routine PR suite.
 
-| Area                              | Routine PR coverage                                                                                                                                                                                                           | Additional verification when applicable                                                                                           |
-| --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| Electron and React                | Exercise main/preload boundaries and renderer state with injected IPC, media and network fakes. Build the main, preload and renderer on Linux for every change, and on Windows and macOS when desktop or shared code changes. | Use a synthetic device for a real Electron end-to-end run. Record platform-specific UI and device checks when hardware is needed. |
-| Node.js API and wire contracts    | Use Fastify injection and contract assertions for the request, response, errors and access boundaries.                                                                                                                        | Start the API and controlled dependencies for end-to-end workflows.                                                               |
-| PostgreSQL and Redis              | Run the Linux Compose job and `npm run test:db` for PostgreSQL migrations, constraints, concurrent runs and rollback on disposable databases. Add Redis job assertions when consumers land.                                   | Exercise migration from supported previous schemas and document recovery or rollback where applicable.                            |
-| Meeting and participant recording | Use simulated meeting state, consent, mute signals and microphone frames. The accepted capture architecture records on participant desktops.                                                                                  | Follow the two-laptop protocol. Verify each supported conferencing platform and OS independently.                                 |
-| Audio and speech processing       | Test chunk ordering, decoding, timing and failure behavior using tiny synthetic audio. Test speech-to-text and diarization or source attribution with fixed segments and a deterministic worker adapter.                      | Evaluate real speech quality, timing and overlap against consented, labeled fixtures.                                             |
-| AI extraction and project chat    | Use fixed model responses for six extraction types, evidence checks, review, authorized retrieval and abstention.                                                                                                             | Run model evaluation with a declared dataset, model version and matching rules.                                                   |
+| Area                              | Routine PR coverage                                                                                                                                                                                                                                                                                              | Additional verification when applicable                                                                                           |
+| --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| Electron and React                | Exercise main/preload boundaries and renderer state with injected IPC, media and network fakes. Build the main, preload and renderer on Linux for every change, and on Windows and macOS when desktop or shared code changes.                                                                                    | Use a synthetic device for a real Electron end-to-end run. Record platform-specific UI and device checks when hardware is needed. |
+| Node.js API and wire contracts    | Use Fastify injection and contract assertions for the request, response, errors and access boundaries.                                                                                                                                                                                                           | Start the API and controlled dependencies for end-to-end workflows.                                                               |
+| PostgreSQL and Redis              | Run the Linux Compose job and `npm run test:db` for PostgreSQL migrations, constraints, concurrent runs and rollback on disposable databases. Job queue assertions run against PostgreSQL (leases, `SKIP LOCKED` claims) because PostgreSQL is the only job queue ([ADR 030](decisions/030-processing-jobs.md)). | Exercise migration from supported previous schemas and document recovery or rollback where applicable.                            |
+| Meeting and participant recording | Use simulated meeting state, consent, mute signals and microphone frames. The accepted capture architecture records on participant desktops.                                                                                                                                                                     | Follow the two-laptop protocol. Verify each supported conferencing platform and OS independently.                                 |
+| Audio and speech processing       | Test chunk ordering, decoding, timing and failure behavior using tiny synthetic audio. Test speech-to-text and diarization or source attribution with fixed segments and a deterministic worker adapter.                                                                                                         | Evaluate real speech quality, timing and overlap against consented, labeled fixtures.                                             |
+| AI extraction and project chat    | Use fixed model responses for six extraction types, evidence checks, review, authorized retrieval and abstention.                                                                                                                                                                                                | Run model evaluation with a declared dataset, model version and matching rules.                                                   |
 
 Add a separate integration or manually dispatched workflow when a component has real service, hardware or model requirements beyond the baseline. Document the trigger, dependencies, test data and expected outputs. If full automation is impractical, record the setup, steps, expected result, tested revision, actual result and unverified cases in the PR or a linked run sheet.
 
@@ -52,7 +52,7 @@ Add a separate integration or manually dispatched workflow when a component has 
 | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Unit                          | Fake media source, monotonic clock and mute adapter. Drive pending → grant → pause → resume → withdraw, stale observations and device loss.                                                                               | Frames enter the spool only while eligible. Pause/withdraw discards the boundary buffer. Reopening after a crash requires deliberate action. Measured offsets preserve gaps across pauses.                  |
 | API contracts                 | Validate OpenAPI locally and resolve all references. Exercise the live health contract. As routes land, validate real requests/responses, status codes, revision conflicts and repeat requests against the specification. | Public routes are explicit. Private resource reads and writes require actor and project scope. A participant cannot consent or upload for somebody else. Pending/rejected items cannot appear on the board. |
-| Integration                   | Disposable PostgreSQL, Redis and a private test audio store. Simulate an interrupted binary write, database commit failure, Redis outage, worker crash and duplicate delivery.                                            | Acknowledgments correspond to durable bytes and metadata. Job state survives a queue outage, a stale worker cannot publish, and identical retries create one row/result. Clean up orphaned objects.         |
+| Integration                   | Disposable PostgreSQL, Redis and a private test audio store. Simulate an interrupted binary write, database commit failure, worker crash and duplicate delivery.                                                          | Acknowledgments correspond to durable bytes and metadata. Job state survives an API restart, a stale worker cannot publish, and identical retries create one row/result. Clean up orphaned objects.         |
 | Desktop end-to-end            | Start the actual Electron shell and Fastify. Use a synthetic input device, two test accounts and bounded worker fixtures for deterministic assertions.                                                                    | Join without consent, then grant, record, end, upload, process, review and open the board and dashboard. Compare task counts and evidence links before and after edit, approval and rejection.              |
 | Hardware and model evaluation | Run the two-laptop protocol below with actual microphones, workers and the proposed demo deployment. Keep expected transcript and extraction labels hidden from inference.                                                | Both speakers’ tracks are accounted for. Measure alignment, attribution and model quality by language and overlap. Record failures and cleanup results.                                                     |
 
@@ -1106,6 +1106,149 @@ On one Windows 11 Home laptop (build 10.0.26200.9974), the author ran the built 
 The proxy steps forward the member app through a local Node proxy, kept outside the repository, on port 3101. **Finding:** from today's desktop, `permission_lost` lasts only while one consent check is retried (well under a second), and a longer outage stops recording, so a leader will rarely see **Paused · Recording permission lost or can’t be verified**; they see No signal instead. The label is still correct when it does appear.
 
 **Not run:** a microphone unplug and `device_interrupted` from a real recorder (shown only from synthetic heartbeats), `permission_lost` on the leader's panel from a real recorder (only on the server), a real screen reader, the two-laptop run, macOS and hosted CI. Uploaded stayed 0 because the Windows dev API has no audio storage, which Task 3.9 does not touch.
+
+## Processing jobs and Finalize (Task 3.2)
+
+[ADR 030](decisions/030-processing-jobs.md) records the design. Status: **part 1 implemented. Verified by automated tests and by the PowerShell steps below on one Windows laptop.** Not verified: any worker (none exists yet), a desktop that seals a manifest (the desktop never calls the sealing route), two laptops, macOS and hosted CI. Parts 2 and 3 (worker API, leases, resume, audio reads) are planned and have no tests yet.
+
+### Automated checks
+
+| File                                                                                                            | Tests | Covers                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| --------------------------------------------------------------------------------------------------------------- | ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [processing.integration.ts](../apps/api/tests/processing.integration.ts) (`test:db`)                            | 32    | Live HTTP on disposable PostgreSQL with seeded sessions and receipts: sealing (replay, conflict, count below the receipts, owner only, quarantine on withdrawal with nothing else changed), coverage (roles, missing, incomplete, complete, eligibility only after the end, declined, pending and withdrawn excluded and not named, gaps do not block, empty sealed session), Finalize (role matrix, key required, frozen snapshot and public shape, replay, new key 409, body refused, concurrent requests, not ended, 409 lists, nobody expected, withdrawn before excluded, withdrawal after freeze, a withdrawal racing the freeze, chunk after freeze, lock timeout 503 with Retry-After), job reads (member, outsider, other project, progress, failure, no internal field, latest), database guards (immutability, no job without a chunk, identity, one active job, bounded states and errors). |
+| [processing.test.ts](../apps/api/tests/processing.test.ts)                                                      | 21    | Missing sequence ranges, the sealing body validation (ordered gaps of both kinds, clock samples), the capability roles, retryable lock errors and that the public job never carries internal fields.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| [database.integration.ts](../apps/api/tests/database.integration.ts) (`test:db`)                                | +1    | Upgrade from the 0006 schema: an existing account is unchanged, the three new tables exist and the widened status check allows `finalized`. The migration count assertions moved from 7 to 8.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| [openapi.test.ts](../apps/api/tests/openapi.test.ts) and [projects.test.ts](../apps/api/tests/projects.test.ts) | 0     | The six operations are marked implemented, and the capability matrix gained the three new capabilities.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+
+Three existing tests changed with intentional behavior, and no assertion was weakened. The migration counts in `projects.integration.ts` moved from 7 to 8. The test "adopts a populated pre-binding Task 2.5 volume" in `recordings.integration.ts` inserted its legacy session with the current Drizzle table, which now also lists the manifest columns that exist only after migration 0007. It now inserts that row with SQL that names only the columns present at schema 0005, so it still tests the same upgrade. The capability matrix test gained the three capabilities.
+
+### Local verification instead of CI
+
+`npm run test:db` runs one file at a time since Task 3.2 part 1 (`fileParallelism: false` in `vitest.database.config.ts`). With the six files in parallel in the Linux container at default timeouts, three tests of the suites exceeded their 5-second timeouts on the verification laptop, with a different set on each run, including existing tests. Sequentially, at default timeouts, all 136 tests passed in three runs (two with the CLI flag, one with the committed config): 248 s, 233 s and 250 s. The slowest files were `processing` (about 75 to 79 s), `recordings` (45 to 50 s) and `projects` (35 to 40 s). Clean `origin/dev` (5 files, 103 tests) passed in 147 s and 138 s the same way. Total time is longer than a parallel run would be, in return for stable default timeouts.
+
+Run on Windows 11 with Node 24 and PostgreSQL 17 in Docker on host port 5433. `npm run lint`, `npm run format:check`, `npm run typecheck` and `npm run build` passed. `npm test` passed (80 files, 1,465 tests passed, 3 skipped). On Windows, `database`, `projects`, `presence` and `processing` passed natively, and `meetings` passed with a 60-second timeout. At the default 5-second timeout its test "enforces all meeting roles" times out on this laptop, as an earlier task already recorded. `recordings.integration.ts` cannot start on Windows (its audio storage needs POSIX file ownership and FFmpeg). The full `test:db` ran in a Linux container (the API image with Node 24 and FFmpeg, `npm ci` inside, PostgreSQL on the host) as described above. Hosted CI has not run.
+
+### Manual Windows steps
+
+Written for PowerShell. Steps 1 to 8 ran as written on 2026-12-11 on one Windows laptop with Docker Desktop. They use a throwaway API container built from this branch, because the audio storage the seed script needs cannot run natively on Windows. Open the PowerShell window in the repository root. The Compose PostgreSQL from `npm run infra:up` (container `tracemate-postgres-1`, host port 5433) must be running.
+
+1. **Build and start a throwaway API.** It uses its own database and a memory-backed audio folder, so cleanup removes nothing else.
+
+   ```powershell
+   npm run build:packages
+   docker build -f apps/api/Dockerfile -t tracemate-api:pr1-check .
+   docker exec tracemate-postgres-1 psql -U tracemate -d postgres -c "CREATE DATABASE tracemate_pr1_check"
+   $secret = [guid]::NewGuid().ToString("N") + [guid]::NewGuid().ToString("N")
+   docker run -d --rm --name tm-pr1-api -p 127.0.0.1:3300:3000 --tmpfs "/var/lib/tracemate/audio:uid=1000,gid=1000,mode=700" -e NODE_ENV=production -e API_HOST=0.0.0.0 -e API_PORT=3000 -e "DATABASE_URL=postgresql://tracemate:tracemate_local@host.docker.internal:5433/tracemate_pr1_check" -e API_AUDIO_STORAGE_DIRECTORY=/var/lib/tracemate/audio -e "JWT_SECRET=$secret" tracemate-api:pr1-check sh -c "node dist/db/migrate-cli.js && node dist/index.js"
+   Start-Sleep -Seconds 8
+   Invoke-RestMethod http://127.0.0.1:3300/api/v1/health
+   docker exec tracemate-postgres-1 psql -U tracemate -d tracemate_pr1_check -c "select count(*) as migrations from drizzle.__drizzle_migrations" -c "\dt"
+   ```
+
+   **Expect:** health shows `status : ok`, the migration count is 8, and the table list includes `processing_jobs`, `job_inputs` and `job_input_sessions`.
+
+2. **Helpers and seed.** The seed script creates two disposable accounts, a project, one ended meeting and one 600 ms synthetic tone per participant, uploads three chunks for each and seals both manifests. It prints tokens for those accounts only.
+
+   ```powershell
+   $Api = "http://127.0.0.1:3300"
+   function Call($Method, $Path, $Token, $Body, $Key) {
+     $headers = @{}
+     if ($Token) { $headers["Authorization"] = "Bearer $Token" }
+     if ($Key) { $headers["Idempotency-Key"] = $Key }
+     $request = @{ Method = $Method; Uri = "$Api$Path"; Headers = $headers }
+     if ($null -ne $Body) {
+       if ($Body -is [string]) { $request.Body = $Body } else { $request.Body = ($Body | ConvertTo-Json -Compress -Depth 8) }
+       $request.ContentType = "application/json"
+     }
+     try { Invoke-RestMethod @request }
+     catch {
+       $status = [int]$_.Exception.Response.StatusCode
+       Write-Host "HTTP $status $($_.ErrorDetails.Message)" -ForegroundColor Yellow
+     }
+   }
+   function NewKey { [guid]::NewGuid().ToString() }
+   $seed = node scripts/dev/seed-meeting.mjs --api $Api | ConvertFrom-Json
+   $M = $seed.meetingId; $LT = $seed.leaderToken; $MT = $seed.memberToken
+   ```
+
+   **Expect:** no error, and `$seed.sealed` is `both participants`.
+
+3. **Coverage.**
+
+   ```powershell
+   $cov = Call GET "/api/v1/meetings/$M/recording-coverage" $LT
+   $cov | ConvertTo-Json -Depth 8
+   ```
+
+   **Expect:** two expected participants, each `complete` with `receivedChunkCount` 3 and `expectedChunkCount` 3, `uploadReady` true, `meetingStatus` `ended` and `eligibleForFinalization` true.
+
+4. **A member cannot finalize, and a key is required.**
+
+   ```powershell
+   Call POST "/api/v1/meetings/$M/processing-jobs" $MT "{}" (NewKey)
+   Call GET "/api/v1/meetings/$M/recording-coverage" $MT
+   Call POST "/api/v1/meetings/$M/processing-jobs" $LT "{}" $null
+   ```
+
+   **Expect:** HTTP 403 `forbidden` twice, then HTTP 400 `invalid_input` about the Idempotency-Key header.
+
+5. **Finalize, replay and a second request.**
+
+   ```powershell
+   $key = NewKey
+   $job = Call POST "/api/v1/meetings/$M/processing-jobs" $LT "{}" $key
+   $job | ConvertTo-Json -Depth 8
+   $again = Call POST "/api/v1/meetings/$M/processing-jobs" $LT "{}" $key
+   "same job on replay: $($again.id -eq $job.id)"
+   Call POST "/api/v1/meetings/$M/processing-jobs" $LT "{}" (NewKey)
+   ```
+
+   **Expect:** a job with `status` `queued`, `inputCoverage` `complete`, `omissions` empty, `progressPercent` 0 and `failure` null, and no participant, lease or checkpoint field. The replay prints `same job on replay: True`. The second key prints HTTP 409 `processing_already_requested`.
+
+6. **Read the job.**
+
+   ```powershell
+   (Call GET "/api/v1/processing-jobs/$($job.id)" $MT).status
+   (Call GET "/api/v1/meetings/$M/processing-jobs/latest" $MT).id -eq $job.id
+   ```
+
+   **Expect:** `queued`, then `True`. A meeting with no job returns HTTP 404 `processing_job_not_found`.
+
+7. **Withdraw after the freeze.** The member's audio is quarantined and the frozen job is unchanged.
+
+   ```powershell
+   $memberPart = (Call GET "/api/v1/meetings/$M/participants" $LT).items | Where-Object { $_.displayName -eq "seed-member" }
+   $notice = (Call GET "/api/v1/meetings/$M/consent-notice" $MT).version
+   Call POST "/api/v1/participants/$($memberPart.id)/consents" $MT @{ decision = "withdrawn"; noticeVersion = $notice } (NewKey) | Select-Object decision
+   $sid = ($cov.expectedParticipants | Where-Object { $_.participantId -eq $memberPart.id }).sessions[0].sessionId
+   (Call GET "/api/v1/recording-sessions/$sid" $MT).session.status
+   (Call GET "/api/v1/processing-jobs/$($job.id)" $LT) | ConvertTo-Json -Depth 8
+   ```
+
+   **Expect:** `decision` `withdrawn`, the session status `quarantined`, and the job still `queued` with `inputCoverage` `complete`.
+
+8. **A meeting that is not ready.** Seed a second meeting whose second manifest stays unsealed.
+
+   ```powershell
+   $seed2 = node scripts/dev/seed-meeting.mjs --api $Api --leave-unsealed | ConvertFrom-Json
+   $cov2 = Call GET "/api/v1/meetings/$($seed2.meetingId)/recording-coverage" $seed2.leaderToken
+   "uploadReady: $($cov2.uploadReady)  eligible: $($cov2.eligibleForFinalization)"
+   Call POST "/api/v1/meetings/$($seed2.meetingId)/processing-jobs" $seed2.leaderToken "{}" (NewKey)
+   ```
+
+   **Expect:** `uploadReady: False  eligible: False`, then HTTP 409 `recordings_incomplete` with a `coverage` list in which one participant is `incomplete` with `expectedChunkCount` null and the other is `complete`.
+
+9. **Clean up.** This stops only the container this guide started, drops only its database and removes only its image. The disposable accounts live in that database.
+
+   ```powershell
+   docker stop tm-pr1-api
+   docker exec tracemate-postgres-1 psql -U tracemate -d postgres -c "DROP DATABASE tracemate_pr1_check WITH (FORCE)"
+   docker rmi tracemate-api:pr1-check
+   ```
+
+   **Expect:** the container stops (it removes itself), the database is dropped and the image is removed. Nothing else changed.
+
+**Limits.** The lock-timeout 503 and the freeze race are covered by the automated suite, not by these steps. The steps use synthetic tones, not a microphone, and a worker does not exist yet, so the job stays `queued`.
 
 ## Smart Mute platform verification
 

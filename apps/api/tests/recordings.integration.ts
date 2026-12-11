@@ -1204,21 +1204,20 @@ describe('recording and FLAC intake over HTTP and PostgreSQL', () => {
       .update(participants)
       .set({ consentState: 'granted', consentEventNumber: 1 })
       .where(eq(participants.id, participantId));
-    const [session] = await db()
-      .insert(recordingSessions)
-      .values({
-        participantId,
-        consentId: grant!.id,
-        startedAt,
-        clockUncertaintyMs: 0,
-        muteMode: 'default',
-      })
-      .returning();
+    // Raw SQL names only the columns that exist at schema 0005. The Drizzle
+    // table also lists the manifest columns that migration 0007 adds.
+    const inserted = await db().execute<{ id: string }>(
+      sql`INSERT INTO recording_sessions
+            (participant_id, consent_id, started_at, clock_uncertainty_ms, mute_mode)
+          VALUES (${participantId}, ${grant!.id}, ${startedAt.toISOString()}, 0, 'default')
+          RETURNING id`,
+    );
+    const session = { id: inserted.rows[0]!.id };
     const key = randomUUID();
     const [receipt] = await db()
       .insert(audioChunks)
       .values({
-        sessionId: session!.id,
+        sessionId: session.id,
         sequence: 0,
         startOffsetMs: 0,
         durationMs: 100,
@@ -1246,7 +1245,7 @@ describe('recording and FLAC intake over HTTP and PostgreSQL', () => {
     await writeFile(join(path, key + '.flac'), flac, { mode: 0o600 });
     await start();
     expect(await db().select().from(audioChunks)).toEqual([receipt]);
-    expect((await upload(session!.id, 0, owner.token)).status).toBe(200);
+    expect((await upload(session.id, 0, owner.token)).status).toBe(200);
     expect(
       (await db().select().from(audioStorageIdentity))[0]?.volumeId,
     ).toBeTruthy();

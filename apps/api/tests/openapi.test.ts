@@ -331,6 +331,12 @@ describe('v1 design contracts', () => {
       'openRecordingSession',
       'uploadAudioChunk',
       'reportRecordingPresence',
+      'finalizeRecordingSession',
+      'getRecordingStatus',
+      'getMeetingRecordingCoverage',
+      'requestProcessing',
+      'getProcessingJob',
+      'getLatestProcessingJob',
     ]);
     for (const [path, resource] of Object.entries(api.paths ?? {})) {
       for (const method of ['get', 'post', 'put', 'patch', 'delete'] as const) {

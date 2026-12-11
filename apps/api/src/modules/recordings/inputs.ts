@@ -1,4 +1,7 @@
-import type { RecordingSessionCreate } from '@tracemate/contracts';
+import type {
+  RecordingFinalize,
+  RecordingSessionCreate,
+} from '@tracemate/contracts';
 import { fields, utcTimestamp } from '../meetings/inputs.js';
 import { isUuid } from '../projects/authorization.js';
 
@@ -82,4 +85,73 @@ export function readChunk(
   )
     return;
   return { sequence, startOffsetMs, durationMs, sha256 };
+}
+
+function isOffset(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+
+export function readRecordingFinalize(
+  value: unknown,
+): RecordingFinalize | undefined {
+  const body = fields(value, [
+    'expectedChunkCount',
+    'captureGaps',
+    'clockSamples',
+  ]);
+  if (
+    !body ||
+    !isOffset(body.expectedChunkCount) ||
+    !Array.isArray(body.captureGaps) ||
+    !Array.isArray(body.clockSamples)
+  )
+    return;
+
+  const captureGaps: RecordingFinalize['captureGaps'] = [];
+  for (const value of body.captureGaps) {
+    const gap = fields(value, ['startOffsetMs', 'endOffsetMs', 'kind']);
+    if (
+      !gap ||
+      !isOffset(gap.startOffsetMs) ||
+      !isOffset(gap.endOffsetMs) ||
+      gap.startOffsetMs >= gap.endOffsetMs ||
+      gap.startOffsetMs < (captureGaps.at(-1)?.endOffsetMs ?? 0) ||
+      (gap.kind !== 'paused' && gap.kind !== 'interrupted')
+    )
+      return;
+    captureGaps.push({
+      startOffsetMs: gap.startOffsetMs,
+      endOffsetMs: gap.endOffsetMs,
+      kind: gap.kind,
+    });
+  }
+
+  const clockSamples: RecordingFinalize['clockSamples'] = [];
+  for (const value of body.clockSamples) {
+    const sample = fields(value, [
+      'offsetMs',
+      'estimatedServerTime',
+      'uncertaintyMs',
+    ]);
+    const estimatedServerTime = utcTimestamp(sample?.estimatedServerTime);
+    if (
+      !sample ||
+      !estimatedServerTime ||
+      !isOffset(sample.offsetMs) ||
+      !isOffset(sample.uncertaintyMs) ||
+      sample.offsetMs <= (clockSamples.at(-1)?.offsetMs ?? -1)
+    )
+      return;
+    clockSamples.push({
+      offsetMs: sample.offsetMs,
+      estimatedServerTime,
+      uncertaintyMs: sample.uncertaintyMs,
+    });
+  }
+
+  return {
+    expectedChunkCount: body.expectedChunkCount,
+    captureGaps,
+    clockSamples,
+  };
 }

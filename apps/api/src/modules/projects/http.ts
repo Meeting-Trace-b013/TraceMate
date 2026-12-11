@@ -1,3 +1,5 @@
+import { STATUS_CODES } from 'node:http';
+import type { APIError } from '@tracemate/contracts';
 import type {
   FastifyInstance,
   FastifyReply,
@@ -42,6 +44,14 @@ function invalidInput(
 
 export function sendOutcome<T>(reply: FastifyReply, outcome: Outcome<T>) {
   if (outcome.kind === 'failure') {
+    if (outcome.extra) {
+      return reply.code(outcome.status).send({
+        error: STATUS_CODES[outcome.status] ?? 'Request Error',
+        message: outcome.message,
+        code: outcome.code,
+        ...outcome.extra,
+      } satisfies APIError);
+    }
     return sendError(reply, outcome.status, outcome.code, outcome.message);
   }
   return reply.code(outcome.status).send(outcome.body);

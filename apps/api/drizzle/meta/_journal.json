@@ -50,6 +50,13 @@
       "when": 1796986649599,
       "tag": "0006_recorder_presence",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797012475674,
+      "tag": "0007_processing_jobs",
+      "breakpoints": true
     }
   ]
 }

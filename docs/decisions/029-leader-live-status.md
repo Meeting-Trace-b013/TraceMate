@@ -84,7 +84,7 @@ The recording panel's upload section ([UploadStatusPanel.tsx](../../apps/desktop
 
 ## Limits and what is not claimed
 
-- The waiting total is based on heartbeats. It is not coverage. Finalize & process and the recording-coverage route are Task 3.2 and were not built.
+- The waiting total is based on heartbeats. It is not coverage. Finalize & process and the recording-coverage route are Task 3.2. Part 1 of Task 3.2 now implements them on the server ([ADR 030](030-processing-jobs.md)). The panel does not use them yet.
 - The pause reason has no duration ("paused for 3 min"); that needs new data.
 - `device_interrupted` is never produced by today's desktop (above).
 - No meeting create, start or end screen exists in the desktop. Testers use the PowerShell steps in the [test strategy](../TEST_STRATEGY.md#recorder-presence-task-33).
