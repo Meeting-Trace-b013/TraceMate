@@ -1718,10 +1718,21 @@ paths:
         - Processing
       summary: Rerun processing
       description: >-
-        Resume the existing inputs from a checkpoint, start fresh, or reuse the
-        eligible transcript for extraction and summary. Refuse duplicate active work.
-        Do not silently invalidate published review results.
-      x-tracemate-status: proposed
+        Start a new job over the same frozen inputs as the job in the path. The new
+        job links to it (previousJobId, rerunMode) and the old job keeps its outcome
+        and gets supersededAt. Only the newest job of a meeting can be rerun, and
+        only once it has finished: a running job returns 409 processing_active and a
+        replaced job returns 409 job_superseded. resume_from_checkpoint needs a
+        failed job (409 rerun_requires_failed_job otherwise), keeps the finished
+        stages and restarts at the failed one. from_start discards every checkpoint,
+        and returns 409 rerun_blocked_by_withdrawal when a participant withdrew
+        consent after the freeze, so text derived before the withdrawal is not
+        dropped. analysis_only needs a complete transcript (409
+        rerun_requires_transcript) and runs extracting, summarizing and validating
+        again. A lock held by a slow upload gives 503 processing_busy with a
+        Retry-After header; retry with the same Idempotency-Key. The body is exactly
+        {"mode": ...}.
+      x-tracemate-status: implemented
       x-authorization: Project owner or leader
       parameters:
         - '$ref': '#/components/parameters/IdempotencyKey'
@@ -3052,6 +3063,9 @@ components:
         - createdAt
         - progressPercent
         - failure
+        - previousJobId
+        - rerunMode
+        - supersededAt
       properties:
         id:
           '$ref': '#/components/schemas/EntityId'
@@ -3107,6 +3121,21 @@ components:
                 message:
                   type: string
                   minLength: 1
+            - type: 'null'
+        previousJobId:
+          description: The job this one replaced. Null for the job Finalize created.
+          oneOf:
+            - '$ref': '#/components/schemas/EntityId'
+            - type: 'null'
+        rerunMode:
+          description: How this job reuses the earlier one. Null for the first job.
+          oneOf:
+            - '$ref': '#/components/schemas/ProcessingRerunMode'
+            - type: 'null'
+        supersededAt:
+          description: When a rerun replaced this job. Null while it is the latest.
+          oneOf:
+            - '$ref': '#/components/schemas/UtcTimestamp'
             - type: 'null'
     TranscriptSegment:
       type: object
@@ -3960,6 +3989,12 @@ components:
         - extracting
         - summarizing
         - validating
+    ProcessingRerunMode:
+      type: string
+      enum:
+        - resume_from_checkpoint
+        - from_start
+        - analysis_only
     ProcessingRerun:
       type: object
       additionalProperties: false
@@ -3967,11 +4002,7 @@ components:
         - mode
       properties:
         mode:
-          type: string
-          enum:
-            - resume_from_checkpoint
-            - from_start
-            - analysis_only
+          '$ref': '#/components/schemas/ProcessingRerunMode'
     TranscriptEdit:
       type: object
       additionalProperties: false

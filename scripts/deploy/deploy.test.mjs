@@ -1,6 +1,9 @@
 /* global Response */
 
 import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import process from 'node:process';
 import { URL, fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -8,6 +11,9 @@ import {
   buildEnvFile,
   checkHealth,
   countLeaks,
+  ensureWorkerToken,
+  ensureWorkerTokenInFile,
+  generateWorkerToken,
   normalizeServerUrl,
   parseEnv,
   parseTunnelUrl,
@@ -154,5 +160,92 @@ describe('deployment helper', () => {
     const logs = 'login ok token=abc123 user=a@example.test';
     expect(countLeaks(logs, ['abc123', 'zzz', undefined, ''])).toBe(1);
     expect(countLeaks(logs, ['nope'])).toBe(0);
+  });
+
+  describe('worker API token (ADR 030)', () => {
+    const template = readFileSync(
+      fileURLToPath(new URL('../../infra/.env.example', import.meta.url)),
+      'utf8',
+    );
+
+    it('generates 43 URL-safe characters that differ every time', () => {
+      const first = generateWorkerToken();
+      expect(first).toMatch(/^[A-Za-z0-9_-]{43}$/);
+      expect(generateWorkerToken()).not.toBe(first);
+    });
+
+    it('is blank in the template, so init fills it in', () => {
+      expect(parseEnv(template).WORKER_API_TOKEN).toBe('');
+      const created = ensureWorkerToken(buildEnvFile(template, 'pw-value'));
+      expect(created.generated).toBe(true);
+      const values = parseEnv(created.text);
+      expect(values.POSTGRES_PASSWORD).toBe('pw-value');
+      expect(values.WORKER_API_TOKEN).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    });
+
+    it('adds a token to an older file and changes nothing else', () => {
+      const older =
+        'POSTGRES_PASSWORD=keep-this-password\r\nTUNNEL_TOKEN=keep-this-tunnel\r\nTUNNEL_HOSTNAME=staging.example.test';
+      const result = ensureWorkerToken(older, () => 'generated-token');
+      expect(result.generated).toBe(true);
+      expect(result.text.startsWith(older)).toBe(true);
+      expect(parseEnv(result.text)).toEqual({
+        POSTGRES_PASSWORD: 'keep-this-password',
+        TUNNEL_TOKEN: 'keep-this-tunnel',
+        TUNNEL_HOSTNAME: 'staging.example.test',
+        WORKER_API_TOKEN: 'generated-token',
+      });
+    });
+
+    it('never replaces a token that is set', () => {
+      const existing = `POSTGRES_PASSWORD=x\nWORKER_API_TOKEN=${'e'.repeat(40)}\nAPI_PORT=3000\n`;
+      const result = ensureWorkerToken(existing, () => {
+        throw new Error('A set token must not be regenerated.');
+      });
+      expect(result).toEqual({ text: existing, generated: false });
+    });
+
+    it('keeps every value when the script runs again on an existing file', () => {
+      const directory = mkdtempSync(join(tmpdir(), 'tracemate-env-'));
+      const file = join(directory, '.env.server');
+      try {
+        const original =
+          'POSTGRES_PASSWORD=abcdefghijklmnop1234\nTUNNEL_TOKEN=tunnel-secret\nWORKER_API_TOKEN=\nAPI_PORT=3000\n';
+        writeFileSync(file, original);
+        ensureWorkerTokenInFile(file);
+        const afterFirst = readFileSync(file, 'utf8');
+        const first = parseEnv(afterFirst);
+        expect(first.WORKER_API_TOKEN).toMatch(/^[A-Za-z0-9_-]{43}$/);
+        expect({ ...first, WORKER_API_TOKEN: '' }).toEqual(parseEnv(original));
+        // The second and third runs are byte for byte the same file.
+        ensureWorkerTokenInFile(file);
+        ensureWorkerTokenInFile(file);
+        expect(readFileSync(file, 'utf8')).toBe(afterFirst);
+        // A missing file is not created by this helper.
+        ensureWorkerTokenInFile(join(directory, 'missing'));
+      } finally {
+        rmSync(directory, { recursive: true, force: true });
+      }
+    });
+
+    it('reports a weak token and accepts an absent or strong one', () => {
+      const base = { POSTGRES_PASSWORD: 'a'.repeat(32) };
+      expect(validateDeployEnv(base)).toEqual([]);
+      expect(
+        validateDeployEnv({ ...base, WORKER_API_TOKEN: 'w'.repeat(32) }),
+      ).toEqual([]);
+      expect(
+        validateDeployEnv({ ...base, WORKER_API_TOKEN: 'w'.repeat(31) }),
+      ).toHaveLength(1);
+      expect(
+        validateDeployEnv({ ...base, WORKER_API_TOKEN: `${'w'.repeat(40)}!` }),
+      ).toHaveLength(1);
+    });
+
+    it('counts the worker token as a secret that must stay out of logs', () => {
+      const token = generateWorkerToken();
+      expect(countLeaks(`worker started with ${token}`, [token])).toBe(1);
+      expect(countLeaks('worker started', [token])).toBe(0);
+    });
   });
 });

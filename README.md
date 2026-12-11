@@ -23,6 +23,7 @@ The two-laptop demo is a verification milestone within the full product scope. H
 | [System architecture](docs/architecture/SYSTEM_ARCHITECTURE.md) and [database design](docs/architecture/DATABASE_DESIGN.md) | Trace audio, ownership, evidence and review decisions across the client and server. |
 | [Decision register](docs/decisions/README.md)                                                                               | Check what is accepted, proposed or deferred before implementing a policy.          |
 | [OpenAPI v1](docs/api/openapi.yaml) and [contract notes](docs/api/CONTRACT_NOTES.md)                                        | Review endpoint authorization, wire fields, error handling and retry behavior.      |
+| [Worker API](docs/api/WORKER_API.md)                                                                                        | Build a worker against the private job routes: lease, checkpoints, stages, errors.  |
 | [Test strategy](docs/TEST_STRATEGY.md)                                                                                      | Find the two-laptop protocol and bilingual speech and extraction evaluation.        |
 
 The [SRS](docs/requirements/SRS.md) and [traceability matrix](docs/requirements/TRACEABILITY.md) connect the demo to acceptance criteria and tests. The [graduation thesis](docs/thesis/README.md) contains the seven-chapter manuscript. See the [documentation workflow and versioning conventions](docs/DOCUMENTATION.md) for updates.
@@ -95,6 +96,11 @@ On PowerShell, use `Copy-Item .env.example .env`. The API and local Electron lau
 | `DATABASE_URL`                    | Unset                              | PostgreSQL connection URL. Set it to enable a pool and run migrations. Use the Compose connection in `.env.example` for local development. |
 | `JWT_SECRET`                      | Unset                              | Optional server signing secret from at least 32 cryptographically random bytes encoded as base64url.                                       |
 | `JWT_SECRET_FILE`                 | `~/.tracemate/jwt-secret`          | Private persistent fallback signing key location.                                                                                          |
+| `WORKER_API_TOKEN`                | Unset                              | Secret for the private worker API, at least 32 characters. Missing or shorter means the worker listener does not start. Never commit it.   |
+| `WORKER_API_HOST`                 | `127.0.0.1`                        | Bind address of the private worker listener (never published).                                                                             |
+| `WORKER_API_PORT`                 | `3001`                             | Port of the private worker listener. It must differ from `API_PORT`.                                                                       |
+| `WORKER_API_LEASE_SECONDS`        | `60`                               | How long a worker holds a job without a heartbeat, from 15 to 600.                                                                         |
+| `WORKER_API_MAX_ATTEMPTS`         | `3`                                | Attempts before a job whose lease keeps expiring fails, from 1 to 10.                                                                      |
 | `TRACEMATE_API_URL`               | `http://127.0.0.1:3000`            | Backend origin used by Electron. Supports loopback HTTP and HTTPS.                                                                         |
 | `TRACEMATE_RECORDER_CHUNK_MS`     | `10000`                            | Desktop recording chunk length in whole milliseconds, from 1000 to 25000.                                                                  |
 | `TRACEMATE_RECORDER_MUTE_MODE`    | `default`                          | Desktop Smart Mute mode. Strict holds capture while conferencing detection is unavailable.                                                 |

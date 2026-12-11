@@ -10,6 +10,7 @@ import {
 } from '../projects/authorization.js';
 import type { Capability } from '../projects/capabilities.js';
 import { requireKey, sendIdempotent } from '../projects/http.js';
+import { isRerunMode, requestRerun } from './rerun.js';
 import {
   getCoverage,
   getJob,
@@ -184,6 +185,56 @@ export function registerProcessing(
               request.params.meetingId.toLowerCase(),
               request.projectAccess,
               key,
+            ),
+          );
+        } catch (error) {
+          if (!isRetryableLockError(error)) throw error;
+          reply.header('retry-after', '2');
+          return sendError(
+            reply,
+            503,
+            'processing_busy',
+            'An upload or consent change is in progress. Retry shortly.',
+          );
+        }
+      },
+    );
+
+    routes.post<{ Params: { jobId: string } }>(
+      '/api/v1/processing-jobs/:jobId/reruns',
+      {
+        bodyLimit: 1024,
+        onRequest: [
+          app.authenticate,
+          scoped('jobId', 'processing.rerun', jobMissing),
+        ],
+      },
+      async (request, reply) => {
+        if (!database || !request.projectAccess) return unavailable(reply);
+        const key = requireKey(request, reply);
+        if (!key) return;
+        const body = request.body;
+        const mode =
+          typeof body === 'object' && body !== null && !Array.isArray(body)
+            ? (body as Record<string, unknown>)
+            : undefined;
+        if (!mode || Object.keys(mode).length !== 1 || !isRerunMode(mode.mode))
+          return sendError(
+            reply,
+            400,
+            'invalid_input',
+            'Send {"mode": "resume_from_checkpoint" | "from_start" | "analysis_only"}.',
+          );
+        try {
+          return sendIdempotent(
+            reply,
+            await requestRerun(
+              database,
+              request.params.jobId.toLowerCase(),
+              request.projectAccess,
+              mode.mode,
+              key,
+              new Date(),
             ),
           );
         } catch (error) {

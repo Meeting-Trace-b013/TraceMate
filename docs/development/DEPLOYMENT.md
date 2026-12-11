@@ -6,7 +6,8 @@ The leader's laptop runs the server in Docker. Members install the desktop app a
 
 ```
 Member laptops  ──HTTPS──▶  Cloudflare Tunnel  ──▶  Leader's laptop (Docker)
-                                                     ├─ api (Fastify)        ← only service the tunnel reaches
+                                                     ├─ api (Fastify)        ← only service the tunnel reaches (port 3000)
+                                                     │    └─ private worker listener, port 3001, never published
                                                      ├─ postgres  (private)  volume postgres-data
                                                      ├─ redis     (private)  volume redis-data
                                                      └─ audio-data, api-secrets volumes
@@ -14,15 +15,15 @@ Member laptops  ──HTTPS──▶  Cloudflare Tunnel  ──▶  Leader's lap
 
 ## What runs
 
-| Service         | Purpose                                                                                                                  | Started by                |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------ | ------------------------- |
-| `postgres`      | Accounts, projects, meetings, consent, receipts                                                                          | `infra:up`, `deploy:up`   |
-| `redis`         | Kept in the stack. Jobs do not use it: PostgreSQL is the only job queue ([ADR 030](../decisions/030-processing-jobs.md)) | `infra:up`, `deploy:up`   |
-| `migrate`       | One-shot `node dist/db/migrate-cli.js`. The API starts only if it passes                                                 | `deploy:up`               |
-| `api`           | Fastify API with FFmpeg for FLAC validation                                                                              | `deploy:up`               |
-| `tunnel-quick`  | Temporary `https://<random>.trycloudflare.com` address                                                                   | `deploy:quick -- tunnel`  |
-| `tunnel-stable` | Stable address through a named tunnel (needs a domain)                                                                   | `deploy:tunnel -- stable` |
-| Python workers  | **Not deployed.** See [Worker boundary](#worker-boundary)                                                                | —                         |
+| Service         | Purpose                                                                                                                                | Started by                |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------------- | ------------------------- |
+| `postgres`      | Accounts, projects, meetings, consent, receipts                                                                                        | `infra:up`, `deploy:up`   |
+| `redis`         | Kept in the stack. Jobs do not use it: PostgreSQL is the only job queue ([ADR 030](../decisions/030-processing-jobs.md))               | `infra:up`, `deploy:up`   |
+| `migrate`       | One-shot `node dist/db/migrate-cli.js`. The API starts only if it passes                                                               | `deploy:up`               |
+| `api`           | Fastify API with FFmpeg for FLAC validation, and the private worker listener when `WORKER_API_TOKEN` is set (port 3001, not published) | `deploy:up`               |
+| `tunnel-quick`  | Temporary `https://<random>.trycloudflare.com` address                                                                                 | `deploy:quick -- tunnel`  |
+| `tunnel-stable` | Stable address through a named tunnel (needs a domain)                                                                                 | `deploy:tunnel -- stable` |
+| Python workers  | **Not deployed.** See [Worker boundary](#worker-boundary)                                                                              | —                         |
 
 | Mode                     | Compose project       | Local API on the host             | Remote access                                                            |
 | ------------------------ | --------------------- | --------------------------------- | ------------------------------------------------------------------------ |
@@ -208,10 +209,17 @@ Task 2.23 provides [local runners for macOS and Windows](TWO_LAPTOP_ACCEPTANCE.m
 The speech and extraction workers run as standalone Python packages and command-line tools. The deployed stack starts the API and its storage dependencies. A future worker service joins the Compose network under a `workers` profile (a commented stub is in `infra/docker-compose.yml`) with this contract:
 
 - It publishes no port and is never reachable through the tunnel.
-- It gets only the settings it needs: the address of the API's private worker listener on the private network and its own provider keys from `infra/.env.server`. It never gets the JWT key, a PostgreSQL or Redis address, or the audio volume ([ADR 030](../decisions/030-processing-jobs.md), planned for part 2).
-- It reads audio only through the API's ADR 018 receipts and quarantine checks, one chunk at a time (planned for part 3), and rechecks current consent before publishing. Task 2.6 adds no audio read path.
+- It gets only the settings it needs: the address of the API's private worker listener (`http://api:3001` on the Compose network), the worker token and its own provider keys, all from `infra/.env.server`. It never gets the JWT key, a PostgreSQL or Redis address, or the audio volume. The route contract is [WORKER_API.md](../api/WORKER_API.md) ([ADR 030](../decisions/030-processing-jobs.md)).
+- It reads audio only through the API's checked audio route, one chunk at a time, with ADR 018's receipt and quarantine checks (planned for part 3), and rechecks current consent before publishing. Task 2.6 adds no audio read path.
 - Retries must be safe to repeat (NFR-005).
 - Starting it is a separate profile, so the API and tunnel run without it.
+
+### The private worker listener and its token
+
+- **Not published, not tunnelled.** The api service runs a second listener (port 3001) in the same process as the public one. Compose lists only port 3000 under `ports`, so Docker never publishes 3001 to the host, and both tunnel services point at `api:3000`. **Never add 3001 to `ports` and never route a tunnel to it.** The API binds `0.0.0.0` inside its container so that other containers on the Compose network can reach it (a container's loopback is not reachable from them). Those containers still need the token. Outside Docker the host defaults to `127.0.0.1`.
+- **The token.** `WORKER_API_TOKEN` must have at least 32 characters. Below that, or empty, the worker listener does not start and its routes do not exist, while the public API runs normally (the log says so, never with the value). `npm run deploy:init` writes a random one into the ignored `infra/.env.server` next to the database password. `npm run deploy:up` adds one to an older `infra/.env.server`, and `npm run deploy:quick -- up` does the same for `infra/.env.quick`. They only fill in a missing or empty value: **they never regenerate or overwrite an existing token, the database password or a tunnel setting**, so running them again is safe. The two stacks have separate tokens. The token appears in the api container's environment, like the database password, so keep Docker access to trusted users. `npm run deploy:smoke` checks that it does not appear in the service logs.
+- **Rotating it.** Delete the `WORKER_API_TOKEN=` value in the env file, run `npm run deploy:up` (or `deploy:quick -- up`) and give the new value to every worker. Do not paste it into a chat, issue or log.
+- **Other settings.** `WORKER_API_LEASE_SECONDS` (60) and `WORKER_API_MAX_ATTEMPTS` (3) may be set in the env file and pass through Compose.
 
 ## Verification status
 

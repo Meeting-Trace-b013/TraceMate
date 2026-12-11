@@ -32,7 +32,8 @@ export const jobMissing = {
 
 /**
  * The public job. It never carries the internal withdrawal record, a lease,
- * a checkpoint or an attempt count. Task 3.2 only writes complete coverage.
+ * a checkpoint, a fencing token or an attempt count. Task 3.2 only writes
+ * complete coverage.
  */
 export function toJob(row: JobRow): ProcessingJob {
   return {
@@ -51,6 +52,9 @@ export function toJob(row: JobRow): ProcessingJob {
             message: row.errorMessage,
           }
         : null,
+    previousJobId: row.previousJobId,
+    rerunMode: row.rerunMode,
+    supersededAt: row.supersededAt?.toISOString() ?? null,
   };
 }
 

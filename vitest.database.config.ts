@@ -14,6 +14,7 @@ export default defineConfig({
       'apps/api/tests/presence.integration.ts',
       'apps/api/tests/recordings.integration.ts',
       'apps/api/tests/processing.integration.ts',
+      'apps/api/tests/worker-api.integration.ts',
     ],
   },
 });

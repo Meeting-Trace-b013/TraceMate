@@ -27,6 +27,7 @@ export const capabilityMatrix = {
   'presence.reportOwn': everyRole,
   'recordings.readCoverage': ['owner', 'leader'],
   'processing.request': ['owner', 'leader'],
+  'processing.rerun': ['owner', 'leader'],
   'processing.read': everyRole,
 } as const satisfies Record<string, readonly ProjectRoleKey[]>;
 

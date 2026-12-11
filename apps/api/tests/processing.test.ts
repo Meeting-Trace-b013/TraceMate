@@ -168,6 +168,10 @@ describe('toJob', () => {
     errorCode: 'worker_error',
     errorMessage: 'Stopped.',
     internalWithdrawals: [{ participantId: 'p', at: '2026-12-11T10:00:00Z' }],
+    leaseEpoch: 7,
+    previousJobId: null,
+    rerunMode: null,
+    supersededAt: null,
     createdAt: new Date('2026-12-11T09:00:00.000Z'),
     updatedAt: new Date('2026-12-11T09:30:00.000Z'),
   };
@@ -182,8 +186,11 @@ describe('toJob', () => {
         'inputCoverage',
         'meetingId',
         'omissions',
+        'previousJobId',
         'progressPercent',
+        'rerunMode',
         'status',
+        'supersededAt',
       ].sort(),
     );
     expect(job.failure).toEqual({
@@ -199,6 +206,7 @@ describe('toJob', () => {
       'requestedBy',
       row.requestedBy,
       'leaseOwner',
+      'leaseEpoch',
     ])
       expect(text).not.toContain(hidden);
   });
