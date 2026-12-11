@@ -21,7 +21,7 @@ npm run infra:up
 npm run db:migrate
 ```
 
-Run the migration command before starting work that needs the schema. For schema changes, edit the Drizzle declarations in `apps/api/src/db/schema.ts`, run `npm run db:generate -- --name=describe_schema_change`, and review the generated SQL. Commit the SQL and Drizzle metadata together. Apply them to a disposable database and repeat the migration command before opening the PR. Add subsequent changes as new migrations. The API starts independently of this command.
+Run the migration command before starting work that needs the schema. Task 3.3 added migration `0006_recorder_presence`, so an existing database needs `npm run db:migrate` before the presence route works. The desktop's presence reports log outcome classes and codes only. Set `TRACEMATE_RECORDING_DIAGNOSTICS=1` to also log each successful report. For schema changes, edit the Drizzle declarations in `apps/api/src/db/schema.ts`, run `npm run db:generate -- --name=describe_schema_change`, and review the generated SQL. Commit the SQL and Drizzle metadata together. Apply them to a disposable database and repeat the migration command before opening the PR. Add subsequent changes as new migrations. The API starts independently of this command.
 
 To reproduce the infrastructure job, use a separate Compose project with Docker running and free loopback ports. The integration tests create and drop uniquely named databases on that disposable PostgreSQL instance. `TEST_DATABASE_URL` must point to that instance with permission to create databases. The final command removes only the isolated project's volumes.
 

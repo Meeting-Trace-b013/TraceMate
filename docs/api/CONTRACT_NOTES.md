@@ -1,6 +1,6 @@
 # TraceMate v1 contract notes
 
-[OpenAPI](openapi.yaml) describes the v1 REST interface for the approved [Features requirements](../requirements/SRS.md) and [system architecture](../architecture/SYSTEM_ARCHITECTURE.md). Health, account, project, membership, meeting, consent, recording-session creation and chunk upload operations are implemented. The public [health endpoint](health.md) retains its existing response and foundation error envelope. The other operations are draft.
+[OpenAPI](openapi.yaml) describes the v1 REST interface for the approved [Features requirements](../requirements/SRS.md) and [system architecture](../architecture/SYSTEM_ARCHITECTURE.md). Health, account, project, membership, meeting, consent, recorder presence, recording-session creation and chunk upload operations are implemented. The public [health endpoint](health.md) retains its existing response and foundation error envelope. The other operations are draft.
 
 ## Accounts and sessions
 
@@ -47,7 +47,7 @@ Use existing camelCase property names, lowercase snake_case enum values, UUIDs, 
 | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Project role       | `owner`, `leader`, `reviewer`, `member`                                                                                                        | OWNER, LEADER, REVIEWER, MEMBER                                                                                                                                                    |
 | Meeting status     | `scheduled`, `in_progress`, `ended`                                                                                                            | SCHEDULED, LIVE, ENDED                                                                                                                                                             |
-| Recorder presence  | `recording`, `paused`, `idle`, `no_signal`                                                                                                     | Recorder status with pause reason. The server derives No signal after twenty seconds without a five-second heartbeat.                                                              |
+| Recorder presence  | `recording`, `paused`, `idle`, `no_signal`                                                                                                     | Recorder status with pause reason. The server derives No signal when a report is more than twenty seconds old and the client reports every five seconds.                           |
 | Mute policy        | `default`, `strict`                                                                                                                            | Both pause on detected mute. Default permits capture when conferencing detection is unavailable and other gates pass. Strict pauses. System gates and manual controls still apply. |
 | Recording manifest | `open`, `finalized`, `quarantined`                                                                                                             | Server authorization and manifest state. Finalized seals the count and can still have missing chunks. Interrupted is a local SQLite recovery state.                                |
 | Extraction type    | `task`, `decision`, `agreement`, `problem`, `question`, `progress`                                                                             | The six product types. TASK supports owner, due date and priority. PROBLEM supports severity.                                                                                      |
@@ -65,6 +65,23 @@ Use existing camelCase property names, lowercase snake_case enum values, UUIDs, 
 - **Retention.** The owner configures archive and deletion ages and may request a run of the same retention checks used by the scheduler. Pending review blocks both server archival and full-audio deletion. Evidence playback can use the retained media representation.
 
 The draft uses REST and polling. Payload limits, retry-key lifetime, exact mute reason classification, incomplete inputs and late arrivals, grant edge cases, priority and severity values, per-type details, rerun publication and exceptional privacy rules await the relevant implementation decisions. See the [decision register](../decisions/README.md#open-decisions-and-implementation-follow-up).
+
+## Recorder presence
+
+`PUT /api/v1/meetings/{meetingId}/participants/me/recording-presence` implements Task 3.3 and [FR-019](../requirements/SRS.md#fr-019). The desktop reports every 5 seconds and at once when its status or pause reason changes. The body has exactly `status` (`idle`, `recording`, `paused`), `pauseReason`, `muteMode`, `chunksSaved`, `chunksUploaded` and `chunksWaiting`. A paused report needs one of the five pause reasons and any other status must send `null`. An extra field, such as raw mute button text, a device name or a client time, returns `400 invalid_input`. The route names no participant, so a caller can only write their own attendance.
+
+| Condition                              | Response                                           |
+| -------------------------------------- | -------------------------------------------------- |
+| Invalid session                        | `401`                                              |
+| Malformed meeting ID or body           | `400 invalid_input`                                |
+| Not JSON, or over 4096 bytes           | `415 unsupported_media_type`, `413 body_too_large` |
+| Not a project member                   | `404 meeting_not_found`                            |
+| Has not joined                         | `404 participant_not_found`                        |
+| Consent pending, declined or withdrawn | `403 recording_consent_required`                   |
+| Meeting scheduled or ended             | `409 meeting_not_live`                             |
+| Stored                                 | `200` with the stored `RecorderPresence`           |
+
+The server stamps each report with its own receive time. A report received earlier than the stored one changes nothing and the answer is the stored presence. A repeat is harmless. Any read derives `no_signal` when the stored report is more than 20 seconds old (exactly 20 seconds is still live), with a null pause reason and the last known counts, mute mode and `lastHeartbeatAt`. A participant who has never reported has `recorderPresence: null`. The owner and leader read it on `GET /meetings/{meetingId}/participants`. Each participant reads their own on `GET /meetings/{meetingId}/participants/me`, and a member or reviewer cannot list the others. Presence never changes consent, recording sessions or upload coverage. The timing constants are `recorderHeartbeatIntervalMs` and `recorderNoSignalAfterMs` in `@tracemate/contracts`. [ADR 028](../decisions/028-recorder-presence.md)
 
 ## Meeting recording coverage
 
