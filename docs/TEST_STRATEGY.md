@@ -774,6 +774,216 @@ The script was a one-off local run and is not part of the repository. The manual
 
 Record the Windows version, microphone, app commit and each result. **Not run in this task:** the [Electron visual verification](design/VISUAL_VERIFICATION.md) of the upload status block (before and after screenshots at 900 × 640 and 360 × 440, a keyboard-only pass and 200% zoom), because it needs an interactive signed-in session with a live meeting, consent and a running microphone that could not be driven from the command line here. The block is covered by 31 component tests (labels, live regions, logical CSS and right-to-left rendering) and is still to be reviewed on screen. Also not run: steps 2 to 8 through the packaged app on a physical microphone (the same behavior is covered by the real-API run above and the automated checks), macOS, a screen reader and hosted CI. These steps are the Windows part of the [two-laptop protocol](development/TWO_LAPTOP_ACCEPTANCE.md) for Task 3.18.
 
+## Recorder presence (Task 3.3)
+
+[ADR 028](decisions/028-recorder-presence.md) records the design. Status: **implemented. Verified by automated tests and by PowerShell steps against a real API on one Windows laptop. Not verified** with a leader panel (Task 3.8), a physical microphone through the desktop, two laptops, macOS or hosted CI.
+
+### Automated checks
+
+| File                                                                                     | Tests | Covers                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| ---------------------------------------------------------------------------------------- | ----- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [presence.integration.ts](../apps/api/tests/presence.integration.ts) (`npm run test:db`) | 13    | Live HTTP on disposable PostgreSQL: the report is stored and the owner and leader see it, idle and each of the five pause reasons, 19 malformed bodies (including a paused report without a reason, extra fields such as button text and a client time, wrong types), 415 and 413, replay and eight parallel reports, an older report ignored, No signal at 20 s with a fake clock (19.999 s and exactly 20 s live, 20.001 s silent, recovery on the next report), 401, outsider 404, not joined 404, pending, declined and withdrawn 403, meeting ended or never started, a member and a reviewer cannot list, a member reads only their own, no change to consent, session and chunk rows, the table checks, and a restart. |
+| [presence-reporter.test.ts](../apps/desktop/tests/presence-reporter.test.ts)             | 37    | Fake timers: first report at once, then every 5 s from the previous start, immediate send on a status or reason change, none for count-only changes, the six-field request, every pause reason including `authorization_unavailable` sent as `permission_lost`, one request in flight and one follow-up, nothing queued across eight failed intervals for seven failure kinds, 401, 403, 404 and 409 handling, Stop with one last idle report, sign-out and account change, no token in logs.                                                                                                                                                                                                                                 |
+| [presence-recorder.test.ts](../apps/desktop/tests/presence-recorder.test.ts)             | 6     | The real recorder and journal with the report failing (no network, timeout, 503, exception, never answering): the recorder stays `recording`, saves all 12 chunks in order and with the same hashes as a run with a working report.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| [openapi.test.ts](../apps/api/tests/openapi.test.ts)                                     | +1    | A heartbeat with button text, a device label or a client time fails the schema. The operation is marked implemented.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+
+Three existing tests changed with the intentional new migration and capability: the five migration-count assertions in `database.integration.ts` and one in `projects.integration.ts` moved from 6 to 7, and the capability matrix test in `projects.test.ts` gained `presence.reportOwn`. No assertion was weakened.
+
+### Local verification instead of CI
+
+Run on Windows 11 with Node 24, PostgreSQL 17 in Docker on host port 5433. `npm run lint`, `npm run typecheck`, `npm run format:check`, `npm test` (75 files, 1,312 passed, 3 skipped) and `npm run build` passed. `npm run test:db`: `database`, `projects`, `meetings` and `presence` passed (84 tests). `recordings.integration.ts` (19 tests) **was not run**: its audio storage needs Linux file ownership and FFmpeg and fails on Windows with "Audio storage requires a private directory" before reaching any presence code, so it can only run in a Linux container. Two runs of the existing `meetings` test "enforces all meeting roles" timed out at its default 5 s while another job used the CPU, and it passed alone and in the clean rerun.
+
+### Manual Windows steps
+
+Written for Windows PowerShell 5.1, and the API steps (2 to 5) ran as written on 2026-12-11 against an API on a scratch database. Steps 6 and 7 use the desktop and were **not run** by the author. Open each new PowerShell window in the repository root.
+
+1. **Setup.** Use a separate database so cleanup is one command. In window 1:
+
+   ```powershell
+   $env:POSTGRES_PORT = "5433"
+   $env:TEST_DATABASE_URL = "postgresql://tracemate:tracemate_local@127.0.0.1:5433/tracemate"
+   npm run infra:up
+   docker exec tracemate-postgres-1 psql -U tracemate -d postgres -c "CREATE DATABASE tracemate_presence"
+   $env:DATABASE_URL = "postgresql://tracemate:tracemate_local@127.0.0.1:5433/tracemate_presence"
+   npm run db:migrate
+   docker exec tracemate-postgres-1 psql -U tracemate -d tracemate_presence -c "\d recorder_presence"
+   npm run dev:api
+   ```
+
+   **Expect:** `npm run db:migrate` prints `PostgreSQL migrations are up to date.`, the `\d` command lists the columns `participant_id`, `status`, `pause_reason`, `mute_mode`, `chunks_saved`, `chunks_uploaded`, `chunks_waiting` and `last_heartbeat_at` with five check constraints, and the API keeps running. The API serves `http://127.0.0.1:3000`. Leave window 1 open. The API has no audio storage on Windows, which presence does not need.
+
+2. **Accounts, project, meeting and consent.** In window 2, define the helpers once, then create the data. `Call` prints the HTTP status and body of an error instead of stopping.
+
+   ```powershell
+   $Api = "http://127.0.0.1:3000"
+   function Call($Method, $Path, $Token, $Body, $Key) {
+     $headers = @{}
+     if ($Token) { $headers["Authorization"] = "Bearer $Token" }
+     if ($Key) { $headers["Idempotency-Key"] = $Key }
+     $request = @{ Method = $Method; Uri = "$Api$Path"; Headers = $headers }
+     if ($null -ne $Body) {
+       if ($Body -is [string]) { $request.Body = $Body } else { $request.Body = ($Body | ConvertTo-Json -Compress) }
+       $request.ContentType = "application/json"
+     }
+     try { Invoke-RestMethod @request }
+     catch {
+       $status = [int]$_.Exception.Response.StatusCode
+       Write-Host "HTTP $status $($_.ErrorDetails.Message)" -ForegroundColor Yellow
+     }
+   }
+   function NewKey { [guid]::NewGuid().ToString() }
+   function Show {
+     (Call GET "/api/v1/meetings/$M/participants" $LT).items | ForEach-Object {
+       [pscustomobject]@{
+         participant = $_.id.Substring(0, 8); consent = $_.consentState
+         presence = $_.recorderPresence.status; pauseReason = $_.recorderPresence.pauseReason
+         muteMode = $_.recorderPresence.muteMode; saved = $_.recorderPresence.chunksSaved
+         uploaded = $_.recorderPresence.chunksUploaded; waiting = $_.recorderPresence.chunksWaiting
+         lastHeartbeatAt = $_.recorderPresence.lastHeartbeatAt
+       }
+     } | Format-Table -AutoSize
+   }
+   ```
+
+   ```powershell
+   $stamp = Get-Date -Format "HHmmss"
+   $pw = "Disposable presence password"
+   foreach ($n in "leader", "member", "other", "outsider") {
+     Call POST "/api/v1/auth/accounts" $null @{ email = "$n$stamp@example.test"; password = $pw; displayName = $n } | Out-Null
+   }
+   $LT = (Call POST "/api/v1/auth/sessions" $null @{ email = "leader$stamp@example.test"; password = $pw }).accessToken
+   $MT = (Call POST "/api/v1/auth/sessions" $null @{ email = "member$stamp@example.test"; password = $pw }).accessToken
+   $OT = (Call POST "/api/v1/auth/sessions" $null @{ email = "other$stamp@example.test"; password = $pw }).accessToken
+   $XT = (Call POST "/api/v1/auth/sessions" $null @{ email = "outsider$stamp@example.test"; password = $pw }).accessToken
+   $P = (Call POST "/api/v1/projects" $LT @{ name = "Presence check" } (NewKey)).id
+   foreach ($n in "member", "other") {
+     Call POST "/api/v1/projects/$P/members" $LT @{ email = "$n$stamp@example.test"; roleKey = "member" } (NewKey) | Out-Null
+   }
+   $M = (Call POST "/api/v1/projects/$P/meetings" $LT @{ title = "Presence meeting"; startsAt = [DateTime]::UtcNow.ToString("o") } (NewKey)).id
+   Call PATCH "/api/v1/meetings/$M" $LT @{ status = "in_progress" } | Format-List status
+   $notice = (Call GET "/api/v1/meetings/$M/consent-notice" $MT).version
+   $memberPart = Call PUT "/api/v1/meetings/$M/participants/me" $MT @{ conferenceApp = "zoom" }
+   $otherPart = Call PUT "/api/v1/meetings/$M/participants/me" $OT @{ conferenceApp = "zoom" }
+   Call POST "/api/v1/participants/$($memberPart.id)/consents" $MT @{ decision = "granted"; noticeVersion = $notice } (NewKey) | Format-List decision
+   $Beat = "/api/v1/meetings/$M/participants/me/recording-presence"
+   ```
+
+   **Expect:** `status : in_progress` and `decision : granted`. The leader (the project owner) and the member have a token, `other` has joined without consent (pending), and `outsider` is not in the project.
+
+3. **Send heartbeats and read them as the leader.**
+
+   ```powershell
+   Show
+   Call PUT $Beat $MT @{ status = "recording"; pauseReason = $null; muteMode = "default"; chunksSaved = 6; chunksUploaded = 4; chunksWaiting = 2 } | Format-List
+   Show
+   foreach ($reason in "mute_detected", "mute_unavailable", "manual", "device_interrupted", "permission_lost") {
+     Call PUT $Beat $MT @{ status = "paused"; pauseReason = $reason; muteMode = "default"; chunksSaved = 7; chunksUploaded = 5; chunksWaiting = 2 } | Format-List status, pauseReason
+     Show
+   }
+   Call PUT $Beat $MT @{ status = "idle"; pauseReason = $null; muteMode = "strict"; chunksSaved = 7; chunksUploaded = 7; chunksWaiting = 0 } | Format-List status, muteMode
+   ```
+
+   **Expect:** the first `Show` lists two participants with an empty `presence` (never reported). After the recording report the reply shows `status : recording`, `pauseReason` empty, the three counts and a `lastHeartbeatAt` close to now, and `Show` lists `recording` for the member and nothing for `other`. Each paused call replies with the same reason you sent, and `Show` after it lists `paused` and that reason. The idle call replies `status : idle`, `muteMode : strict`.
+
+   Malformed reports:
+
+   ```powershell
+   Call PUT $Beat $MT @{ status = "paused"; pauseReason = $null; muteMode = "default"; chunksSaved = 1; chunksUploaded = 1; chunksWaiting = 0 }
+   Call PUT $Beat $MT @{ status = "recording"; pauseReason = $null; muteMode = "default"; chunksSaved = 1; chunksUploaded = 1; chunksWaiting = 0; buttonText = "Unmute" }
+   Call PUT $Beat $MT '{"status":'
+   ```
+
+   **Expect:** each prints `HTTP 400` with `"code":"invalid_input"`, and `Show` is unchanged.
+
+4. **No signal after 20 seconds.**
+
+   ```powershell
+   Call PUT $Beat $MT @{ status = "recording"; pauseReason = $null; muteMode = "default"; chunksSaved = 8; chunksUploaded = 8; chunksWaiting = 0 } | Out-Null
+   Show
+   Start-Sleep -Seconds 21
+   Show
+   Call PUT $Beat $MT @{ status = "recording"; pauseReason = $null; muteMode = "default"; chunksSaved = 9; chunksUploaded = 9; chunksWaiting = 0 } | Out-Null
+   Show
+   ```
+
+   **Expect:** the first `Show` lists `recording` (8, 8, 0). After 21 seconds the member's presence is `no_signal`, with empty `pauseReason`, the same counts (8, 8, 0) and the old `lastHeartbeatAt`. After the new report it is `recording` (9, 9, 0) with a new time.
+
+5. **Negative cases.**
+
+   ```powershell
+   $idle = @{ status = "idle"; pauseReason = $null; muteMode = "default"; chunksSaved = 0; chunksUploaded = 0; chunksWaiting = 0 }
+   Call PUT $Beat $OT $idle
+   Call PUT $Beat $LT $idle
+   Call PUT $Beat $XT $idle
+   Call PUT $Beat $null $idle
+   Call PUT $Beat $MT (@{ participantId = $otherPart.id } + $idle)
+   Call GET "/api/v1/meetings/$M/participants" $MT
+   Call GET "/api/v1/meetings/$M/participants" $XT
+   (Call GET "/api/v1/meetings/$M/participants/me" $MT).participant.recorderPresence | Format-List status
+   (Call GET "/api/v1/meetings/$M/participants/me" $OT).participant | Format-List consentState, recorderPresence
+   Call PATCH "/api/v1/meetings/$M" $LT @{ status = "ended" } | Format-List status
+   Call PUT $Beat $MT $idle
+   ```
+
+   **Expect**, in order: `HTTP 403 ... recording_consent_required` (`other` has not granted consent), `HTTP 404 ... participant_not_found` (the leader never joined), `HTTP 404 ... meeting_not_found` (the outsider), `HTTP 401` (no token), `HTTP 400 ... invalid_input` (a member cannot name another participant, and the route has no such field), `HTTP 403 ... forbidden` (a member cannot list the others), `HTTP 404 ... meeting_not_found` (the outsider cannot list), `status : recording` (a member reads their own presence), `consentState : pending` with empty `recorderPresence` (`other` reads only their own), `status : ended`, and `HTTP 409 ... meeting_not_live`.
+
+6. **Desktop.** The leader has no panel yet (Task 3.8), so watch from PowerShell. In window 2, create a fresh meeting that nobody has joined, and start the watcher:
+
+   ```powershell
+   $M = (Call POST "/api/v1/projects/$P/meetings" $LT @{ title = "Desktop presence"; startsAt = [DateTime]::UtcNow.ToString("o") } (NewKey)).id
+   Call PATCH "/api/v1/meetings/$M" $LT @{ status = "in_progress" } | Format-List status
+   "member email: member$stamp@example.test   password: $pw"
+   while ($true) { Clear-Host; Get-Date -Format T; Show; Start-Sleep -Seconds 2 }
+   ```
+
+   In window 3, build and start the member's desktop with its own profile. Start `other` the same way in window 4 with `$env:TRACEMATE_EXTENSION_PORT = "47616"` and a new profile when you want two participants. These commands follow the [two-laptop setup](development/TWO_LAPTOP_ACCEPTANCE.md).
+
+   ```powershell
+   $env:POSTGRES_PORT = "5433"
+   npm run build -w @tracemate/desktop
+   $profile = Join-Path $env:TEMP ("TraceMate-Presence-" + [guid]::NewGuid())
+   Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
+   $env:TRACEMATE_API_URL = "http://127.0.0.1:3000"
+   $env:TRACEMATE_RECORDER_CHUNK_MS = "5000"
+   $env:TRACEMATE_RECORDER_MUTE_MODE = "default"
+   $env:TRACEMATE_RECORDING_DIAGNOSTICS = "1"
+   Start-Process .\node_modules\electron\dist\electron.exe -NoNewWindow -ArgumentList '.\apps\desktop', ('"--user-data-dir={0}"' -f $profile)
+   ```
+
+   In the app, sign in with the member email and password printed above, open **Presence check**, select **Join** on **Desktop presence**, choose an app, select **Agree and join**, select **Enable microphone**, choose your microphone and select **Start recording**. Watch window 2 after each action:
+
+   | Action in the desktop                                                      | Expect in the watcher (within about 5 s, usually at once)                                        |
+   | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+   | Enable microphone                                                          | `idle`, `muteMode` default, counts 0                                                             |
+   | Start recording and speak                                                  | `recording`, `saved` rises every 5 s. `waiting` rises too because this API has no audio storage  |
+   | Pause                                                                      | `paused`, `pauseReason` manual                                                                   |
+   | Resume                                                                     | `recording`, no reason                                                                           |
+   | In window 5: `& $control console mute` (see below), with recording running | `paused`, `pauseReason` mute_detected, within about a second                                     |
+   | `& $control console unmute`                                                | `recording` again once the app resumes                                                           |
+   | Stop recording                                                             | `idle` at once, then `no_signal` about 20 s later (reporting stops on Stop, so this is expected) |
+
+   The mute helper for window 5 compiles from the repository:
+
+   ```powershell
+   $control = Join-Path $env:TEMP "windows-input-mute.exe"
+   & "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe" -nologo "-out:$control" apps\desktop\tests\native\windows-input-mute.cs
+   ```
+
+   You can also mute the microphone in **Settings → System → Sound → Input** or the classic **Recording** device properties. Unmute before continuing. Window 3 prints the app's log. `[presence]` lines appear for failures, and for each successful report because `TRACEMATE_RECORDING_DIAGNOSTICS=1` is set. They show no token, device name or button text.
+
+   **Connection loss.** Wi-Fi does not affect an API on the same laptop (`127.0.0.1`), so stop the API (Ctrl+C in window 1) for 30 seconds while recording, then start it again with `npm run dev:api`. With the API on a leader's laptop, disable Wi-Fi on the member's laptop for 30 seconds instead. **Expect, and this is existing behavior from [ADR 024](decisions/024-recording-lifecycle.md), not from presence:** the app shows Reconnecting and then stops recording with the message that consent could not be verified, because recording authorization is rechecked every second and cannot be renewed for longer than about 2.5 seconds. Chunks saved so far stay in the folder (**Open folder**), and nothing new is saved. The watcher shows `no_signal` once the last report is 20 seconds old. After the API or Wi-Fi returns, select **Enable microphone** and **Start recording** again and the watcher shows `idle` then `recording`. The automated recorder test, not this step, shows that a failing report alone never stops recording.
+
+7. **Cleanup.** Stop the API (Ctrl+C in window 1) and the watcher (Ctrl+C in window 2), close the desktop windows, then remove the test database and profile.
+
+   ```powershell
+   docker exec tracemate-postgres-1 psql -U tracemate -d postgres -c "DROP DATABASE tracemate_presence WITH (FORCE)"
+   Remove-Item -Recurse -Force $profile
+   ```
+
+   Nothing else changed. `npm run infra:down` stops PostgreSQL and Redis if you want them off.
+
+Record the Windows version, microphone, commit and each result. **Not run in this task:** steps 6 and 7 through the desktop with a physical microphone, the same on macOS, two laptops, a screen reader and hosted CI. The [Electron visual verification](design/VISUAL_VERIFICATION.md) does not apply, because no renderer screen changed.
+
 ## Smart Mute platform verification
 
 Use the [ADR 002 coverage matrix](decisions/002-mute-observations.md#required-platform-coverage) as the per-combination tracker. Run Zoom Desktop, Microsoft Teams Desktop and Discord Desktop on Windows and macOS. Run Google Meet, Microsoft Teams Web, Zoom Web and Discord Web on Chrome and Edge on each OS. The four Google Meet cells are **Implemented** since [Task 2.15](#browser-extension-task-215). The other 18 combinations are **Planned**.
