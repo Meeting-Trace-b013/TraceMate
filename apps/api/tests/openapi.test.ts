@@ -168,6 +168,7 @@ const examples = {
     id,
     meetingId: id,
     userId: id,
+    displayName: 'Mona Adel',
     joinedAt: now,
     consentState: 'pending',
     conferenceApp: 'google_meet',

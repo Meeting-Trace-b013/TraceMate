@@ -335,6 +335,14 @@ describe('meeting and consent HTTP API', () => {
     expect(attendanceNext.status).toBe(200);
     expect(attendanceNext.body.items).toHaveLength(1);
     expect(attendanceNext.body.nextCursor).toBeNull();
+    // Every page carries the account display name (Task 3.8).
+    expect(
+      new Set(
+        [...attendance.body.items, ...attendanceNext.body.items].map(
+          (item) => item.displayName,
+        ),
+      ),
+    ).toEqual(new Set(['Cursor fixture']));
     for (const path of [
       first + '/meetings',
       meetingPath(otherMeeting) + '/participants',
@@ -465,6 +473,7 @@ describe('meeting and consent HTTP API', () => {
       Array(5).fill(joined[0]!.body),
     );
     expect(joined[0]?.body).toMatchObject({
+      displayName: 'owner',
       consentState: 'pending',
       conferenceApp: 'teams',
       recorderPresence: null,

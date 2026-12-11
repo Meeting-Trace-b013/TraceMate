@@ -17,6 +17,7 @@ import {
   participants,
   recorderPresence,
   recordingSessions,
+  users,
 } from '../../db/schema.js';
 import {
   digestRequest,
@@ -49,6 +50,7 @@ function toMeeting(row: typeof meetings.$inferSelect): Meeting {
 
 function toParticipant(
   row: typeof participants.$inferSelect,
+  displayName: string,
   presence: typeof recorderPresence.$inferSelect | null,
   nowMs: number,
 ): MeetingParticipant {
@@ -56,6 +58,7 @@ function toParticipant(
     id: row.id,
     meetingId: row.meetingId,
     userId: row.userId,
+    displayName,
     joinedAt: row.joinedAt.toISOString(),
     conferenceApp: row.conferenceApp,
     consentState: row.consentState,
@@ -107,6 +110,7 @@ export async function getOwnAttendance(
     .select({
       meetingStatus: meetings.status,
       participant: participants,
+      displayName: users.displayName,
       presence: recorderPresence,
     })
     .from(meetings)
@@ -118,6 +122,7 @@ export async function getOwnAttendance(
         eq(participants.userId, userId),
       ),
     )
+    .leftJoin(users, eq(users.id, participants.userId))
     .leftJoin(
       recorderPresence,
       eq(recorderPresence.participantId, participants.id),
@@ -126,9 +131,10 @@ export async function getOwnAttendance(
   if (!row) return undefined;
   return {
     meetingStatus: row.meetingStatus,
-    participant: row.participant
-      ? toParticipant(row.participant, row.presence, nowMs)
-      : null,
+    participant:
+      row.participant && row.displayName !== null
+        ? toParticipant(row.participant, row.displayName, row.presence, nowMs)
+        : null,
   };
 }
 
@@ -241,6 +247,12 @@ export function joinMeeting(
       .where(meetingScope(meetingId, projectId))
       .for('share');
     if (!meeting) return missingMeeting();
+    const [account] = await tx
+      .select({ displayName: users.displayName })
+      .from(users)
+      .where(eq(users.id, userId));
+    // The authentication hook already found this account.
+    const displayName = account?.displayName ?? '';
 
     const scope = and(
       eq(participants.meetingId, meetingId),
@@ -264,7 +276,7 @@ export function joinMeeting(
         return {
           kind: 'success',
           status: 201,
-          body: toParticipant(created, null, nowMs),
+          body: toParticipant(created, displayName, null, nowMs),
         };
     }
     const [existing] = await tx.select().from(participants).where(scope);
@@ -274,7 +286,7 @@ export function joinMeeting(
         kind: 'success',
         status: 200,
         body: {
-          ...toParticipant(existing, null, nowMs),
+          ...toParticipant(existing, displayName, null, nowMs),
           recorderPresence: presence,
         },
       };
@@ -292,8 +304,13 @@ export async function listParticipants(
   nowMs: number,
 ) {
   const rows = await database
-    .select({ participant: participants, presence: recorderPresence })
+    .select({
+      participant: participants,
+      displayName: users.displayName,
+      presence: recorderPresence,
+    })
     .from(participants)
+    .innerJoin(users, eq(users.id, participants.userId))
     .leftJoin(
       recorderPresence,
       eq(recorderPresence.participantId, participants.id),
@@ -309,7 +326,9 @@ export async function listParticipants(
     .limit(pageSize + 1);
   const items = rows
     .slice(0, pageSize)
-    .map((row) => toParticipant(row.participant, row.presence, nowMs));
+    .map((row) =>
+      toParticipant(row.participant, row.displayName, row.presence, nowMs),
+    );
   const last = items.at(-1);
   return {
     items,

@@ -1,0 +1,374 @@
+// @vitest-environment happy-dom
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import type {
+  PauseReason,
+  ProjectRoleKey,
+  RecorderPresence,
+} from '@tracemate/contracts';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ProjectSummary } from '../src/bridge';
+import {
+  toLiveStatusRow,
+  type LiveStatusSnapshot,
+  type LiveStatusState,
+} from '../src/live-status';
+import type { AuthController } from '../src/renderer/auth/auth-controller';
+import {
+  LiveStatusPage,
+  LiveStatusView,
+} from '../src/renderer/pages/LiveStatusPage';
+import { MeetingsPage } from '../src/renderer/pages/MeetingsPage';
+import { meeting, meetingId, participant, project } from './fakes/api';
+
+declare global {
+  var IS_REACT_ACT_ENVIRONMENT: boolean | undefined;
+}
+
+const nowMs = Date.parse('2026-12-11T10:00:10.000Z');
+const presence = (over: Partial<RecorderPresence> = {}): RecorderPresence =>
+  ({
+    status: 'recording',
+    pauseReason: null,
+    muteMode: 'default',
+    chunksSaved: 9,
+    chunksUploaded: 7,
+    chunksWaiting: 2,
+    lastHeartbeatAt: '2026-12-11T10:00:06.000Z',
+    ...over,
+  }) as RecorderPresence;
+
+function snapshot(
+  presences: (RecorderPresence | null)[],
+  state: LiveStatusState = 'live',
+): LiveStatusSnapshot {
+  return {
+    meetingId,
+    state,
+    rows: presences.map((value, index) =>
+      toLiveStatusRow(
+        participant({
+          id: `66666666-6666-4666-8666-${String(index).padStart(12, '0')}`,
+          displayName: `Person ${String(index).padStart(2, '0')}`,
+          consentState: value ? 'granted' : 'pending',
+          recorderPresence: value,
+        }),
+      ),
+    ),
+    lastUpdatedAt: nowMs - 1_000,
+  };
+}
+
+const html = (value: LiveStatusSnapshot, failed = false) =>
+  renderToStaticMarkup(
+    <LiveStatusView snapshot={value} failed={failed} nowMs={nowMs} />,
+  );
+
+/** Text content with tags removed, for reading what a person sees. */
+const text = (markup: string) => markup.replace(/<[^>]+>/gu, ' ');
+
+describe('live status view', () => {
+  it('shows one row per participant with every column', () => {
+    const markup = html(
+      snapshot([
+        presence(),
+        presence({
+          status: 'paused',
+          pauseReason: 'manual',
+          muteMode: 'strict',
+        }),
+        presence({ status: 'idle' }),
+        presence({ status: 'no_signal' }),
+        null,
+      ]),
+    );
+    const words = text(markup);
+    for (const label of [
+      'Recording',
+      'Paused',
+      'Idle',
+      'No signal',
+      'Not reported yet',
+      'Granted',
+      'Pending',
+      'Zoom',
+      'Default',
+      'Strict',
+      '9 / 7 / 2',
+      '(last known)',
+      '4 s ago',
+      'Over 20 s ago',
+      'Never',
+    ])
+      expect(words).toContain(label);
+    expect(markup.match(/<tr data-recorder=/gu)).toHaveLength(5);
+    expect(markup).toContain('<th scope="row"><bdi dir="auto">Person 00');
+    expect(markup).toContain('Participants (5)');
+  });
+
+  it.each<PauseReason>([
+    'mute_detected',
+    'mute_unavailable',
+    'manual',
+    'device_interrupted',
+    'permission_lost',
+  ])('shows Paused without the reason %s (Task 3.9)', (reason) => {
+    const markup = html(
+      snapshot([presence({ status: 'paused', pauseReason: reason })]),
+    );
+    expect(markup).toContain('data-recorder="paused"');
+    expect(markup).not.toContain(reason);
+    expect(text(markup)).not.toMatch(
+      /muted|unavailable|manual|interrupted|permission|reason/iu,
+    );
+  });
+
+  it('summarises counts above the table and labels the upload total as not authoritative', () => {
+    const markup = html(
+      snapshot([
+        presence({ chunksWaiting: 2 }),
+        presence({ status: 'no_signal', chunksWaiting: 5 }),
+        null,
+      ]),
+    );
+    expect(markup.indexOf('live-status-summary')).toBeLessThan(
+      markup.indexOf('<table'),
+    );
+    expect(text(markup)).toContain(
+      '1 recording, 0 paused, 0 idle, 1 no signal, 1 not reported yet',
+    );
+    expect(text(markup)).toMatch(
+      /Waiting uploads across reporting laptops:\s+7/u,
+    );
+    expect(text(markup)).toMatch(/heartbeats, not a final count/u);
+  });
+
+  it('explains No signal in a tooltip and in the legend', () => {
+    const markup = html(snapshot([presence({ status: 'no_signal' })]));
+    expect(markup).toContain(
+      'title="No report in 20 s: stopped, closed the app or lost connection."',
+    );
+    expect(markup).toContain('<dt>No signal</dt>');
+  });
+
+  it('keeps a 20+ row table in a labelled, keyboard-scrollable region', () => {
+    const markup = html(snapshot(Array.from({ length: 24 }, () => presence())));
+    expect(markup.match(/<tr data-recorder=/gu)).toHaveLength(24);
+    expect(markup).toContain(
+      'class="live-status-table" role="region" aria-labelledby="live-status-caption" tabindex="0"',
+    );
+    // Live regions hold the state line only, never the table or counts.
+    const live = [
+      ...markup.matchAll(/<div[^>]*role="status"[^>]*>(.*?)<\/div>/gu),
+    ];
+    expect(live).toHaveLength(1);
+    expect(live[0]![1]).toBe('');
+  });
+
+  it('marks stale data with the last updated time and keeps the rows', () => {
+    const markup = html(snapshot([presence()], 'stale'));
+    expect(text(markup)).toMatch(
+      /Cannot reach the server\. Showing what was known at/u,
+    );
+    expect(text(markup)).toMatch(/Last updated .* \(stale\)/u);
+    expect(markup.match(/<tr data-recorder=/gu)).toHaveLength(1);
+    expect(markup).toContain('data-tone="warning"');
+  });
+
+  it.each([
+    ['loading', /Loading participants/u],
+    ['ended', /meeting has ended\. Live status has stopped updating/u],
+    ['forbidden', /not available for your role/u],
+    ['not_found', /no longer available to you/u],
+    ['signed_out', /session has ended/u],
+  ] as const)('says %s plainly', (state, message) => {
+    const value = snapshot([presence()], state);
+    expect(text(html(value))).toMatch(message);
+  });
+
+  it('shows the role message instead of an error on 403 and hides the rows', () => {
+    const markup = html(snapshot([presence()], 'forbidden'));
+    expect(markup).not.toContain('<table');
+    expect(markup).not.toContain('role="alert"');
+  });
+
+  it('shows an empty state when nobody has joined', () => {
+    expect(text(html(snapshot([])))).toMatch(/Nobody has joined/u);
+  });
+
+  it('reports a failed start', () => {
+    expect(text(html(snapshot([], 'loading'), true))).toMatch(
+      /could not start/u,
+    );
+  });
+
+  it('uses logical CSS only in the panel styles', () => {
+    const css = readFileSync(
+      join(process.cwd(), 'apps/desktop/src/renderer/styles/app.css'),
+      'utf8',
+    );
+    const start = css.indexOf('/* Leader live status panel (Task 3.8)');
+    const end = css.indexOf('/* Richer upload status (Task 3.8)');
+    const block = css.slice(start, end > start ? end : undefined);
+    expect(block).toContain('border-inline-start');
+    expect(block).not.toMatch(
+      /\b(margin-left|margin-right|padding-left|padding-right|border-left|border-right|text-align:\s*(left|right))\b/u,
+    );
+  });
+});
+
+describe('live status entry point and page', () => {
+  let container: HTMLDivElement;
+  let root: Root;
+  type Listener = (value: LiveStatusSnapshot) => void;
+  let listeners: Listener[];
+  const bridge = {
+    listMeetings: vi.fn(),
+    getSession: vi.fn(),
+    watchLiveStatus: vi.fn(async () => ({ ok: true, value: null })),
+    unwatchLiveStatus: vi.fn(async () => ({ ok: true, value: null })),
+    onLiveStatusChanged: vi.fn((listener: Listener) => {
+      listeners.push(listener);
+      return () => listeners.splice(listeners.indexOf(listener), 1);
+    }),
+  };
+  const controller = {
+    run: vi.fn((request: (b: typeof bridge) => Promise<unknown>) =>
+      request(bridge),
+    ),
+  } as unknown as AuthController & { run: ReturnType<typeof vi.fn> };
+  const summary = (role: ProjectRoleKey | null): ProjectSummary => ({
+    project: project(),
+    role,
+  });
+
+  beforeEach(() => {
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    listeners = [];
+    bridge.listMeetings.mockResolvedValue({
+      ok: true,
+      value: {
+        items: [
+          meeting(),
+          meeting({ id: 'ended-1', status: 'ended', title: 'Old' }),
+        ],
+        nextCursor: null,
+      },
+    });
+    bridge.getSession.mockResolvedValue({ status: 'signed-out' });
+    Object.assign(window, { traceMate: bridge });
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+  });
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+    Reflect.deleteProperty(window, 'traceMate');
+    vi.clearAllMocks();
+  });
+
+  async function renderMeetings(role: ProjectRoleKey | null) {
+    const onLiveStatus = vi.fn();
+    await act(async () => {
+      root.render(
+        <MeetingsPage
+          controller={controller}
+          summary={summary(role)}
+          onBack={() => {}}
+          onJoin={() => {}}
+          onLiveStatus={onLiveStatus}
+        />,
+      );
+    });
+    return onLiveStatus;
+  }
+
+  const liveButtons = () =>
+    [...container.querySelectorAll('button')].filter(
+      (button) => button.textContent === 'Live status',
+    );
+
+  it.each(['owner', 'leader'] as const)(
+    'offers Live status to the %s on a live meeting only',
+    async (role) => {
+      const onLiveStatus = await renderMeetings(role);
+      expect(liveButtons()).toHaveLength(1);
+      act(() => liveButtons()[0]!.click());
+      expect(onLiveStatus).toHaveBeenCalledWith(meeting());
+    },
+  );
+
+  it.each(['member', 'reviewer', null] as const)(
+    'never shows Live status to %s',
+    async (role) => {
+      await renderMeetings(role);
+      expect(container.textContent).toContain('Join');
+      expect(liveButtons()).toHaveLength(0);
+    },
+  );
+
+  it('watches while open, follows its own meeting and unwatches on close', async () => {
+    await act(async () => {
+      root.render(
+        <LiveStatusPage
+          controller={controller}
+          summary={summary('leader')}
+          meeting={meeting()}
+          onBack={() => {}}
+        />,
+      );
+    });
+    expect(bridge.watchLiveStatus).toHaveBeenCalledWith(meetingId);
+    expect(container.textContent).toContain('Loading participants');
+    await act(async () => {
+      listeners[0]!({ ...snapshot([presence()]), meetingId: 'other' });
+    });
+    expect(container.querySelector('table')).toBeNull();
+    await act(async () => {
+      listeners[0]!(snapshot([presence(), null]));
+    });
+    expect(container.querySelectorAll('tbody tr')).toHaveLength(2);
+    act(() => root.unmount());
+    expect(bridge.unwatchLiveStatus).toHaveBeenCalledTimes(1);
+    expect(listeners).toHaveLength(0);
+    root = createRoot(container);
+  });
+
+  it('shows the role message to a member who reaches the page, without polling', async () => {
+    await act(async () => {
+      root.render(
+        <LiveStatusPage
+          controller={controller}
+          summary={summary('member')}
+          meeting={meeting()}
+          onBack={() => {}}
+        />,
+      );
+    });
+    expect(container.textContent).toMatch(/not available for your role/u);
+    expect(bridge.watchLiveStatus).not.toHaveBeenCalled();
+  });
+
+  it('returns the app to sign-in when main reports the session ended', async () => {
+    await act(async () => {
+      root.render(
+        <LiveStatusPage
+          controller={controller}
+          summary={summary('owner')}
+          meeting={meeting()}
+          onBack={() => {}}
+        />,
+      );
+    });
+    await act(async () => {
+      listeners[0]!(snapshot([], 'signed_out'));
+    });
+    expect(controller.run).toHaveBeenCalled();
+    const result = await controller.run.mock.results.at(-1)!.value;
+    expect(result).toMatchObject({ ok: false, error: { kind: 'signed-out' } });
+  });
+});

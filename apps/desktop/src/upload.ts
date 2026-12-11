@@ -73,6 +73,11 @@ export interface UploadStatus {
   reason: UploadReason | null;
   /** Milliseconds until the next automatic attempt, when one is scheduled. */
   retryInMs: number | null;
+  /**
+   * When this computer last stored a server receipt (ISO 8601), or null if
+   * nothing has uploaded yet (Task 3.8). A time only, never a response.
+   */
+  lastUploadedAt: string | null;
 }
 
 export interface UploadScopeInput {
@@ -91,5 +96,6 @@ export function idleUploadStatus(scope: UploadScopeInput): UploadStatus {
     stalled: false,
     reason: null,
     retryInMs: null,
+    lastUploadedAt: null,
   };
 }

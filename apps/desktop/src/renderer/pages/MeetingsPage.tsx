@@ -2,6 +2,7 @@ import type { Meeting } from '@tracemate/contracts';
 import { useEffect, useState } from 'react';
 import type { ProjectSummary } from '../../bridge';
 import type { AuthController } from '../auth/auth-controller';
+import { canSeeLiveStatus } from '../meetings/live-status-labels';
 import {
   meetingStatusLabels,
   meetingTimeLabel,
@@ -18,11 +19,14 @@ export function MeetingsPage({
   summary,
   onBack,
   onJoin,
+  onLiveStatus,
 }: {
   controller: AuthController;
   summary: ProjectSummary;
   onBack: () => void;
   onJoin: (meeting: Meeting) => void;
+  /** Owners and leaders only (Task 3.8). */
+  onLiveStatus?: (meeting: Meeting) => void;
 }) {
   const { project, role } = summary;
   const [list, setList] = useState<ListState>({ status: 'loading' });
@@ -123,13 +127,24 @@ export function MeetingsPage({
                 <span>{meetingTimeLabel(meeting)}</span>
               </span>
               {meeting.status === 'in_progress' ? (
-                <button
-                  type="button"
-                  className="primary"
-                  onClick={() => onJoin(meeting)}
-                >
-                  Join
-                </button>
+                <span className="item-actions">
+                  <button
+                    type="button"
+                    className="primary"
+                    onClick={() => onJoin(meeting)}
+                  >
+                    Join
+                  </button>
+                  {onLiveStatus && canSeeLiveStatus(role) && (
+                    <button
+                      type="button"
+                      onClick={() => onLiveStatus(meeting)}
+                      aria-label={`Live status for ${meeting.title}`}
+                    >
+                      Live status
+                    </button>
+                  )}
+                </span>
               ) : (
                 <span className="detail">
                   {meeting.status === 'scheduled'

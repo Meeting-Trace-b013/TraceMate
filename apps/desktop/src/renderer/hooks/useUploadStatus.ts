@@ -7,8 +7,17 @@ import { idleUploadStatus, type UploadStatus } from '../../upload';
  * request outcome stays the source of truth.
  */
 export function useUploadStatus(meetingId: string, participantId: string) {
-  const [status, setStatus] = useState<UploadStatus>(() =>
-    idleUploadStatus({ meetingId, participantId }),
+  const [state, setState] = useState<{
+    status: UploadStatus;
+    receivedAt: number;
+  }>(() => ({
+    status: idleUploadStatus({ meetingId, participantId }),
+    receivedAt: Date.now(),
+  }));
+  // Keeps the arrival time with each status, for the "next try" time.
+  const setStatus = useCallback(
+    (status: UploadStatus) => setState({ status, receivedAt: Date.now() }),
+    [],
   );
 
   useEffect(() => {
@@ -38,14 +47,14 @@ export function useUploadStatus(meetingId: string, participantId: string) {
       unsubscribe();
       window.removeEventListener('online', online);
     };
-  }, [meetingId, participantId]);
+  }, [meetingId, participantId, setStatus]);
 
   const retry = useCallback(async () => {
     const result = await window.traceMate
       ?.retryUploads({ meetingId, participantId })
       .catch(() => null);
     if (result?.ok) setStatus(result.value);
-  }, [meetingId, participantId]);
+  }, [meetingId, participantId, setStatus]);
 
-  return { status, retry };
+  return { status: state.status, receivedAt: state.receivedAt, retry };
 }

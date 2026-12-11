@@ -3,6 +3,7 @@ import { useState } from 'react';
 import type { ProjectSummary } from '../../bridge';
 import { useAuth } from '../hooks/useAuth';
 import { JoinPage } from './JoinPage';
+import { LiveStatusPage } from './LiveStatusPage';
 import { MeetingsPage } from './MeetingsPage';
 import { ProjectsPage } from './ProjectsPage';
 import { SignInPage } from './SignInPage';
@@ -10,7 +11,8 @@ import { SignInPage } from './SignInPage';
 type Screen =
   | { name: 'projects' }
   | { name: 'meetings'; summary: ProjectSummary }
-  | { name: 'join'; summary: ProjectSummary; meeting: Meeting };
+  | { name: 'join'; summary: ProjectSummary; meeting: Meeting }
+  | { name: 'live-status'; summary: ProjectSummary; meeting: Meeting };
 
 export function App() {
   const { state, controller } = useAuth();
@@ -25,7 +27,13 @@ export function App() {
   }
 
   return (
-    <main className="app-shell">
+    <main
+      className={
+        state.status === 'signed-in' && screen.name === 'live-status'
+          ? 'app-shell wide'
+          : 'app-shell'
+      }
+    >
       <header className="app-header">
         <div className="brand">
           <span className="brand-mark" aria-hidden="true">
@@ -77,6 +85,20 @@ export function App() {
           onBack={() => setScreen({ name: 'projects' })}
           onJoin={(meeting) =>
             setScreen({ name: 'join', summary: screen.summary, meeting })
+          }
+          onLiveStatus={(meeting) =>
+            setScreen({ name: 'live-status', summary: screen.summary, meeting })
+          }
+        />
+      )}
+      {state.status === 'signed-in' && screen.name === 'live-status' && (
+        <LiveStatusPage
+          key={screen.meeting.id}
+          controller={controller}
+          summary={screen.summary}
+          meeting={screen.meeting}
+          onBack={() =>
+            setScreen({ name: 'meetings', summary: screen.summary })
           }
         />
       )}
