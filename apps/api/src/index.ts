@@ -20,6 +20,23 @@ async function shutdown(signal: NodeJS.Signals): Promise<void> {
 
 try {
   await app.listen({ host: config.host, port: config.port });
+  if (app.workerApp && config.workerApi) {
+    await app.workerApp.listen({
+      host: config.workerApi.host,
+      port: config.workerApi.port,
+    });
+    app.log.info(
+      { host: config.workerApi.host, port: config.workerApi.port },
+      'Worker API listening on a private port',
+    );
+  } else if (config.workerApiStatus === 'token_missing') {
+    app.log.info('The worker API is off: WORKER_API_TOKEN is not set.');
+  } else {
+    app.log.warn(
+      { reason: config.workerApiStatus },
+      'The worker API is off: WORKER_API_TOKEN needs at least 32 characters and a database.',
+    );
+  }
   process.once('SIGINT', () => void shutdown('SIGINT'));
   process.once('SIGTERM', () => void shutdown('SIGTERM'));
 } catch (error) {
