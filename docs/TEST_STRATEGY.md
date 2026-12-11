@@ -1,6 +1,6 @@
 # Test strategy
 
-The current automated suites cover the desktop health client, the desktop microphone picker, level meter, timer and permission policy, the desktop recorder core, the Fastify API and the design contracts. CI also starts the Compose PostgreSQL and Redis services, queries PostgreSQL, and runs the connection and migration integration tests on disposable databases. The recording, worker, review and two-laptop scenarios below become acceptance tests as those components land.
+The current automated suites cover the desktop health client, the desktop microphone picker, level meter, timer and permission policy, the desktop recorder core, the Fastify API and the design contracts. CI also starts the Compose PostgreSQL and Redis services, queries PostgreSQL, and runs the connection and migration integration tests on disposable databases. The recording and job-state tests exist. The speech and extraction worker, review and two-laptop scenarios below become acceptance tests as those components land.
 
 The account integration cases run against disposable PostgreSQL in the existing Linux job. They cover migration upgrades, registration under concurrency, credential and token rejection, restart persistence, sign-out and administrator reset. The normal OS matrix runs API and contract tests plus JWT signing-key tests. The project integration cases use the same disposable PostgreSQL. They cover each role against every project route, outsider 404s, escalation attempts, concurrent additions and role changes, settings validation, database ownership rules and the upgrade from the Task 2.2 schema. Unit tests cover the capability table and input validation. Later routes need their own authorization coverage. [PostgreSQL suite](../apps/api/tests/database.integration.ts), [projects suite](../apps/api/tests/projects.integration.ts), [projects unit tests](../apps/api/tests/projects.test.ts) and [key tests](../apps/api/tests/signing-key.test.ts)
 
@@ -48,13 +48,13 @@ Add a separate integration or manually dispatched workflow when a component has 
 
 ## Automated coverage
 
-| Level                         | Setup                                                                                                                                                                                                                     | Observable pass condition                                                                                                                                                                                   |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Unit                          | Fake media source, monotonic clock and mute adapter. Drive pending → grant → pause → resume → withdraw, stale observations and device loss.                                                                               | Frames enter the spool only while eligible. Pause/withdraw discards the boundary buffer. Reopening after a crash requires deliberate action. Measured offsets preserve gaps across pauses.                  |
-| API contracts                 | Validate OpenAPI locally and resolve all references. Exercise the live health contract. As routes land, validate real requests/responses, status codes, revision conflicts and repeat requests against the specification. | Public routes are explicit. Private resource reads and writes require actor and project scope. A participant cannot consent or upload for somebody else. Pending/rejected items cannot appear on the board. |
-| Integration                   | Disposable PostgreSQL, Redis and a private test audio store. Simulate an interrupted binary write, database commit failure, worker crash and duplicate delivery.                                                          | Acknowledgments correspond to durable bytes and metadata. Job state survives an API restart, a stale worker cannot publish, and identical retries create one row/result. Clean up orphaned objects.         |
-| Desktop end-to-end            | Start the actual Electron shell and Fastify. Use a synthetic input device, two test accounts and bounded worker fixtures for deterministic assertions.                                                                    | Join without consent, then grant, record, end, upload, process, review and open the board and dashboard. Compare task counts and evidence links before and after edit, approval and rejection.              |
-| Hardware and model evaluation | Run the two-laptop protocol below with actual microphones, workers and the proposed demo deployment. Keep expected transcript and extraction labels hidden from inference.                                                | Both speakers’ tracks are accounted for. Measure alignment, attribution and model quality by language and overlap. Record failures and cleanup results.                                                     |
+| Level                         | Setup                                                                                                                                                                                                                           | Observable pass condition                                                                                                                                                                                   |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Unit                          | Fake media source, monotonic clock and mute adapter. Drive pending → grant → pause → resume → withdraw, stale observations and device loss.                                                                                     | Frames enter the spool only while eligible. Pause/withdraw discards the boundary buffer. Reopening after a crash requires deliberate action. Measured offsets preserve gaps across pauses.                  |
+| API contracts                 | Validate OpenAPI locally and resolve all references. Exercise the live health contract. As routes land, validate real requests/responses, status codes, revision conflicts and repeat requests against the specification.       | Public routes are explicit. Private resource reads and writes require actor and project scope. A participant cannot consent or upload for somebody else. Pending/rejected items cannot appear on the board. |
+| Integration                   | Disposable PostgreSQL and a private test audio store (Redis only where a readiness check needs it, because no job uses it). Simulate an interrupted binary write, database commit failure, worker crash and duplicate delivery. | Acknowledgments correspond to durable bytes and metadata. Job state survives an API restart, a stale worker cannot publish, and identical retries create one row/result. Clean up orphaned objects.         |
+| Desktop end-to-end            | Start the actual Electron shell and Fastify. Use a synthetic input device, two test accounts and bounded worker fixtures for deterministic assertions.                                                                          | Join without consent, then grant, record, end, upload, process, review and open the board and dashboard. Compare task counts and evidence links before and after edit, approval and rejection.              |
+| Hardware and model evaluation | Run the two-laptop protocol below with actual microphones, workers and the proposed demo deployment. Keep expected transcript and extraction labels hidden from inference.                                                      | Both speakers’ tracks are accounted for. Measure alignment, attribution and model quality by language and overlap. Record failures and cleanup results.                                                     |
 
 ## Failure and privacy cases
 
@@ -1109,7 +1109,7 @@ The proxy steps forward the member app through a local Node proxy, kept outside 
 
 ## Processing jobs and Finalize (Task 3.2)
 
-[ADR 030](decisions/030-processing-jobs.md) records the design. Status: **part 1 implemented. Verified by automated tests and by the PowerShell steps below on one Windows laptop.** Not verified: any worker (none exists yet), a desktop that seals a manifest (the desktop never calls the sealing route), two laptops, macOS and hosted CI. Parts 2 and 3 (worker API, leases, resume, audio reads) are planned and have no tests yet.
+[ADR 030](decisions/030-processing-jobs.md) records the design. Status: **part 1 implemented. Verified by automated tests and by the PowerShell steps below on one Windows laptop.** Not verified: any worker (none exists yet), a desktop that seals a manifest (the desktop never calls the sealing route), two laptops, macOS and hosted CI. Part 2 (worker API, leases, reruns) is covered by [its own section](#private-worker-api-leases-and-reruns-task-32-part-2). Part 3 (the checked audio read) is planned and has no tests yet.
 
 ### Automated checks
 
@@ -1249,6 +1249,290 @@ Written for PowerShell. Steps 1 to 8 ran as written on 2026-12-11 on one Windows
    **Expect:** the container stops (it removes itself), the database is dropped and the image is removed. Nothing else changed.
 
 **Limits.** The lock-timeout 503 and the freeze race are covered by the automated suite, not by these steps. The steps use synthetic tones, not a microphone, and a worker does not exist yet, so the job stays `queued`.
+
+## Private worker API, leases and reruns (Task 3.2 part 2)
+
+[ADR 030](decisions/030-processing-jobs.md) and the [worker API contract](api/WORKER_API.md) record the design. Status: **part 2 implemented and verified against a development fake worker only.** Automated tests and the PowerShell steps below ran on one Windows laptop. Not verified: any real speech or extraction worker (none exists, so no transcription, extraction or summary ran), a worker in another container or on another host, two laptops, macOS and hosted CI (the Actions minutes limit has ended). The lease, attempt, progress-weight and checkpoint-size numbers and the rerun rules are proposals awaiting team approval. Part 3 (the checked audio read) is planned and has no tests yet.
+
+### Automated checks
+
+| File                                                                                                                                                                        | Tests | Covers                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [processing-state.test.ts](../apps/api/tests/processing-state.test.ts)                                                                                                      | 18    | The pure state machine with a fake clock: stage order, progress weights (5, 45, 10, 25, 10, 5) and the cap of 99 until success, progress never decreasing, lease expiry requeueing with the next attempt, `max_attempts_exceeded` on the last attempt, every illegal transition, the stages a rerun carries for each mode, and the lease and heartbeat arithmetic.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| [worker-config.test.ts](../apps/api/tests/worker-config.test.ts)                                                                                                            | 14    | The listener settings: no token, a token under 32 characters or no database leaves the listener off with a named reason that never contains the token, the port and lease and attempt ranges, and a worker port equal to the public port.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| [worker-api.integration.ts](../apps/api/tests/worker-api.integration.ts) (`test:db`)                                                                                        | 45    | Live HTTP on disposable PostgreSQL with two real listeners and a fake clock. Authentication (missing, wrong and malformed token, a user's session token on the worker port, the worker token on the public port, no worker route on the public port and no public route on the worker port, no listener without a token). Claims and leases (exactly one of two concurrent claims wins, a repeated claim by the same worker ID, heartbeat, expiry requeueing with a new fencing token, a stale token refused even when the same name claims again, a late worker refused before any sweep, expiry found by a claim, `max_attempts_exceeded`, two sweeps at once, resume after an API restart). Stages, checkpoints and completion (a whole job with rising progress, repeated calls answered without harm, progress never decreasing, order and input checks, the 128 KiB checkpoint limit and the 1 MiB column limit, a worker-reported failure recorded once and never retried). Withdrawal during and after a job (recorded in the internal column only, also for a failed job). All three rerun modes with the fake worker script, the refusals (`rerun_requires_failed_job`, `rerun_requires_transcript`, `job_superseded`, `processing_active`, `rerun_blocked_by_withdrawal`), copying of the frozen inputs, one rerun per job, racing reruns, replay with the same key, the capability table, Finalize unable to start a rerun, a worker that dies and the next worker resuming, and attempts running out. Shutdown frees the audio lock after both listeners close (Linux only). |
+| [database.integration.ts](../apps/api/tests/database.integration.ts) (`test:db`)                                                                                            | +1    | Upgrade from the 0007 schema: an existing job is kept and the new columns take their defaults, and the lineage and superseded checks and the identity trigger hold. The migration count assertions moved from 8 to 9.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| [deploy.test.mjs](../scripts/deploy/deploy.test.mjs)                                                                                                                        | +7    | The generated worker token: 43 URL-safe characters that differ every time, blank in the template so `init` fills it in, added to an older file with nothing else changed, never replaced when set, every value kept when the script runs again on an existing file (including the database password and the tunnel settings), and a weak token reported while an absent or strong one is accepted.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| [openapi.test.ts](../apps/api/tests/openapi.test.ts), [projects.test.ts](../apps/api/tests/projects.test.ts) and [processing.test.ts](../apps/api/tests/processing.test.ts) | 0     | The rerun operation is marked implemented, the capability matrix gained `processing.rerun` for owner and leader, and the public job gained three nullable fields and still hides the lease epoch.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+
+Existing tests changed with intentional behavior, and no assertion was weakened. The key lists and exact job bodies in `processing.test.ts`, `openapi.test.ts` and `processing.integration.ts` gained `previousJobId`, `rerunMode` and `supersededAt`. The migration counts in `database.integration.ts` and `projects.integration.ts` moved from 8 to 9. The capability matrix gained `processing.rerun`.
+
+A mutation check showed that the fencing and lease tests can fail: with the fencing-token comparison and the live-lease check removed from the worker store, two tests failed, and the file was restored afterwards.
+
+### Local verification instead of CI
+
+Hosted CI did not run. `scripts/dev/` is not listed in `scripts/ci/changed-areas.mjs`, so a change there selects every CI job once Actions is available again.
+
+`npm run test:db` runs one file at a time in the Linux container (the API image with Node 24 and FFmpeg, `npm ci` inside, PostgreSQL 17 on host port 5433), at default timeouts. Three runs are on record:
+
+- **First run (code before the fixes below):** 177 of 182 passed, 5 failed. Three failures were defects in my tests: the two exact job bodies in `processing.integration.ts` lacked the three new nullable fields, and the shutdown test used the suite database, which holds seeded chunk receipts without files, so a new audio volume was refused with `ENOENT`. Both defects were fixed in the tests (the product behavior was right). The other two failures were timeouts at 5 seconds (`meetings` "enforces all meeting roles", `recordings` "checks the server cutoff", which also timed out its cleanup hook). They did not repeat in the next two runs.
+- **Second run (final code):** 181 of 182 passed. The one failure was a `pg` connection timeout in `presence.integration.ts` ("reports idle and each pause reason"), a file this task does not touch. That file then passed 13 of 13 twice on its own.
+- **Third run (final code):** all 182 passed in 272 s (7 files: `worker-api` 45, `projects` 49, `processing` 32, `recordings` 19, `meetings` 8, `presence` 13, `database` 16).
+
+The timeouts and the connection timeout are load on a single laptop running Docker, not a result of this change, but they are not proven to be unrelated, so a green hosted run is still needed.
+
+Run on Windows 11 with Node 24 and PostgreSQL 17 in Docker on host port 5433. On the final code, `npm run lint`, `npm run format:check`, `npm run typecheck` and `npm run build` passed, and `npm test` passed (82 files, 1,504 tests passed, 3 skipped). On Windows, `worker-api.integration.ts` ran natively (43 passed, 1 skipped: the shutdown test needs the POSIX audio directory) and `database.integration.ts` passed (16 tests). Everything else in `test:db`, including the shutdown test, ran only in the Linux container.
+
+### Manual Windows steps
+
+Written for Windows PowerShell 5.1 and run as written on 2026-12-11 with PowerShell 5.1.26100 on one Windows laptop with Docker Desktop (steps 1 to 12; step 12 also ran as the cleanup). They use a throwaway API container built from this branch, because the audio storage the seed script needs cannot run natively on Windows, and a lease of 15 seconds and 2 attempts so that expiry takes seconds instead of minutes. Open the PowerShell window in the repository root. The Compose PostgreSQL from `npm run infra:up` (container `tracemate-postgres-1`, host port 5433) must be running. Run all steps in one window: the token lives in that window's environment.
+
+1. **Build and start a throwaway API with the worker listener.** It uses its own database and a memory-backed audio folder, so cleanup removes nothing else. The worker port is published on loopback only for this check; a real deployment never publishes it.
+
+   ```powershell
+   npm run build:packages
+   docker build -f apps/api/Dockerfile -t tracemate-api:pr2-check .
+   docker exec tracemate-postgres-1 psql -U tracemate -d postgres -c "CREATE DATABASE tracemate_pr2_check"
+   $secret = [guid]::NewGuid().ToString("N") + [guid]::NewGuid().ToString("N")
+   $env:WORKER_API_TOKEN = [guid]::NewGuid().ToString("N") + [guid]::NewGuid().ToString("N")
+   docker run -d --rm --name tm-pr2-api -p 127.0.0.1:3300:3000 -p 127.0.0.1:3301:3001 --tmpfs "/var/lib/tracemate/audio:uid=1000,gid=1000,mode=700" -e NODE_ENV=production -e API_HOST=0.0.0.0 -e API_PORT=3000 -e "DATABASE_URL=postgresql://tracemate:tracemate_local@host.docker.internal:5433/tracemate_pr2_check" -e API_AUDIO_STORAGE_DIRECTORY=/var/lib/tracemate/audio -e "JWT_SECRET=$secret" -e "WORKER_API_TOKEN=$($env:WORKER_API_TOKEN)" -e WORKER_API_HOST=0.0.0.0 -e WORKER_API_PORT=3001 -e WORKER_API_LEASE_SECONDS=15 -e WORKER_API_MAX_ATTEMPTS=2 tracemate-api:pr2-check sh -c "node dist/db/migrate-cli.js && node dist/index.js"
+   Start-Sleep -Seconds 8
+   (Invoke-RestMethod http://127.0.0.1:3300/api/v1/health).status
+   docker logs tm-pr2-api 2>&1 | Select-String "Worker API listening"
+   ```
+
+   **Expect:** `ok`, and a log line `Worker API listening on a private port`. Without a token of at least 32 characters the API starts without that line and says why, without printing the token. If the database was used by an earlier container, drop and create it again: it remembers the audio volume of that container.
+
+2. **Helpers and a seeded meeting.** The seed script is the one from [part 1](#manual-windows-steps). `Watch` polls a job until it reaches one of the given statuses and prints each change. `RunWorker` starts the fake worker and keeps its call log. `Stages` lists the stages the worker started.
+
+   ```powershell
+   $Api = "http://127.0.0.1:3300"; $Worker = "http://127.0.0.1:3301"
+   function Call($Method, $Path, $Token, $Body, $Key) {
+     $headers = @{}
+     if ($Token) { $headers["Authorization"] = "Bearer $Token" }
+     if ($Key) { $headers["Idempotency-Key"] = $Key }
+     $request = @{ Method = $Method; Uri = "$Api$Path"; Headers = $headers; UseBasicParsing = $true }
+     if ($null -ne $Body) {
+       if ($Body -is [string]) { $request.Body = $Body } else { $request.Body = ($Body | ConvertTo-Json -Compress -Depth 8) }
+       $request.ContentType = "application/json"
+     }
+     try { Invoke-RestMethod @request }
+     catch { Write-Host "HTTP $([int]$_.Exception.Response.StatusCode) $($_.ErrorDetails.Message)" -ForegroundColor Yellow }
+   }
+   function WorkerCall($Method, $Path, $Headers, $Body) {
+     $request = @{ Method = $Method; Uri = "$Worker/internal/v1/processing$Path"; Headers = $Headers; UseBasicParsing = $true }
+     if ($null -ne $Body) { $request.Body = ($Body | ConvertTo-Json -Compress); $request.ContentType = "application/json" }
+     try { Invoke-RestMethod @request }
+     catch { Write-Host "HTTP $([int]$_.Exception.Response.StatusCode) $($_.ErrorDetails.Message)" -ForegroundColor Yellow }
+   }
+   function NewKey { [guid]::NewGuid().ToString() }
+   function Watch($JobId, $Token, $Until, $Seconds) {
+     $last = ""; $end = (Get-Date).AddSeconds($Seconds)
+     while ((Get-Date) -lt $end) {
+       $j = Call GET "/api/v1/processing-jobs/$JobId" $Token
+       $line = "{0,-14} {1,3}%" -f $j.status, $j.progressPercent
+       if ($line -ne $last) { Write-Host $line; $last = $line }
+       if ($Until -contains $j.status) { return $j }
+       Start-Sleep -Milliseconds 400
+     }
+     Write-Host "timed out waiting for $($Until -join '/')" -ForegroundColor Red
+   }
+   function RunWorker($Options) {
+     $out = Join-Path $env:TEMP ("tm-fw-" + [guid]::NewGuid().ToString("N") + ".log")
+     $calls = $out + ".calls"
+     $arguments = @("scripts/dev/fake-worker.mjs", "--url", $Worker, "--stage-delay-ms", "600", "--steps", "2", "--call-log", $calls) + $Options
+     $p = Start-Process node -ArgumentList $arguments -NoNewWindow -PassThru -RedirectStandardOutput $out
+     $null = $p.Handle
+     [pscustomobject]@{ Process = $p; Log = $out; Calls = $calls }
+   }
+   function Stages($Run) {
+     (Get-Content $Run.Calls | ConvertFrom-Json | Where-Object { $_.route -like "*/start" } | ForEach-Object { $_.stage }) -join " "
+   }
+   function NewMeeting { node scripts/dev/seed-meeting.mjs --api $Api | ConvertFrom-Json }
+   function Finalize($S) { Call POST "/api/v1/meetings/$($S.meetingId)/processing-jobs" $S.leaderToken "{}" (NewKey) }
+
+   $A = NewMeeting
+   $jobA = Finalize $A
+   "seeded: $($A.sealed); job: $($jobA.status) $($jobA.progressPercent)%"
+   ```
+
+   **Expect:** `seeded: both participants; job: queued 0%`. The fake worker takes the token from `$env:WORKER_API_TOKEN` and never prints it.
+
+3. **The worker routes are not on the public port, and the worker port needs the token.**
+
+   ```powershell
+   $claimBody = '{"workerId":"probe"}'
+   try { Invoke-WebRequest -Method Post -Uri "$Api/internal/v1/processing/claims" -Headers @{ Authorization = "Bearer $($env:WORKER_API_TOKEN)" } -ContentType "application/json" -Body $claimBody -UseBasicParsing | Out-Null } catch { "public port, worker token: HTTP $([int]$_.Exception.Response.StatusCode)" }
+   try { Invoke-WebRequest -Method Get -Uri "$Api/api/v1/projects" -Headers @{ Authorization = "Bearer $($env:WORKER_API_TOKEN)" } -UseBasicParsing | Out-Null } catch { "worker token on a public route: HTTP $([int]$_.Exception.Response.StatusCode)" }
+   try { Invoke-WebRequest -Method Post -Uri "$Worker/internal/v1/processing/claims" -ContentType "application/json" -Body $claimBody -UseBasicParsing | Out-Null } catch { "worker port, no token: HTTP $([int]$_.Exception.Response.StatusCode)" }
+   try { Invoke-WebRequest -Method Post -Uri "$Worker/internal/v1/processing/claims" -Headers @{ Authorization = "Bearer wrong-token-value-wrong-token-value-1234" } -ContentType "application/json" -Body $claimBody -UseBasicParsing | Out-Null } catch { "worker port, wrong token: HTTP $([int]$_.Exception.Response.StatusCode)" }
+   try { Invoke-WebRequest -Method Post -Uri "$Worker/internal/v1/processing/claims" -Headers @{ Authorization = "Bearer $($A.leaderToken)" } -ContentType "application/json" -Body $claimBody -UseBasicParsing | Out-Null } catch { "worker port, a user's session token: HTTP $([int]$_.Exception.Response.StatusCode)" }
+   try { Invoke-WebRequest -Method Get -Uri "$Worker/api/v1/health" -UseBasicParsing | Out-Null } catch { "worker port, a public route: HTTP $([int]$_.Exception.Response.StatusCode)" }
+   ```
+
+   **Expect:** HTTP 404 for the worker route on the public port, HTTP 401 for the worker token on a public route, and HTTP 401 on the worker port for no token, a wrong token, a user's session token and a public route (the token check comes first, so an unknown path also answers 401).
+
+4. **Run the fake worker and watch the job.** The job reaches every stage in order with rising progress.
+
+   ```powershell
+   $run = RunWorker @("--wait-seconds", "10")
+   $null = Watch $jobA.id $A.leaderToken @("succeeded", "failed") 60
+   $run.Process.WaitForExit()
+   "worker exit code: $($run.Process.ExitCode); stages started: $(Stages $run)"
+   ```
+
+   **Expect:** `queued 0%`, then `preparing`, `transcribing`, `synchronizing`, `extracting`, `summarizing` and `validating` with progress rising to 97, then `succeeded 100%`. Worker exit code 0 and all six stages started. A job a worker has claimed but not yet started a stage on still reads `queued` in the public API.
+
+5. **Rerun a finished job.** Resume needs a failed job. `analysis_only` runs only the analysis stages. The old job is marked replaced, and only the newest job can be rerun.
+
+   ```powershell
+   Call POST "/api/v1/processing-jobs/$($jobA.id)/reruns" $A.leaderToken @{ mode = "resume_from_checkpoint" } (NewKey)
+   $r2 = Call POST "/api/v1/processing-jobs/$($jobA.id)/reruns" $A.leaderToken @{ mode = "analysis_only" } (NewKey)
+   "analysis_only rerun: $($r2.status) previous=$($r2.previousJobId -eq $jobA.id) mode=$($r2.rerunMode)"
+   $run = RunWorker @("--wait-seconds", "10")
+   $null = Watch $r2.id $A.leaderToken @("succeeded", "failed") 60
+   $run.Process.WaitForExit()
+   "stages started: $(Stages $run)"
+   "old job replaced: $((Call GET "/api/v1/processing-jobs/$($jobA.id)" $A.leaderToken).supersededAt -ne $null)"
+   Call POST "/api/v1/processing-jobs/$($jobA.id)/reruns" $A.leaderToken @{ mode = "from_start" } (NewKey)
+   ```
+
+   **Expect:** HTTP 409 `rerun_requires_failed_job`, then `analysis_only rerun: queued previous=True mode=analysis_only`. The watch starts at `queued 60%` and the worker starts only `extracting summarizing validating`. The old job shows as replaced (`True`), and a rerun of it is HTTP 409 `job_superseded`.
+
+6. **Fail at transcribing, then each rerun mode.** A failure a worker reports is final: nothing retries it.
+
+   ```powershell
+   $B = NewMeeting; $jobB = Finalize $B
+   $run = RunWorker @("--fail-at", "transcribing", "--fail-code", "demo_failure", "--wait-seconds", "10")
+   $failed = Watch $jobB.id $B.leaderToken @("succeeded", "failed") 60
+   $run.Process.WaitForExit()
+   "failure: $($failed.failure.stage) $($failed.failure.code); stages started: $(Stages $run)"
+   Call POST "/api/v1/processing-jobs/$($jobB.id)/reruns" $B.leaderToken @{ mode = "analysis_only" } (NewKey)
+   $rB = Call POST "/api/v1/processing-jobs/$($jobB.id)/reruns" $B.leaderToken @{ mode = "resume_from_checkpoint" } (NewKey)
+   $run = RunWorker @("--wait-seconds", "10")
+   $null = Watch $rB.id $B.leaderToken @("succeeded", "failed") 60
+   $run.Process.WaitForExit()
+   "resume stages started: $(Stages $run)"
+
+   $C = NewMeeting; $jobC = Finalize $C
+   $run = RunWorker @("--fail-at", "extracting", "--wait-seconds", "10")
+   $null = Watch $jobC.id $C.leaderToken @("succeeded", "failed") 60
+   $run.Process.WaitForExit()
+   $rC = Call POST "/api/v1/processing-jobs/$($jobC.id)/reruns" $C.leaderToken @{ mode = "analysis_only" } (NewKey)
+   $run = RunWorker @("--wait-seconds", "10")
+   $null = Watch $rC.id $C.leaderToken @("succeeded", "failed") 60
+   $run.Process.WaitForExit()
+   "analysis stages started: $(Stages $run)"
+
+   $D = NewMeeting; $jobD = Finalize $D
+   $run = RunWorker @("--fail-at", "transcribing", "--wait-seconds", "10")
+   $null = Watch $jobD.id $D.leaderToken @("succeeded", "failed") 60
+   $run.Process.WaitForExit()
+   $rD = Call POST "/api/v1/processing-jobs/$($jobD.id)/reruns" $D.leaderToken @{ mode = "from_start" } (NewKey)
+   $run = RunWorker @("--wait-seconds", "10")
+   $null = Watch $rD.id $D.leaderToken @("succeeded", "failed") 60
+   $run.Process.WaitForExit()
+   "from_start stages started: $(Stages $run)"
+   ```
+
+   **Expect:** the first job ends `failed` at 27% with `failure: transcribing demo_failure` after `preparing transcribing`. `analysis_only` on it is HTTP 409 `rerun_requires_transcript`. The resume job starts at `queued 5%` and starts `transcribing synchronizing extracting summarizing validating`, so it skips `preparing`. After a failure at `extracting` (72%), `analysis_only` is accepted at 60% and starts `extracting summarizing validating`. `from_start` after the failure at `transcribing` starts all six stages. Each rerun ends `succeeded 100%`.
+
+7. **A withdrawal blocks `from_start` but not resume.** Starting over would feed the withdrawn participant's audio to the worker again, so it is refused.
+
+   ```powershell
+   $E = NewMeeting; $jobE = Finalize $E
+   $run = RunWorker @("--fail-at", "transcribing", "--wait-seconds", "10")
+   $null = Watch $jobE.id $E.leaderToken @("succeeded", "failed") 60
+   $run.Process.WaitForExit()
+   $part = (Call GET "/api/v1/meetings/$($E.meetingId)/participants" $E.leaderToken).items | Where-Object { $_.displayName -eq "seed-member" }
+   $notice = (Call GET "/api/v1/meetings/$($E.meetingId)/consent-notice" $E.memberToken).version
+   (Call POST "/api/v1/participants/$($part.id)/consents" $E.memberToken @{ decision = "withdrawn"; noticeVersion = $notice } (NewKey)).decision
+   Call POST "/api/v1/processing-jobs/$($jobE.id)/reruns" $E.leaderToken @{ mode = "from_start" } (NewKey)
+   $rE = Call POST "/api/v1/processing-jobs/$($jobE.id)/reruns" $E.leaderToken @{ mode = "resume_from_checkpoint" } (NewKey)
+   "resume after the withdrawal: $($rE.status)"
+   $run = RunWorker @("--wait-seconds", "10")
+   $null = Watch $rE.id $E.leaderToken @("succeeded", "failed") 60
+   $run.Process.WaitForExit()
+   ```
+
+   **Expect:** `withdrawn`, then HTTP 409 `rerun_blocked_by_withdrawal` for `from_start`, then `resume after the withdrawal: queued` and a job that finishes `succeeded`. The last run clears the queue for the next steps, which claim the oldest queued job.
+
+8. **Kill a worker mid-stage and watch the lease expire.** `--die-at` ends the process without a failure report or another heartbeat, which is what a crash looks like to the API.
+
+   ```powershell
+   $F = NewMeeting; $jobF = Finalize $F
+   $run = RunWorker @("--die-at", "transcribing", "--wait-seconds", "10")
+   $run.Process.WaitForExit()
+   "first worker exit code: $($run.Process.ExitCode)"
+   $stamp = Get-Date
+   $null = Watch $jobF.id $F.leaderToken @("queued") 90
+   "back in the queue after $([int]((Get-Date) - $stamp).TotalSeconds) s"
+   $run = RunWorker @("--wait-seconds", "10")
+   $null = Watch $jobF.id $F.leaderToken @("succeeded", "failed") 60
+   $run.Process.WaitForExit()
+   Get-Content $run.Log | Select-Object -First 1
+   "second worker stages started: $(Stages $run)"
+   ```
+
+   **Expect:** exit code 137 and a job that stays at `transcribing 27%` until the 15-second lease ends and the sweep (every 15 seconds) finds it, then `queued 27%` (progress is kept). The run printed 20 s here; expect 15 to 30 s. The second worker prints `Claimed a job (attempt 2). Next stage: transcribing.`, starts `transcribing synchronizing extracting summarizing validating` and the job ends `succeeded`. The attempt number is visible only in the worker's own claim, not in the public job.
+
+9. **Run out of attempts.** With two attempts allowed, a second death fails the job for good.
+
+   ```powershell
+   $G = NewMeeting; $jobG = Finalize $G
+   $run = RunWorker @("--die-at", "preparing", "--wait-seconds", "10")
+   $run.Process.WaitForExit()
+   $null = Watch $jobG.id $G.leaderToken @("queued") 90
+   $run = RunWorker @("--die-at", "preparing", "--wait-seconds", "10")
+   $run.Process.WaitForExit()
+   $g = Watch $jobG.id $G.leaderToken @("failed") 90
+   "final: $($g.status) $($g.failure.code)"
+   ```
+
+   **Expect:** `final: failed max_attempts_exceeded`.
+
+10. **Raw worker calls and a late write.** Claim by hand, then send wrong, foreign and late credentials.
+
+    ```powershell
+    $H = NewMeeting; $jobH = Finalize $H
+    $auth = @{ Authorization = "Bearer $($env:WORKER_API_TOKEN)" }
+    $claim = WorkerCall POST "/claims" $auth @{ workerId = "by-hand" }
+    "claimed: attempt $($claim.attempt) fencing $($claim.fencingToken)"
+    $mine = @{ Authorization = $auth.Authorization; "X-Worker-Id" = "by-hand"; "X-Fencing-Token" = [string]$claim.fencingToken }
+    $wrong = @{ Authorization = $auth.Authorization; "X-Worker-Id" = "by-hand"; "X-Fencing-Token" = "999" }
+    $other = @{ Authorization = $auth.Authorization; "X-Worker-Id" = "someone-else"; "X-Fencing-Token" = [string]$claim.fencingToken }
+    WorkerCall POST "/jobs/$($claim.jobId)/heartbeat" $wrong @{}
+    WorkerCall POST "/jobs/$($claim.jobId)/heartbeat" $other @{}
+    (WorkerCall POST "/jobs/$($claim.jobId)/heartbeat" $mine @{}).status
+    Start-Sleep -Seconds 20
+    "after the lease ended:"
+    WorkerCall POST "/jobs/$($claim.jobId)/heartbeat" $mine @{}
+    ```
+
+    **Expect:** `claimed: attempt 1 fencing 1`, HTTP 409 `lease_lost` for the wrong fencing token and for the other worker name, `queued` for the right credentials (the lease is extended), and HTTP 409 `lease_lost` for the right credentials once the 15-second lease has ended with no heartbeat in between, even though no sweep has necessarily run.
+
+11. **The logs hold no token.**
+
+    ```powershell
+    $logs = docker logs tm-pr2-api 2>&1 | Out-String
+    "token in API logs: $($logs.Contains($env:WORKER_API_TOKEN))"
+    ```
+
+    **Expect:** `token in API logs: False`.
+
+12. **Clean up.** This stops only the container this guide started, drops only its database, removes only its image and the worker logs it wrote in the temp folder, and clears the token from this window. The disposable accounts live in that database.
+
+    ```powershell
+    docker stop tm-pr2-api
+    docker exec tracemate-postgres-1 psql -U tracemate -d postgres -c "DROP DATABASE tracemate_pr2_check WITH (FORCE)"
+    docker rmi tracemate-api:pr2-check
+    Remove-Item "$env:TEMP\tm-fw-*"
+    Remove-Item Env:WORKER_API_TOKEN
+    ```
+
+    **Expect:** the container stops (it removes itself), the database is dropped, the image is removed and the temp logs are gone. Nothing else changed.
+
+**Limits.** These steps cannot reproduce by hand: two workers claiming the same job at the same instant, two sweeps at once, the lock-timeout 503, a restart of the API in the middle of a job, the checkpoint size limits, the exact fencing and expiry edge cases (the automated suite moves a fake clock instead of waiting) and the shutdown order of the two listeners and the audio lock. The automated suite covers them. The steps use synthetic tones, a fake worker that does no speech or language work, a 15-second lease and 2 attempts instead of the defaults of 60 seconds and 3, and one API process, so they say nothing about the speed or accuracy of a real worker, about a worker on another host, or about the real defaults.
 
 ## Smart Mute platform verification
 
