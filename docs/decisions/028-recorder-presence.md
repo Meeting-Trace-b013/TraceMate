@@ -57,7 +57,7 @@ The reporter ([presence-reporter.ts](../../apps/desktop/src/main/presence/presen
 
 ## Proposed, needs team approval
 
-1. **Reason for a paused authorization check.** `authorization_unavailable` is reported as `permission_lost`. `device_interrupted` is the other candidate. Adding an enum value is a contract change and was not made.
+1. **Reason for a paused authorization check.** `authorization_unavailable` is reported as `permission_lost`. `device_interrupted` is the other candidate. Adding an enum value is a contract change and was not made. Since Task 3.9 the leader panel words `permission_lost` as "Recording permission lost or can’t be verified", so the label stays true for both meanings ([ADR 029](029-leader-live-status.md#pause-reason-task-39)). If the team adopts a separate code, only that label and its hint need to change.
 2. **Stricter body rule.** Rejecting a pause reason on `idle` and `recording` (above) should be written into the JSON schema.
 3. **No signal also means stopped.** After a Stop the participant is IDLE and then No signal. A leader panel (Task 3.8) may want a joined, consented, not-recording participant to stay IDLE. That needs reports to continue after Stop, which the task rules out. Task 3.8 shows the current behavior and explains No signal as "stopped, closed the app or lost connection" ([ADR 029](029-leader-live-status.md)). The proposal is still open.
 4. **Last report on Stop.** The one idle report on a chosen Stop is an addition to "stop sending on Stop". Remove it if the team prefers a plain stop.

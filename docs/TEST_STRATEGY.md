@@ -956,7 +956,7 @@ Written for Windows PowerShell 5.1, and the API steps (2 to 5) ran as written on
    | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
    | Enable microphone                                                          | `idle`, `muteMode` default, counts 0                                                             |
    | Start recording and speak                                                  | `recording`, `saved` rises every 5 s. `waiting` rises too because this API has no audio storage  |
-   | Pause                                                                      | `paused`, `pauseReason` manual                                                                   |
+   | Pause                                                                      | **Paused · By participant** (Task 3.9; Task 3.8 showed Paused alone)                             |
    | Resume                                                                     | `recording`, no reason                                                                           |
    | In window 5: `& $control console mute` (see below), with recording running | `paused`, `pauseReason` mute_detected, within about a second                                     |
    | `& $control console unmute`                                                | `recording` again once the app resumes                                                           |
@@ -1035,7 +1035,7 @@ Written for Windows PowerShell 5.1. They reuse the [recorder presence](#recorder
    | Start recording and speak                                                          | **Recording**, saved rises every 5 s. Waiting rises too, because the Windows API has no audio storage                                                                        |
    | Pause                                                                              | **Paused**, no reason text (Task 3.9)                                                                                                                                        |
    | Resume                                                                             | **Recording**                                                                                                                                                                |
-   | System mute (`& $control console mute`, see Recorder presence step 6), then unmute | **Paused**, then **Recording**                                                                                                                                               |
+   | System mute (`& $control console mute`, see Recorder presence step 6), then unmute | **Paused · Muted** (Task 3.9), then **Recording**                                                                                                                            |
    | Stop recording                                                                     | **Idle** at once, then **No signal** about 20 s later with the counts marked (last known), and the tooltip "No report in 20 s"                                               |
    | Start again, then close the member app                                             | **No signal** about 20 s after closing                                                                                                                                       |
    | Stop the API for 30 s (Ctrl+C in window 1), then `npm run dev:api`                 | The panel keeps the rows and says "Cannot reach the server. Showing what was known at …" with **Last updated … (stale)**, then **Updated …** within 5 s of the API returning |
@@ -1064,6 +1064,41 @@ On one Windows 11 Home laptop (build 10.0.26200.9974), the author ran the built 
 | Member on a live meeting                                            | Pass: Join, no Live status                                                                                                                                                     |
 
 **Not run:** a second app instance recording with a real microphone, system mute and Stop from a real recorder, closing a real member app, upload counts moving and going offline (step 6, needs audio storage), the member's richer upload panel in the running app (covered by automated tests only), 200 % zoom, a screen reader, two laptops, macOS and hosted CI.
+
+### Pause reasons (Task 3.9)
+
+[ADR 029](decisions/029-leader-live-status.md#pause-reason-task-39) records the labels. Status: **implemented. Checked by automated tests and by one Windows run with a real recorder. Not verified** for a microphone unplug, two laptops, macOS, a screen reader or hosted CI.
+
+**Automated.** [live-status-model.test.ts](../apps/desktop/tests/live-status-model.test.ts) (37 to 52) covers the label, summary word and hint for every `PauseReason`, that the words cover exactly the contract values, that "Muted" names no app or device, the `permission_lost` wording for `authorization_unavailable`, the Other reason fallback, a stale reason dropped from recording, idle and No signal rows, an unknown code mapped to `other`, the ordered breakdown without empty reasons, a validator that accepts a well-formed unknown code and still rejects a malformed one. [live-status-panel.test.tsx](../apps/desktop/tests/live-status-panel.test.tsx) (27 to 37) renders "Paused · <reason>" with its hint for each reason and never the code, no reason next to Recording, Idle or No signal even when one is present, `RecorderStatus` ignoring a reason for every other status, Paused alone with no reason, an unknown code as Other reason and the summary "3 paused (2 muted, 1 by participant)". Replaced: the Task 3.8 test that each reason is **not** rendered, because Task 3.9 renders it; the validator test that rejected the unknown code `nap` now rejects a malformed code, because a newer API must not turn the panel stale.
+
+**Local checks.** On 2026-12-11 on the same laptop with Node 24, `npm run lint`, `npm run format:check`, `npm run typecheck`, `npm test` (79 files, 1,444 passed, 3 skipped) and `npm run build` passed. `npm run test:db` was not run: no API, database, contract or shared package code changed. Hosted CI did not run.
+
+**Manual steps.** Use steps 1 to 4 of the panel section above with a real member app on the same laptop. For Strict, start the member app with `$env:TRACEMATE_RECORDER_MUTE_MODE = "strict"` and select the named microphone, not **System default**.
+
+| Action in the member app                                  | Expect in the leader's panel                                                                         |
+| --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| Pause, then Resume                                        | **Paused · By participant**, then **Recording** with no reason                                       |
+| Windows input mute on the default microphone, then unmute | **Paused · Muted**, then **Recording**                                                               |
+| Strict, named microphone, Start recording                 | **Paused · Mute status unknown**                                                                     |
+| Unplug a USB or headset microphone while recording        | **Idle**, then **No signal** (today's desktop ends the session; it never sends `device_interrupted`) |
+| Pause, then close the member app                          | **Paused · By participant**, then **No signal** with no reason about 20 s later                      |
+| Stop recording while paused in Strict                     | **Idle** with no reason                                                                              |
+
+**What ran on 2026-12-11.** Windows 11 Home, build 10.0.26200.9974, built app against the branch API on port 3100 and the local PostgreSQL container. The member app recorded from the laptop's built-in Microphone Array (Realtek(R) Audio) and was driven through its DevTools port. Windows input mute was set and cleared on the default capture device through the Core Audio endpoint API and restored to unmuted afterwards. The leader app showed the panel. Recorded audio stayed in a throwaway profile that was deleted after the run.
+
+| Check                                                | Result                                                                                                                                                                       |
+| ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Pause                                                | Pass: **Paused · By participant** within one poll; summary "3 by participant"                                                                                                |
+| Resume                                               | Pass: **Recording**, no reason                                                                                                                                               |
+| Windows input mute                                   | Pass: member "Smart Mute detected a muted microphone."; leader **Paused · Muted**                                                                                            |
+| Unmute                                               | Pass: automatic resume; leader **Recording**, no reason                                                                                                                      |
+| Pause, then the member app killed                    | Pass: **Paused · By participant** until the last report aged, then **No signal**, "(last known)", no reason                                                                  |
+| Strict with the named microphone                     | Pass: member notice "Windows microphone cannot be read. Select System default…"; leader **Paused · Mute status unknown**, Mute mode Strict                                   |
+| Stop while paused                                    | Pass: **Idle**, no reason                                                                                                                                                    |
+| Every reason at once, 24 rows, 1280 × 720 (emulated) | Pass with synthetic heartbeats for the other 23 rows: all five labels, the long permission label wraps in two lines, no sideways scroll, legend lists only the reasons shown |
+| Unplug a microphone                                  | **Not run**: the laptop has only a built-in microphone array. From the code, a lost device ends the session, so expect Idle then No signal                                   |
+
+**Not run:** a microphone unplug, `device_interrupted` and `permission_lost` from a real recorder (both shown only from synthetic heartbeats), the two-laptop run, macOS, 200 % zoom, a screen reader and hosted CI. Uploaded stayed 0 because the Windows dev API has no audio storage, which Task 3.9 does not touch.
 
 ## Smart Mute platform verification
 
