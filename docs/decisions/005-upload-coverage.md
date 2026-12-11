@@ -12,7 +12,7 @@ Ending a meeting, sealing a recording manifest and receiving every eligible chun
 
 Keep separate meeting, recording and job state. Each participant seals the expected chunk count and gaps. Exclude participants who declined from the expected recording set. Missing expected uploads keep processing blocked. Finalize & process freezes the eligible input set only after complete coverage. Record a deliberate pause as a timeline gap. Check that the stored FLAC can be decoded.
 
-The [proposed recording-coverage read](../api/CONTRACT_NOTES.md#meeting-recording-coverage) gives the owner or leader server-confirmed participant and session status before finalization. Recorder heartbeat expiry does not remove an expected recording. The processing write rechecks coverage and eligibility before freezing the manifest.
+The [proposed recording-coverage read](../api/CONTRACT_NOTES.md#meeting-recording-coverage) gives the owner or leader server-confirmed participant and session status before finalization. Recorder heartbeat expiry does not remove an expected recording. Task 3.3 implements the heartbeat as a separate presence read that touches no session, manifest or coverage row ([ADR 028](028-recorder-presence.md)). The processing write rechecks coverage and eligibility before freezing the manifest.
 
 ## Risks and open details
 
