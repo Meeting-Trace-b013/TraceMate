@@ -8,7 +8,13 @@ import Fastify, {
 } from 'fastify';
 import type { ApiDatabase } from '../../db/connection.js';
 import { isUuid, sendError } from '../projects/authorization.js';
-import { isRetryableLockError } from './store.js';
+import type { AudioStorage } from '../recordings/storage.js';
+import {
+  createReadAdmission,
+  readChunkForJob,
+  type AudioReadHooks,
+} from './audio-read.js';
+import { isRetryableLockError, isStatementTimeout } from './store.js';
 import { isProcessingStage } from './state.js';
 import {
   claimJob,
@@ -34,6 +40,7 @@ export const workerPrefix = '/internal/v1/processing';
 
 const workerIdPattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
 const failureCodePattern = /^[a-z][a-z0-9_]{0,63}$/;
+const sequencePattern = /^(?:0|[1-9]\d{0,15})$/;
 
 export interface WorkerApiOptions {
   token: string;
@@ -41,6 +48,12 @@ export interface WorkerApiOptions {
   clock: Clock;
   /** The sweep period. Zero turns the timer off, and tests call the sweep. */
   sweepIntervalMs: number;
+  /** Audio reads in flight at once. Uploads have their own slots. */
+  readSlots: number;
+  /** The audio storage of this process, once ready. The worker never opens its own. */
+  audio: () => AudioStorage | undefined;
+  /** Test seams in the audio read. Never set in production. */
+  audioHooks?: AudioReadHooks;
 }
 
 export interface WorkerApi {
@@ -120,7 +133,10 @@ export function buildWorkerApi(
           'The worker request is invalid.',
         );
       request.log.error('Worker request failed.');
-      if (isRetryableLockError(error)) reply.header('retry-after', '2');
+      // A lock wait or a statement that ran out of time (the audio read sets
+      // both limits) is worth retrying, so the worker is told when.
+      if (isRetryableLockError(error) || isStatementTimeout(error))
+        reply.header('retry-after', '2');
       return sendError(
         reply,
         503,
@@ -225,6 +241,84 @@ export function buildWorkerApi(
       await readManifest(database, target.jobId, target.lease, clock()),
     );
   });
+
+  // The checked audio read (ADR 030). One frozen chunk per request, never a
+  // path, a range or a listing, and no HEAD route that would read the file.
+  const readAdmission = createReadAdmission(options.readSlots);
+  app.get(
+    `${workerPrefix}/jobs/:jobId/audio/:sessionId/:sequence`,
+    { exposeHeadRoute: false },
+    async (request, reply) => {
+      const target = leased(request, reply);
+      if (!target) return;
+      const params = request.params as {
+        sessionId?: unknown;
+        sequence?: unknown;
+      };
+      const sequence =
+        typeof params.sequence === 'string' &&
+        sequencePattern.test(params.sequence)
+          ? Number(params.sequence)
+          : undefined;
+      if (
+        !isUuid(params.sessionId) ||
+        sequence === undefined ||
+        !Number.isSafeInteger(sequence)
+      )
+        return invalid(reply, 'Send a session ID and a chunk sequence number.');
+      const sessionId = params.sessionId.toLowerCase();
+      const logRead = (outcome: string) =>
+        request.log.info(
+          { jobId: target.jobId, sessionId, sequence, outcome },
+          'Audio read.',
+        );
+
+      const release = readAdmission.tryAcquire();
+      if (!release) {
+        logRead('busy');
+        reply.header('retry-after', '1');
+        return sendError(
+          reply,
+          429,
+          'audio_read_busy',
+          'Audio read capacity is busy. Retry shortly.',
+        );
+      }
+      let handedOff = false;
+      try {
+        const result = await readChunkForJob(
+          database,
+          options.audio(),
+          { jobId: target.jobId, lease: target.lease, sessionId, sequence },
+          clock,
+          options.audioHooks,
+        );
+        if (result.kind === 'rejected') {
+          logRead(result.outcome);
+          return sendError(reply, result.status, result.code, result.message);
+        }
+        logRead('served');
+        // The slot is held until the response is flushed or the client leaves.
+        if (reply.raw.destroyed) release();
+        else reply.raw.once('close', release);
+        handedOff = true;
+        return reply
+          .header('content-type', 'audio/flac')
+          .header('content-length', result.bytes.length)
+          .header('x-chunk-sha256', result.sha256)
+          .header('x-chunk-duration-ms', result.durationMs)
+          .header('x-chunk-start-offset-ms', result.startOffsetMs)
+          .header('accept-ranges', 'none')
+          .header('x-content-type-options', 'nosniff')
+          .send(result.bytes);
+      } catch (error) {
+        logRead('error');
+        throw error;
+      } finally {
+        if (!handedOff) release();
+      }
+    },
+  );
 
   app.get(`${workerPrefix}/jobs/:jobId/checkpoints`, async (request, reply) => {
     const target = leased(request, reply);

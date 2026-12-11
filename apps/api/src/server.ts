@@ -12,6 +12,7 @@ import { loadSigningKey } from './modules/auth/signing-key.js';
 import { registerMeetings } from './modules/meetings/http.js';
 import type { Clock } from './modules/meetings/presence.js';
 import { registerProcessing } from './modules/processing/http.js';
+import type { AudioReadHooks } from './modules/processing/audio-read.js';
 import {
   buildWorkerApi,
   type WorkerApi,
@@ -40,6 +41,8 @@ export interface ServerOptions {
   workerClock?: () => Date;
   /** The lease sweep period. Zero turns the timer off. */
   workerSweepIntervalMs?: number;
+  /** Test seams in the audio read route. Never set in production. */
+  workerAudioHooks?: AudioReadHooks;
 }
 
 export function buildServer(
@@ -82,6 +85,13 @@ export function buildServer(
   registerProjects(app, database);
   registerMeetings(app, database, signingKey, options.clock);
   registerProcessing(app, database);
+  const recordings = registerRecordings(
+    app,
+    database,
+    config.audioStorageDirectory,
+    config.audioUploadSlots ?? audioUploadDefaults.slots,
+    config.audioBodyTimeoutMs ?? audioUploadDefaults.bodyTimeoutMs,
+  );
   // The worker listener is a second Fastify instance in this process. It shares
   // the pool and has no route on the public app. It is built only when the
   // token and database allow it, and it never opens a second audio owner.
@@ -95,6 +105,11 @@ export function buildServer(
               leaseSeconds: config.workerApi.leaseSeconds,
               maxAttempts: config.workerApi.maxAttempts,
             },
+            readSlots: config.workerApi.readSlots,
+            audio: recordings.storage,
+            ...(options.workerAudioHooks
+              ? { audioHooks: options.workerAudioHooks }
+              : {}),
             clock: options.workerClock ?? (() => new Date()),
             sweepIntervalMs:
               options.workerSweepIntervalMs ??
@@ -105,19 +120,12 @@ export function buildServer(
       : null;
   app.decorate('workerApi', workerApi);
   app.decorate('workerApp', workerApi?.app ?? null);
-  const closeRecordings = registerRecordings(
-    app,
-    database,
-    config.audioStorageDirectory,
-    config.audioUploadSlots ?? audioUploadDefaults.slots,
-    config.audioBodyTimeoutMs ?? audioUploadDefaults.bodyTimeoutMs,
-  );
   if (database) {
     // Shutdown order: the worker listener and its sweep, then the audio
     // ownership lock, then the pool.
     app.addHook('onClose', async () => {
       await workerApi?.close();
-      closeRecordings();
+      recordings.close();
       await database.$client.end();
     });
   }

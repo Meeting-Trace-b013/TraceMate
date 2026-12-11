@@ -358,7 +358,15 @@ export function registerRecordings(
     );
     done();
   });
-  return () => storage?.close();
+  return {
+    /** Releases the audio ownership lock. */
+    close: () => storage?.close(),
+    /**
+     * The one audio storage of this process, once the public app is ready. The
+     * worker listener reads through it and never opens a second owner (ADR 030).
+     */
+    storage: (): AudioStorage | undefined => storage,
+  };
 }
 
 declare module 'fastify' {

@@ -47,6 +47,7 @@ describe('worker API configuration (ADR 030)', () => {
       port: 3001,
       leaseSeconds: 60,
       maxAttempts: 3,
+      readSlots: 4,
     });
   });
 
@@ -58,12 +59,14 @@ describe('worker API configuration (ADR 030)', () => {
       WORKER_API_PORT: '4100',
       WORKER_API_LEASE_SECONDS: '30',
       WORKER_API_MAX_ATTEMPTS: '5',
+      WORKER_API_READ_SLOTS: '2',
     });
     expect(config.workerApi).toMatchObject({
       host: '0.0.0.0',
       port: 4100,
       leaseSeconds: 30,
       maxAttempts: 5,
+      readSlots: 2,
     });
   });
 
@@ -74,6 +77,9 @@ describe('worker API configuration (ADR 030)', () => {
     ['WORKER_API_LEASE_SECONDS', '601'],
     ['WORKER_API_MAX_ATTEMPTS', '0'],
     ['WORKER_API_MAX_ATTEMPTS', '11'],
+    ['WORKER_API_READ_SLOTS', '0'],
+    ['WORKER_API_READ_SLOTS', '33'],
+    ['WORKER_API_READ_SLOTS', 'x'],
   ])('rejects %s=%s', (name, value) => {
     expect(() =>
       readApiConfig({ ...base, WORKER_API_TOKEN: token, [name]: value }),

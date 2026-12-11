@@ -80,6 +80,8 @@ services:
       WORKER_API_PORT: '3001'
       WORKER_API_LEASE_SECONDS: ${WORKER_API_LEASE_SECONDS:-60}
       WORKER_API_MAX_ATTEMPTS: ${WORKER_API_MAX_ATTEMPTS:-3}
+      # Audio reads in flight on the worker listener. Separate from the upload slots.
+      WORKER_API_READ_SLOTS: ${WORKER_API_READ_SLOTS:-4}
     ports:
       - '127.0.0.1:${API_PORT:-3000}:3000'
     volumes:

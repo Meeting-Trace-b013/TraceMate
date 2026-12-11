@@ -2,7 +2,7 @@
 
 The private contract between the TraceMate API and the Python workers that run processing jobs. It is **not** part of the public [OpenAPI](openapi.yaml): no desktop app, browser or project member can reach it. Decisions and reasons: [ADR 030](../decisions/030-processing-jobs.md).
 
-**Status.** Implemented in Task 3.2, part 2, and tested with the development fake worker ([`scripts/dev/fake-worker.mjs`](../../scripts/dev/fake-worker.mjs)) and automated tests ([evidence](../TEST_STRATEGY.md#private-worker-api-leases-and-reruns-task-32-part-2)). **No real worker has run against it yet.** The checked audio read route is part 3 and is not here: until it lands a worker can read the frozen manifest but not the audio.
+**Status.** Implemented in Task 3.2, parts 2 and 3, and tested with the development fake worker ([`scripts/dev/fake-worker.mjs`](../../scripts/dev/fake-worker.mjs)) and automated tests ([part 2 evidence](../TEST_STRATEGY.md#private-worker-api-leases-and-reruns-task-32-part-2), [part 3 evidence](../TEST_STRATEGY.md#checked-audio-read-task-32-part-3)). **No real worker has run against it yet.** The audio read route is tested with an HTTP client and a real audio volume, not with a speech worker.
 
 ## What a worker may and may not touch
 
@@ -20,6 +20,7 @@ The private contract between the TraceMate API and the Python workers that run p
 | `WORKER_API_PORT`          | `3001`      | Listener port. It must differ from `API_PORT`.                                                                                      |
 | `WORKER_API_LEASE_SECONDS` | `60`        | Lease length, 15 to 600.                                                                                                            |
 | `WORKER_API_MAX_ATTEMPTS`  | `3`         | Attempts before a job whose lease keeps expiring fails, 1 to 10.                                                                    |
+| `WORKER_API_READ_SLOTS`    | `4`         | Audio reads in flight at once, 1 to 32. Uploads have their own slots, so reads never take an upload's capacity.                     |
 
 The sweep period (15 s) is a constant, not a setting. `npm run deploy:init` and `npm run deploy:up` generate the token into the ignored `infra/.env.server` (and `infra/.env.quick`) and never change one that is set. Give it to the worker through its environment. Never write it in code, a log, an issue or a chat.
 
@@ -49,18 +50,19 @@ The API accepts a call only when all of these hold: the job exists, it is not fi
 
 `{jobId}` is a UUID. A bad ID or a missing lease header is `400 invalid_input`. An unknown job is `404 processing_job_not_found`.
 
-| Route                                         | Purpose                                                                                        |
-| --------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| `POST /claims`                                | Take the oldest queued job. Body `{"workerId": "..."}`. `200` with the job, or `204` for none. |
-| `POST /jobs/{jobId}/heartbeat`                | Extend the lease.                                                                              |
-| `GET /jobs/{jobId}/manifest`                  | The frozen inputs and their timing. No audio bytes and no file path.                           |
-| `GET /jobs/{jobId}/checkpoints`               | Saved checkpoints, to resume a stage that was interrupted.                                     |
-| `POST /jobs/{jobId}/stages/{stage}/start`     | Begin a stage. The status becomes the stage name.                                              |
-| `POST /jobs/{jobId}/stages/{stage}/progress`  | Optional `{"fraction": 0..1}` of the running stage.                                            |
-| `PUT /jobs/{jobId}/stages/{stage}/checkpoint` | Save `{"data": <any JSON>}` for the running stage. Replaces the earlier one.                   |
-| `POST /jobs/{jobId}/stages/{stage}/complete`  | Finish a stage. Optional `{"checkpoint": <any JSON>}` is saved with it.                        |
-| `POST /jobs/{jobId}/fail`                     | Report a failure: `{"stage", "code", "message"}`. Terminal.                                    |
-| `POST /jobs/{jobId}/complete`                 | Finish the job after all six stages. Terminal.                                                 |
+| Route                                            | Purpose                                                                                        |
+| ------------------------------------------------ | ---------------------------------------------------------------------------------------------- |
+| `POST /claims`                                   | Take the oldest queued job. Body `{"workerId": "..."}`. `200` with the job, or `204` for none. |
+| `POST /jobs/{jobId}/heartbeat`                   | Extend the lease.                                                                              |
+| `GET /jobs/{jobId}/manifest`                     | The frozen inputs and their timing. No audio bytes and no file path.                           |
+| `GET /jobs/{jobId}/audio/{sessionId}/{sequence}` | One frozen audio chunk of the job, after a consent check ([below](#reading-audio)).            |
+| `GET /jobs/{jobId}/checkpoints`                  | Saved checkpoints, to resume a stage that was interrupted.                                     |
+| `POST /jobs/{jobId}/stages/{stage}/start`        | Begin a stage. The status becomes the stage name.                                              |
+| `POST /jobs/{jobId}/stages/{stage}/progress`     | Optional `{"fraction": 0..1}` of the running stage.                                            |
+| `PUT /jobs/{jobId}/stages/{stage}/checkpoint`    | Save `{"data": <any JSON>}` for the running stage. Replaces the earlier one.                   |
+| `POST /jobs/{jobId}/stages/{stage}/complete`     | Finish a stage. Optional `{"checkpoint": <any JSON>}` is saved with it.                        |
+| `POST /jobs/{jobId}/fail`                        | Report a failure: `{"stage", "code", "message"}`. Terminal.                                    |
+| `POST /jobs/{jobId}/complete`                    | Finish the job after all six stages. Terminal.                                                 |
 
 `{stage}` is one of `preparing`, `transcribing`, `synchronizing`, `extracting`, `summarizing`, `validating`.
 
@@ -128,7 +130,7 @@ A `200` answers with the **job view**. Every state-changing route returns the sa
 }
 ```
 
-`participantId` is the identity every transcript segment must keep. Timing is the session start plus a chunk's `startOffsetMs`, with `clockUncertaintyMs` as the error bar. A capture gap is a stretch with no audio (a pause or an interruption), not an error. The audio of a chunk is read through the checked audio route (part 3). Its `sha256` and `byteLength` are what the worker must verify.
+`participantId` is the identity every transcript segment must keep. Timing is the session start plus a chunk's `startOffsetMs`, with `clockUncertaintyMs` as the error bar. A capture gap is a stretch with no audio (a pause or an interruption), not an error. The audio of a chunk is read through the [checked audio route](#reading-audio). Its `sha256` and `byteLength` are what the worker must verify.
 
 ### Stage calls
 
@@ -157,6 +159,52 @@ A stage runs in this order: `start`, any number of `progress` and `checkpoint` c
 `POST /fail` takes `stage` (one of the six), `code` (lower case, digits and `_`, starting with a letter, at most 64 characters) and `message` (1 to 500 characters). The code and message become the public `failure` that every project member reads. **Write them for a student, and put no transcript text, participant name, key or path in them.** A failure is **terminal**.
 
 `POST /complete` is accepted only when all six stages are complete. It finishes the job with progress 100.
+
+## Reading audio
+
+```
+GET /internal/v1/processing/jobs/{jobId}/audio/{sessionId}/{sequence}
+```
+
+The only way a worker gets audio. It sends the worker token and the lease headers like every other call. `{sessionId}` and `{sequence}` come from the manifest. The route takes no path, file name, storage key, range or query value, and it has no listing and no `HEAD`. One request returns one chunk (at most 2 MiB).
+
+**What the API checks, in this order, on every read:**
+
+1. The worker token, then the lease: the worker holds this job's current lease with the current fencing token. Otherwise `409 lease_lost`.
+2. The job is not finished (`409 job_finished`) and `(sessionId, sequence)` is one of this job's frozen inputs. An unknown session, a session of another job or a sequence the job does not hold all answer the same `404 audio_chunk_not_found`.
+3. The participant's **current** consent and the session's quarantine state, read under the meeting and participant locks that uploads and withdrawals use. A participant who is not currently granted, or a quarantined session, gets `409 consent_withdrawn`. No file is opened. The API notes the withdrawal in its internal column and **the job does not fail**.
+4. The stored file's length and SHA-256 are checked against the receipt that was frozen with the job. A missing or damaged file is `503 audio_chunk_unavailable`. The receipt and the file are left alone. Unverified bytes are never sent.
+5. The check in step 3 runs again just before the first byte is sent.
+
+**A success** is `200` with the chunk as `audio/flac` and these headers:
+
+| Header                    | Value                                                |
+| ------------------------- | ---------------------------------------------------- |
+| `Content-Type`            | `audio/flac`                                         |
+| `Content-Length`          | The chunk's `byteLength`.                            |
+| `X-Chunk-Sha256`          | The chunk's SHA-256, hex. Equal to the manifest's.   |
+| `X-Chunk-Duration-Ms`     | `durationMs` from the manifest.                      |
+| `X-Chunk-Start-Offset-Ms` | `startOffsetMs` from the manifest.                   |
+| `Cache-Control`           | `no-store`                                           |
+| `Accept-Ranges`           | `none`. A `Range` header is ignored: you get it all. |
+
+**What a worker does with each answer:**
+
+| Answer                               | Do this                                                                                                                                                                                                       |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `200`                                | Hash the body and compare it and its length with the manifest before use. A mismatch is a corrupted transfer: drop it and read again once.                                                                    |
+| `409 consent_withdrawn`              | Stop reading that participant's chunks, delete any audio of theirs you kept, derive nothing new from it, and **carry on with the other participants**. Do not fail the job. Never log who it was.             |
+| `429 audio_read_busy`                | Wait `Retry-After` seconds and ask again. Do not open more reads in parallel than you need.                                                                                                                   |
+| `503 audio_chunk_unavailable`        | The stored copy could not be verified. Try once more after a few seconds. If it persists, report a failure with your own code (for example `audio_unavailable`). The server never retries a reported failure. |
+| `409 lease_lost`, `409 job_finished` | Stop. Delete your scratch files.                                                                                                                                                                              |
+| `503 processing_unavailable`         | The database was busy: a lock wait over 5 s or a statement over 10 s inside the read. Nothing was sent, the job is untouched and the lease still holds. Retry the same read after `Retry-After` seconds (2).  |
+| `503 audio_storage_unavailable`      | The API has no audio volume or lost it. Retry later.                                                                                                                                                          |
+
+**Scratch files.** A worker keeps audio only in a **private scratch directory** (mode `0700`, owned by the worker, not a shared temporary folder) and only while the job runs. It deletes the files when the job ends, whether it succeeded, failed or lost its lease, and clears the directory when it starts. Audio never goes into a checkpoint, a log, an image, a backup or an error message. Quarantined audio stays on the API's volume ([ADR 018](../decisions/018-audio-chunk-intake.md)) but no job can read it.
+
+**What the checks do not promise.** A chunk that was authorized at the last check can still be sent if a withdrawal commits a moment after it. The API cannot recall bytes that have left it. This residual window is described in [ADR 030](../decisions/030-processing-jobs.md#the-residual-window). A worker that sees `consent_withdrawn` on a later read must treat everything it derived from that participant after the withdrawal as unpublishable, which is what the publishing routes will check ([Withdrawal during a job](#withdrawal-during-a-job)).
+
+A read is not a heartbeat and does not extend the lease. Keep heartbeating from the background thread while you read.
 
 ## State machine
 
@@ -201,22 +249,26 @@ Read `/checkpoints` to get what the earlier job saved. Rules for the project sid
 
 ## Withdrawal during a job
 
-A participant can withdraw consent while a job runs. The job **never** fails or blocks because of that. Text and items already derived stay. The withdrawn participant's audio is quarantined at once and must never be read again: the audio route (part 3) answers `409 consent_withdrawn` for it, and the worker continues without that participant's remaining audio. The API records who withdrew in an internal column and **does not** show it to workers or members. A worker must not guess or log who withdrew.
+A participant can withdraw consent while a job runs. The job **never** fails or blocks because of that. Text and items already derived stay. The withdrawn participant's audio is quarantined at once and must never be read again: the [audio route](#reading-audio) answers `409 consent_withdrawn` for it, and the worker continues without that participant's remaining audio. The API records who withdrew in an internal column and **does not** show it to workers or members. A worker must not guess or log who withdrew.
 
 ## Errors
 
 Every error is `{ "error", "message", "code" }`.
 
-| Status | `code`                                                                                    | Meaning and what to do                                                                                     |
-| -----: | ----------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-|    400 | `invalid_input`                                                                           | A bad ID, stage, body or missing lease header. Fix the request.                                            |
-|    401 | `worker_unauthorized`                                                                     | No valid worker token.                                                                                     |
-|    404 | `processing_job_not_found`, `not_found`                                                   | An unknown job, or a route that does not exist.                                                            |
-|    409 | `lease_lost`                                                                              | You no longer hold the job. Stop, discard, claim again.                                                    |
-|    409 | `job_finished`                                                                            | The job is final. Nothing more to write.                                                                   |
-|    409 | `stage_out_of_order`, `stage_already_completed`, `stage_not_running`, `stages_incomplete` | The call does not fit the stage order. Reread the job view.                                                |
-|    413 | `checkpoint_too_large`, `payload_too_large`                                               | The checkpoint or body is too big.                                                                         |
-|    503 | `processing_unavailable`                                                                  | The database is busy or down. Retry the same call after the `Retry-After` seconds, or after a short delay. |
+| Status | `code`                                                                                    | Meaning and what to do                                                                                       |
+| -----: | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+|    400 | `invalid_input`                                                                           | A bad ID, stage, body or missing lease header. Fix the request.                                              |
+|    401 | `worker_unauthorized`                                                                     | No valid worker token.                                                                                       |
+|    404 | `processing_job_not_found`, `not_found`                                                   | An unknown job, or a route that does not exist.                                                              |
+|    404 | `audio_chunk_not_found`                                                                   | The session or sequence is not one of this job's inputs. Use the IDs from the manifest.                      |
+|    409 | `consent_withdrawn`                                                                       | The participant withdrew or the session is quarantined. Skip that audio and carry on. The job is not failed. |
+|    429 | `audio_read_busy`                                                                         | Every audio read slot is taken. Retry after `Retry-After`.                                                   |
+|    503 | `audio_chunk_unavailable`, `audio_storage_unavailable`                                    | The stored chunk could not be verified, or there is no audio volume. See [Reading audio](#reading-audio).    |
+|    409 | `lease_lost`                                                                              | You no longer hold the job. Stop, discard, claim again.                                                      |
+|    409 | `job_finished`                                                                            | The job is final. Nothing more to write.                                                                     |
+|    409 | `stage_out_of_order`, `stage_already_completed`, `stage_not_running`, `stages_incomplete` | The call does not fit the stage order. Reread the job view.                                                  |
+|    413 | `checkpoint_too_large`, `payload_too_large`                                               | The checkpoint or body is too big.                                                                           |
+|    503 | `processing_unavailable`                                                                  | The database is busy or down. Retry the same call after the `Retry-After` seconds, or after a short delay.   |
 
 ## Idempotency (NFR-005)
 
@@ -229,10 +281,10 @@ Every write is safe to repeat. A worker that does not see a response retries the
 
 ## Python example
 
-Needs `requests`. `run_stage` is yours: it reads the audio through the checked route, keeps local files in a private scratch directory and deletes them when the job ends.
+Needs `requests`. `run_stage` is yours: it calls `fetch_chunk` for the chunks it needs, which saves a verified copy in the private scratch directory (deleted when the job ends) and returns `None` for a participant who withdrew.
 
 ```python
-import os, threading, uuid
+import hashlib, os, shutil, tempfile, threading, time, uuid
 import requests
 
 API = os.environ["WORKER_API_URL"].rstrip("/") + "/internal/v1/processing"
@@ -244,8 +296,11 @@ http.headers["Authorization"] = "Bearer " + os.environ["WORKER_API_TOKEN"]
 class LeaseLost(Exception):
     pass
 
+def lease_headers(job):
+    return {"X-Worker-Id": WORKER_ID, "X-Fencing-Token": str(job["fencingToken"])} if job else {}
+
 def call(method, path, job=None, **kwargs):
-    headers = {"X-Worker-Id": WORKER_ID, "X-Fencing-Token": str(job["fencingToken"])} if job else {}
+    headers = lease_headers(job)
     if method != "GET":
         kwargs.setdefault("json", {})  # every POST and PUT sends a JSON body
     response = http.request(method, API + path, headers=headers, timeout=15, **kwargs)
@@ -253,6 +308,28 @@ def call(method, path, job=None, **kwargs):
         raise LeaseLost()
     response.raise_for_status()
     return response.json() if response.content else None
+
+def fetch_chunk(job, chunk, scratch):
+    """A verified local copy of one chunk, or None when the participant withdrew."""
+    url = f"{API}/jobs/{job['jobId']}/audio/{chunk['sessionId']}/{chunk['sequence']}"
+    for _ in range(5):
+        response = http.get(url, headers=lease_headers(job), timeout=30)
+        if response.status_code == 429:  # every read slot is taken
+            time.sleep(int(response.headers.get("Retry-After", "1")))
+            continue
+        code = response.headers.get("content-type", "").startswith("application/json") and response.json().get("code")
+        if code == "lease_lost":
+            raise LeaseLost()
+        if code == "consent_withdrawn":
+            return None  # skip this participant, delete what you kept of them, carry on
+        response.raise_for_status()
+        if len(response.content) != chunk["byteLength"] or hashlib.sha256(response.content).hexdigest() != chunk["sha256"]:
+            raise ValueError("The chunk does not match the manifest.")
+        path = os.path.join(scratch, f"{chunk['sessionId']}-{chunk['sequence']}.flac")
+        with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as out:
+            out.write(response.content)
+        return path
+    raise RuntimeError("The audio reads stayed busy.")
 
 def heartbeats(job, stop):
     while not stop.wait(job["heartbeatSeconds"]):
@@ -263,13 +340,14 @@ def heartbeats(job, stop):
 
 def work(job):
     base, stage, stop = f"/jobs/{job['jobId']}", None, threading.Event()
+    scratch = tempfile.mkdtemp(prefix="tracemate-scratch-")  # mode 0700
     manifest = call("GET", base + "/manifest", job)
     saved = call("GET", base + "/checkpoints", job)["stages"]
     threading.Thread(target=heartbeats, args=(job, stop), daemon=True).start()
     try:
         for stage in STAGES[STAGES.index(job["nextStage"]):] if job["nextStage"] else []:
             call("POST", f"{base}/stages/{stage}/start", job)
-            result = run_stage(stage, manifest, saved)  # may POST .../progress
+            result = run_stage(stage, manifest, saved, scratch)  # may POST .../progress
             call("POST", f"{base}/stages/{stage}/complete", job, json={"checkpoint": result})
         call("POST", base + "/complete", job)
     except LeaseLost:
@@ -279,6 +357,7 @@ def work(job):
                                                  "message": "The worker stopped on an error."})
     finally:
         stop.set()
+        shutil.rmtree(scratch, ignore_errors=True)  # no audio outlives the job
 
 claim = http.post(API + "/claims", json={"workerId": WORKER_ID}, timeout=15)
 if claim.status_code == 200:
@@ -291,6 +370,5 @@ if claim.status_code == 200:
 
 ## Not here yet
 
-- The checked audio read route (Task 3.2, part 3).
 - Real transcription, extraction and summaries (Tasks 3.11, 3.13 and 3.15).
 - Partial-input jobs (Task 3.4). The manifest already carries `inputCoverage`, and Task 3.2 only ever writes `complete`.
