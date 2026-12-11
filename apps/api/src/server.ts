@@ -7,6 +7,7 @@ import { registerAuthentication } from './modules/auth/http.js';
 import { loadSigningKey } from './modules/auth/signing-key.js';
 import { registerMeetings } from './modules/meetings/http.js';
 import type { Clock } from './modules/meetings/presence.js';
+import { registerProcessing } from './modules/processing/http.js';
 import { registerProjects } from './modules/projects/http.js';
 import { registerRecordings } from './modules/recordings/http.js';
 import { registerErrorHandling } from './plugins/error-handling.js';
@@ -65,6 +66,7 @@ export function buildServer(
   registerAuthentication(app, database, signingKey);
   registerProjects(app, database);
   registerMeetings(app, database, signingKey, options.clock);
+  registerProcessing(app, database);
   const closeRecordings = registerRecordings(
     app,
     database,
