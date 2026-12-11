@@ -254,6 +254,63 @@ export const consentRecords = pgTable(
   ],
 );
 
+/**
+ * The latest recorder presence report for each participant (Task 3.3, ADR 028).
+ * One row, replaced by each newer report. `no_signal` is never stored: the API
+ * derives it from `last_heartbeat_at` when it reads the row. Nothing here
+ * affects recording sessions, manifests or upload coverage (ADR 005).
+ */
+export const recorderPresence = pgTable(
+  'recorder_presence',
+  {
+    participantId: uuid('participant_id')
+      .primaryKey()
+      .references(() => participants.id),
+    status: text({ enum: ['idle', 'recording', 'paused'] }).notNull(),
+    pauseReason: text('pause_reason', {
+      enum: [
+        'mute_detected',
+        'mute_unavailable',
+        'manual',
+        'device_interrupted',
+        'permission_lost',
+      ],
+    }),
+    muteMode: text('mute_mode', { enum: ['default', 'strict'] }).notNull(),
+    chunksSaved: bigint('chunks_saved', { mode: 'number' }).notNull(),
+    chunksUploaded: bigint('chunks_uploaded', { mode: 'number' }).notNull(),
+    chunksWaiting: bigint('chunks_waiting', { mode: 'number' }).notNull(),
+    lastHeartbeatAt: timestamp('last_heartbeat_at', {
+      withTimezone: true,
+    }).notNull(),
+  },
+  (table) => [
+    check(
+      'recorder_presence_status_valid',
+      sql`${table.status} IN ('idle', 'recording', 'paused')`,
+    ),
+    check(
+      'recorder_presence_pause_reason_valid',
+      sql`${table.pauseReason} IS NULL OR ${table.pauseReason} IN ('mute_detected', 'mute_unavailable', 'manual', 'device_interrupted', 'permission_lost')`,
+    ),
+    // A paused recorder always says why, and only a paused recorder does.
+    check(
+      'recorder_presence_paused_has_reason',
+      sql`(${table.status} = 'paused') = (${table.pauseReason} IS NOT NULL)`,
+    ),
+    check(
+      'recorder_presence_mute_mode_valid',
+      sql`${table.muteMode} IN ('default', 'strict')`,
+    ),
+    check(
+      'recorder_presence_counts_range',
+      sql`${table.chunksSaved} BETWEEN 0 AND 9007199254740991
+        AND ${table.chunksUploaded} BETWEEN 0 AND 9007199254740991
+        AND ${table.chunksWaiting} BETWEEN 0 AND 9007199254740991`,
+    ),
+  ],
+);
+
 export const audioStorageIdentity = pgTable(
   'audio_storage_identity',
   {

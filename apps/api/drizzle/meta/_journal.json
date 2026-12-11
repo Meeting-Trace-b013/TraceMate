@@ -43,6 +43,13 @@
       "when": 1796577913852,
       "tag": "0005_bind_audio_storage_volume",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796986649599,
+      "tag": "0006_recorder_presence",
+      "breakpoints": true
     }
   ]
 }

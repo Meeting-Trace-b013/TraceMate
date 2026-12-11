@@ -22,7 +22,9 @@ import {
   readMeetingCreate,
   readMeetingTransition,
   readParticipantJoin,
+  readRecordingHeartbeat,
 } from './inputs.js';
+import { reportPresence, systemClock, type Clock } from './presence.js';
 import {
   createMeeting,
   getConsentNotice,
@@ -79,6 +81,7 @@ export function registerMeetings(
   app: FastifyInstance,
   database: ApiDatabase | null,
   signingKey: Buffer | undefined,
+  clock: Clock = systemClock,
 ): void {
   const cursors = signingKey ? createMeetingCursors(signingKey) : undefined;
   function authorizeResource(
@@ -128,10 +131,19 @@ export function registerMeetings(
     };
   }
 
-  function options(guard: onRequestHookHandler, write = false) {
+  function options(
+    guard: onRequestHookHandler,
+    write = false,
+    first: onRequestHookHandler[] = [],
+  ) {
     return {
       bodyLimit: 4_096,
-      onRequest: [app.authenticate, guard, ...(write ? [requireJson] : [])],
+      onRequest: [
+        ...first,
+        app.authenticate,
+        guard,
+        ...(write ? [requireJson] : []),
+      ],
       errorHandler(
         error: Error & { statusCode?: number },
         request: FastifyRequest,
@@ -162,6 +174,13 @@ export function registerMeetings(
       },
     };
   }
+
+  // The time a presence report reached the server, taken before the request
+  // waits on authorization or the body. It orders reports, not the client.
+  const receivedAt = new WeakMap<FastifyRequest, number>();
+  const stampReceipt: onRequestHookHandler = async (request) => {
+    receivedAt.set(request, clock());
+  };
 
   function scoped(handler: ScopedHandler) {
     return async (request: FastifyRequest, reply: FastifyReply) => {
@@ -245,6 +264,7 @@ export function registerMeetings(
         meetingId(request),
         projectId,
         userId,
+        clock(),
       );
       if (!attendance)
         return sendError(
@@ -271,6 +291,7 @@ export function registerMeetings(
           projectId,
           userId,
           input.conferenceApp,
+          clock(),
         ),
       );
     }),
@@ -286,7 +307,30 @@ export function registerMeetings(
       const after = decode(cursor(request));
       if (after === undefined) return badInput(reply, 'Cursor is invalid.');
       return reply.send(
-        await listParticipants(db, id, projectId, after, encode),
+        await listParticipants(db, id, projectId, after, encode, clock()),
+      );
+    }),
+  );
+
+  app.put(
+    '/api/v1/meetings/:meetingId/participants/me/recording-presence',
+    options(authorizeResource('meeting', 'presence.reportOwn'), true, [
+      stampReceipt,
+    ]),
+    scoped(async (db, { projectId, userId }, request, reply) => {
+      const report = readRecordingHeartbeat(request.body);
+      if (!report) return badInput(reply);
+      return sendOutcome(
+        reply,
+        await reportPresence(
+          db,
+          meetingId(request),
+          projectId,
+          userId,
+          report,
+          receivedAt.get(request) ?? clock(),
+          clock(),
+        ),
       );
     }),
   );

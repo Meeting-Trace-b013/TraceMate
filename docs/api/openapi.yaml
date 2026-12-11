@@ -665,7 +665,9 @@ paths:
       summary: List participants
       description:
         List current attendance and consent state by participant ID in pages of
-        50. The response contains no consent history. Recorder presence is null.
+        50. The response contains no consent history. Each item carries the
+        latest recorder presence, derived as no_signal after twenty seconds
+        without a report, or null for a participant who has never reported.
       x-tracemate-status: implemented
       x-authorization: Project owner or leader
       parameters:
@@ -1595,10 +1597,19 @@ paths:
         - Participation
       summary: Report recording presence
       description: >-
-        Report every five seconds including pause reason and chunk counts. The API
-        derives no_signal after twenty seconds. Raw observed button text stays on the
-        laptop.
-      x-tracemate-status: proposed
+        The desktop reports every five seconds and at once when its status or
+        pause reason changes. The server stores the latest report for the
+        caller's own attendance with the time it received it, so a report that
+        arrives after a newer one changes nothing. It answers with the stored
+        presence. The caller needs current granted recording consent and a live
+        meeting (403 recording_consent_required, 409 meeting_not_live). The
+        body has exactly the six fields. A paused report needs a pause reason
+        and any other status must send null. Raw observed button text and
+        device details stay on the laptop, so extra fields return 400. The API
+        derives no_signal when a report is more than twenty seconds old
+        (exactly twenty seconds is still live). Presence never changes consent,
+        recording sessions, manifests or upload coverage.
+      x-tracemate-status: implemented
       x-authorization: Active project member acting on their own participation
       requestBody:
         required: true
@@ -1608,7 +1619,7 @@ paths:
               '$ref': '#/components/schemas/RecordingHeartbeat'
       responses:
         '200':
-          description: Success.
+          description: The stored presence, which is the latest report received.
           content:
             application/json:
               schema:
@@ -1621,6 +1632,14 @@ paths:
           '$ref': '#/components/responses/Forbidden'
         '404':
           '$ref': '#/components/responses/NotFound'
+        '409':
+          '$ref': '#/components/responses/Conflict'
+        '413':
+          '$ref': '#/components/responses/TooLarge'
+        '415':
+          '$ref': '#/components/responses/UnsupportedMediaType'
+        '503':
+          '$ref': '#/components/responses/Unavailable'
         default:
           '$ref': '#/components/responses/Unexpected'
   '/processing-jobs/{jobId}/reruns':
@@ -3782,6 +3801,10 @@ components:
             '$ref': '#/components/schemas/PauseReason'
     RecorderPresence:
       type: object
+      description: >-
+        The latest report from a participant's recorder. With status no_signal
+        the pause reason is null and the counts, mute mode and last heartbeat
+        time are those of the last report.
       additionalProperties: false
       required:
         - status
