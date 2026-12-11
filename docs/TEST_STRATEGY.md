@@ -776,7 +776,7 @@ Record the Windows version, microphone, app commit and each result. **Not run in
 
 ## Recorder presence (Task 3.3)
 
-[ADR 028](decisions/028-recorder-presence.md) records the design. Status: **implemented. Verified by automated tests, by PowerShell steps against a real API and by the desktop table in step 6, all on one Windows laptop. Not verified** with a leader panel (Task 3.8), the connection-loss check, two laptops, macOS or hosted CI.
+[ADR 028](decisions/028-recorder-presence.md) records the design. Status: **implemented. Verified by automated tests, by PowerShell steps against a real API and by the desktop table in step 6, all on one Windows laptop. Not verified** with a real recorder in the leader panel (Task 3.8 ran it only against synthetic heartbeats), the connection-loss check, two laptops, macOS or hosted CI.
 
 ### Automated checks
 
@@ -927,7 +927,7 @@ Written for Windows PowerShell 5.1, and the API steps (2 to 5) ran as written on
 
    **Expect**, in order: `HTTP 403 ... recording_consent_required` (`other` has not granted consent), `HTTP 404 ... participant_not_found` (the leader never joined), `HTTP 404 ... meeting_not_found` (the outsider), `HTTP 401` (no token), `HTTP 400 ... invalid_input` (a member cannot name another participant, and the route has no such field), `HTTP 403 ... forbidden` (a member cannot list the others), `HTTP 404 ... meeting_not_found` (the outsider cannot list), `status : recording` (a member reads their own presence), `consentState : pending` with empty `recorderPresence` (`other` reads only their own), `status : ended`, and `HTTP 409 ... meeting_not_live`.
 
-6. **Desktop.** The leader has no panel yet (Task 3.8), so watch from PowerShell. In window 2, create a fresh meeting that nobody has joined, and start the watcher:
+6. **Desktop.** This step watches from PowerShell. The leader panel from Task 3.8 can replace the watcher ([Leader live status panel](#leader-live-status-panel-task-38)). In window 2, create a fresh meeting that nobody has joined, and start the watcher:
 
    ```powershell
    $M = (Call POST "/api/v1/projects/$P/meetings" $LT @{ title = "Desktop presence"; startsAt = [DateTime]::UtcNow.ToString("o") } (NewKey)).id
@@ -983,6 +983,87 @@ Written for Windows PowerShell 5.1, and the API steps (2 to 5) ran as written on
    Nothing else changed. `npm run infra:down` stops PostgreSQL and Redis if you want them off.
 
 Record the Windows version, microphone, commit and each result. **Not run or not reported:** the connection-loss check in step 6, the same steps on macOS, two laptops, a screen reader and hosted CI. The [Electron visual verification](design/VISUAL_VERIFICATION.md) does not apply, because no renderer screen changed.
+
+## Leader live status panel (Task 3.8)
+
+[ADR 029](decisions/029-leader-live-status.md) records the design. Status: **implemented. Checked by automated tests and by one run of the built app on one Windows laptop against synthetic heartbeats. Not verified** with a second real recorder, two laptops, macOS, a screen reader or hosted CI.
+
+### Automated checks
+
+| File                                                                                                                                       | Tests         | Covers                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| ------------------------------------------------------------------------------------------------------------------------------------------ | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| [live-status-poller.test.ts](../apps/desktop/tests/live-status-poller.test.ts)                                                             | 24            | Fake timers: loading at once, then rows and a read every 5 s from the previous start, one request in flight, a slow cycle delays the next, 3 s timeout aborts the request, stale on network, timeout, 429, 500, 503 and an unreadable body with one log line per class and recovery, stop on 401 (ends the sign-in), 403, 404, 409, an ended meeting, sign-out and unwatch, 123 participants over three pages, a failed later page keeps the old rows, a repeating cursor, the server status passed through, no token or user ID in snapshots or logs. |
+| [live-status-model.test.ts](../apps/desktop/tests/live-status-model.test.ts)                                                               | 37            | Row mapping for recording, idle, No signal with last known counts, paused with each of the five reasons (kept in the model), null presence as Not reported yet, all four consent states, sorting, summary counts and the heartbeat-based waiting total, role gating, report age that never contradicts the server, and the strict participant validator.                                                                                                                                                                                               |
+| [live-status-panel.test.tsx](../apps/desktop/tests/live-status-panel.test.tsx)                                                             | 27            | Every column, Paused without its reason for each of the five reasons, summary above the table, the No signal tooltip and legend, a 24-row table in a labelled focusable region with one live region, stale with the last update time, each stopped state, the 403 role message, the Live status button for owner and leader only, watch and unwatch, the sign-out path, logical CSS.                                                                                                                                                                   |
+| [live-status-ipc.test.ts](../apps/desktop/tests/live-status-ipc.test.ts)                                                                   | 5             | Watch takes exactly one meeting UUID, unwatch takes none, an untrusted sender, a subframe and a null frame are refused before the poller runs, rows reach trusted windows only, the preload passes the snapshot without the IPC event.                                                                                                                                                                                                                                                                                                                 |
+| [upload-status-panel.test.tsx](../apps/desktop/tests/upload-status-panel.test.tsx)                                                         | +13           | Every reason code has what happened and a next step with no numbers, next steps for offline, signed out, withdrawn, timing, session conflict, missing consent reference and missing files, a stall, All uploaded, the last upload and next try times outside the live regions, None yet, and the renderer-visible fields.                                                                                                                                                                                                                              |
+| [upload-journal.test.ts](../apps/desktop/tests/upload-journal.test.ts)                                                                     | +1            | `lastUploadedAt` is the latest receipt time.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| [meetings](../apps/api/tests/meetings.integration.ts) and [presence](../apps/api/tests/presence.integration.ts) suites (`npm run test:db`) | +4 assertions | The participant list, the join response and own attendance carry the account display name, across both pages of a 51-participant list.                                                                                                                                                                                                                                                                                                                                                                                                                 |
+
+Changed assertions, all for intentional behavior: `displayName` was added to three participant fixtures, `lastUploadedAt` and the two live status channels were added to the exact-field and channel allow-lists, an idle queue with every chunk uploaded now shows All uploaded instead of nothing, and the not-uploaded count now shows at zero. No assertion was weakened.
+
+### Local verification instead of CI
+
+Run on 2026-12-11 on Windows 11 Home (build 10.0.26200.9974) with Node 24. `npm run lint`, `npm run format:check`, `npm run typecheck`, `npm test` (79 files, 1,419 passed, 3 skipped) and `npm run build` passed. In the first full run the existing FFmpeg FLAC test in `packages/shared` timed out at 5.2 s while the machine was busy. It passed alone and in the clean full rerun. `npm run test:db` against the local PostgreSQL 17 container: `database`, `projects`, `meetings` and `presence` passed (84 tests). `recordings.integration.ts` (19 tests) failed at setup with "Audio storage requires a private directory", the Windows limitation recorded under [Recorder presence](#recorder-presence-task-33), so it was not exercised. A second `npm run test:db`, started straight after the full test and build run, timed out in 24 tests across all five files (5 s test and 10 s hook limits, no assertion failures). The four suites passed again on their own (84 tests). Hosted CI did not run.
+
+### Manual Windows steps
+
+Written for Windows PowerShell 5.1. They reuse the [recorder presence](#recorder-presence-task-33) setup. The `leader` account there is the project owner, which may open the panel. Open each new PowerShell window in the repository root.
+
+1. **Setup.** Run steps 1 and 2 of [Recorder presence](#recorder-presence-task-33) (API, accounts, project, live meeting, member grant). Then run the first block of its step 6 in window 2 to create **Desktop presence**, but skip the `while` watcher: the panel replaces it.
+2. **Leader app.** In window 3, start a desktop with its own profile and sign in with `leader$stamp@example.test` and `$pw`:
+
+   ```powershell
+   npm run build -w @tracemate/desktop
+   $leaderProfile = Join-Path $env:TEMP ("TraceMate-Leader-" + [guid]::NewGuid())
+   Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
+   $env:TRACEMATE_API_URL = "http://127.0.0.1:3000"
+   $env:TRACEMATE_EXTENSION_PORT = "47617"
+   Start-Process .\node_modules\electron\dist\electron.exe -NoNewWindow -ArgumentList '.\apps\desktop', ('"--user-data-dir={0}"' -f $leaderProfile)
+   ```
+
+   Open **Presence check**. **Expect:** **Desktop presence** shows **Join** and **Live status**. Select **Live status**. **Expect:** "Nobody has joined this meeting yet" until someone joins.
+
+3. **Member app.** Start the member's desktop in window 4 exactly as in step 6 of [Recorder presence](#recorder-presence-task-33), join **Desktop presence** and grant consent. To show a joined participant who has not recorded, join `other` from window 2 with `Call PUT "/api/v1/meetings/$M/participants/me" $OT @{ conferenceApp = "teams" }`. With no second app, step 3 and step 4 of Recorder presence send the same reports from PowerShell.
+
+4. **Watch the panel** at 1280 × 720 or larger after each action in the member app:
+
+   | Action                                                                             | Expect in the leader's Live status (within about 5 s)                                                                                                                        |
+   | ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+   | Member joined and granted, nothing enabled; `other` joined                         | `member` and `other`: **Not reported yet**, counts —, Last report Never. Consent Granted and Pending                                                                         |
+   | Enable microphone                                                                  | `member`: **Idle**, mute mode Default, 0 / 0 / 0                                                                                                                             |
+   | Start recording and speak                                                          | **Recording**, saved rises every 5 s. Waiting rises too, because the Windows API has no audio storage                                                                        |
+   | Pause                                                                              | **Paused**, no reason text (Task 3.9)                                                                                                                                        |
+   | Resume                                                                             | **Recording**                                                                                                                                                                |
+   | System mute (`& $control console mute`, see Recorder presence step 6), then unmute | **Paused**, then **Recording**                                                                                                                                               |
+   | Stop recording                                                                     | **Idle** at once, then **No signal** about 20 s later with the counts marked (last known), and the tooltip "No report in 20 s"                                               |
+   | Start again, then close the member app                                             | **No signal** about 20 s after closing                                                                                                                                       |
+   | Stop the API for 30 s (Ctrl+C in window 1), then `npm run dev:api`                 | The panel keeps the rows and says "Cannot reach the server. Showing what was known at …" with **Last updated … (stale)**, then **Updated …** within 5 s of the API returning |
+   | `Call PATCH "/api/v1/meetings/$M" $LT @{ status = "ended" }`                       | "This meeting has ended. Live status has stopped updating." and no further participant reads in the API log                                                                  |
+
+   The summary line counts each state and shows **Waiting uploads across reporting laptops** with "From the latest heartbeats, not a final count".
+
+5. **Member cannot see it.** Start a new live meeting from window 2 (the first block of Recorder presence step 6 again). In the leader app, select **Sign out** and sign in as `member$stamp@example.test`. **Expect:** the live meeting shows **Join** and no **Live status**.
+6. **Upload counts moving.** Uploaded counts rise only against an API with audio storage, which the Windows dev API does not have. Run steps 3 and 4 against the [leader-hosted deployment](development/DEPLOYMENT.md) or the [two-laptop setup](development/TWO_LAPTOP_ACCEPTANCE.md). **Expect:** uploaded rises with saved. Disabling Wi-Fi on the member laptop makes waiting rise (and the member's own panel show **Offline** with a next step), and the counts drain after it returns. The member's upload panel shows **All uploaded** once waiting is 0.
+7. **Cleanup.** Step 7 of [Recorder presence](#recorder-presence-task-33), and also `Remove-Item -Recurse -Force $leaderProfile`.
+
+### What ran on 2026-12-11
+
+On one Windows 11 Home laptop (build 10.0.26200.9974), the author ran the built app (`npm run build`) against the branch API on port 3100 and the local PostgreSQL container. A Node script, kept outside the repository, did the work of steps 1 to 3 through the same API routes: an owner, a leader, a member and 23 synthetic participants (one with an Arabic name), every consent state, and heartbeats every 5 seconds with recording, paused (manual and mute detected) and idle. Two participants stopped reporting to reach No signal, and five never reported. The leader app was driven through a local DevTools port. Results:
+
+| Check                                                               | Result                                                                                                                                                                         |
+| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Leader sees **Live status** on the live meeting                     | Pass (one button)                                                                                                                                                              |
+| 23 rows with names, consent, app, mute mode, counts and last report | Pass. Recording, Paused, Idle, No signal "(last known)", Not reported yet "Never". The summary read 6 recording, 6 paused, 4 idle, 2 no signal, 5 not reported yet, waiting 54 |
+| Paused shows no reason                                              | Pass                                                                                                                                                                           |
+| 1280 × 720 (emulated content viewport)                              | All seven columns fit with no sideways scroll                                                                                                                                  |
+| Default 900 × 640 window (887 × 578 content at 125 % scale)         | The last column scrolls inside the table region, which takes keyboard focus with a visible ring                                                                                |
+| API stopped                                                         | Pass: rows kept, "Cannot reach the server. Showing what was known at …", "(stale)". One `[live-status]` log line, `network`, no token                                          |
+| API restarted                                                       | Pass: Updated within one cycle                                                                                                                                                 |
+| Meeting ended by the owner                                          | Pass: ended message. The API log shows one meeting read after the end and no further participant reads                                                                         |
+| Member on a live meeting                                            | Pass: Join, no Live status                                                                                                                                                     |
+
+**Not run:** a second app instance recording with a real microphone, system mute and Stop from a real recorder, closing a real member app, upload counts moving and going offline (step 6, needs audio storage), the member's richer upload panel in the running app (covered by automated tests only), 200 % zoom, a screen reader, two laptops, macOS and hosted CI.
 
 ## Smart Mute platform verification
 

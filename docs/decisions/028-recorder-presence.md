@@ -1,6 +1,6 @@
 # ADR 028 · Live recorder presence: heartbeat and No signal after 20 seconds
 
-**Status** Implemented for Task 3.3 on 2026-12-11. Automated checks pass and the PowerShell steps ran against a real API ([evidence](../TEST_STRATEGY.md#recorder-presence-task-33)). Nothing here is marked Verified: no leader panel exists yet (Task 3.8), the maintainer ran the desktop table of step 6 on one Windows laptop and reported that every row matched, but the connection-loss check, two laptops, macOS and hosted CI have not run. The rules in [Implemented choices](#implemented-choices-within-the-accepted-contract) are choices within the draft contract. The rules in [Proposed, needs team approval](#proposed-needs-team-approval) are not agreed. [FR-019](../requirements/SRS.md#fr-019), [FR-018](../requirements/SRS.md#fr-018), [NFR-003](../requirements/SRS.md#nfr-003), [ADR 005](005-upload-coverage.md), [ADR 014](014-project-authorization.md) and [ADR 015](015-meetings-and-consent.md) apply.
+**Status** Implemented for Task 3.3 on 2026-12-11. Automated checks pass and the PowerShell steps ran against a real API ([evidence](../TEST_STRATEGY.md#recorder-presence-task-33)). Nothing here is marked Verified: the leader panel now exists (Task 3.8, [ADR 029](029-leader-live-status.md)) but has run only on one Windows laptop against synthetic heartbeats, the maintainer ran the desktop table of step 6 on one Windows laptop and reported that every row matched, but the connection-loss check, two laptops, macOS and hosted CI have not run. The rules in [Implemented choices](#implemented-choices-within-the-accepted-contract) are choices within the draft contract. The rules in [Proposed, needs team approval](#proposed-needs-team-approval) are not agreed. [FR-019](../requirements/SRS.md#fr-019), [FR-018](../requirements/SRS.md#fr-018), [NFR-003](../requirements/SRS.md#nfr-003), [ADR 005](005-upload-coverage.md), [ADR 014](014-project-authorization.md) and [ADR 015](015-meetings-and-consent.md) apply.
 
 ## Behavior
 
@@ -59,7 +59,7 @@ The reporter ([presence-reporter.ts](../../apps/desktop/src/main/presence/presen
 
 1. **Reason for a paused authorization check.** `authorization_unavailable` is reported as `permission_lost`. `device_interrupted` is the other candidate. Adding an enum value is a contract change and was not made.
 2. **Stricter body rule.** Rejecting a pause reason on `idle` and `recording` (above) should be written into the JSON schema.
-3. **No signal also means stopped.** After a Stop the participant is IDLE and then No signal. A leader panel (Task 3.8) may want a joined, consented, not-recording participant to stay IDLE. That needs reports to continue after Stop, which the task rules out.
+3. **No signal also means stopped.** After a Stop the participant is IDLE and then No signal. A leader panel (Task 3.8) may want a joined, consented, not-recording participant to stay IDLE. That needs reports to continue after Stop, which the task rules out. Task 3.8 shows the current behavior and explains No signal as "stopped, closed the app or lost connection" ([ADR 029](029-leader-live-status.md)). The proposal is still open.
 4. **Last report on Stop.** The one idle report on a chosen Stop is an addition to "stop sending on Stop". Remove it if the team prefers a plain stop.
 5. **Presence after the meeting ends or consent is withdrawn.** The last report stays readable and turns into No signal after 20 seconds. Clearing it is a policy choice.
 6. **Rate.** A report on each change has no minimum spacing. One request is in flight at a time and changes are rare.
@@ -67,7 +67,7 @@ The reporter ([presence-reporter.ts](../../apps/desktop/src/main/presence/presen
 
 ## Limits and what is not claimed
 
-- No leader panel exists. The result is readable through the API, and the PowerShell steps in the [test strategy](../TEST_STRATEGY.md#recorder-presence-task-33) show it.
+- The leader panel is implemented in Task 3.8 ([ADR 029](029-leader-live-status.md)). It shows Paused without its reason, which is Task 3.9. The PowerShell steps in the [test strategy](../TEST_STRATEGY.md#recorder-presence-task-33) still show the API result directly.
 - The recording-coverage and finalization routes are still planned ([ADR 005](005-upload-coverage.md)), so "presence does not change coverage" is checked through the recording, consent and meeting rows that coverage will read, not through those routes.
 - An outage that makes the authorization check fail stops capture for the reason in [ADR 024](024-recording-lifecycle.md), not because of presence. The heartbeat and the lease share a network path, so a physical cut cannot isolate a heartbeat failure. The automated recorder test does.
 - Two-laptop, macOS, hosted CI and connection-loss evidence are pending. The desktop table of step 6 ran once on one Windows laptop, as reported by the maintainer.

@@ -91,7 +91,7 @@ The tables hold IDs, counts, codes and times. They never hold a token, header, r
 
 ## Renderer
 
-The recording panel shows saved, uploaded and waiting counts and, when uploads are not moving, a short reason with the next step (`UploadStatusPanel`). The status is a single IPC read plus a push subscription. It uses logical CSS properties, `role="status"`, text and a left-edge bar so meaning does not depend on colour. The richer upload panel is Task 3.8.
+The recording panel shows saved, uploaded and waiting counts and, when uploads are not moving, a short reason with the next step (`UploadStatusPanel`). The status is a single IPC read plus a push subscription. It uses logical CSS properties, `role="status"`, text and a left-edge bar so meaning does not depend on colour. Task 3.8 adds the richer panel ([ADR 029](029-leader-live-status.md)): the not-uploaded count at zero too, the last successful upload time, the next automatic try, a plain next step for every reason code, and **All uploaded** when every chunk saved for the meeting has a receipt. `UploadStatus` gained `lastUploadedAt`, read from the journal's `uploaded_at`. The renderer still receives counts, times and reason codes only.
 
 ## Logging
 
@@ -129,7 +129,7 @@ Events carry IDs, sequence numbers, status classes, attempt counts, delays and r
 
 - Task 3.3 and 3.4: no change. The queue reads the journal; it writes only the upload tables and `upload_state`.
 - Task 3.7: clock alignment replaces the stored first-sample estimate and uncertainty used to open the session.
-- Task 3.8: the richer upload panel reads the same `UploadStatus`.
+- Task 3.8: the richer upload panel reads the same `UploadStatus` (implemented, [ADR 029](029-leader-live-status.md)).
 - Task 3.9: finalization and the manifest build on `upload_sessions` and the receipts.
 - Task 3.10: production hardening of the extension link is separate.
 - Task 3.18: the two-laptop run exercises outage, restart and withdrawal on both operating systems.
