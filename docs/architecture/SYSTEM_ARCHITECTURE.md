@@ -39,8 +39,9 @@ flowchart LR
     API --> WorkerAPI
     WorkerAPI -->|"claim, progress, one chunk at a time"| Speech
     Speech --> AI
-    Speech --> DB
-    AI --> DB
+    Speech -->|"results through the worker API only"| WorkerAPI
+    AI -->|"results through the worker API only"| WorkerAPI
+    WorkerAPI --> DB
     DB --> Review
     Review --> Board
     DB --> Chat
@@ -98,7 +99,7 @@ The Fastify API implements scheduling, attendance and consent decisions. Postgre
 
 The leader hosts Docker services with a protected named tunnel for staging and a temporary Quick Tunnel for the separate disposable development project. Task 2.6 implements this for the API: one image runs the migration and the API, volumes persist PostgreSQL, Redis, audio and the JWT key, only the API is reachable through the tunnel, and workers are not deployed yet. [ADR 019](../decisions/019-leader-hosted-deployment.md) and [deployment guide](../development/DEPLOYMENT.md) The login flow accepts and validates local, LAN and tunnel addresses. Features describes tunnel-only remote access in its diagram and also lists local and LAN addresses in its settings. Loopback HTTP supports development health and account testing. Use authenticated HTTPS for remote access and settle LAN transport policy before rollout. Keep the JWT signing secret and provider credentials on the server. [Features pp. 8–10](../requirements/TraceMate-Features-2026-11-30.pdf#page=8)
 
-The Fastify API owns identity, role checks, meeting lifecycle, consent, upload admission, job state, review, task publication and chat access. PostgreSQL is the durable source and the only job queue: a worker claims a job with a lease (`FOR UPDATE SKIP LOCKED`) through a private worker API, a separate Fastify listener in the same Node process that shares the database pool and the single audio-volume owner. Workers never touch PostgreSQL, Redis or the audio volume, and no worker route exists on the public port. [ADR 030](../decisions/030-processing-jobs.md) records the decision. Job creation and the frozen inputs are implemented (Task 3.2 part 1). The worker API, leases and audio reads are planned for parts 2 and 3. Task 2.5 stores original FLAC on a dedicated private volume and commits PostgreSQL receipts after file durability. [ADR 018](../decisions/018-audio-chunk-intake.md) Use the job manifest with immutable chunk references, recheck consent before publishing, and make receipts and stage writes safe to repeat.
+The Fastify API owns identity, role checks, meeting lifecycle, consent, upload admission, job state, review, task publication and chat access. PostgreSQL is the durable source and the only job queue: a worker claims a job with a lease (`FOR UPDATE SKIP LOCKED`) through a private worker API, a separate Fastify listener in the same Node process that shares the database pool and the single audio-volume owner. Workers never touch PostgreSQL, Redis or the audio volume, and no worker route exists on the public port. [ADR 030](../decisions/030-processing-jobs.md) records the decision. Job creation and the frozen inputs (Task 3.2 part 1), and the worker API, lease with a fencing token, stage checkpoints, the lease sweep and the three reruns (part 2, [contract](../api/WORKER_API.md)) are implemented and tested with a development fake worker. No real worker has run. The checked audio read is planned for part 3. Task 2.5 stores original FLAC on a dedicated private volume and commits PostgreSQL receipts after file durability. [ADR 018](../decisions/018-audio-chunk-intake.md) Use the job manifest with immutable chunk references, recheck consent before publishing, and make receipts and stage writes safe to repeat.
 
 ```mermaid
 sequenceDiagram
@@ -117,7 +118,8 @@ sequenceDiagram
   L->>A: Finalize and process after complete coverage
   A->>A: Freeze inputs and create the queued job in PostgreSQL
   W->>A: Claim the job with a lease through the worker API
-  W-->>A: Persist stage progress and evidence-linked results
+  W-->>A: Heartbeat, stage progress and checkpoints through the worker API
+  Note over W,A: A lease that expires requeues the job. A reported failure does not.
   R->>A: Review suggestions and approve qualifying tasks
   A-->>R: Return review and official task result
 ```
@@ -126,7 +128,7 @@ sequenceDiagram
 
 Prepare input after complete upload coverage. Measure server-clock offsets throughout each recording, interpolate between accepted samples reported with the manifest, preserve monotonic gap timing, and align to actual meeting start. Speech segments retain source-participant provenance. With crosstalk, a track label identifies the recording microphone. Test a safe echo-deduplication method against genuine simultaneous speech and preserve overlap. [ADRs 009–010](../decisions/README.md)
 
-The required stage flow is queue, prepare, transcribe, synchronize, extract, summarize, validate and complete. Persist checkpoints and distinguish resume from last completed stage, fresh rerun and re-analysis of an existing transcript. The Features model targets and fallback order follow below. Verify identifiers, availability, quotas and model quality on this codebase before reporting support. [Features p. 10](../requirements/TraceMate-Features-2026-11-30.pdf#page=10)
+The required stage flow is queue, prepare, transcribe, synchronize, extract, summarize, validate and complete. Checkpoints are persisted per stage (Task 3.2). A rerun is a new job over the same frozen inputs and is one of three modes: resume from the last completed stage, a fresh run, or re-analysis of an existing transcript. A fresh run is refused after a participant withdrew, so text derived before the withdrawal is kept ([ADR 030](../decisions/030-processing-jobs.md)). The Features model targets and fallback order follow below. Verify identifiers, availability, quotas and model quality on this codebase before reporting support. [Features p. 10](../requirements/TraceMate-Features-2026-11-30.pdf#page=10)
 
 | Job                          | Model and fallback order from Features                                                                                                                                                          |
 | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
