@@ -27,7 +27,7 @@ Features page 3 asks the leader to see why a participant is paused. The panel us
 - **Summary.** The paused count is broken down by reason, for example "3 paused (2 muted, 1 by participant)". Empty reasons are left out, in a fixed order: muted, by participant, mute status unknown, microphone disconnected, permission lost, other.
 - **Legend.** The legend under the table adds one line for each reason currently shown.
 - **Layout.** The recorder cell wraps between 7 and 14 rem, so the longest reason takes two lines instead of widening the table. At 1280 × 720 with 24 rows the table has no horizontal scroll.
-- **Today's desktop.** It sends `manual`, `mute_detected`, `mute_unavailable` and `permission_lost` (for `authorization_unavailable`). It never sends `device_interrupted`: a lost microphone ends the session (`device-lost`), the laptop sends one Idle report and the leader sees Idle, then No signal. The label exists for the contract and for other clients.
+- **Today's desktop.** It sends `manual`, `mute_detected`, `mute_unavailable` and `permission_lost` (for `authorization_unavailable`). It never sends `device_interrupted`: a lost microphone ends the session (`device-lost`), the laptop sends one Idle report and the leader sees Idle, then No signal. The label exists for the contract and for other clients. `permission_lost` from this desktop lasts only while one consent check is retried, and a longer failure stops recording; in a Windows run the server held it for 100 to 200 ms and the leader's five-second poll did not see it ([run](../TEST_STRATEGY.md#pause-reasons-task-39)).
 
 ## Display names (contract change, needs team approval)
 
