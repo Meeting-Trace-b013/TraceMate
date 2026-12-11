@@ -66,9 +66,19 @@ export interface AudioStorage {
   save(bytes: Buffer): Promise<string>;
   discard(key: string): Promise<void>;
   verify(key: string, length: number, digest: string): Promise<void>;
+  /**
+   * Returns the stored bytes only after the file's length, private mode and
+   * SHA-256 match the receipt (ADR 018, ADR 030). It never returns bytes that
+   * failed a check. It does not change or delete anything: a missing or damaged
+   * file throws and the receipt stays as it is.
+   */
+  readVerified(key: string, length: number, digest: string): Promise<Buffer>;
 }
 
-type StoredFiles = Pick<AudioStorage, 'save' | 'discard' | 'verify'>;
+type StoredFiles = Pick<
+  AudioStorage,
+  'save' | 'discard' | 'verify' | 'readVerified'
+>;
 
 async function readVolumeMarker(root: string, namespace: string) {
   let handle;
@@ -242,6 +252,41 @@ export async function initializeAudioStorage(
   }
 }
 
+/** Opens a stored chunk without following links and checks it against its receipt. */
+async function readChecked(
+  path: string,
+  key: string,
+  length: number,
+  digest: string,
+): Promise<Buffer> {
+  const handle = await open(
+    join(path, key + '.flac'),
+    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+  );
+  try {
+    const entry = await handle.stat();
+    if (!entry.isFile() || entry.size !== length || (entry.mode & 0o077) !== 0)
+      throw new Error('Stored audio metadata does not match.');
+    const bytes = Buffer.alloc(length + 1);
+    let offset = 0;
+    while (offset < bytes.length) {
+      const { bytesRead } = await handle.read(
+        bytes,
+        offset,
+        bytes.length - offset,
+        offset,
+      );
+      if (!bytesRead) break;
+      offset += bytesRead;
+    }
+    if (offset !== length || sha256(bytes.subarray(0, length)) !== digest)
+      throw new Error('Stored audio checksum does not match.');
+    return bytes.subarray(0, length);
+  } finally {
+    await handle.close();
+  }
+}
+
 function fileStorage(path: string): StoredFiles {
   return {
     async save(bytes) {
@@ -276,35 +321,10 @@ function fileStorage(path: string): StoredFiles {
       await syncDirectory(path);
     },
     async verify(key, length, digest) {
-      const handle = await open(
-        join(path, key + '.flac'),
-        constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-      );
-      try {
-        const entry = await handle.stat();
-        if (
-          !entry.isFile() ||
-          entry.size !== length ||
-          (entry.mode & 0o077) !== 0
-        )
-          throw new Error('Stored audio metadata does not match.');
-        const bytes = Buffer.alloc(length + 1);
-        let offset = 0;
-        while (offset < bytes.length) {
-          const { bytesRead } = await handle.read(
-            bytes,
-            offset,
-            bytes.length - offset,
-            offset,
-          );
-          if (!bytesRead) break;
-          offset += bytesRead;
-        }
-        if (offset !== length || sha256(bytes.subarray(0, length)) !== digest)
-          throw new Error('Stored audio checksum does not match.');
-      } finally {
-        await handle.close();
-      }
+      await readChecked(path, key, length, digest);
+    },
+    readVerified(key, length, digest) {
+      return readChecked(path, key, length, digest);
     },
   };
 }
