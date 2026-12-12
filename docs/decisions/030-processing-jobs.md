@@ -1,6 +1,6 @@
 # ADR 030 · Processing jobs, Finalize & process and the PostgreSQL job queue
 
-**Status** Parts 1, 2 and 3 of Task 3.2 are implemented on 2026-12-11 and 2026-12-12. Part 1: the job tables, manifest sealing, the coverage read, Finalize & process and job reads ([evidence](../TEST_STRATEGY.md#processing-jobs-and-finalize-task-32)). Part 2: the private worker API, leases, the state machine, checkpoints, the lease sweep, the withdrawal record and the three reruns, tested with a development fake worker ([evidence](../TEST_STRATEGY.md#private-worker-api-leases-and-reruns-task-32-part-2)). Part 3: the checked audio read for workers, tested over live HTTP with a real audio volume ([evidence](../TEST_STRATEGY.md#checked-audio-read-task-32-part-3)). Nothing here is marked Verified: **no real worker has run against the API**, the desktop never seals a manifest, no two-laptop run exists and hosted CI has not run. The execution design for workers (D1 to D4) was decided by the team leader on 2026-12-11. **Decisions D6, the capture-gap rule, the lock numbers, the lease numbers, the progress weights, the rerun rules and the response shapes are proposed and need team approval.** [FR-011](../requirements/SRS.md#fr-011), [FR-012](../requirements/SRS.md#fr-012), [NFR-003](../requirements/SRS.md#nfr-003) and [NFR-005](../requirements/SRS.md#nfr-005) apply. It builds on [ADR 005](005-upload-coverage.md), [ADR 014](014-project-authorization.md), [ADR 015](015-meetings-and-consent.md) and [ADR 018](018-audio-chunk-intake.md).
+**Status** Parts 1, 2 and 3 of Task 3.2 are implemented on 2026-12-11 and 2026-12-12. Part 1: the job tables, manifest sealing, the coverage read, Finalize & process and job reads ([evidence](../TEST_STRATEGY.md#processing-jobs-and-finalize-task-32)). Part 2: the private worker API, leases, the state machine, checkpoints, the lease sweep, the withdrawal record and the three reruns, tested with a development fake worker ([evidence](../TEST_STRATEGY.md#private-worker-api-leases-and-reruns-task-32-part-2)). Part 3: the checked audio read for workers, tested over live HTTP with a real audio volume ([evidence](../TEST_STRATEGY.md#checked-audio-read-task-32-part-3)). Task 3.4 adds partial finalize on 2026-12-12 ([below](#partial-finalize-task-34), [evidence](../TEST_STRATEGY.md#partial-finalize-task-34)). Nothing here is marked Verified: **no real worker has run against the API**, the desktop never seals a manifest, no two-laptop run exists and hosted CI has not run. The execution design for workers (D1 to D4) was decided by the team leader on 2026-12-11. **Decisions D6, the capture-gap rule, the lock numbers, the lease numbers, the progress weights, the rerun rules and the response shapes are proposed and need team approval.** [FR-011](../requirements/SRS.md#fr-011), [FR-012](../requirements/SRS.md#fr-012), [NFR-003](../requirements/SRS.md#nfr-003) and [NFR-005](../requirements/SRS.md#nfr-005) apply. It builds on [ADR 005](005-upload-coverage.md), [ADR 014](014-project-authorization.md), [ADR 015](015-meetings-and-consent.md) and [ADR 018](018-audio-chunk-intake.md).
 
 ## Decisions
 
@@ -13,7 +13,8 @@
 | D5  | Text and items derived before a withdrawal stay. The withdrawer's audio is quarantined at once and is never read again. A withdrawal never fails or blocks a running job. The affected participants and times go in an internal column, never in the public job.                                            | Decided by the leader; implemented in part 2 (the record and the function)     |
 | D6  | A participant whose current consent is withdrawn when Finalize runs is excluded from the expected set and from the job inputs, exactly like a declined participant, and does not block.                                                                                                                     | **Proposed, needs team approval** (differs from the open PR #44 code)          |
 | D7  | No real participant's audio or transcript goes to a third-party AI provider unless the active consent notice version names that processing. Only team members and synthetic content are used with cloud providers until the notice is updated. See [Provider consent](#provider-consent-d7).                | Decided by the leader; no code in Task 3.2                                     |
-| D8  | Partial finalize is out of scope (Task 3.4). The `inputCoverage` and `omissions` fields stay, and Task 3.2 only writes `complete` and an empty list.                                                                                                                                                        | Decided by the leader                                                          |
+| D8  | Partial finalize was left out of Task 3.2, which only wrote `complete` and an empty list. **Replaced by D9 on 2026-12-12.**                                                                                                                                                                                 | Replaced by D9                                                                 |
+| D9  | Partial finalize is in (Task 3.4). The owner or leader names the participants to leave out, and nothing is ever dropped automatically. At least one complete recording remains, and the job records `partial` coverage and what was left out. See [Partial finalize](#partial-finalize-task-34).            | Decided by the leader on 2026-12-12; details proposed                          |
 
 ## Implemented in part 1
 
@@ -32,7 +33,7 @@
 - `GET /api/v1/meetings/:meetingId/recording-coverage` (owner or leader) reads one snapshot. A session is **complete** when it is sealed, its grant still matches, the received chunks equal the expected count and there is at least one chunk. A participant is **missing** without a usable session and **incomplete** with an unsealed session, missing sequence ranges or no chunk.
 - `POST /api/v1/meetings/:meetingId/processing-jobs` (owner or leader, `Idempotency-Key` required) locks the meeting row, rechecks the caller's role and the coverage under that lock, freezes the inputs and creates the queued job in one transaction. It answers 202 with the job. Replaying the key returns the stored response. Another key after a job exists returns 409 `processing_already_requested`. An unended meeting returns 409 `meeting_not_ended`. Missing or incomplete inputs return 409 `recordings_incomplete` with the coverage list.
 - The meeting row lock excludes uploads, sealing, joins and consent writes for the length of the transaction, so the frozen set cannot change underneath it. Finalize sets a lock timeout of three seconds. A wait behind a slow upload, a deadlock or a serialization failure returns **503 `processing_busy` with `Retry-After: 2`** instead of hanging. The same `Idempotency-Key` can be retried.
-- `GET /api/v1/processing-jobs/:jobId` and `GET /api/v1/meetings/:meetingId/processing-jobs/latest` (any member, capability `processing.read`) read a job. `latest` returns 404 `processing_job_not_found` when the meeting has none and follows a rerun to the newest job. The public job has no participant identifier, lease, checkpoint or internal withdrawal record.
+- `GET /api/v1/processing-jobs/:jobId` and `GET /api/v1/meetings/:meetingId/processing-jobs/latest` (any member, capability `processing.read`) read a job. `latest` returns 404 `processing_job_not_found` when the meeting has none and follows a rerun to the newest job. The public job has no lease, checkpoint or internal withdrawal record. It carries a participant identifier only in the `omissions` of a partial job ([Task 3.4](#partial-finalize-task-34)).
 
 ### Withdrawal after sealing
 
@@ -41,7 +42,7 @@ A withdrawal quarantines the participant's sessions with status `open` or `final
 ### Coverage rules proposed here
 
 - **D6.** The expected set is the participants whose current consent is granted. A declined, pending or withdrawn participant is outside it and is not named in coverage or in a 409 body. The meeting read already shows the owner and leader each participant's consent state, so coverage reveals nothing more.
-- **Capture gaps.** ADR 005 says each participant seals the expected chunk count and gaps and that a deliberate pause is recorded as a timeline gap. Neither it nor the OpenAPI `CaptureGap` kind (`paused` or `interrupted`) says that a gap makes a session incomplete, so gaps do **not** block completeness. They are stored in the frozen snapshot. A laptop that crashed mid-meeting and sealed an interrupted gap can therefore finalize. A reviewer who wants interrupted gaps to block must say so, and Task 3.4 may add a partial-input path.
+- **Capture gaps.** ADR 005 says each participant seals the expected chunk count and gaps and that a deliberate pause is recorded as a timeline gap. Neither it nor the OpenAPI `CaptureGap` kind (`paused` or `interrupted`) says that a gap makes a session incomplete, so gaps do **not** block completeness. They are stored in the frozen snapshot. A laptop that crashed mid-meeting and sealed an interrupted gap can therefore finalize. A reviewer who wants interrupted gaps to block must say so. Task 3.4 did not change this rule: a gap never makes a session incomplete, and no omission is written for one.
 - **Numbers and shapes.** The three-second lock timeout, `Retry-After: 2`, the 1 MiB checkpoint limit, the 256 KiB sealing body limit, the error codes above and the `ProcessingBlocked` body are proposals.
 
 ## Implemented in part 2
@@ -138,10 +139,77 @@ A worker keeps audio only in a **private scratch directory** (mode `0700`, owned
 
 Quarantined audio stays on the API's volume (ADR 018: no deletion policy yet) and is never readable by any job. A withdrawal quarantines the participant's sessions, and the read route refuses a quarantined session even if the participant's consent were somehow granted again.
 
+## Partial finalize (Task 3.4)
+
+The team leader decided on 2026-12-12 that the owner or leader can finalize a meeting while some recordings are missing (D9). This replaces the Task 3.2 position (D8). The API, the shared types and the OpenAPI draft implement it. No desktop screen does. Error codes, the order of the checks, the `participant_omitted` reason and the other details below that the leader did not state are **proposed and need team approval**.
+
+### The request
+
+`POST /api/v1/meetings/{meetingId}/processing-jobs` takes one optional field, `omitParticipantIds`: up to 50 participant IDs without duplicates. The permissions are unchanged (`processing.request`, owner or leader).
+
+- No body, `{}` and an empty list mean complete coverage, with the same answers as before Task 3.4.
+- Another field, a value that is not a list, an ID that is not a UUID, a duplicate (in any letter case) or more than 50 IDs is `400 invalid_input`. The body limit of this route rose from 1 KiB to 4 KiB so that 50 IDs fit.
+
+Under the meeting lock, after the existing checks (a job already exists, the meeting has not ended), the write reads the coverage and applies these rules in order:
+
+1. A named ID must be in the expected set **and** not complete (`missing` or `incomplete`). Anything else gives one answer, `409 invalid_omission`, with one message and no list: a complete participant, an unknown ID, a participant of another meeting, and a declined, pending or withdrawn participant. The answer says nothing about anyone's consent.
+2. Every expected participant who is not complete and was not named still blocks with `409 recordings_incomplete` and the coverage list, as before. The leader has to name each one.
+3. At least one expected participant must stay complete. Otherwise `409 no_recordings_to_process`, with no list.
+4. Otherwise the job is created. With at least one omission it has `inputCoverage` `partial`; without one it is `complete` with an empty list.
+
+One wrong name refuses the whole request. A refused request releases its `Idempotency-Key`.
+
+### What is left out
+
+**Every** session of a named participant is left out, a complete one too. No chunk of those sessions enters `job_inputs` and no row enters `job_input_sessions`, so a worker cannot read them: the [audio route](#the-checked-audio-read-d4) answers `404 audio_chunk_not_found`, as for any chunk outside the job. The worker API contract and the audio read did not change.
+
+`omissions` holds one `{ participantId, sessionId, reason }` entry per session of each named participant, ordered by participant and session ID. A participant with no session has one entry with a null `sessionId`. A specific reason is used whenever it is true.
+
+| Reason                | When                                                                                                                                                                                                                                                                          |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `no_audio`            | The participant has no recording session.                                                                                                                                                                                                                                     |
+| `unfinished_session`  | The session is not sealed.                                                                                                                                                                                                                                                    |
+| `missing_chunks`      | The session is sealed and chunks below its count are missing.                                                                                                                                                                                                                 |
+| `participant_omitted` | None of the above is true: a complete session beside an incomplete one, a sealed session with zero chunks, or a sealed session with every chunk that was opened under an earlier consent grant (the participant accepted the notice again, so coverage counts it incomplete). |
+
+`participant_omitted` is **new in the contract's list of reasons and needs team approval**. `interrupted_capture` stays in the list and is never written, because a capture gap does not make a session incomplete.
+
+### Locks
+
+Finalize keeps the locks it had before Task 3.4: the meeting row `FOR UPDATE`, then the caller's project membership row `FOR SHARE`. It takes no participant lock and no audio lock. The meeting lock is enough for the coverage because uploads, sealing, joins, consent changes and withdrawals all take the meeting row first and so wait on it until Finalize has committed or rolled back.
+
+The named list is therefore judged against exactly the coverage that is frozen. When a named participant finished uploading after the leader read the coverage, the write answers `409 invalid_omission` and the leader reads the coverage again. Nobody is silently included or excluded. The integration suite holds a row lock to fix the order of a seal, a withdrawal and a second Finalize against the write.
+
+### Idempotency
+
+The key works through the existing mechanism. The request digest is taken over the sorted, lowercased list, so the same choice in another order replays the same job (proposed). A request without omissions has the digest it had before Task 3.4, so keys stored earlier still replay. The same key with another choice, including dropping the list, is `409 idempotency_key_conflict`. Another key after a job exists stays `409 processing_already_requested`.
+
+### Withdrawal and reruns
+
+- A participant who is withdrawn when Finalize runs is outside the expected set (D6). They are never in `omissions` and naming them is `invalid_omission`.
+- A participant who was left out and withdraws **later** stays in the stored `omissions` (proposed). The entry was already there before the withdrawal, so it discloses nothing new, and removing it would show that they withdrew and could make a partial job read as complete. Their audio is quarantined like any other. They are not in the job's inputs, so they are not in the internal withdrawal record and their withdrawal does not block `from_start`.
+- A rerun in any mode copies `inputCoverage`, `omissions` and the frozen inputs, so it reads the same chunks.
+
+### Who can see the omissions
+
+`processing.read` is held by all four roles, so a **reviewer or member can read a partial job**, with the participant IDs, session IDs and reasons of those left out. Neither role can list a meeting's participants (`attendance.read` is owner and leader only), so this is the first place they see another participant's ID. The job holds no name. The shape of the job read did not change. Whether to restrict this is open for the team.
+
+### Known limits
+
+- **Recordings cannot be added after Finalize.** A left-out participant can still finish uploading, and the server keeps the audio, but no job or rerun reads it. A follow-up could let an owner or leader create a new job over fresh coverage; that needs rules for results already reviewed and is not built.
+- No desktop screen offers the choice, and the desktop does not call the Finalize route.
+- At most 50 participants can be left out of one meeting.
+
+### No migration
+
+The schema already allowed a partial job. `processing_jobs_coverage_valid` accepts `complete` and `partial`, `omissions` is `jsonb` with no check, the identity trigger does not cover either column, and the job still has to hold at least one frozen chunk (`processing_jobs_require_input`), which rule 3 guarantees.
+
 ## Planned, not implemented
 
 - A desktop task, not yet assigned, calls the sealing route (above).
-- The real speech, extraction and summary stages (Tasks 3.11, 3.13 and 3.15) and partial-input jobs (Task 3.4).
+- The real speech, extraction and summary stages (Tasks 3.11, 3.13 and 3.15).
+- Adding recordings that arrive after Finalize to a job ([known limit](#known-limits)).
+- A desktop screen that lists the coverage and chooses whom to leave out. No desktop task is assigned.
 
 ## Provider consent (D7)
 
@@ -155,6 +223,9 @@ Quarantined audio stays on the API's volume (ADR 018: no deletion policy yet) an
 - Approve the part 2 numbers and rules: lease 60 s, 3 attempts, a 15 s sweep, the progress weights, the 128 KiB checkpoint limit, the three rerun rules (newest job only, `from_start` refused after a withdrawal, `analysis_only` needs the transcript) and the three new public job fields.
 - Decide whether interrupted gaps should ever block Finalize.
 - Assign the desktop task that calls the sealing route, and have it treat `outside_recording_manifest` as non-retryable.
+- Approve the Task 3.4 details: the `participant_omitted` reason (a contract change), the codes `invalid_omission` and `no_recordings_to_process`, the order of the checks, the order-independent idempotency digest and keeping a later-withdrawn participant in `omissions`.
+- Decide whether a reviewer and a member should keep seeing the participant IDs in a partial job's `omissions`.
+- Decide whether late recordings need a follow-up that creates a new job.
 - Approve the notice follow-up for Task 3.11.
 - Decide whether a worker-reported failure should ever requeue (today it does not).
 - Approve the part 3 numbers and rules: `WORKER_API_READ_SLOTS` 4, a second consent check before the first byte (and no lock held while sending), `consent_withdrawn` for any consent that is not currently granted, and one `blocked` log outcome for both a withdrawal and a quarantine.

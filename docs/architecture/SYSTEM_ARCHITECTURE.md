@@ -117,7 +117,7 @@ sequenceDiagram
   end
   L->>A: End meeting
   D->>A: Seal recording manifest and finish eligible uploads
-  L->>A: Finalize and process after complete coverage
+  L->>A: Finalize and process (complete coverage or named omissions)
   A->>A: Freeze inputs and create the queued job in PostgreSQL
   W->>A: Claim the job with a lease through the worker API
   W-->>A: Heartbeat, stage progress and checkpoints through the worker API
@@ -128,7 +128,7 @@ sequenceDiagram
 
 ### Processing and evidence
 
-Prepare input after complete upload coverage. Measure server-clock offsets throughout each recording, interpolate between accepted samples reported with the manifest, preserve monotonic gap timing, and align to actual meeting start. Speech segments retain source-participant provenance. With crosstalk, a track label identifies the recording microphone. Test a safe echo-deduplication method against genuine simultaneous speech and preserve overlap. [ADRs 009–010](../decisions/README.md)
+Prepare input after complete upload coverage, or after the owner or leader names the missing or incomplete participants to leave out; the job then records partial coverage and its inputs exclude their sessions ([ADR 030](../decisions/030-processing-jobs.md#partial-finalize-task-34)). Measure server-clock offsets throughout each recording, interpolate between accepted samples reported with the manifest, preserve monotonic gap timing, and align to actual meeting start. Speech segments retain source-participant provenance. With crosstalk, a track label identifies the recording microphone. Test a safe echo-deduplication method against genuine simultaneous speech and preserve overlap. [ADRs 009–010](../decisions/README.md)
 
 The required stage flow is queue, prepare, transcribe, synchronize, extract, summarize, validate and complete. Checkpoints are persisted per stage (Task 3.2). A rerun is a new job over the same frozen inputs and is one of three modes: resume from the last completed stage, a fresh run, or re-analysis of an existing transcript. A fresh run is refused after a participant withdrew, so text derived before the withdrawal is kept ([ADR 030](../decisions/030-processing-jobs.md)). The Features model targets and fallback order follow below. Verify identifiers, availability, quotas and model quality on this codebase before reporting support. [Features p. 10](../requirements/TraceMate-Features-2026-11-30.pdf#page=10)
 
