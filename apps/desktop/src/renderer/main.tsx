@@ -1,8 +1,19 @@
 import { createRoot } from 'react-dom/client';
 import { App } from './pages/App';
+import './styles/tokens.css';
 import './styles/app.css';
+import './styles/primitives.css';
 
 const root = document.getElementById('root');
 if (!root) throw new Error('TraceMate root element is missing.');
 
-createRoot(root).render(<App />);
+const renderer = createRoot(root);
+if (import.meta.env.DEV && import.meta.env.VITE_TRACEMATE_SHOWCASE === '1') {
+  void import('./showcase/DesignSystemShowcase').then(
+    ({ DesignSystemShowcase }) => {
+      renderer.render(<DesignSystemShowcase />);
+    },
+  );
+} else {
+  renderer.render(<App />);
+}

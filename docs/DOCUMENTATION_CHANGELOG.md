@@ -1,5 +1,9 @@
 # Documentation change history
 
+## 2026-12-12 · FE-02 desktop design foundations
+
+Documented the semantic tokens, React primitives and development-only showcase, with Electron captures and accessibility checks. This adds a renderer presentation layer and leaves the product requirements and API and IPC contracts unchanged. [Design system](design/DESIGN_SYSTEM.md) · [Verification](design/FE-02-VERIFICATION.md)
+
 ## 0.9.3 · 2026-12-12 · FE-01.1 frontend privacy and UI foundations
 
 Preserved the FE-01 baseline and recorded renderer regression and macOS Electron evidence for session isolation, recording consent and compact layout. Updated the contributor workflow, desktop architecture, session decision, traceability and thesis implementation notes. Requirement scope and API and IPC contracts are unchanged. [FE-01.1 evidence](design/FE-01-AUDIT.md#fe-011--fix-verification)
