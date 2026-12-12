@@ -1086,12 +1086,22 @@ paths:
         - Processing
       summary: Request processing
       description: >-
-        Finalize and process an ended meeting after every expected eligible recording
-        has a complete sealed manifest. Recheck meeting recording coverage at the
-        write. Missing expected inputs return 409. Freeze the set of input chunks
+        Finalize and process an ended meeting. Every expected eligible recording needs
+        a complete sealed manifest, except those of participants named in
+        omitParticipantIds (Task 3.4, ADR 030 D9). Recheck meeting recording coverage
+        at the write. Missing expected inputs return 409. Freeze the set of input chunks
         and enqueue the job. Replays reuse the original job.
-        Partial-input processing remains outside this operation pending approval.
-        The body is empty or an empty JSON object. Another key after a job exists returns 409
+        No body, an empty JSON object or an empty list asks for complete coverage.
+        A named participant must be expected and missing or incomplete at the write,
+        otherwise 409 invalid_omission, the same answer for a complete, unknown,
+        declined, pending or withdrawn ID. Everyone else who is not complete still
+        blocks with 409 recordings_incomplete, and at least one expected participant
+        must stay complete (409 no_recordings_to_process). With an omission the job
+        has inputCoverage partial and one omission entry per session of each named
+        participant. Nothing is left out on its own, and recordings that arrive after
+        the job exists are not added to it or to its reruns.
+        The same Idempotency-Key with another choice returns 409
+        idempotency_key_conflict. Another key after a job exists returns 409
         processing_already_requested; an unended meeting returns 409 meeting_not_ended. If the
         meeting row is locked by a slow upload, the write gives up after about three seconds with
         503 processing_busy and a Retry-After header; retry with the same Idempotency-Key.
@@ -1099,6 +1109,12 @@ paths:
       x-authorization: Project owner or leader
       parameters:
         - '$ref': '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              '$ref': '#/components/schemas/ProcessingRequest'
       responses:
         '202':
           description: Processing accepted or original response replayed.
@@ -1117,7 +1133,10 @@ paths:
         '409':
           description: >-
             Missing or incomplete recordings (recordings_incomplete, with the coverage list),
-            the meeting has not ended, or a job already exists.
+            a named participant cannot be left out (invalid_omission, no list), no complete
+            recording would remain (no_recordings_to_process, no list), the meeting has not
+            ended (meeting_not_ended), a job already exists (processing_already_requested),
+            or the key was used with another request (idempotency_key_conflict).
           content:
             application/json:
               schema:
@@ -3009,9 +3028,25 @@ components:
           '$ref': '#/components/schemas/Sha256'
         receivedAt:
           '$ref': '#/components/schemas/UtcTimestamp'
+    ProcessingRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        omitParticipantIds:
+          description: >-
+            Participants to leave out of the job. An empty list is the same as no
+            body. Proposed for team approval (Task 3.4).
+          type: array
+          maxItems: 50
+          uniqueItems: true
+          items:
+            '$ref': '#/components/schemas/EntityId'
     ProcessingOmission:
       type: object
       additionalProperties: false
+      description: >-
+        One recording session that was left out, or one entry with a null sessionId
+        for a participant who has none.
       required:
         - participantId
         - sessionId
@@ -3024,11 +3059,20 @@ components:
             - '$ref': '#/components/schemas/EntityId'
             - type: 'null'
         reason:
+          description: >-
+            no_audio (no session), unfinished_session (not sealed), missing_chunks
+            (sealed with missing chunks) or participant_omitted, a session of a
+            left-out participant with none of those faults: a complete session beside
+            an incomplete one, a sealed session with zero chunks, or a sealed session
+            under an earlier consent grant. participant_omitted was added by Task 3.4
+            and needs team approval. interrupted_capture is reserved and not written.
+            Treat an unknown value as a left-out session.
           type: string
           enum:
             - no_audio
             - missing_chunks
             - unfinished_session
+            - participant_omitted
             - interrupted_capture
     ProcessingBlocked:
       type: object

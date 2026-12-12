@@ -16,6 +16,7 @@ import {
   type MemberAddByEmail,
   type MemberUpsert,
   type ProcessingJob,
+  type ProcessingRequest,
   type Project,
   type ProjectAiSettings,
   type ProjectCreate,
@@ -210,6 +211,11 @@ const examples = {
     rerunMode: null,
     supersededAt: null,
   } satisfies ProcessingJob,
+  ProcessingOmission: {
+    participantId: id,
+    sessionId: null,
+    reason: 'no_audio',
+  } satisfies ProcessingJob['omissions'][number],
   TranscriptSegment: {
     id,
     meetingId: id,
@@ -692,7 +698,44 @@ describe('v1 design contracts', () => {
     expect(validate('ReviewStatus', 'published')).toBe(false);
   });
 
-  it('defines the approved vocabulary and the complete-input processing request', () => {
+  it('limits the Finalize body and lists every omission reason', () => {
+    for (const body of [
+      {},
+      { omitParticipantIds: [] },
+      { omitParticipantIds: [id] },
+    ] satisfies ProcessingRequest[])
+      expect(validate('ProcessingRequest', body)).toBe(true);
+    for (const body of [
+      { omitParticipantIds: [id, id] },
+      { omitParticipantIds: ['not-a-uuid'] },
+      { omitParticipantIds: null },
+      { omitParticipantIds: [id], force: true },
+    ])
+      expect(validate('ProcessingRequest', body)).toBe(false);
+    for (const reason of [
+      'no_audio',
+      'missing_chunks',
+      'unfinished_session',
+      'participant_omitted',
+      'interrupted_capture',
+    ] satisfies ProcessingJob['omissions'][number]['reason'][])
+      expect(
+        validate('ProcessingOmission', {
+          participantId: id,
+          sessionId: id,
+          reason,
+        }),
+      ).toBe(true);
+    expect(
+      validate('ProcessingOmission', {
+        participantId: id,
+        sessionId: null,
+        reason: 'other',
+      }),
+    ).toBe(false);
+  });
+
+  it('defines the approved vocabulary and the optional Finalize body', () => {
     expect(schemas.ProjectRoleKey).toMatchObject({
       enum: ['owner', 'leader', 'reviewer', 'member'],
     });
@@ -717,7 +760,7 @@ describe('v1 design contracts', () => {
     });
     expect(
       api.paths?.['/meetings/{meetingId}/processing-jobs']?.post,
-    ).not.toHaveProperty('requestBody');
+    ).toHaveProperty('requestBody.required', false);
   });
 
   it('requires evidence for grounded chat and a writable field for task edits', () => {
