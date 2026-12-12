@@ -166,11 +166,13 @@ export function JoinPage({
 
   return (
     <>
-      <section className="panel" aria-labelledby="join-title">
+      <section className="panel join-panel" aria-labelledby="join-title">
         <button type="button" className="link back" onClick={onBack}>
-          ← {summary.project.name}
+          ← <bdi dir="auto">{summary.project.name}</bdi>
         </button>
-        <h2 id="join-title">{meeting.title}</h2>
+        <h2 id="join-title">
+          <bdi dir="auto">{meeting.title}</bdi>
+        </h2>
         <p className="item-meta">
           <span className="badge" data-meeting-status={meeting.status}>
             {meetingStatusLabels[meeting.status]}
@@ -201,6 +203,16 @@ export function JoinPage({
               ? 'This meeting has not started. You can join when it is live.'
               : 'This meeting has ended.'}
           </p>
+        )}
+        {deciding && (
+          <ConsentChoice
+            notice={load.notice}
+            conferenceApp={conferenceApp ?? participant?.conferenceApp ?? null}
+            busy={busy}
+            onConferenceAppChange={setConferenceApp}
+            onAgree={() => void choose('granted')}
+            onDecline={() => void choose('declined')}
+          />
         )}
       </section>
 
@@ -239,16 +251,6 @@ export function JoinPage({
           key={participant.id}
           meetingId={participant.meetingId}
           participantId={participant.id}
-        />
-      )}
-      {deciding && (
-        <ConsentChoice
-          notice={load.notice}
-          conferenceApp={conferenceApp ?? participant?.conferenceApp ?? null}
-          busy={busy}
-          onConferenceAppChange={setConferenceApp}
-          onAgree={() => void choose('granted')}
-          onDecline={() => void choose('declined')}
         />
       )}
     </>

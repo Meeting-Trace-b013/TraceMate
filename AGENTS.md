@@ -36,8 +36,9 @@ Check the [SRS](docs/requirements/SRS.md), [traceability matrix](docs/requiremen
 
 ## Frontend design workflow
 
-- Use [`tracemate-design`](.agents/skills/tracemate-design/SKILL.md) for every renderer task, including design, review, copy and accessibility. Read the [desktop design system](docs/design/DESIGN_SYSTEM.md) and apply the relevant [specialist skills](docs/design/SKILLS.md#when-to-use-each-skill).
-- For visible changes, follow the [Electron visual verification workflow](docs/design/VISUAL_VERIFICATION.md) and include before/after screenshots and interaction results in the PR. Record unmet checks with the specific blocker.
+- Use [`tracemate-design`](.agents/skills/tracemate-design/SKILL.md) and the approved [desktop design system](docs/design/DESIGN_SYSTEM.md) for every renderer task. Use `frontend-skill` and `frontend-design` when establishing visual direction, `vercel-react-best-practices` for React state and effects, and `web-design-guidelines` for interaction and accessibility review. Apply the [skill routing guide](docs/design/SKILLS.md#when-to-use-each-skill) to Electron, React and TypeScript.
+- Aim for professional desktop UX. Draw on Linear's alignment, Notion's readable hierarchy and Raycast's keyboard ergonomics while keeping TraceMate's own identity. Avoid generic AI layouts, excessive gradients, oversized cards, unnecessary badges and excessive rounding. Preserve existing functionality, recording behavior, security boundaries, API contracts and Electron IPC.
+- Launch and visually inspect the actual Electron app. Use `playwright-interactive` for interaction checks where supported and `screenshot` when native window capture is needed. Follow the [Electron verification workflow](docs/design/VISUAL_VERIFICATION.md) for keyboard navigation, accessibility, resizing, long content, loading, empty and error states. Include before/after captures when applicable, run relevant regression tests and record outcomes and blockers in the PR.
 
 ## Definition of done for every implementation task
 

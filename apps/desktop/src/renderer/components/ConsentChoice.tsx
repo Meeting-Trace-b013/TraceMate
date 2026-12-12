@@ -31,8 +31,8 @@ export function ConsentChoice({
   const ready = conferenceApp !== null && !busy;
 
   return (
-    <section className="panel consent" aria-labelledby="consent-title">
-      <h2 id="consent-title">Recording notice</h2>
+    <section className="consent" aria-labelledby="consent-title">
+      <h3 id="consent-title">Recording notice</h3>
       <p className="detail">Notice version {notice.version}</p>
       <div className="notice-text" tabIndex={0} aria-label="Notice text">
         {notice.text}
@@ -54,13 +54,9 @@ export function ConsentChoice({
         ))}
       </fieldset>
 
-      {conferenceApp === null && (
-        <p className="detail">Choose your meeting app to continue.</p>
-      )}
-      <div className="actions">
+      <div className="consent-actions">
         <button
           type="button"
-          className="primary"
           data-decision="granted"
           disabled={!ready}
           onClick={onAgree}

@@ -1,6 +1,7 @@
 import type { Meeting } from '@tracemate/contracts';
-import { useState } from 'react';
-import type { ProjectSummary } from '../../bridge';
+import { useState, type ReactNode } from 'react';
+import type { ProjectSummary, SessionSummary } from '../../bridge';
+import type { AuthController } from '../auth/auth-controller';
 import { useAuth } from '../hooks/useAuth';
 import { JoinPage } from './JoinPage';
 import { LiveStatusPage } from './LiveStatusPage';
@@ -16,24 +17,43 @@ type Screen =
 
 export function App() {
   const { state, controller } = useAuth();
-  const [screen, setScreen] = useState<Screen>({ name: 'projects' });
-  const [signingOut, setSigningOut] = useState(false);
 
-  async function signOut(): Promise<void> {
-    setSigningOut(true);
-    await controller.signOut();
-    setSigningOut(false);
-    setScreen({ name: 'projects' });
+  if (state.status === 'signed-in') {
+    return (
+      <Workspace
+        key={state.generation}
+        user={state.session.user}
+        controller={controller}
+      />
+    );
   }
 
   return (
-    <main
-      className={
-        state.status === 'signed-in' && screen.name === 'live-status'
-          ? 'app-shell wide'
-          : 'app-shell'
-      }
-    >
+    <AppShell>
+      {state.status === 'signed-out' ? (
+        <SignInPage controller={controller} notice={state.notice} />
+      ) : (
+        <p className="detail" role="status">
+          {state.status === 'signing-out'
+            ? 'Signing out…'
+            : 'Checking your session…'}
+        </p>
+      )}
+    </AppShell>
+  );
+}
+
+function AppShell({
+  wide = false,
+  account,
+  children,
+}: {
+  wide?: boolean;
+  account?: { user: SessionSummary['user']; signOut: () => void };
+  children: ReactNode;
+}) {
+  return (
+    <main className={wide ? 'app-shell wide' : 'app-shell'}>
       <header className="app-header">
         <div className="brand">
           <span className="brand-mark" aria-hidden="true">
@@ -47,38 +67,44 @@ export function App() {
           {import.meta.env.DEV && (
             <span className="environment">Development</span>
           )}
-          {state.status === 'signed-in' && (
+          {account && (
             <>
-              <span className="account" title={state.session.user.email}>
-                {state.session.user.displayName}
+              <span className="account" title={account.user.email}>
+                {account.user.displayName}
               </span>
-              <button
-                type="button"
-                onClick={() => void signOut()}
-                disabled={signingOut}
-              >
+              <button type="button" onClick={account.signOut}>
                 Sign out
               </button>
             </>
           )}
         </div>
       </header>
+      {children}
+    </main>
+  );
+}
 
-      {state.status === 'loading' && (
-        <p className="detail" role="status">
-          Checking your session…
-        </p>
-      )}
-      {state.status === 'signed-out' && (
-        <SignInPage controller={controller} notice={state.notice} />
-      )}
-      {state.status === 'signed-in' && screen.name === 'projects' && (
+function Workspace({
+  user,
+  controller,
+}: {
+  user: SessionSummary['user'];
+  controller: AuthController;
+}) {
+  const [screen, setScreen] = useState<Screen>({ name: 'projects' });
+
+  return (
+    <AppShell
+      wide={screen.name === 'live-status'}
+      account={{ user, signOut: () => void controller.signOut() }}
+    >
+      {screen.name === 'projects' && (
         <ProjectsPage
           controller={controller}
           onOpen={(summary) => setScreen({ name: 'meetings', summary })}
         />
       )}
-      {state.status === 'signed-in' && screen.name === 'meetings' && (
+      {screen.name === 'meetings' && (
         <MeetingsPage
           controller={controller}
           summary={screen.summary}
@@ -91,7 +117,7 @@ export function App() {
           }
         />
       )}
-      {state.status === 'signed-in' && screen.name === 'live-status' && (
+      {screen.name === 'live-status' && (
         <LiveStatusPage
           key={screen.meeting.id}
           controller={controller}
@@ -102,7 +128,7 @@ export function App() {
           }
         />
       )}
-      {state.status === 'signed-in' && screen.name === 'join' && (
+      {screen.name === 'join' && (
         <JoinPage
           key={screen.meeting.id}
           controller={controller}
@@ -113,6 +139,6 @@ export function App() {
           }
         />
       )}
-    </main>
+    </AppShell>
   );
 }

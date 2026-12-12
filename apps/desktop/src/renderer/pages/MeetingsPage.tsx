@@ -83,7 +83,9 @@ export function MeetingsPage({
       </button>
       <div className="panel-heading">
         <div>
-          <h2 id="meetings-title">{project.name}</h2>
+          <h2 id="meetings-title">
+            <bdi dir="auto">{project.name}</bdi>
+          </h2>
           <p className="detail">
             Your role: {role ? roleLabels[role] : 'unavailable'}
           </p>
@@ -119,7 +121,9 @@ export function MeetingsPage({
         <ul className="item-list">
           {list.items.map((meeting) => (
             <li key={meeting.id} className="item static">
-              <span className="item-title">{meeting.title}</span>
+              <span className="item-title">
+                <bdi dir="auto">{meeting.title}</bdi>
+              </span>
               <span className="item-meta">
                 <span className="badge" data-meeting-status={meeting.status}>
                   {meetingStatusLabels[meeting.status]}
