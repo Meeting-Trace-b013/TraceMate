@@ -258,18 +258,49 @@ describe('application shell', () => {
     );
     await click(longName);
     expect(heading()).toBe(longName);
-    for (const scope of [
-      query('#workspace-project-name'),
-      breadcrumbs()?.querySelector('[aria-current="page"]'),
-      query('h1'),
-    ]) {
+    for (const scope of [query('#workspace-project-name'), query('h1')]) {
       const isolated = scope?.querySelector('bdi');
       expect(isolated?.getAttribute('dir')).toBe('auto');
       expect(isolated?.textContent).toBe(longName);
     }
+    // The breadcrumb isolates the name on its own truncating box.
+    const crumb = breadcrumbs()?.querySelector('[aria-current="page"]');
+    expect(crumb?.getAttribute('dir')).toBe('auto');
+    expect(crumb?.textContent).toBe(longName);
     expect(query('#workspace-project-name')?.getAttribute('title')).toBe(
       longName,
     );
+  });
+
+  it('truncates Arabic-first breadcrumbs at their logical end', async () => {
+    // A truncating box clips at the end of its own base direction. With the
+    // name in a nested <bdi>, dir="auto" on the box skipped that text and the
+    // box stayed LTR, so in Electron an Arabic-first name lost its beginning
+    // and showed only its Latin tail. The box itself must detect the name.
+    const longTitle = `مراجعة المقابلات · ${'Interview'.repeat(10)}`;
+    await start(
+      bridge({
+        projects: [{ project: project({ name: longName }), role: 'owner' }],
+        meetings: [meeting({ title: longTitle })],
+      }),
+    );
+    await click(longName);
+    const current = breadcrumbs()?.querySelector('[aria-current="page"]');
+    expect(current?.getAttribute('dir')).toBe('auto');
+
+    await click('Join');
+    expect(heading()).toBe(longTitle);
+    const items = [...breadcrumbs()!.querySelectorAll('li > *')];
+    expect(items.map((item) => item.getAttribute('title'))).toEqual([
+      null,
+      longName,
+      longTitle,
+    ]);
+    for (const item of items.slice(1)) {
+      expect(item.getAttribute('dir')).toBe('auto');
+      // dir="auto" ignores text inside descendants that set a direction.
+      expect(item.querySelector('bdi, [dir]')).toBeNull();
+    }
   });
 
   it('reports an unreachable server in the bar and checks again on request', async () => {

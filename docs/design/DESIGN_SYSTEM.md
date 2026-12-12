@@ -40,7 +40,7 @@ Controls use `--control-height` (36 px) and `--control-compact` (32 px). Focus u
 
 ## Type, spacing and density
 
-Use `system-ui, "Segoe UI", sans-serif` with platform fallback for Arabic. The native text feel and glyph coverage are intentional. Verify Arabic and English titles in the same list. Use logical CSS properties, consider `dir="auto"` for user-authored titles and isolate embedded timestamps or Latin identifiers where needed. Set text in `rem`, preserve zoom, and use tabular numerals for timers and aligned time columns.
+Use `system-ui, "Segoe UI", sans-serif` with platform fallback for Arabic. The native text feel and glyph coverage are intentional. Verify Arabic and English titles in the same list. Use logical CSS properties, consider `dir="auto"` for user-authored titles and isolate embedded timestamps or Latin identifiers where needed. When a single line of user-authored text is truncated with an ellipsis, put `dir="auto"` on the truncating element itself and keep the text directly inside it. `dir="auto"` skips text in a nested `<bdi>` or `[dir]` element, so the box would stay LTR and clip the beginning of an Arabic-first title ([FE-03](FE-03-SHELL.md#fourth-session-electron-verification)). Set text in `rem`, preserve zoom, and use tabular numerals for timers and aligned time columns.
 
 | Role                           | Size / line height | Weight  |
 | ------------------------------ | ------------------ | ------- |

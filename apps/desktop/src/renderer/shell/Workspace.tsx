@@ -238,6 +238,10 @@ export function Workspace({
         >
           {summary && (
             <nav className="workspace-breadcrumbs" aria-label="Breadcrumb">
+              {/* Each truncated name sets dir="auto" on its own box, which also
+                  isolates it. A nested <bdi> would hide the text from that
+                  detection and leave the box LTR, so an Arabic-first name
+                  would lose its beginning to the ellipsis. */}
               <ol>
                 <li>
                   <button
@@ -251,25 +255,28 @@ export function Workspace({
                   {meeting ? (
                     <button
                       type="button"
+                      dir="auto"
                       title={summary.project.name}
                       onClick={() => openProject(summary)}
                     >
-                      <bdi dir="auto">{summary.project.name}</bdi>
+                      {summary.project.name}
                     </button>
                   ) : (
-                    <span aria-current="page" title={summary.project.name}>
-                      <bdi dir="auto">{summary.project.name}</bdi>
+                    <span
+                      aria-current="page"
+                      dir="auto"
+                      title={summary.project.name}
+                    >
+                      {summary.project.name}
                     </span>
                   )}
                 </li>
                 {meeting && (
                   <li>
-                    <span aria-current="page" title={meeting.title}>
-                      {screen.name === 'live-status' ? (
-                        'Live status'
-                      ) : (
-                        <bdi dir="auto">{meeting.title}</bdi>
-                      )}
+                    <span aria-current="page" dir="auto" title={meeting.title}>
+                      {screen.name === 'live-status'
+                        ? 'Live status'
+                        : meeting.title}
                     </span>
                   </li>
                 )}
