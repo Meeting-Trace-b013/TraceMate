@@ -80,6 +80,10 @@ For visible renderer changes, compare before and after screenshots from the runn
 
 The root Vitest suite mounts the real desktop app with fake IPC and exercises revocation followed by sign-in to a second account, explicit sign-out with live status open, and late replies from a closed session. Component tests check that both consent choices use equivalent, keyboard-operable controls. The [Electron acceptance smoke](../scripts/acceptance/electron-smoke.mjs) asserts that the long project name fits emulated 360 px and 180 px content viewports. For native Electron verification, compare the two decisions at the default window and follow the keyboard order through notice, app choice and the decisions. Open a project from a list containing a valid 97-character unbroken name at the 360 × 440 window minimum and repeat at 200% zoom. The document must fit the viewport width. [Results and scope](design/FE-01-AUDIT.md#fe-011--fix-verification)
 
+### FE-02 design foundations
+
+The root suite checks button activation and loading semantics, form labels and field errors, accessible status messages, modal focus return, tooltip dismissal, showcase interactions and semantic token contrast. Review the development showcase in the native Electron window at minimum, default and large sizes. Repeat at 200% zoom and with reduced motion. Check named controls, focus order, dialogs and pressing Escape, and edit a title that mixes Arabic and English. [Commands and recorded results](design/FE-02-VERIFICATION.md)
+
 ## Desktop sign-in and join manual check
 
 Routine CI exercises the desktop account service, IPC checks and screens with a scripted API. Run this check against a real local API before reporting the Electron flow as verified. Record the OS version, TraceMate revision and date. Prerequisites: `npm run infra:up`, `npm run db:migrate` and a graphical desktop session.
