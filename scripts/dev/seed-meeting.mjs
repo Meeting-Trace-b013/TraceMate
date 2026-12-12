@@ -6,6 +6,7 @@
 //
 //   node scripts/dev/seed-meeting.mjs [--api http://127.0.0.1:3000]
 //     [--leave-unsealed]   leave the second participant's manifest unsealed
+//     [--leave-missing]    the second participant consents but records nothing
 //
 // Needs the built workspace packages (`npm run build:packages`). The audio is
 // a generated sine wave. No real audio, transcript or credential is involved.
@@ -17,6 +18,7 @@ import { encodeFlac } from '@tracemate/shared';
 
 const args = process.argv.slice(2);
 const leaveUnsealed = args.includes('--leave-unsealed');
+const leaveMissing = args.includes('--leave-missing');
 const apiFlag = args.indexOf('--api');
 const address =
   (apiFlag >= 0 ? args[apiFlag + 1] : undefined) ?? 'http://127.0.0.1:3000';
@@ -81,7 +83,7 @@ function tone(sequence) {
   return Buffer.from(encodeFlac(samples, { sampleRate }));
 }
 
-async function record(meetingPath, who) {
+async function record(meetingPath, who, { openSession = true } = {}) {
   const participant = await call('PUT', `${meetingPath}/participants/me`, 201, {
     token: who.token,
     body: { conferenceApp: 'teams' },
@@ -98,6 +100,7 @@ async function record(meetingPath, who) {
       body: { decision: 'granted', noticeVersion: notice.version },
     },
   );
+  if (!openSession) return { participant };
   const session = await call(
     'POST',
     `/participants/${participant.id}/recording-sessions`,
@@ -165,13 +168,15 @@ await call('PATCH', meetingPath, 200, {
 });
 
 const first = await record(meetingPath, leader);
-const second = await record(meetingPath, member);
+const second = await record(meetingPath, member, {
+  openSession: !leaveMissing,
+});
 // A chunk may not end after the server clock.
 await new Promise((resolve) => setTimeout(resolve, chunkCount * chunkMs + 300));
 await upload(first.session, leader);
-await upload(second.session, member);
+if (second.session) await upload(second.session, member);
 await seal(first.session, leader);
-if (!leaveUnsealed) await seal(second.session, member);
+if (second.session && !leaveUnsealed) await seal(second.session, member);
 await call('PATCH', meetingPath, 200, {
   token: leader.token,
   body: { status: 'ended' },
@@ -186,7 +191,8 @@ console.log(
       meetingId: meeting.id,
       leaderToken: leader.token,
       memberToken: member.token,
-      sealed: leaveUnsealed ? 'leader only' : 'both participants',
+      sealed:
+        leaveUnsealed || leaveMissing ? 'leader only' : 'both participants',
     },
     null,
     2,
