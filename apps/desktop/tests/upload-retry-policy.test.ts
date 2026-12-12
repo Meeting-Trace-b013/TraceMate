@@ -216,14 +216,14 @@ describe('sealing response classes', () => {
     [
       409,
       'recording_manifest_conflict',
-      { kind: 'session', reason: 'manifest_conflict' },
+      { kind: 'manifest', reason: 'manifest_conflict' },
     ],
-    [409, 'something_else', { kind: 'session', reason: 'rejected' }],
-    [400, 'invalid_input', { kind: 'session', reason: 'rejected' }],
-    [413, 'body_too_large', { kind: 'session', reason: 'rejected' }],
-    [415, 'unsupported_media_type', { kind: 'session', reason: 'rejected' }],
-    [422, 'anything', { kind: 'session', reason: 'rejected' }],
-    [418, undefined, { kind: 'session', reason: 'rejected' }],
+    [409, 'something_else', { kind: 'manifest', reason: 'rejected' }],
+    [400, 'invalid_input', { kind: 'manifest', reason: 'rejected' }],
+    [413, 'body_too_large', { kind: 'manifest', reason: 'rejected' }],
+    [415, 'unsupported_media_type', { kind: 'manifest', reason: 'rejected' }],
+    [422, 'anything', { kind: 'manifest', reason: 'rejected' }],
+    [418, undefined, { kind: 'manifest', reason: 'rejected' }],
   ] as const)('%s %s', (status, code, expected) => {
     expect(classifySealResponse(status, code)).toEqual(expected);
   });

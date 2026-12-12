@@ -355,8 +355,8 @@ export function createUploadManager(
     let phase: UploadPhase;
     let reason: UploadReason | null = null;
 
-    // A refused manifest has its own line. With every chunk already settled
-    // it is not also an upload that is blocked.
+    // A refused manifest has its own line. A 403 or 404 refusal blocks the
+    // session too, but with every chunk settled no upload is shown as blocked.
     if (
       session?.blockedReason &&
       (waiting > 0 || failed > 0 || seal !== 'blocked')
@@ -766,9 +766,12 @@ export function createUploadManager(
         await account.reject();
         return;
       case 'session':
-        // The audio and the queue rows stay. Neither is sent again.
+      case 'manifest':
+        // The manifest is never sent again and the audio stays. Queued chunks
+        // stop only for a refusal that would refuse them too (403, 404).
         journal.blockManifest(scope, result.reason);
-        journal.blockSession(scope, result.reason);
+        if (result.kind === 'session')
+          journal.blockSession(scope, result.reason);
         emitLog({
           event: 'seal_blocked',
           ...ids,

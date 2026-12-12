@@ -152,7 +152,7 @@ export function sealMessage(status: UploadStatus): SealMessage | null {
           reason === null || reason === 'rejected'
             ? 'The server refused to close this recording. The audio is kept.'
             : reasonCopy[reason].text,
-        next: 'Tell your project leader. They can process the meeting without your recording.',
+        next: 'Tell your project leader.',
         urgent: true,
       };
     }

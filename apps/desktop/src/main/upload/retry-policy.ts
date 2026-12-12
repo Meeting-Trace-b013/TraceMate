@@ -143,16 +143,24 @@ export function classifyChunkResponse(
 }
 
 /**
+ * A refused manifest. `session` would refuse the chunks too, so it ends the
+ * upload session. `manifest` ends only the seal and uploading goes on.
+ */
+export type SealResponseClass =
+  | Exclude<ResponseClass, { kind: 'chunk' }>
+  | { kind: 'manifest'; reason: UploadReason };
+
+/**
  * Sorts a sealing (`finalization`) response. Only a sign-in problem or a
  * temporary failure is tried again. Every other refusal ends the seal.
  */
 export function classifySealResponse(
   status: number,
   code: string | undefined,
-): Exclude<ResponseClass, { kind: 'chunk' }> {
+): SealResponseClass {
   if (status === 409) {
     return {
-      kind: 'session',
+      kind: 'manifest',
       reason:
         code === 'recording_manifest_conflict'
           ? 'manifest_conflict'
@@ -162,7 +170,7 @@ export function classifySealResponse(
   // 401, 403, 404, 408, 429 and 5xx mean what they mean for a chunk.
   const result = classifyChunkResponse(status, code);
   return result.kind === 'chunk'
-    ? { kind: 'session', reason: 'rejected' }
+    ? { kind: 'manifest', reason: 'rejected' }
     : result;
 }
 

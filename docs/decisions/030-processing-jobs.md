@@ -231,7 +231,7 @@ The schema already allowed a partial job. `processing_jobs_coverage_valid` accep
 - Approve D6, the gap rule and the numbers above, or name changes.
 - Approve the part 2 numbers and rules: lease 60 s, 3 attempts, a 15 s sweep, the progress weights, the 128 KiB checkpoint limit, the three rerun rules (newest job only, `from_start` refused after a withdrawal, `analysis_only` needs the transcript) and the three new public job fields.
 - Decide whether interrupted gaps should ever block Finalize.
-- Approve the desktop sealing rules that are proposals: the gap kind mapping, sealing a session that only the upload window has closed, and blocking the upload session on a permanent refusal ([ADR 027](027-upload-queue.md#sealing-rules-proposed-here)).
+- Approve the desktop sealing rules that are proposals: the gap kind mapping, sealing a session that only the upload window has closed, and blocking only the seal, while queued chunks keep uploading, on a refusal other than 403 or 404 ([ADR 027](027-upload-queue.md#sealing-rules-proposed-here)).
 - Approve the Task 3.4 details: the `participant_omitted` reason (a contract change), the codes `invalid_omission` and `no_recordings_to_process`, the order of the checks and the order-independent idempotency digest.
 - Revisit, with [ADR 007](007-retention-deletion.md), that a later-withdrawn participant stays named in `omissions` (approved by the leader as a proposal).
 - Privacy follow-up, accepted for now by the leader: decide whether only the owner and leader should see the entries in a partial job's `omissions` (a contract change).

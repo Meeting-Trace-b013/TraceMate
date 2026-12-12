@@ -390,6 +390,7 @@ describe('sealing the recording manifest', () => {
       ['400', err(400, 'invalid_input')],
       ['413', err(413, 'body_too_large')],
       ['415', err(415, 'unsupported_media_type')],
+      ['422', err(422, 'invalid_input')],
     ])('blocks on %s for good and keeps the audio', async (name, response) => {
       const manager = await endedMeeting();
       h.api.scriptWhen(isSeal, response);
@@ -419,6 +420,10 @@ describe('sealing the recording manifest', () => {
         uploaded: 2,
         failed: 0,
       });
+      // Only a refusal that would stop chunks too ends the upload session.
+      expect((await h.journal()).session(scope)?.blockedReason).toBe(
+        name.startsWith('403') || name === '404' ? reason : null,
+      );
       for (const row of rows('recording_chunks')) {
         await expect(
           stat(
@@ -433,6 +438,97 @@ describe('sealing the recording manifest', () => {
         ).resolves.toBeTruthy();
       }
     });
+
+    /** Ends the meeting with chunks 1 and 2 still waiting when the seal goes. */
+    async function refusedWithChunksQueued(response: ApiResponse) {
+      h.api.scriptWhen(
+        (request) => request.path.endsWith('/chunks/1'),
+        err(503, 'audio_storage_unavailable'),
+      );
+      h.api.scriptWhen(isSeal, response);
+      h.state.meetingStatus = 'ended';
+      await h.record({ sessionId: sessionOne, count: 3 });
+      const manager = h.manager();
+      await manager.start();
+      await settle(() => h.api.seals().length === 1);
+      await settle(undefined, 20);
+      expect(h.api.stored()).toHaveLength(1);
+      return manager;
+    }
+
+    it.each([
+      ['409 conflict', err(409, 'recording_manifest_conflict')],
+      ['409 other', err(409, 'something_else')],
+      ['400', err(400, 'invalid_input')],
+      ['413', err(413, 'body_too_large')],
+      ['415', err(415, 'unsupported_media_type')],
+      ['422', err(422, 'invalid_input')],
+      ['418', err(418, 'teapot')],
+    ])(
+      'keeps uploading the queued chunks after %s, and never seals again',
+      async (name, response) => {
+        const sealReason =
+          name === '409 conflict' ? 'manifest_conflict' : 'rejected';
+        const manager = await refusedWithChunksQueued(response);
+        const refused = await manager.status(scopeInput);
+        expect(refused).toMatchObject({
+          seal: 'blocked',
+          sealReason,
+          uploaded: 1,
+          waiting: 2,
+          failed: 0,
+        });
+        expect(refused.phase).not.toBe('blocked');
+
+        await turn(2_000);
+        await settle(() => h.api.stored().length === 3);
+        await turn(120_000);
+        manager.hintNetworkOnline();
+        await manager.retryNow(scopeInput);
+        await turn(120_000);
+        await h.restart();
+        const next = h.manager();
+        await next.start();
+        await turn(120_000);
+
+        expect(h.api.stored().map((entry) => entry.sequence)).toEqual([
+          0, 1, 2,
+        ]);
+        expect(h.api.seals()).toHaveLength(1);
+        expect(await next.status(scopeInput)).toMatchObject({
+          seal: 'blocked',
+          sealReason,
+          phase: 'idle',
+          uploaded: 3,
+          waiting: 0,
+          failed: 0,
+        });
+        expect((await h.journal()).session(scope)?.blockedReason).toBeNull();
+        // The stored manifest still closes the recording to new audio.
+        expect(() => openSecondSession()).toThrow(SealedRecordingError);
+      },
+    );
+
+    it.each([
+      ['403', err(403, 'forbidden'), 'not_permitted'],
+      ['404', err(404, 'recording_not_found'), 'session_unknown'],
+    ])(
+      'stops the queued chunks too after %s',
+      async (_name, response, reason) => {
+        const manager = await refusedWithChunksQueued(response);
+        await turn(120_000);
+        expect(h.api.stored()).toHaveLength(1);
+        expect(await manager.status(scopeInput)).toMatchObject({
+          seal: 'blocked',
+          sealReason: reason,
+          phase: 'blocked',
+          reason,
+          uploaded: 1,
+          waiting: 0,
+          failed: 2,
+        });
+      },
+    );
 
     it('treats a 200 that does not describe this seal as not yet sealed', async () => {
       const manager = await endedMeeting();

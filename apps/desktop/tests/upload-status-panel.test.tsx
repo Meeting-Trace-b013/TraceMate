@@ -516,8 +516,8 @@ describe('closing a recording (manifest sealing)', () => {
     host.innerHTML = html(status({ ...done, seal: 'blocked', sealReason }));
     const alert = host.querySelector('.upload-seal [role="alert"]');
     expect(alert?.textContent).toContain('Could not close');
-    expect(alert?.textContent).toContain(
-      'Next step: Tell your project leader.',
+    expect(alert?.textContent).toMatch(
+      /Next step: Tell your project leader\.$/u,
     );
     expect(alert?.textContent).not.toMatch(/\d/u);
     expect(

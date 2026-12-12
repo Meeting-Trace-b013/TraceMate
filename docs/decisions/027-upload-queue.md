@@ -103,16 +103,18 @@ The request body is computed once, stored in `upload_manifests` and resent uncha
 
 ### Responses
 
-| Response                                                 | Result                                                                               |
-| -------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| 200 naming this session, `finalized` and the sent count  | Sealed.                                                                              |
-| 408, 429, 503, other 5xx, timeout, reset, offline        | The same body again after backoff. `Retry-After` is honoured.                        |
-| 200 naming anything else                                 | Treated as temporary.                                                                |
-| 401                                                      | Stop, keep the manifest, end that sign-in and resume when the same account signs in. |
-| 403 (`recording_consent_required`, quarantined or grant) | Session blocked: `consent_not_current` or `not_permitted`. No retry. Audio stays.    |
-| 404                                                      | Session blocked: `session_unknown`. No retry. Audio stays.                           |
-| 409 `recording_manifest_conflict`                        | Session blocked: `manifest_conflict`. No retry. Audio stays.                         |
-| Any other 4xx                                            | Session blocked: `rejected`. No retry. Audio stays.                                  |
+| Response                                                 | Result                                                                                                                |
+| -------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| 200 naming this session, `finalized` and the sent count  | Sealed.                                                                                                               |
+| 408, 429, 503, other 5xx, timeout, reset, offline        | The same body again after backoff. `Retry-After` is honoured.                                                         |
+| 200 naming anything else                                 | Treated as temporary.                                                                                                 |
+| 401                                                      | Stop, keep the manifest, end that sign-in and resume when the same account signs in.                                  |
+| 403 (`recording_consent_required`, quarantined or grant) | Seal and upload session blocked: `consent_not_current` or `not_permitted`. No retry. Queued chunks stop. Audio stays. |
+| 404                                                      | Seal and upload session blocked: `session_unknown`. No retry. Queued chunks stop. Audio stays.                        |
+| 409 `recording_manifest_conflict`                        | Seal blocked: `manifest_conflict`. No retry. Queued chunks keep uploading. Audio stays.                               |
+| Any other 409 or 4xx (400, 413, 415, 422 and the rest)   | Seal blocked: `rejected`. No retry. Queued chunks keep uploading. Audio stays.                                        |
+
+A 403 or 404 would refuse the chunks too, so it ends the upload session. Every other permanent refusal concerns only the manifest: the status shows the seal as blocked with its own reason, the upload is not shown as blocked and the queued chunks keep their normal retries.
 
 The server checks the meeting status and the 24-hour upload window when it accepts chunks, **not** when it seals. A manifest can therefore be sealed while chunks are still queued, and they upload afterwards if the window is open. It also means a session blocked only by `window_closed` is still sealed, so its coverage shows which chunks are missing instead of an unsealed session.
 
@@ -126,7 +128,7 @@ These need team approval:
 
 - The mapping of a user's Stop to `paused` and every other boundary to `interrupted`, and no trailing gap after a crash.
 - Sealing a session that only the upload window has closed.
-- Blocking the upload session, and so its queued chunks, when the server refuses the manifest for good.
+- After a permanent refusal other than 403 or 404, only the seal is blocked. Queued chunks keep uploading, the manifest is never sent again and the recorder still refuses to start for that participant.
 
 ### Limits
 
