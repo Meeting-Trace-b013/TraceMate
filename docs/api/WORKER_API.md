@@ -130,6 +130,8 @@ A `200` answers with the **job view**. Every state-changing route returns the sa
 }
 ```
 
+`inputCoverage` is `partial` when the leader left participants out (Task 3.4). Their sessions and chunks are not in the manifest, and reading one is `404 audio_chunk_not_found`. A worker needs no special handling and is not told who was left out.
+
 `participantId` is the identity every transcript segment must keep. Timing is the session start plus a chunk's `startOffsetMs`, with `clockUncertaintyMs` as the error bar. A capture gap is a stretch with no audio (a pause or an interruption), not an error. The audio of a chunk is read through the [checked audio route](#reading-audio). Its `sha256` and `byteLength` are what the worker must verify.
 
 ### Stage calls
@@ -371,4 +373,3 @@ if claim.status_code == 200:
 ## Not here yet
 
 - Real transcription, extraction and summaries (Tasks 3.11, 3.13 and 3.15).
-- Partial-input jobs (Task 3.4). The manifest already carries `inputCoverage`, and Task 3.2 only ever writes `complete`.

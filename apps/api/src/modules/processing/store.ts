@@ -22,6 +22,7 @@ import {
 import type { ProjectAccess } from '../projects/authorization.js';
 import { hasCapability, isProjectRole } from '../projects/capabilities.js';
 import { readMeetingCoverage } from '../recordings/coverage.js';
+import { planOmissions } from './omissions.js';
 
 type JobRow = typeof processingJobs.$inferSelect;
 
@@ -32,8 +33,8 @@ export const jobMissing = {
 
 /**
  * The public job. It never carries the internal withdrawal record, a lease,
- * a checkpoint, a fencing token or an attempt count. Task 3.2 only writes
- * complete coverage.
+ * a checkpoint, a fencing token or an attempt count. A partial job names the
+ * participants the leader left out (Task 3.4).
  */
 export function toJob(row: JobRow): ProcessingJob {
   return {
@@ -124,16 +125,23 @@ export function isStatementTimeout(error: unknown): boolean {
 }
 
 /**
- * Finalize & process. Locks the meeting row first (the upload and consent
- * order: meeting, then participant), which excludes uploads, sealing, joins and
- * consent writes. Under that lock it rechecks the caller's role and coverage,
- * then freezes the chunks and creates the queued job in one transaction.
+ * Finalize & process. Locks the meeting row first, as uploads and consent writes
+ * do, which excludes uploads, sealing, joins and consent writes. It then locks
+ * the caller's membership row and no participant row. Under those locks it
+ * rechecks the caller's role and coverage, then freezes the chunks and creates
+ * the queued job in one transaction.
+ *
+ * The meeting lock is enough for the coverage: uploads, sealing, joins, consent
+ * changes and withdrawals all take that row first and wait on it. The named
+ * participants are therefore judged against the coverage that is frozen
+ * (Task 3.4). Their sessions never enter the job inputs.
  */
 export function requestProcessing(
   database: ApiDatabase,
   meetingId: string,
   access: ProjectAccess,
   key: string,
+  omitParticipantIds: readonly string[] = [],
 ) {
   let meeting: typeof meetings.$inferSelect | undefined;
   return runIdempotent<ProcessingJob>(
@@ -143,8 +151,11 @@ export function requestProcessing(
       operation: 'requestProcessing',
       resource: meetingId,
       key,
-      // The request has no body, so the digest is fixed.
-      digest: digestRequest(null),
+      // Without omissions the digest is the one a request with no body has
+      // always had, so keys stored before Task 3.4 still replay.
+      digest: digestRequest(
+        omitParticipantIds.length ? { omitParticipantIds } : null,
+      ),
     },
     async (tx) => {
       if (!meeting) throw new Error('Meeting was not locked.');
@@ -166,22 +177,45 @@ export function requestProcessing(
           'End the meeting before finalizing.',
         );
       const coverage = await readMeetingCoverage(tx, meeting, false);
-      if (!coverage.eligibleForFinalization)
-        return failure(
+      const incomplete = () =>
+        failure(
           409,
           'recordings_incomplete',
           'Every expected recording must be complete before processing.',
           { coverage },
         );
+      // With nobody named, the gate is the one from before Task 3.4.
+      if (!omitParticipantIds.length && !coverage.eligibleForFinalization)
+        return incomplete();
+      const plan = planOmissions(
+        coverage.expectedParticipants,
+        omitParticipantIds,
+      );
+      if (plan.kind === 'invalid_omission')
+        return failure(
+          409,
+          'invalid_omission',
+          'A named participant cannot be left out. Read the recording coverage again.',
+        );
+      if (plan.kind === 'recordings_incomplete') return incomplete();
+      if (plan.kind === 'no_recordings_to_process')
+        return failure(
+          409,
+          'no_recordings_to_process',
+          'At least one complete recording is needed for processing.',
+        );
 
+      const { sessionIds, omissions } = plan;
       const [job] = await tx
         .insert(processingJobs)
-        .values({ meetingId, requestedBy: access.userId })
+        .values({
+          meetingId,
+          requestedBy: access.userId,
+          inputCoverage: omissions.length ? 'partial' : 'complete',
+          omissions,
+        })
         .returning();
       if (!job) throw new Error('Job insert returned no row.');
-      const sessionIds = coverage.expectedParticipants.flatMap(({ sessions }) =>
-        sessions.map(({ sessionId }) => sessionId),
-      );
       // The snapshot copies what alignment needs, so later edits to a session
       // cannot change what a job sees.
       await tx.insert(jobInputSessions).select(

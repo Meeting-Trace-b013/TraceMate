@@ -2552,6 +2552,462 @@ leftovers: containers 0, scratch folder False, worker logs 0
 
 **Expect:** The container stops (it removes itself), the database is dropped, the image is untagged and `leftovers: containers 0, scratch folder False, worker logs 0`.
 
+## Partial finalize (Task 3.4)
+
+[ADR 030](decisions/030-processing-jobs.md#partial-finalize-task-34) records the design. Status: **implemented and verified by automated tests and by the PowerShell steps below on one Windows laptop.** Not verified: any real speech or extraction worker (the fake worker does no speech or language work), a desktop screen (none exists and the desktop does not call Finalize), two laptops, macOS and hosted CI (the Actions minutes limit has ended). The `participant_omitted` reason and the other details marked proposed in the ADR await team approval.
+
+### Automated checks
+
+| File                                                                                            | New tests | Covers                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| ----------------------------------------------------------------------------------------------- | --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [omissions.test.ts](../apps/api/tests/omissions.test.ts)                                        | 14        | The body rules (no body, `{}`, empty list, 50 and 51 IDs, duplicates in any case, malformed shapes), every omission reason including the three `participant_omitted` cases, and the order of the refusals.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| [processing.integration.ts](../apps/api/tests/processing.integration.ts) (`test:db`)            | 25        | Live HTTP on disposable PostgreSQL: a complete meeting unchanged; each reason; all sessions of a participant left out; one identical `invalid_omission` for a complete, unknown, foreign, declined, pending or withdrawn ID; partly named and fully named meetings; malformed bodies; permissions; replay, another body and a released key; a participant finishing between the coverage read and the write; a seal and a withdrawal on both sides of the write; a withdrawn participant never named; two concurrent Finalize requests; the job and latest reads; the meeting end and an earlier job answered before the omissions; the sign-in and role judged before the body is read, invalid JSON included. |
+| [worker-api.integration.ts](../apps/api/tests/worker-api.integration.ts) (`test:db`)            | 1         | The worker manifest lists only the included session, and the three rerun modes keep the coverage, the omissions and the same inputs, also after the left-out participant withdraws.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| [worker-audio.integration.ts](../apps/api/tests/worker-audio.integration.ts) (`test:db`, Linux) | 1         | With real uploads, every chunk of a left-out participant is `404 audio_chunk_not_found`, their sealed session included, while the other participant's bytes are served.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| [openapi.test.ts](../apps/api/tests/openapi.test.ts)                                            | 1         | The request schema and the list of omission reasons.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+
+One existing assertion changed with intentional behavior: the OpenAPI test required Finalize to have no request body, and now requires an optional one. No other existing test changed.
+
+The race tests do not depend on timing. A second database client holds one row lock, the test waits until `pg_stat_activity` shows the requests blocked, and only then releases it. To pause Finalize after it has the meeting row, the client locks the caller's membership row. To pause a seal or a withdrawal there, it locks the participant row.
+
+### Local verification instead of CI
+
+Run on 2026-12-12 on Windows 11 with Node 24 and PostgreSQL 17 in Docker on host port 5433.
+
+The results below are for the branch after `dev` was merged into it (with the FE-02 desktop design work). `npm run build:packages`, `npm run typecheck`, `npm run lint`, `npm run format:check` and `npm run build` passed. `npm test` passed (86 files, 1,552 tests passed, 3 skipped), and the OpenAPI test alone passed 39 of 39.
+
+`npm run test:db` ran one file at a time in a Linux container (the API image with Node 24 and FFmpeg, `npm ci` inside, PostgreSQL on the host), at default timeouts: all 229 tests passed in 411 s (`processing` 57, `projects` 49, `worker-api` 46, `worker-audio` 21, `recordings` 19, `database` 16, `presence` 13, `meetings` 8). That is the 202 of Task 3.2 plus 27 new database tests. Before the merge, one full run passed 229 of 229, and two full runs before the review changes (the restored `eligibleForFinalization` check on the empty-list path and two more tests) passed 227 of 227. The Python tests did not run, because no worker code changed. Hosted CI has not run.
+
+### Manual Windows steps
+
+Written for Windows PowerShell 5.1 and run on 2026-12-12 with PowerShell 5.1.26100.10248 and Docker Desktop. The commands below ran as one saved script with a marker line before each step, so each output block is real output, and the pacing of a person between steps is untested. The first run had a mistake in step 9 of the script itself (it read `id` instead of `participant.id` from the own-attendance read); it was corrected and the whole walkthrough ran again from a clean start, which is the run shown. It was run by the author of the change, not by a second person. IDs differ on every run. The walkthrough ran once more on 2026-12-13, on the merged branch, with the commands taken from this section. Every step matched its **Expect** text. The outputs of steps 1 to 3, 5, 6, 9, 11 and 12 were identical and step 4 differed only in IDs. The outputs of steps 7, 8 and 10 differed only in which progress values the polling caught and in the order of two participant lines, so those three blocks now show this later run.
+
+Run every step in one PowerShell 5.1 window opened in the repository root. The Compose PostgreSQL from `npm run infra:up` (container `tracemate-postgres-1`, host port 5433) must be running, and ports 3300 and 3301 must be free.
+
+1. **Build and start a throwaway API with the worker listener.** It uses its own database, a memory-backed audio folder and a lease of 15 seconds. The worker port is published on loopback for this check only; a real deployment never publishes it. If the database exists from an earlier attempt, drop it first, because it remembers the audio volume of that container.
+
+   ```powershell
+   npm run build:packages | Out-Null
+   docker build -q -f apps/api/Dockerfile -t tracemate-api:pr34-check . | Out-Null
+   docker exec tracemate-postgres-1 psql -U tracemate -d postgres -c "CREATE DATABASE tracemate_pr34_check"
+   $secret = [guid]::NewGuid().ToString("N") + [guid]::NewGuid().ToString("N")
+   $env:WORKER_API_TOKEN = [guid]::NewGuid().ToString("N") + [guid]::NewGuid().ToString("N")
+   docker run -d --rm --name tm-pr34-api -p 127.0.0.1:3300:3000 -p 127.0.0.1:3301:3001 --tmpfs "/var/lib/tracemate/audio:uid=1000,gid=1000,mode=700" -e NODE_ENV=production -e API_HOST=0.0.0.0 -e API_PORT=3000 -e "DATABASE_URL=postgresql://tracemate:tracemate_local@host.docker.internal:5433/tracemate_pr34_check" -e API_AUDIO_STORAGE_DIRECTORY=/var/lib/tracemate/audio -e "JWT_SECRET=$secret" -e "WORKER_API_TOKEN=$($env:WORKER_API_TOKEN)" -e WORKER_API_HOST=0.0.0.0 -e WORKER_API_PORT=3001 -e WORKER_API_LEASE_SECONDS=15 tracemate-api:pr34-check sh -c "node dist/db/migrate-cli.js && node dist/index.js" | Out-Null
+   Start-Sleep -Seconds 8
+   "health: $((Invoke-RestMethod http://127.0.0.1:3300/api/v1/health).status)"
+   "migrations: $(docker exec tracemate-postgres-1 psql -U tracemate -d tracemate_pr34_check -t -A -c 'select count(*) from drizzle.__drizzle_migrations')"
+   ```
+
+   Output of the run:
+
+   ```text
+   CREATE DATABASE
+   health: ok
+   migrations: 9
+   ```
+
+   **Expect:** `CREATE DATABASE`, `health: ok` and `migrations: 9`. Task 3.4 adds no migration.
+
+2. **Define the helpers.** `Call` talks to the public API and prints `HTTP <status> <body>` for an error answer. `Omit` writes the request body, `Finalize` sends it, and `ShowCoverage` and `ShowJob` print the parts that matter. `RunWorker` starts the development fake worker, `Watch` prints each status change and `Probe` reads one chunk as the worker.
+
+   ```powershell
+   $Api = "http://127.0.0.1:3300"; $Worker = "http://127.0.0.1:3301"
+   $Scratch = Join-Path $env:TEMP ("tm-pr34-" + [guid]::NewGuid().ToString("N"))
+   New-Item -ItemType Directory -Path $Scratch | Out-Null
+   function Call($Method, $Path, $Token, $Body, $Key) {
+     $headers = @{}
+     if ($Token) { $headers["Authorization"] = "Bearer $Token" }
+     if ($Key) { $headers["Idempotency-Key"] = $Key }
+     $request = @{ Method = $Method; Uri = "$Api$Path"; Headers = $headers; UseBasicParsing = $true }
+     if ($null -ne $Body) {
+       if ($Body -is [string]) { $request.Body = $Body } else { $request.Body = ($Body | ConvertTo-Json -Compress -Depth 8) }
+       $request.ContentType = "application/json"
+     }
+     try { Invoke-RestMethod @request }
+     catch { Write-Host "HTTP $([int]$_.Exception.Response.StatusCode) $($_.ErrorDetails.Message)" -ForegroundColor Yellow }
+   }
+   function NewKey { [guid]::NewGuid().ToString() }
+   function Omit($Ids) { '{"omitParticipantIds":[' + (($Ids | ForEach-Object { '"' + $_ + '"' }) -join ",") + ']}' }
+   function Finalize($S, $Body, $Token, $Key) {
+     if (-not $Token) { $Token = $S.leaderToken }
+     if (-not $Key) { $Key = NewKey }
+     Call POST "/api/v1/meetings/$($S.meetingId)/processing-jobs" $Token $Body $Key
+   }
+   function Coverage($S) { Call GET "/api/v1/meetings/$($S.meetingId)/recording-coverage" $S.leaderToken }
+   function ShowCoverage($C) {
+     "eligible for complete finalize: $($C.eligibleForFinalization)"
+     foreach ($p in $C.expectedParticipants) { "participant $($p.uploadStatus): $(@($p.sessions).Count) session(s)" }
+   }
+   function ShowJob($J) {
+     "job: $($J.status) $($J.progressPercent)%; coverage $($J.inputCoverage); omissions $(@($J.omissions).Count)"
+     foreach ($o in $J.omissions) { "  omitted: reason $($o.reason); session is null: $($null -eq $o.sessionId)" }
+   }
+   function Watch($JobId, $Token, $Seconds) {
+     $last = ""; $end = (Get-Date).AddSeconds($Seconds)
+     while ((Get-Date) -lt $end) {
+       $j = Call GET "/api/v1/processing-jobs/$JobId" $Token
+       $line = "{0,-14} {1,3}%" -f $j.status, $j.progressPercent
+       if ($line -ne $last) { Write-Host $line; $last = $line }
+       if (@("succeeded", "failed") -contains $j.status) { return $j }
+       Start-Sleep -Milliseconds 400
+     }
+     Write-Host "timed out" -ForegroundColor Red
+   }
+   function RunWorker($Options) {
+     $out = Join-Path $Scratch ([guid]::NewGuid().ToString("N") + ".log")
+     $calls = $out + ".calls"
+     $arguments = @("scripts/dev/fake-worker.mjs", "--url", $Worker, "--stage-delay-ms", "300", "--steps", "1", "--wait-seconds", "10", "--call-log", $calls) + $Options
+     $p = Start-Process node -ArgumentList $arguments -NoNewWindow -PassThru -RedirectStandardOutput $out
+     $null = $p.Handle
+     [pscustomobject]@{ Process = $p; Log = $out; Calls = $calls }
+   }
+   function Stages($Run) {
+     (Get-Content $Run.Calls | ConvertFrom-Json | Where-Object { $_.route -like "*/start" } | ForEach-Object { $_.stage }) -join " "
+   }
+   function Probe($Label, $JobId, $SessionId, $Sequence, $Headers) {
+     try { $x = Invoke-WebRequest -Uri "$Worker/internal/v1/processing/jobs/$JobId/audio/$SessionId/$Sequence" -Headers $Headers -UseBasicParsing; "${Label}: HTTP $([int]$x.StatusCode), $($x.RawContentLength) bytes" }
+     catch { "${Label}: HTTP $([int]$_.Exception.Response.StatusCode) $($_.ErrorDetails.Message)" }
+   }
+   "helpers defined: $(Test-Path $Scratch)"
+   ```
+
+   Output of the run:
+
+   ```text
+   helpers defined: True
+   ```
+
+   **Expect:** `helpers defined: True`.
+
+3. **Seed a meeting in which one recording is uploaded and never sealed.** The leader's recording is complete. The member uploaded three chunks and did not seal the manifest.
+
+   ```powershell
+   $A = node scripts/dev/seed-meeting.mjs --api $Api --leave-unsealed | ConvertFrom-Json
+   $covA = Coverage $A
+   ShowCoverage $covA
+   $done = $covA.expectedParticipants | Where-Object { $_.uploadStatus -eq "complete" }
+   $late = $covA.expectedParticipants | Where-Object { $_.uploadStatus -eq "incomplete" }
+   $lateSession = $late.sessions[0].sessionId
+   "the incomplete participant uploaded $($late.sessions[0].receivedChunkCount) chunks and never sealed"
+   ```
+
+   Output of the run:
+
+   ```text
+   eligible for complete finalize: False
+   participant incomplete: 1 session(s)
+   participant complete: 1 session(s)
+   the incomplete participant uploaded 3 chunks and never sealed
+   ```
+
+   **Expect:** `eligible for complete finalize: False`, one `incomplete` and one `complete` participant, and 3 uploaded chunks. The two participant lines can come in either order, because they are sorted by random IDs.
+
+4. **Refusals before any job exists.** Finalize without names blocks as before. A complete participant and an unknown ID get the same answer. A duplicate is malformed and a member has no right.
+
+   ```powershell
+   "--- no names"
+   Finalize $A "{}" | Out-Null
+   "--- a complete participant"
+   Finalize $A (Omit @($done.participantId))
+   "--- an ID nobody has"
+   Finalize $A (Omit @([guid]::NewGuid().ToString()))
+   "--- the same ID twice"
+   Finalize $A (Omit @($late.participantId, $late.participantId))
+   "--- a member asks"
+   Finalize $A (Omit @($late.participantId)) $A.memberToken
+   "--- jobs created so far"
+   Call GET "/api/v1/meetings/$($A.meetingId)/processing-jobs/latest" $A.leaderToken
+   ```
+
+   Output of the run:
+
+   ```text
+   --- no names
+   HTTP 409 {"error":"Conflict","message":"Every expected recording must be complete before processing.","code":"recordings_incomplete","coverage":{"meetingId":"7555d076-a497-4bc1-ae1c-41641469ce47","meetingStatus":"ended","expectedParticipants":[{"participantId":"13d6c56d-a81f-446c-b483-92775a95466a","uploadStatus":"incomplete","sessions":[{"sessionId":"3dde82c5-0def-4b75-b043-1db064f56b9d","receivedChunkCount":3,"uploadStatus":"incomplete","expectedChunkCount":null,"missingSequenceRanges":[]}]},{"participantId":"a5148879-c502-4249-beef-9134a95687d5","uploadStatus":"complete","sessions":[{"sessionId":"e1bf6ebc-e200-4085-8581-bc76c77e16a5","receivedChunkCount":3,"uploadStatus":"complete","expectedChunkCount":3,"missingSequenceRanges":[]}]}],"uploadReady":false,"eligibleForFinalization":false}}
+   --- a complete participant
+   HTTP 409 {"error":"Conflict","message":"A named participant cannot be left out. Read the recording coverage again.","code":"invalid_omission"}
+   --- an ID nobody has
+   HTTP 409 {"error":"Conflict","message":"A named participant cannot be left out. Read the recording coverage again.","code":"invalid_omission"}
+   --- the same ID twice
+   HTTP 400 {"error":"Bad Request","message":"Send no body, {} or {\"omitParticipantIds\": [...]} with up to 50 distinct participant IDs.","code":"invalid_input"}
+   --- a member asks
+   HTTP 403 {"error":"Forbidden","message":"Your project role does not allow this action.","code":"forbidden"}
+   --- jobs created so far
+   HTTP 404 {"error":"Not Found","message":"Processing job not found.","code":"processing_job_not_found"}
+   ```
+
+   **Expect:** HTTP 409 `recordings_incomplete` with the coverage, two identical HTTP 409 `invalid_omission` answers, HTTP 400 `invalid_input`, HTTP 403 `forbidden`, and HTTP 404 `processing_job_not_found` because nothing was created.
+
+5. **Finalize and leave the member out.** This also replays the key, reuses it with another body and reads the job as a member.
+
+   ```powershell
+   $key = NewKey
+   $job = Finalize $A (Omit @($late.participantId)) $null $key
+   ShowJob $job
+   "names the incomplete participant and their session: $($job.omissions[0].participantId -eq $late.participantId -and $job.omissions[0].sessionId -eq $lateSession)"
+   "same job on replay: $((Finalize $A (Omit @($late.participantId)) $null $key).id -eq $job.id)"
+   "--- the same key, another body"
+   Finalize $A "{}" $null $key
+   "--- another key"
+   Finalize $A (Omit @($late.participantId))
+   "--- a member reads the job"
+   ShowJob (Call GET "/api/v1/processing-jobs/$($job.id)" $A.memberToken)
+   "latest is the same job: $((Call GET "/api/v1/meetings/$($A.meetingId)/processing-jobs/latest" $A.memberToken).id -eq $job.id)"
+   ```
+
+   Output of the run:
+
+   ```text
+   job: queued 0%; coverage partial; omissions 1
+     omitted: reason unfinished_session; session is null: False
+   names the incomplete participant and their session: True
+   same job on replay: True
+   --- the same key, another body
+   HTTP 409 {"error":"Conflict","message":"The Idempotency-Key was already used with a different request.","code":"idempotency_key_conflict"}
+   --- another key
+   HTTP 409 {"error":"Conflict","message":"Processing was already requested for this meeting.","code":"processing_already_requested"}
+   --- a member reads the job
+   job: queued 0%; coverage partial; omissions 1
+     omitted: reason unfinished_session; session is null: False
+   latest is the same job: True
+   ```
+
+   **Expect:** A `queued` job with `coverage partial` and one `unfinished_session` omission, two `True` lines, HTTP 409 `idempotency_key_conflict`, HTTP 409 `processing_already_requested`, and the same job read by the member.
+
+6. **A worker cannot read the left-out audio.** Claim the job by hand and read it. **Paste this step as one block**: the lease is 15 seconds.
+
+   ```powershell
+   $auth = @{ Authorization = "Bearer $($env:WORKER_API_TOKEN)" }
+   $claim = Invoke-RestMethod -Method Post -Uri "$Worker/internal/v1/processing/claims" -Headers $auth -ContentType "application/json" -Body '{"workerId":"by-hand"}' -UseBasicParsing
+   $mine = @{ Authorization = $auth.Authorization; "X-Worker-Id" = "by-hand"; "X-Fencing-Token" = [string]$claim.fencingToken }
+   $manifest = Invoke-RestMethod -Uri "$Worker/internal/v1/processing/jobs/$($job.id)/manifest" -Headers $mine -UseBasicParsing
+   "claimed this job: $($claim.jobId -eq $job.id)"
+   "manifest: coverage $($manifest.inputCoverage); $(@($manifest.sessions).Count) session; $(@($manifest.chunks).Count) chunks"
+   "left-out session in the manifest: $(@($manifest.sessions.sessionId) -contains $lateSession)"
+   Probe "included chunk" $job.id $manifest.sessions[0].sessionId 0 $mine
+   Probe "left-out chunk 0" $job.id $lateSession 0 $mine
+   Probe "left-out chunk 2" $job.id $lateSession 2 $mine
+   "left-out receipts in the database: $(docker exec tracemate-postgres-1 psql -U tracemate -d tracemate_pr34_check -t -A -c "select count(*) from audio_chunks where session_id = '$lateSession'")"
+   ```
+
+   Output of the run:
+
+   ```text
+   claimed this job: True
+   manifest: coverage partial; 1 session; 3 chunks
+   left-out session in the manifest: False
+   included chunk: HTTP 200, 1955 bytes
+   left-out chunk 0: HTTP 404 {"error":"Not Found","message":"Audio chunk not found.","code":"audio_chunk_not_found"}
+   left-out chunk 2: HTTP 404 {"error":"Not Found","message":"Audio chunk not found.","code":"audio_chunk_not_found"}
+   left-out receipts in the database: 3
+   ```
+
+   **Expect:** A manifest with `coverage partial`, 1 session and 3 chunks, without the left-out session. The included chunk is served. Both reads of the left-out chunks are HTTP 404 `audio_chunk_not_found`, although their 3 receipts are still in the database.
+
+7. **The fake worker runs the partial job to success.** It uses the worker ID of the hand claim, so it takes the same claim. If the lease has ended it claims the job again.
+
+   ```powershell
+   $run = RunWorker @("--worker-id", "by-hand")
+   $null = Watch $job.id $A.leaderToken 60
+   $run.Process.WaitForExit()
+   "worker exit code: $($run.Process.ExitCode); stages started: $(Stages $run)"
+   Get-Content $run.Log | Where-Object { $_ -like "*chunk entries*" } | ForEach-Object { $_ -replace '^\[[^\]]*\] ', '' }
+   ShowJob (Call GET "/api/v1/processing-jobs/$($job.id)" $A.leaderToken)
+   ```
+
+   Output of the run:
+
+   ```text
+   queued           0%
+   preparing        0%
+   transcribing     5%
+   synchronizing   50%
+   extracting      60%
+   summarizing     85%
+   validating      95%
+   succeeded      100%
+   worker exit code: 0; stages started: preparing transcribing synchronizing extracting summarizing validating
+   Read 3 chunk entries in 1 sessions and 0 checkpoints.
+   job: succeeded 100%; coverage partial; omissions 1
+     omitted: reason unfinished_session; session is null: False
+   ```
+
+   **Expect:** The status passes through the stages to `succeeded 100%` (which lines appear depends on the polling), exit code 0, all six stages, 3 chunk entries in 1 session, and the job still `partial`.
+
+8. **A late upload stays out, in all three rerun modes.** The member seals the manifest after the job exists. Then `analysis_only` reruns the analysis, `from_start` is made to fail at transcribing, and `resume_from_checkpoint` finishes it.
+
+   ```powershell
+   $seal = '{"expectedChunkCount":3,"captureGaps":[],"clockSamples":[]}'
+   "late seal: $((Call PUT "/api/v1/recording-sessions/$lateSession/finalization" $A.memberToken $seal).session.status)"
+   ShowCoverage (Coverage $A)
+   "--- analysis_only"
+   $r1 = Call POST "/api/v1/processing-jobs/$($job.id)/reruns" $A.leaderToken @{ mode = "analysis_only" } (NewKey)
+   $run = RunWorker @()
+   $null = Watch $r1.id $A.leaderToken 60
+   $run.Process.WaitForExit()
+   ShowJob (Call GET "/api/v1/processing-jobs/$($r1.id)" $A.leaderToken)
+   "--- from_start, failing at transcribing"
+   $r2 = Call POST "/api/v1/processing-jobs/$($r1.id)/reruns" $A.leaderToken @{ mode = "from_start" } (NewKey)
+   $run = RunWorker @("--fail-at", "transcribing")
+   $null = Watch $r2.id $A.leaderToken 60
+   $run.Process.WaitForExit()
+   Get-Content $run.Log | Where-Object { $_ -like "*chunk entries*" } | ForEach-Object { $_ -replace '^\[[^\]]*\] ', '' }
+   "--- resume_from_checkpoint"
+   $r3 = Call POST "/api/v1/processing-jobs/$($r2.id)/reruns" $A.leaderToken @{ mode = "resume_from_checkpoint" } (NewKey)
+   $run = RunWorker @()
+   $null = Watch $r3.id $A.leaderToken 60
+   $run.Process.WaitForExit()
+   ShowJob (Call GET "/api/v1/processing-jobs/$($r3.id)" $A.leaderToken)
+   "omissions unchanged: $(($r3.omissions | ConvertTo-Json -Compress) -eq ($job.omissions | ConvertTo-Json -Compress))"
+   ```
+
+   Output of the run:
+
+   ```text
+   late seal: finalized
+   eligible for complete finalize: False
+   participant complete: 1 session(s)
+   participant complete: 1 session(s)
+   --- analysis_only
+   queued          60%
+   extracting      60%
+   summarizing     85%
+   validating      95%
+   succeeded      100%
+   job: succeeded 100%; coverage partial; omissions 1
+     omitted: reason unfinished_session; session is null: False
+   --- from_start, failing at transcribing
+   queued           0%
+   preparing        0%
+   transcribing     5%
+   failed          50%
+   Read 3 chunk entries in 1 sessions and 0 checkpoints.
+   --- resume_from_checkpoint
+   queued           5%
+   transcribing     5%
+   synchronizing   50%
+   extracting      60%
+   summarizing     85%
+   validating      95%
+   succeeded      100%
+   job: succeeded 100%; coverage partial; omissions 1
+     omitted: reason unfinished_session; session is null: False
+   omissions unchanged: True
+   ```
+
+   **Expect:** `late seal: finalized` and two `complete` participants, still `eligible for complete finalize: False`. Every rerun stays `partial` with the same omission, the worker reads 3 chunk entries in 1 session, and `omissions unchanged: True`.
+
+9. **The left-out participant withdraws afterwards.** Their audio is quarantined and the stored omission stays.
+
+   ```powershell
+   $partId = (Call GET "/api/v1/meetings/$($A.meetingId)/participants/me" $A.memberToken).participant.id
+   "the left-out participant is the member: $($partId -eq $late.participantId)"
+   $notice = (Call GET "/api/v1/meetings/$($A.meetingId)/consent-notice" $A.memberToken).version
+   "decision: $((Call POST "/api/v1/participants/$partId/consents" $A.memberToken @{ decision = "withdrawn"; noticeVersion = $notice } (NewKey)).decision)"
+   "session: $((Call GET "/api/v1/recording-sessions/$lateSession" $A.memberToken).session.status)"
+   ShowJob (Call GET "/api/v1/processing-jobs/$($r3.id)" $A.leaderToken)
+   ```
+
+   Output of the run:
+
+   ```text
+   the left-out participant is the member: True
+   decision: withdrawn
+   session: quarantined
+   job: succeeded 100%; coverage partial; omissions 1
+     omitted: reason unfinished_session; session is null: False
+   ```
+
+   **Expect:** `the left-out participant is the member: True`, `decision: withdrawn`, `session: quarantined`, and the job unchanged.
+
+10. **A participant with no recording at all.** `--leave-missing` seeds a member who consents and records nothing.
+
+    ```powershell
+    $B = node scripts/dev/seed-meeting.mjs --api $Api --leave-missing | ConvertFrom-Json
+    $covB = Coverage $B
+    ShowCoverage $covB
+    $gone = $covB.expectedParticipants | Where-Object { $_.uploadStatus -eq "missing" }
+    $jobB = Finalize $B (Omit @($gone.participantId))
+    ShowJob $jobB
+    $run = RunWorker @()
+    $null = Watch $jobB.id $B.leaderToken 60
+    $run.Process.WaitForExit()
+    ShowJob (Call GET "/api/v1/processing-jobs/$($jobB.id)" $B.memberToken)
+    ```
+
+    Output of the run:
+
+    ```text
+    eligible for complete finalize: False
+    participant missing: 0 session(s)
+    participant complete: 1 session(s)
+    job: queued 0%; coverage partial; omissions 1
+      omitted: reason no_audio; session is null: True
+    queued           0%
+    preparing        0%
+    transcribing     5%
+    synchronizing   50%
+    extracting      60%
+    summarizing     85%
+    validating      95%
+    succeeded      100%
+    job: succeeded 100%; coverage partial; omissions 1
+      omitted: reason no_audio; session is null: True
+    ```
+
+    **Expect:** A `missing` participant with 0 sessions, a partial job whose omission is `no_audio` with a null session, and `succeeded 100%` from the fake worker.
+
+11. **A withdrawal before Finalize is not an omission.** The member of a third meeting withdraws first.
+
+    ```powershell
+    $C = node scripts/dev/seed-meeting.mjs --api $Api --leave-unsealed | ConvertFrom-Json
+    $covC = Coverage $C
+    $gone = $covC.expectedParticipants | Where-Object { $_.uploadStatus -eq "incomplete" }
+    $notice = (Call GET "/api/v1/meetings/$($C.meetingId)/consent-notice" $C.memberToken).version
+    "decision: $((Call POST "/api/v1/participants/$($gone.participantId)/consents" $C.memberToken @{ decision = "withdrawn"; noticeVersion = $notice } (NewKey)).decision)"
+    "--- naming the withdrawn participant"
+    Finalize $C (Omit @($gone.participantId))
+    "--- no names"
+    ShowJob (Finalize $C "{}")
+    ```
+
+    Output of the run:
+
+    ```text
+    decision: withdrawn
+    --- naming the withdrawn participant
+    HTTP 409 {"error":"Conflict","message":"A named participant cannot be left out. Read the recording coverage again.","code":"invalid_omission"}
+    --- no names
+    job: queued 0%; coverage complete; omissions 0
+    ```
+
+    **Expect:** Naming them is HTTP 409 `invalid_omission`, the same answer as in step 4. Without names the job is `coverage complete` with 0 omissions.
+
+12. **Clean up.** This stops only the container this guide started, drops only its database, removes only its image and scratch folder and clears the worker token. The Compose PostgreSQL keeps running.
+
+    ```powershell
+    docker stop tm-pr34-api
+    docker exec tracemate-postgres-1 psql -U tracemate -d postgres -c "DROP DATABASE tracemate_pr34_check WITH (FORCE)"
+    docker rmi tracemate-api:pr34-check | Out-Null
+    "image left: $(@(docker images -q tracemate-api:pr34-check).Count)"
+    Remove-Item -Recurse -Force $Scratch
+    $env:WORKER_API_TOKEN = $null
+    "scratch folder left: $(Test-Path $Scratch)"
+    ```
+
+    Output of the run:
+
+    ```text
+    tm-pr34-api
+    DROP DATABASE
+    image left: 0
+    scratch folder left: False
+    ```
+
+    **Expect:** The container name, `DROP DATABASE`, `image left: 0` and `scratch folder left: False`.
+
+**Not run by hand.** A participant with a sealed session that misses chunks, the three `participant_omitted` cases, leaving everyone out (`no_recordings_to_process`), the body limits, the races with an upload, a withdrawal or a second Finalize, and the lock-timeout 503. The automated suites cover them.
+
 ## Smart Mute platform verification
 
 Use the [ADR 002 coverage matrix](decisions/002-mute-observations.md#required-platform-coverage) as the per-combination tracker. Run Zoom Desktop, Microsoft Teams Desktop and Discord Desktop on Windows and macOS. Run Google Meet, Microsoft Teams Web, Zoom Web and Discord Web on Chrome and Edge on each OS. The four Google Meet cells are **Implemented** since [Task 2.15](#browser-extension-task-215). The other 18 combinations are **Planned**.
