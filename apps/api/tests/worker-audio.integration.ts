@@ -17,6 +17,7 @@ import type {
   MeetingParticipant,
   ProcessingJob,
   RecordingSession,
+  RecordingStatus,
 } from '@tracemate/contracts';
 import { encodeFlac } from '@tracemate/shared';
 import { and, eq, sql } from 'drizzle-orm';
@@ -675,6 +676,103 @@ describe.skipIf(process.platform === 'win32')(
         const missing = await audio(randomUUID(), t.a.sessionId, 0, t.lease);
         expect(missing.status).toBe(404);
         expect(missing.body.code).toBe('processing_job_not_found');
+      });
+
+      it('serves no chunk of a participant the leader left out (Task 3.4)', async () => {
+        const t = await team();
+        const [a, b] = await record(t.meetingId, [
+          { person: t.owner, chunks: 2 },
+          { person: t.leader, chunks: 2, seed: 1 },
+        ]);
+        // A second, unsealed session makes the leader incomplete, so their
+        // sealed session with real uploads is left out with it.
+        const first = await request<RecordingStatus>(
+          'GET',
+          `/api/v1/recording-sessions/${b!.sessionId}`,
+          t.leader.token,
+        );
+        const second = await request<RecordingSession>(
+          'POST',
+          `/api/v1/participants/${b!.participantId}/recording-sessions`,
+          t.leader.token,
+          {
+            consentId: first.body.session.consentId,
+            startedAt: first.body.session.startedAt,
+            clockUncertaintyMs: 0,
+            mediaType: 'audio/flac',
+            channelCount: 1,
+            sampleRateHz: sampleRate,
+            muteMode: 'default',
+          },
+          randomUUID(),
+        );
+        expect(second.status).toBe(201);
+        expect(
+          (
+            await request(
+              'PATCH',
+              `/api/v1/meetings/${t.meetingId}`,
+              t.owner.token,
+              { status: 'ended' },
+            )
+          ).status,
+        ).toBe(200);
+        const created = await request<ProcessingJob>(
+          'POST',
+          `/api/v1/meetings/${t.meetingId}/processing-jobs`,
+          t.owner.token,
+          { omitParticipantIds: [b!.participantId] },
+          randomUUID(),
+        );
+        expect(created.status).toBe(202);
+        expect(created.body.inputCoverage).toBe('partial');
+        expect(
+          created.body.omissions.map(({ reason }) => reason).sort(),
+        ).toEqual(['participant_omitted', 'unfinished_session']);
+
+        const workerId = `reader-${randomUUID().slice(0, 8)}`;
+        const claimed = await worker<WorkerView>('POST', '/claims', {
+          body: { workerId },
+        });
+        expect(claimed.body.jobId).toBe(created.body.id);
+        const lease = { workerId, fencingToken: claimed.body.fencingToken };
+        const manifest = await worker<{
+          chunks: { sessionId: string }[];
+        }>('GET', `/jobs/${created.body.id}/manifest`, { lease });
+        expect(manifest.body.chunks.map((chunk) => chunk.sessionId)).toEqual([
+          a!.sessionId,
+          a!.sessionId,
+        ]);
+
+        // The receipts and files exist. The job simply does not hold them.
+        expect(
+          await db()
+            .select()
+            .from(audioChunks)
+            .where(eq(audioChunks.sessionId, b!.sessionId)),
+        ).toHaveLength(2);
+        for (const sequence of [0, 1]) {
+          const refused = await audio(
+            created.body.id,
+            b!.sessionId,
+            sequence,
+            lease,
+          );
+          expect(refused.status).toBe(404);
+          expect(refused.body).toEqual({
+            error: 'Not Found',
+            code: 'audio_chunk_not_found',
+            message: 'Audio chunk not found.',
+          });
+          const served = await audio(
+            created.body.id,
+            a!.sessionId,
+            sequence,
+            lease,
+          );
+          expect(served.status).toBe(200);
+          expect(served.buffer.equals(a!.bytes[sequence]!)).toBe(true);
+        }
       });
 
       it('accepts no path, listing, range or other route', async () => {

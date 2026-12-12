@@ -1589,6 +1589,142 @@ describe(
     });
 
     // ---------------------------------------------------------------------
+    describe('a partial job (Task 3.4)', () => {
+      it('gives a worker only the included sessions, and reruns keep it that way', async () => {
+        const t = await team();
+        const kept = await recorded(t.meetingId, t.owner, 3);
+        const { participantId, consentId } = await join(t.meetingId, t.member);
+        const unsealed = await seedSession(participantId, consentId, 2);
+        expect(
+          (
+            await request(
+              'PATCH',
+              `/api/v1/meetings/${t.meetingId}`,
+              t.owner.token,
+              { status: 'ended' },
+            )
+          ).status,
+        ).toBe(200);
+        const omissions = [
+          {
+            participantId,
+            sessionId: unsealed,
+            reason: 'unfinished_session',
+          },
+        ];
+        const created = await request<ProcessingJob>(
+          'POST',
+          `/api/v1/meetings/${t.meetingId}/processing-jobs`,
+          t.leader.token,
+          { omitParticipantIds: [participantId] },
+          randomUUID(),
+        );
+        expect(created.status).toBe(202);
+        expect(created.body).toMatchObject({
+          inputCoverage: 'partial',
+          omissions,
+        });
+
+        /** Claims the job and checks what the worker is told it may read. */
+        async function claimPartial(jobId: string) {
+          const next = await claimed();
+          expect(next.jobId).toBe(jobId);
+          const manifest = await worker<{
+            inputCoverage: string;
+            sessions: { sessionId: string; participantId: string }[];
+            chunks: { sessionId: string; sequence: number }[];
+          }>('GET', `/jobs/${jobId}/manifest`, { lease: next.lease });
+          expect(manifest.status).toBe(200);
+          expect(manifest.body.inputCoverage).toBe('partial');
+          expect(manifest.body.sessions).toEqual([
+            expect.objectContaining({
+              sessionId: kept.sessionId,
+              participantId: kept.participantId,
+            }),
+          ]);
+          expect(
+            manifest.body.chunks.map(({ sessionId, sequence }) => [
+              sessionId,
+              sequence,
+            ]),
+          ).toEqual([0, 1, 2].map((sequence) => [kept.sessionId, sequence]));
+          const text = JSON.stringify(manifest.body);
+          expect(text).not.toContain(participantId);
+          expect(text).not.toContain(unsealed);
+          return next.lease;
+        }
+        async function finish(jobId: string, lease: Lease) {
+          for (const stage of stages.slice(3)) {
+            expect((await stageCall(jobId, lease, stage, 'start')).status).toBe(
+              200,
+            );
+            expect(
+              (await stageCall(jobId, lease, stage, 'complete')).status,
+            ).toBe(200);
+          }
+          expect(
+            (await worker('POST', `/jobs/${jobId}/complete`, { lease })).status,
+          ).toBe(200);
+        }
+        async function rerunPartial(previousJobId: string, mode: string) {
+          const response = await request<ProcessingJob>(
+            'POST',
+            `/api/v1/processing-jobs/${previousJobId}/reruns`,
+            t.leader.token,
+            { mode },
+            randomUUID(),
+          );
+          expect(response.status).toBe(202);
+          expect(response.body).toMatchObject({
+            rerunMode: mode,
+            previousJobId,
+            inputCoverage: 'partial',
+            omissions,
+          });
+          expect(
+            await publicJob(response.body.id, t.member.token),
+          ).toMatchObject({ inputCoverage: 'partial', omissions });
+          return response.body.id;
+        }
+
+        const first = await claimPartial(created.body.id);
+        await runStages(created.body.id, first, 3);
+        expect(
+          (await stageCall(created.body.id, first, 'extracting', 'start'))
+            .status,
+        ).toBe(200);
+        expect(
+          (
+            await worker('POST', `/jobs/${created.body.id}/fail`, {
+              lease: first,
+              body: {
+                stage: 'extracting',
+                code: 'test_failure',
+                message: 'Failed on purpose.',
+              },
+            })
+          ).status,
+        ).toBe(200);
+
+        const resumed = await rerunPartial(
+          created.body.id,
+          'resume_from_checkpoint',
+        );
+        await finish(resumed, await claimPartial(resumed));
+
+        const analysis = await rerunPartial(resumed, 'analysis_only');
+        await finish(analysis, await claimPartial(analysis));
+
+        // The left-out participant's audio is no input, so their withdrawal
+        // does not block a fresh run, and the omission stays.
+        expect((await withdraw(participantId, t.member.token)).status).toBe(
+          201,
+        );
+        const fresh = await rerunPartial(analysis, 'from_start');
+        await claimPartial(fresh);
+      });
+    });
+
     describe('shutdown', () => {
       it.skipIf(process.platform === 'win32')(
         'releases the audio ownership lock after closing both listeners',
