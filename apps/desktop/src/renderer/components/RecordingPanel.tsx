@@ -4,6 +4,7 @@ import { useBrowserExtension } from '../hooks/useBrowserExtension';
 import { useMicrophonePicker } from '../hooks/useMicrophonePicker';
 import { useRecorder } from '../hooks/useRecorder';
 import { useRecordingPolicy } from '../hooks/useRecordingPolicy';
+import { useReportRecorderPhase } from '../shell/recording-activity';
 import { BrowserExtensionPanel } from './BrowserExtensionPanel';
 import { UnknownMuteNotice } from './UnknownMuteNotice';
 import { UploadStatusPanel } from './UploadStatusPanel';
@@ -45,6 +46,7 @@ export function RecordingPanel({
   const usesMeet = participant.conferenceApp === 'google_meet';
   const extension = useBrowserExtension(usesMeet);
   const { phase, snapshot, error } = recorder.state;
+  useReportRecorderPhase(phase);
   const [preview, setPreview] = useState(false);
   const [enabling, setEnabling] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);

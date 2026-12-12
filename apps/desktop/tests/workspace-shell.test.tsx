@@ -1,0 +1,353 @@
+// @vitest-environment happy-dom
+
+import type { Meeting } from '@tracemate/contracts';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type {
+  BackendHealth,
+  DesktopResult,
+  ProjectSummary,
+  SessionSummary,
+} from '../src/bridge';
+import type { RecorderStatus } from '../src/recorder';
+import { App } from '../src/renderer/pages/App';
+import { meeting, participant, project, user } from './fakes/api';
+
+// The real recorder needs Web Audio. This stand-in lets each test set the
+// phase that RecordingPanel reports to the workspace.
+const recorder = vi.hoisted(() => ({
+  phase: 'idle' as RecorderStatus,
+  set: null as null | ((phase: RecorderStatus) => void),
+}));
+
+vi.mock('../src/renderer/hooks/useRecorder', async () => {
+  const { useEffect, useState } = await import('react');
+  const { initialRecorderViewState } =
+    await import('../src/renderer/audio/recorder-controller');
+  return {
+    useRecorder: () => {
+      const [phase, setPhase] = useState(recorder.phase);
+      useEffect(() => {
+        recorder.set = setPhase;
+        return () => {
+          recorder.set = null;
+        };
+      }, []);
+      return {
+        state: { ...initialRecorderViewState, phase },
+        start: () => undefined,
+        pause: () => undefined,
+        resume: () => undefined,
+        stop: () => undefined,
+      };
+    },
+  };
+});
+
+const session: SessionSummary = {
+  user,
+  expiresAt: '2090-01-01T00:00:00.000Z',
+  remembered: true,
+};
+const ok = <T,>(value: T): DesktopResult<T> => ({ ok: true, value });
+
+const longName = `مشروع التخرج · ${'Fieldwork'.repeat(10)}Studio`;
+
+function bridge({
+  projects = [{ project: project(), role: 'owner' }],
+  meetings = [meeting()],
+  health = { status: 'connected', version: '0.1.0' },
+}: {
+  projects?: ProjectSummary[];
+  meetings?: Meeting[];
+  health?: BackendHealth;
+} = {}) {
+  const attendance = {
+    participant: participant({ consentState: 'granted' }),
+    meetingStatus: 'in_progress' as const,
+  };
+  return {
+    getSession: vi.fn(async () => ({ status: 'signed-in' as const, session })),
+    signOut: vi.fn(async () => ok(null)),
+    checkBackend: vi.fn(async () => health),
+    listProjects: vi.fn(async () => ok({ items: projects, nextCursor: null })),
+    listMeetings: vi.fn(async () => ok({ items: meetings, nextCursor: null })),
+    getMeeting: vi.fn(async () => ok(meetings[0])),
+    getConsentNotice: vi.fn(async () =>
+      ok({ version: '2026-12-05', text: 'Synthetic recording notice.' }),
+    ),
+    getOwnAttendance: vi.fn(async () => ok(attendance)),
+    onMicrophoneAuthorizationLost: () => () => undefined,
+    disableMicrophone: vi.fn(async () => ok(null)),
+    onRecordingPolicyChanged: () => () => undefined,
+    getRecordingPolicy: vi.fn(async () => null),
+    getUploadStatus: vi.fn(async () => ({ ok: false })),
+    onUploadStatusChanged: () => () => undefined,
+    reportNetworkOnline: vi.fn(async () => undefined),
+    getInterruptedRecordings: vi.fn(async () => ok([])),
+    watchLiveStatus: vi.fn(async () => ok(null)),
+    unwatchLiveStatus: vi.fn(async () => ok(null)),
+    onLiveStatusChanged: () => () => undefined,
+  };
+}
+
+describe('application shell', () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    recorder.phase = 'idle';
+    vi.spyOn(Date, 'now').mockReturnValue(
+      Date.parse(session.expiresAt) - 60_000,
+    );
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+  });
+
+  afterEach(async () => {
+    await act(() => root.unmount());
+    container.remove();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    globalThis.IS_REACT_ACT_ENVIRONMENT = undefined;
+  });
+
+  const query = <T extends Element>(selector: string) =>
+    container.querySelector<T>(selector);
+  const heading = () => query<HTMLHeadingElement>('h1')?.textContent;
+  const sidebar = () => query<HTMLElement>('.workspace-sidebar')!;
+  const breadcrumbs = () => query<HTMLElement>('.workspace-breadcrumbs');
+  const currentNav = () =>
+    [
+      ...sidebar().querySelectorAll<HTMLButtonElement>(
+        '.workspace-navigation [aria-current="page"]',
+      ),
+    ].map((item) => item.textContent);
+
+  function button(label: string, scope: ParentNode = container) {
+    const found = [...scope.querySelectorAll('button')].find((item) =>
+      item.textContent?.trim().startsWith(label),
+    );
+    if (!found) throw new Error(`Missing button ${label}`);
+    return found;
+  }
+
+  async function click(label: string, scope?: ParentNode) {
+    await act(async () => button(label, scope).click());
+  }
+
+  async function start(fake = bridge()) {
+    vi.stubGlobal('traceMate', fake);
+    await act(async () => root.render(<App />));
+    return fake;
+  }
+
+  async function openMeetingRoom() {
+    await click('Graduation project');
+    await click('Join');
+    expect(heading()).toBe('Weekly sync');
+  }
+
+  it('navigates with the sidebar and breadcrumbs and moves focus to each page title', async () => {
+    await start();
+    expect(heading()).toBe('Projects');
+    expect(document.activeElement).toBe(query('h1'));
+    expect(currentNav()).toEqual(['Projects']);
+    expect(breadcrumbs()).toBeNull();
+
+    await click('Graduation project');
+    expect(heading()).toBe('Graduation project');
+    expect(document.activeElement).toBe(query('h1'));
+    expect(currentNav()).toEqual(['Meetings']);
+    expect(sidebar().textContent).toContain('Owner');
+    expect(breadcrumbs()?.textContent).toBe('ProjectsGraduation project');
+
+    await click('Join');
+    expect(heading()).toBe('Weekly sync');
+    expect(currentNav()).toEqual(['Weekly syncMeeting room']);
+    expect(
+      breadcrumbs()?.querySelector('[aria-current="page"]')?.textContent,
+    ).toBe('Weekly sync');
+
+    await click('Graduation project', breadcrumbs()!);
+    expect(heading()).toBe('Graduation project');
+    expect(document.activeElement).toBe(query('h1'));
+
+    await click('Projects', sidebar());
+    expect(heading()).toBe('Projects');
+    expect(currentNav()).toEqual(['Projects']);
+  });
+
+  it('offers Live status only where the role allows it and labels the page in the shell', async () => {
+    await start(bridge({ projects: [{ project: project(), role: 'member' }] }));
+    await click('Graduation project');
+    expect(sidebar().textContent).toContain('Member');
+    expect(
+      [...container.querySelectorAll('button')].some(
+        (item) => item.textContent === 'Live status',
+      ),
+    ).toBe(false);
+    await act(() => root.unmount());
+
+    root = createRoot(container);
+    await start(bridge({ projects: [{ project: project(), role: 'leader' }] }));
+    await click('Graduation project');
+    await act(async () =>
+      [...container.querySelectorAll('button')]
+        .find((item) => item.textContent === 'Live status')!
+        .click(),
+    );
+    expect(heading()).toBe('Live status');
+    expect(currentNav()).toEqual(['Weekly syncLive status']);
+  });
+
+  it('keeps a recording participant in the meeting room until capture stops', async () => {
+    const fake = await start();
+    await openMeetingRoom();
+    await act(async () => recorder.set?.('recording'));
+    expect(sidebar().textContent).toContain('Recording');
+
+    await click('Projects', sidebar());
+    const dialog = query<HTMLDialogElement>('dialog')!;
+    expect(dialog.open).toBe(true);
+    expect(dialog.textContent).toContain('Recording is still on');
+    expect(dialog.textContent).not.toContain('Sign out and stop');
+    expect(document.activeElement?.textContent).toBe('Stay in meeting');
+    expect(heading()).toBe('Weekly sync');
+
+    await click('Graduation project', breadcrumbs()!);
+    expect(heading()).toBe('Weekly sync');
+    await click('Stay in meeting');
+    expect(dialog.open).toBe(false);
+
+    await act(async () => recorder.set?.('paused'));
+    expect(sidebar().textContent).toContain('Recording paused');
+    await click('Meetings', sidebar());
+    expect(dialog.open).toBe(true);
+    await click('Stay in meeting');
+
+    await act(async () => recorder.set?.('idle'));
+    await click('Meetings', sidebar());
+    expect(heading()).toBe('Graduation project');
+    expect(fake.listMeetings).toHaveBeenCalledTimes(2);
+  });
+
+  it('asks before signing out during capture and never blocks sign-out', async () => {
+    const fake = await start();
+    await openMeetingRoom();
+    await act(async () => recorder.set?.('recording'));
+
+    await click('Sign out');
+    expect(fake.signOut).not.toHaveBeenCalled();
+    expect(query('dialog')?.textContent).toContain('Sign out while recording?');
+
+    await click('Sign out and stop recording');
+    expect(fake.signOut).toHaveBeenCalledTimes(1);
+    expect(container.textContent).toContain('Sign in to TraceMate');
+    expect(container.textContent).not.toContain('Weekly sync');
+  });
+
+  it('isolates long Arabic and English names in the sidebar, breadcrumbs and title', async () => {
+    await start(
+      bridge({
+        projects: [{ project: project({ name: longName }), role: 'owner' }],
+      }),
+    );
+    await click(longName);
+    expect(heading()).toBe(longName);
+    for (const scope of [
+      query('#workspace-project-name'),
+      breadcrumbs()?.querySelector('[aria-current="page"]'),
+      query('h1'),
+    ]) {
+      const isolated = scope?.querySelector('bdi');
+      expect(isolated?.getAttribute('dir')).toBe('auto');
+      expect(isolated?.textContent).toBe(longName);
+    }
+    expect(query('#workspace-project-name')?.getAttribute('title')).toBe(
+      longName,
+    );
+  });
+
+  it('reports an unreachable server in the bar and checks again on request', async () => {
+    const fake = bridge({
+      health: { status: 'unavailable', message: 'Cannot reach the server.' },
+    });
+    await start(fake);
+    expect(query('.workspace-bar-status')?.textContent).toBe(
+      'Server unavailable',
+    );
+    expect(query('.workspace-connection')?.textContent).toContain(
+      'Cannot reach the server.',
+    );
+
+    fake.checkBackend.mockResolvedValueOnce({
+      status: 'connected',
+      version: '0.1.0',
+    });
+    await click('Check again');
+    expect(fake.checkBackend).toHaveBeenCalledTimes(2);
+    expect(query('.workspace-bar-status')).toBeNull();
+    expect(query('.workspace-connection summary')?.textContent).toBe(
+      'Server reachable',
+    );
+  });
+
+  it('checks the server again when the network comes back', async () => {
+    const fake = await start();
+    expect(fake.checkBackend).toHaveBeenCalledTimes(1);
+    await act(async () => window.dispatchEvent(new Event('online')));
+    expect(fake.checkBackend).toHaveBeenCalledTimes(2);
+  });
+
+  it('opens and closes compact navigation from the keyboard and restores focus', async () => {
+    await start();
+    const toggle = query<HTMLButtonElement>('.workspace-nav-toggle')!;
+    const workspace = query<HTMLElement>('.workspace')!;
+    expect(toggle.getAttribute('aria-label')).toBe('Navigation');
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+
+    await act(async () => toggle.click());
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(workspace.dataset.navOpen).toBe('true');
+
+    const projects = button('Projects', sidebar());
+    projects.focus();
+    await act(async () =>
+      projects.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+      ),
+    );
+    expect(workspace.dataset.navOpen).toBe('false');
+    expect(document.activeElement).toBe(toggle);
+
+    await act(async () => toggle.click());
+    await click('Graduation project');
+    expect(workspace.dataset.navOpen).toBe('false');
+    expect(document.activeElement).toBe(query('h1'));
+  });
+
+  it('closes an open account menu with Escape and returns focus to it', async () => {
+    await start();
+    const menu = query<HTMLDetailsElement>('.workspace-account')!;
+    const trigger = menu.querySelector('summary')!;
+    await act(async () => {
+      menu.open = true;
+      menu.dispatchEvent(new Event('toggle'));
+    });
+    expect(menu.textContent).toContain(user.email);
+    const signOut = button('Sign out', menu);
+    signOut.focus();
+    await act(async () =>
+      signOut.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+      ),
+    );
+    expect(menu.open).toBe(false);
+    expect(document.activeElement).toBe(trigger);
+    expect(query<HTMLElement>('.workspace')!.dataset.navOpen).toBe('false');
+  });
+});

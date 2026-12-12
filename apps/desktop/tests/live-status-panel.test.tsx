@@ -351,7 +351,6 @@ describe('live status entry point and page', () => {
         <MeetingsPage
           controller={controller}
           summary={summary(role)}
-          onBack={() => {}}
           onJoin={() => {}}
           onLiveStatus={onLiveStatus}
         />,
@@ -391,7 +390,6 @@ describe('live status entry point and page', () => {
           controller={controller}
           summary={summary('leader')}
           meeting={meeting()}
-          onBack={() => {}}
         />,
       );
     });
@@ -418,7 +416,6 @@ describe('live status entry point and page', () => {
           controller={controller}
           summary={summary('member')}
           meeting={meeting()}
-          onBack={() => {}}
         />,
       );
     });
@@ -433,7 +430,6 @@ describe('live status entry point and page', () => {
           controller={controller}
           summary={summary('owner')}
           meeting={meeting()}
-          onBack={() => {}}
         />,
       );
     });

@@ -1,5 +1,9 @@
 # Documentation change history
 
+## 2026-12-13 · FE-03 desktop application shell
+
+Recorded the signed-in application shell, its navigation and focus rules, the reachability status and the recording guard in the [shell record](design/FE-03-SHELL.md), with automated results and the Electron checks that remain pending. Updated the [design system](design/DESIGN_SYSTEM.md), [test strategy](TEST_STRATEGY.md#fe-03-application-shell), [system architecture](architecture/SYSTEM_ARCHITECTURE.md), [traceability](requirements/TRACEABILITY.md#fe-03--desktop-application-shell), the thesis implementation chapter and a proposed navigation note in [ADR 024](decisions/024-recording-lifecycle.md). Requirement scope, the API and IPC contracts and the documentation version are unchanged.
+
 ## 2026-12-12 · FE-02 desktop design foundations
 
 Documented the semantic tokens, React primitives and development-only showcase, with Electron captures and accessibility checks. This adds a renderer presentation layer and leaves the product requirements and API and IPC contracts unchanged. [Design system](design/DESIGN_SYSTEM.md) · [Verification](design/FE-02-VERIFICATION.md)

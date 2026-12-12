@@ -5,13 +5,13 @@ import type {
   MeetingParticipant,
 } from '@tracemate/contracts';
 import { useEffect, useRef, useState } from 'react';
-import type { ProjectSummary } from '../../bridge';
 import type { AuthController } from '../auth/auth-controller';
 import { ConsentChoice, JoinOutcome } from '../components/ConsentChoice';
 import { ParticipantRecorder } from '../components/RecordingPanel';
 import { InterruptedRecordings } from '../components/InterruptedRecordings';
 import { meetingStatusLabels, meetingTimeLabel } from '../meetings/labels';
 import { newRequestId } from '../services/request-id';
+import { PageHeader } from '../ui';
 
 type LoadState =
   | { status: 'loading' }
@@ -29,14 +29,10 @@ interface Submission {
 
 export function JoinPage({
   controller,
-  summary,
   meeting: listed,
-  onBack,
 }: {
   controller: AuthController;
-  summary: ProjectSummary;
   meeting: Meeting;
-  onBack: () => void;
 }) {
   const [load, setLoad] = useState<LoadState>({ status: 'loading' });
   const [attempt, setAttempt] = useState(0);
@@ -164,57 +160,67 @@ export function JoinPage({
       reviewDecision) &&
     load.meeting.status === 'in_progress';
 
+  const showPanel =
+    load.status !== 'ready' ||
+    error !== null ||
+    load.meeting.status !== 'in_progress' ||
+    deciding;
+
   return (
     <>
-      <section className="panel join-panel" aria-labelledby="join-title">
-        <button type="button" className="link back" onClick={onBack}>
-          ← <bdi dir="auto">{summary.project.name}</bdi>
-        </button>
-        <h2 id="join-title">
-          <bdi dir="auto">{meeting.title}</bdi>
-        </h2>
-        <p className="item-meta">
-          <span className="badge" data-meeting-status={meeting.status}>
-            {meetingStatusLabels[meeting.status]}
+      <PageHeader
+        id="join-title"
+        title={meeting.title}
+        description={
+          <span className="item-meta">
+            <span className="badge" data-meeting-status={meeting.status}>
+              {meetingStatusLabels[meeting.status]}
+            </span>
+            <span>{meetingTimeLabel(meeting)}</span>
           </span>
-          <span>{meetingTimeLabel(meeting)}</span>
-        </p>
-        {load.status === 'loading' && (
-          <p className="detail" role="status">
-            Loading the recording notice…
-          </p>
-        )}
-        {load.status === 'error' && (
-          <div className="form-error" role="alert">
-            <p>{load.message}</p>
-            <button type="button" onClick={reload}>
-              Try again
-            </button>
-          </div>
-        )}
-        {error && (
-          <p className="form-error" role="alert">
-            {error}
-          </p>
-        )}
-        {load.status === 'ready' && load.meeting.status !== 'in_progress' && (
-          <p className="detail">
-            {load.meeting.status === 'scheduled'
-              ? 'This meeting has not started. You can join when it is live.'
-              : 'This meeting has ended.'}
-          </p>
-        )}
-        {deciding && (
-          <ConsentChoice
-            notice={load.notice}
-            conferenceApp={conferenceApp ?? participant?.conferenceApp ?? null}
-            busy={busy}
-            onConferenceAppChange={setConferenceApp}
-            onAgree={() => void choose('granted')}
-            onDecline={() => void choose('declined')}
-          />
-        )}
-      </section>
+        }
+      />
+      {showPanel && (
+        <section className="panel join-panel" aria-label="Recording consent">
+          {load.status === 'loading' && (
+            <p className="detail" role="status">
+              Loading the recording notice…
+            </p>
+          )}
+          {load.status === 'error' && (
+            <div className="form-error" role="alert">
+              <p>{load.message}</p>
+              <button type="button" onClick={reload}>
+                Try again
+              </button>
+            </div>
+          )}
+          {error && (
+            <p className="form-error" role="alert">
+              {error}
+            </p>
+          )}
+          {load.status === 'ready' && load.meeting.status !== 'in_progress' && (
+            <p className="detail">
+              {load.meeting.status === 'scheduled'
+                ? 'This meeting has not started. You can join when it is live.'
+                : 'This meeting has ended.'}
+            </p>
+          )}
+          {deciding && (
+            <ConsentChoice
+              notice={load.notice}
+              conferenceApp={
+                conferenceApp ?? participant?.conferenceApp ?? null
+              }
+              busy={busy}
+              onConferenceAppChange={setConferenceApp}
+              onAgree={() => void choose('granted')}
+              onDecline={() => void choose('declined')}
+            />
+          )}
+        </section>
+      )}
 
       {authorizationNotice && (
         <p className="form-error" role="alert">

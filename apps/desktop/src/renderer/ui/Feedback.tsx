@@ -52,7 +52,8 @@ export function PageHeader({
   return (
     <header className="tm-page-header">
       <div className="tm-page-heading">
-        <h1 id={id}>
+        {/* A focus target when the workspace opens a page. */}
+        <h1 id={id} tabIndex={-1}>
           <bdi dir="auto">{title}</bdi>
         </h1>
         {description && <p>{description}</p>}

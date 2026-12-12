@@ -1,0 +1,445 @@
+/* FE-03 application shell. Logical properties keep it right-to-left safe.
+   The breakpoint uses rem so that zoom collapses the sidebar as text grows. */
+
+.workspace {
+  --sidebar-size: 15rem;
+  display: grid;
+  grid-template-columns: var(--sidebar-size) minmax(0, 1fr);
+  block-size: 100vh;
+  min-inline-size: 0;
+  background: var(--surface-canvas);
+  color: var(--text-primary);
+  font: var(--weight-normal) var(--type-body) var(--font-ui);
+}
+
+/* Sidebar ---------------------------------------------------------------- */
+
+.workspace-sidebar {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-block-size: 0;
+  min-inline-size: 0;
+  border-inline-end: var(--border-width) solid var(--border-subtle);
+  background: var(--surface-panel);
+}
+
+.workspace-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-block-size: 3.5rem;
+  padding: var(--space-3) var(--space-4);
+}
+
+.workspace-bar .brand {
+  flex: 1 1 auto;
+  flex-wrap: nowrap;
+  gap: var(--space-2);
+}
+
+.workspace-bar .brand strong {
+  font-size: 0.9375rem;
+  font-weight: var(--weight-title);
+  letter-spacing: -0.01em;
+}
+
+.workspace-bar .brand-mark {
+  inline-size: 1.75rem;
+  block-size: 1.75rem;
+  border-radius: var(--radius-control);
+  gap: 2px;
+}
+
+.workspace-bar .brand-mark i {
+  inline-size: 2px;
+  block-size: 6px;
+}
+
+.workspace-bar .brand-mark i:nth-child(2) {
+  block-size: 12px;
+}
+
+.workspace-bar .brand-mark i:nth-child(3) {
+  block-size: 9px;
+}
+
+.workspace-bar .environment {
+  flex: 0 0 auto;
+  padding: 0 var(--space-2);
+  font: var(--weight-medium) var(--type-meta) var(--font-ui);
+}
+
+.workspace-nav-toggle,
+.workspace-bar-status {
+  display: none;
+}
+
+.workspace-panel {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-block-size: 0;
+}
+
+.workspace-navigation {
+  display: grid;
+  align-content: start;
+  gap: var(--space-1);
+  flex: 1 1 auto;
+  min-block-size: 0;
+  overflow-y: auto;
+  padding: var(--space-2) var(--space-3) var(--space-4);
+}
+
+.workspace-nav-item {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  inline-size: 100%;
+  min-block-size: var(--control-compact);
+  padding: 0.4375rem var(--space-2);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text-secondary);
+  font: var(--weight-medium) var(--type-control) var(--font-ui);
+  text-align: start;
+  transition: background-color var(--motion-fast) var(--motion-ease);
+}
+
+.workspace-nav-item .tm-icon {
+  margin-block-start: 0.125rem;
+}
+
+.workspace-nav-item:hover:not(:disabled) {
+  background: var(--surface-raised);
+  color: var(--text-primary);
+}
+
+.workspace-nav-item[aria-current='page'],
+.workspace-nav-item[aria-current='page']:hover:not(:disabled) {
+  background: var(--surface-selected);
+  color: var(--text-primary);
+  font-weight: var(--weight-semibold);
+}
+
+.workspace-nav-item[data-nested] {
+  padding-inline-start: calc(
+    var(--space-2) + var(--icon-size) + var(--space-2)
+  );
+}
+
+.workspace-nav-label {
+  display: grid;
+  gap: 0.125rem;
+  min-inline-size: 0;
+}
+
+.workspace-nav-title {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.workspace-nav-detail {
+  color: var(--text-muted);
+  font: var(--weight-normal) var(--type-meta) var(--font-ui);
+}
+
+.workspace-project {
+  display: grid;
+  gap: var(--space-1);
+  margin-block-start: var(--space-3);
+  padding-block-start: var(--space-3);
+  border-block-start: var(--border-width) solid var(--border-subtle);
+}
+
+.workspace-project p {
+  margin: 0;
+  padding-inline: var(--space-2);
+}
+
+.workspace-project-label,
+.workspace-project-role {
+  color: var(--text-muted);
+  font: var(--weight-normal) var(--type-meta) var(--font-ui);
+}
+
+.workspace-project-name {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-weight: var(--weight-semibold);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.workspace-project-role {
+  margin-block-end: var(--space-1);
+}
+
+.workspace-footer {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3) var(--space-3);
+  border-block-start: var(--border-width) solid var(--border-subtle);
+}
+
+/* Disclosure menus ------------------------------------------------------- */
+
+.workspace-menu {
+  position: relative;
+}
+
+.workspace-menu-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-block-size: var(--control-compact);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-control);
+  color: var(--text-secondary);
+  cursor: pointer;
+  list-style: none;
+  transition: background-color var(--motion-fast) var(--motion-ease);
+}
+
+.workspace-menu-trigger::-webkit-details-marker {
+  display: none;
+}
+
+.workspace-menu-trigger:hover,
+.workspace-menu[open] > .workspace-menu-trigger {
+  background: var(--surface-raised);
+}
+
+.workspace-menu-trigger:focus-visible {
+  outline: var(--focus-width) solid var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+.workspace-menu-trigger > .tm-icon {
+  color: var(--text-muted);
+  transition: transform var(--motion-fast) var(--motion-ease);
+}
+
+.workspace-menu[open] > .workspace-menu-trigger > .tm-icon {
+  transform: rotate(180deg);
+}
+
+.workspace-menu-trigger .tm-status-indicator {
+  min-inline-size: 0;
+}
+
+.workspace-account-label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-inline-size: 0;
+  color: var(--text-primary);
+  font: var(--weight-semibold) var(--type-control) var(--font-ui);
+}
+
+.workspace-account-label bdi {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workspace-menu-panel {
+  position: absolute;
+  inset-block-end: calc(100% + var(--space-1));
+  inset-inline: 0;
+  z-index: 2;
+  display: grid;
+  justify-items: start;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border: var(--border-width) solid var(--border-control);
+  border-radius: var(--radius-surface);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-overlay);
+}
+
+.workspace-menu-panel p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.workspace-menu-text {
+  color: var(--text-primary);
+}
+
+.workspace-menu-hint {
+  color: var(--text-muted);
+  font: var(--weight-normal) var(--type-meta) var(--font-ui);
+}
+
+/* Main content ----------------------------------------------------------- */
+
+.workspace-main {
+  min-inline-size: 0;
+  min-block-size: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+
+.workspace-content {
+  max-inline-size: 52rem;
+  padding: var(--space-5) var(--space-6) var(--space-7);
+}
+
+.workspace-content[data-width='wide'] {
+  max-inline-size: 80rem;
+}
+
+.workspace-content h1[tabindex='-1']:focus {
+  outline: none;
+}
+
+/* One vertical rhythm for page content, replacing the old shell margins. */
+.workspace-content > * {
+  margin-block: 0;
+}
+
+.workspace-content > * + * {
+  margin-block-start: var(--space-4);
+}
+
+.workspace-content > .workspace-breadcrumbs + .tm-page-header {
+  margin-block-start: var(--space-2);
+}
+
+.workspace-content > .tm-page-header + * {
+  margin-block-start: var(--space-5);
+}
+
+.workspace-content .tm-page-heading p .item-meta {
+  margin: 0;
+}
+
+.workspace-breadcrumbs ol {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  color: var(--text-muted);
+  font: var(--weight-normal) var(--type-meta) var(--font-ui);
+  list-style: none;
+}
+
+.workspace-breadcrumbs li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-inline-size: 0;
+}
+
+.workspace-breadcrumbs li + li::before {
+  content: '/';
+  color: var(--border-control);
+}
+
+.workspace-breadcrumbs :is(button, span) {
+  max-inline-size: 16rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workspace-breadcrumbs button {
+  padding: 0.125rem var(--space-1);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-weight: var(--weight-medium);
+}
+
+.workspace-breadcrumbs button:hover:not(:disabled) {
+  background: var(--surface-raised);
+  color: var(--text-primary);
+}
+
+.workspace-breadcrumbs [aria-current='page'] {
+  padding-inline: var(--space-1);
+  color: var(--text-secondary);
+}
+
+.workspace-dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+/* Compact windows: the sidebar becomes a bar with a disclosure panel. ---- */
+
+@media (max-width: 44.99rem) {
+  .workspace {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  .workspace-sidebar {
+    z-index: 3;
+    border-inline-end: 0;
+    border-block-end: var(--border-width) solid var(--border-subtle);
+  }
+
+  .workspace-bar {
+    min-block-size: 3rem;
+    padding-block: var(--space-2);
+    padding-inline: var(--space-4) var(--space-2);
+  }
+
+  .workspace-bar .brand {
+    min-inline-size: 0;
+  }
+
+  .workspace-bar-status {
+    display: inline-flex;
+    flex: 0 1 auto;
+    min-inline-size: 0;
+  }
+
+  .workspace-nav-toggle {
+    display: inline-flex;
+  }
+
+  .workspace-panel {
+    display: none;
+    position: absolute;
+    inset-block-start: 100%;
+    inset-inline: 0;
+    max-block-size: calc(100vh - 3rem);
+    overflow-y: auto;
+    border-block-end: var(--border-width) solid var(--border-control);
+    background: var(--surface-panel);
+    box-shadow: var(--shadow-overlay);
+  }
+
+  .workspace[data-nav-open='true'] .workspace-panel {
+    display: flex;
+  }
+
+  .workspace-navigation {
+    overflow: visible;
+  }
+
+  .workspace-menu-panel {
+    position: static;
+    margin-block-start: var(--space-1);
+    box-shadow: none;
+  }
+
+  .workspace-content {
+    padding: var(--space-4) var(--space-4) var(--space-6);
+  }
+}
