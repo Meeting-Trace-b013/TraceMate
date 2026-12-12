@@ -87,6 +87,8 @@ export class FakeApi {
   sessions = new Map<string, { id: string; participantId: string }>();
   byKey = new Map<string, string>();
   chunks = new Map<string, StoredChunk>();
+  /** Sealed manifests by API session, as the request body was sent. */
+  manifests = new Map<string, string>();
   private queue: Scripted[] = [];
   /** Respond to the next requests of this kind, in order. */
   scriptFor: { match: (request: ApiRequest) => boolean; response: Scripted }[] =
@@ -111,6 +113,13 @@ export class FakeApi {
 
   posts() {
     return this.requests.filter((request) => request.method === 'POST');
+  }
+
+  /** Sealing requests, in order. */
+  seals() {
+    return this.requests.filter((request) =>
+      request.path.endsWith('/finalization'),
+    );
   }
 
   transport: ApiTransport = async (request) => {
@@ -150,6 +159,10 @@ export class FakeApi {
       this.byKey.set(key, id);
       return ok(this.sessionBody(id, request), 201);
     }
+    const seal = /\/recording-sessions\/([^/]+)\/finalization$/u.exec(
+      request.path,
+    );
+    if (request.method === 'PUT' && seal) return this.seal(seal[1]!, request);
     const match = /\/recording-sessions\/([^/]+)\/chunks\/(\d+)$/u.exec(
       request.path,
     );
@@ -166,6 +179,9 @@ export class FakeApi {
       const key = `${sessionId}/${sequence}`;
       const startOffsetMs = Number(headers['x-chunk-start-ms']);
       const durationMs = Number(headers['x-chunk-duration-ms']);
+      const sealed = this.manifests.get(sessionId);
+      if (sealed && Number(sequence) >= JSON.parse(sealed).expectedChunkCount)
+        return apiError(409, 'outside_recording_manifest');
       const existing = this.chunks.get(key);
       if (existing) {
         if (
@@ -188,6 +204,30 @@ export class FakeApi {
       return ok(this.receipt(sessionId, Number(sequence), stored), 201);
     }
     throw new Error(`Unexpected request ${request.method} ${request.path}`);
+  }
+
+  private seal(sessionId: string, request: ApiRequest): ApiResponse {
+    if (!this.sessions.has(sessionId))
+      return apiError(404, 'recording_not_found');
+    const body = JSON.stringify(request.body);
+    const { expectedChunkCount } = request.body as {
+      expectedChunkCount: number;
+    };
+    const existing = this.manifests.get(sessionId);
+    const beyond = [...this.chunks.keys()].some((key) => {
+      const [id, sequence] = key.split('/');
+      return id === sessionId && Number(sequence) >= expectedChunkCount;
+    });
+    if (existing ? existing !== body : beyond)
+      return apiError(409, 'recording_manifest_conflict');
+    this.manifests.set(sessionId, body);
+    return ok(
+      {
+        session: { id: sessionId, status: 'finalized', expectedChunkCount },
+        missingSequenceRanges: [],
+      },
+      200,
+    );
   }
 
   private sessionBody(id: string, request: ApiRequest) {
@@ -240,7 +280,11 @@ export interface Harness {
     attendance: ReturnType<typeof vi.fn>;
     deliverConsent: ReturnType<typeof vi.fn>;
   };
-  state: { signedIn: boolean; consent: MeetingParticipant | null };
+  state: {
+    signedIn: boolean;
+    consent: MeetingParticipant | null;
+    meetingStatus: OwnAttendance['meetingStatus'];
+  };
   logs: UploadLogEvent[];
   statuses: UploadStatus[];
   manager(overrides?: Partial<UploadManagerOptions>): UploadManager;
@@ -285,6 +329,7 @@ export async function createHarness(): Promise<Harness> {
   const state: Harness['state'] = {
     signedIn: true,
     consent: participant({ consentState: 'granted' }),
+    meetingStatus: 'in_progress',
   };
   const account = {
     userId,
@@ -300,7 +345,7 @@ export async function createHarness(): Promise<Harness> {
     attendance: vi.fn(async (): Promise<unknown> => ({
       ok: true,
       value: {
-        meetingStatus: 'in_progress',
+        meetingStatus: state.meetingStatus,
         participant: state.consent,
       } satisfies OwnAttendance,
     })),

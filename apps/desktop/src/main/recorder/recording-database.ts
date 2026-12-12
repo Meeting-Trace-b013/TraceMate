@@ -161,6 +161,30 @@ const migrations = [
   ) STRICT;
 
   CREATE INDEX upload_chunks_queue ON upload_chunks (api_origin, account_id, participant_id, state, api_sequence);`,
+  // Schema v6 (desktop manifest sealing, ADR 027). Additive: every v5 table
+  // and row is untouched. One row per API session. `body` is the exact sealing
+  // request, computed once and resent unchanged: a chunk count, gap offsets and
+  // kinds, and clock samples. No token, header, response, audio or content.
+  `CREATE TABLE upload_manifests (
+    api_origin TEXT NOT NULL,
+    account_id TEXT NOT NULL,
+    meeting_id TEXT NOT NULL,
+    participant_id TEXT NOT NULL,
+    api_session_id TEXT NOT NULL,
+    expected_chunk_count INTEGER NOT NULL CHECK (expected_chunk_count >= 0),
+    body TEXT NOT NULL CHECK (json_valid(body)),
+    created_at TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+    next_attempt_at TEXT,
+    last_error TEXT,
+    sealed_at TEXT,
+    blocked_reason TEXT,
+    PRIMARY KEY (api_origin, account_id, participant_id),
+    UNIQUE (api_origin, account_id, api_session_id),
+    FOREIGN KEY (api_origin, account_id, participant_id)
+      REFERENCES upload_sessions(api_origin, account_id, participant_id),
+    CHECK (sealed_at IS NULL OR blocked_reason IS NULL)
+  ) STRICT;`,
 ];
 
 /** The schema version this build writes. */

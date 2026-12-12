@@ -89,6 +89,16 @@ export interface RecordingOverrideEdge {
   occurredAt: string;
 }
 
+/**
+ * The participant's manifest for this meeting is already written (ADR 027), so
+ * the server could never accept anything recorded now.
+ */
+export class SealedRecordingError extends Error {
+  constructor() {
+    super('The recording for this meeting is already sealed.');
+  }
+}
+
 export interface RecordingStore {
   initialize(): Promise<void>;
   openSession(input: RecordingSessionInput): RecordingSessionWriter;
@@ -338,6 +348,13 @@ export function createRecordingStore({
 
       const sessionId = input.id;
       const folder = sessionDirectory(input);
+      const sealed = db
+        .prepare(
+          `SELECT 1 FROM upload_manifests
+           WHERE api_origin = ? AND account_id = ? AND participant_id = ?`,
+        )
+        .get(input.apiOrigin, input.accountId, input.participantId);
+      if (sealed) throw new SealedRecordingError();
       db.prepare(
         `INSERT INTO recording_sessions
            (id, api_origin, account_id, meeting_id, participant_id, opened_at, chunk_duration_ms, elapsed_ms, mute_mode)

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   classifyChunkResponse,
+  classifySealResponse,
   classifyOpenResponse,
   defaultBackoff,
   isStalled,
@@ -136,6 +137,11 @@ describe('chunk response classes', () => {
     [409, 'upload_window_closed', { kind: 'session', reason: 'window_closed' }],
     [409, 'chunk_conflict', { kind: 'chunk', reason: 'chunk_conflict' }],
     [409, 'something_else', { kind: 'session', reason: 'session_conflict' }],
+    [
+      409,
+      'outside_recording_manifest',
+      { kind: 'chunk', reason: 'outside_recording_manifest' },
+    ],
     [413, 'body_too_large', { kind: 'chunk', reason: 'invalid_audio' }],
     [422, 'invalid_flac', { kind: 'chunk', reason: 'invalid_audio' }],
     [422, 'invalid_checksum', { kind: 'chunk', reason: 'invalid_audio' }],
@@ -181,5 +187,44 @@ describe('recording session open response classes', () => {
     [503, undefined, { kind: 'transient', reason: 'server_unavailable' }],
   ])('%i %s', (status, code, expected) => {
     expect(classifyOpenResponse(status, code)).toEqual(expected);
+  });
+});
+
+describe('sealing response classes', () => {
+  it.each([
+    [200, undefined, { kind: 'received' }],
+    [401, 'unauthorized', { kind: 'sign-in' }],
+    [
+      403,
+      'recording_consent_required',
+      { kind: 'session', reason: 'consent_not_current' },
+    ],
+    [403, 'forbidden', { kind: 'session', reason: 'not_permitted' }],
+    [
+      404,
+      'recording_not_found',
+      { kind: 'session', reason: 'session_unknown' },
+    ],
+    [408, undefined, { kind: 'transient', reason: 'server_unavailable' }],
+    [429, undefined, { kind: 'transient', reason: 'server_busy' }],
+    [500, undefined, { kind: 'transient', reason: 'server_unavailable' }],
+    [
+      503,
+      'audio_storage_unavailable',
+      { kind: 'transient', reason: 'server_unavailable' },
+    ],
+    [
+      409,
+      'recording_manifest_conflict',
+      { kind: 'manifest', reason: 'manifest_conflict' },
+    ],
+    [409, 'something_else', { kind: 'manifest', reason: 'rejected' }],
+    [400, 'invalid_input', { kind: 'manifest', reason: 'rejected' }],
+    [413, 'body_too_large', { kind: 'manifest', reason: 'rejected' }],
+    [415, 'unsupported_media_type', { kind: 'manifest', reason: 'rejected' }],
+    [422, 'anything', { kind: 'manifest', reason: 'rejected' }],
+    [418, undefined, { kind: 'manifest', reason: 'rejected' }],
+  ] as const)('%s %s', (status, code, expected) => {
+    expect(classifySealResponse(status, code)).toEqual(expected);
   });
 });

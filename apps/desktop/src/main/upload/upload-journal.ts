@@ -13,7 +13,8 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { MuteMode } from '@tracemate/contracts';
 import { sha256 } from '../recorder/chunk-store';
 import { recordingTransaction } from '../recorder/recording-database';
-import type { UploadReason } from '../../upload';
+import type { UploadReason, UploadSealState } from '../../upload';
+import { buildManifest } from './manifest';
 
 export interface UploadScope {
   readonly apiOrigin: string;
@@ -57,6 +58,18 @@ export interface QueuedChunk {
   attempts: number;
   nextAttemptAt: number | null;
   lastError: UploadReason | null;
+}
+
+/** The sealing request of one API session and what became of it. */
+export interface ManifestRow {
+  apiSessionId: string;
+  expectedChunkCount: number;
+  /** The exact JSON request body, resent unchanged. */
+  body: string;
+  attempts: number;
+  nextAttemptAt: number | null;
+  sealedAt: string | null;
+  blockedReason: UploadReason | null;
 }
 
 export interface UploadCounts {
@@ -112,6 +125,85 @@ export function createUploadJournal(
           ? null
           : (text(row.blocked_reason) as UploadReason),
     };
+  }
+
+  function manifestRow(scope: UploadScope): ManifestRow | null {
+    const row = db
+      .prepare(
+        `SELECT * FROM upload_manifests
+         WHERE api_origin = ? AND account_id = ? AND participant_id = ?`,
+      )
+      .get(scope.apiOrigin, scope.accountId, scope.participantId);
+    return row
+      ? {
+          apiSessionId: text(row.api_session_id),
+          expectedChunkCount: Number(row.expected_chunk_count),
+          body: text(row.body),
+          attempts: Number(row.attempts),
+          nextAttemptAt: time(row.next_attempt_at),
+          sealedAt: row.sealed_at === null ? null : text(row.sealed_at),
+          blockedReason:
+            row.blocked_reason === null
+              ? null
+              : (text(row.blocked_reason) as UploadReason),
+        }
+      : null;
+  }
+
+  /** A local session still recording, or not yet recovered after a crash. */
+  function recordingOpen(scope: UploadScope): boolean {
+    return (
+      db
+        .prepare(
+          `SELECT 1 FROM recording_sessions
+           WHERE api_origin = ? AND account_id = ? AND meeting_id = ?
+             AND participant_id = ? AND status = 'open' LIMIT 1`,
+        )
+        .get(
+          scope.apiOrigin,
+          scope.accountId,
+          scope.meetingId,
+          scope.participantId,
+        ) !== undefined
+    );
+  }
+
+  /** A chunk still being written has no final state and no API sequence. */
+  function chunkStaged(scope: UploadScope): boolean {
+    return (
+      db
+        .prepare(
+          `SELECT 1 FROM recording_chunks c
+           JOIN recording_sessions s ON s.id = c.session_id
+           WHERE s.api_origin = ? AND s.account_id = ? AND s.participant_id = ?
+             AND c.file_state = 'staged' LIMIT 1`,
+        )
+        .get(scope.apiOrigin, scope.accountId, scope.participantId) !==
+      undefined
+    );
+  }
+
+  function sessionRow(scope: UploadScope): UploadSessionRow | null {
+    const row = db
+      .prepare(
+        `SELECT * FROM upload_sessions
+         WHERE api_origin = ? AND account_id = ? AND participant_id = ?`,
+      )
+      .get(scope.apiOrigin, scope.accountId, scope.participantId);
+    return row ? sessionFromRow(row) : null;
+  }
+
+  /**
+   * An open API session that may still be sealed. A closed upload window stops
+   * chunks, not the manifest: the server accepts it at any time.
+   */
+  function sealable(session: UploadSessionRow | null): boolean {
+    return (
+      session !== null &&
+      session.apiSessionId !== null &&
+      (session.blockedReason === null ||
+        session.blockedReason === 'window_closed')
+    );
   }
 
   return {
@@ -262,6 +354,10 @@ export function createUploadJournal(
                AND NOT EXISTS (
                  SELECT 1 FROM upload_chunks u
                  WHERE u.session_id = c.session_id AND u.sequence = c.sequence)
+               AND NOT EXISTS (
+                 SELECT 1 FROM upload_manifests m
+                 WHERE m.api_origin = s.api_origin AND m.account_id = s.account_id
+                   AND m.participant_id = s.participant_id)
              ORDER BY s.opened_at, s.id, c.sequence`,
           )
           .all(origin, accountId);
@@ -401,15 +497,7 @@ export function createUploadJournal(
 
     // --- API session mapping ------------------------------------------------
 
-    session(scope: UploadScope): UploadSessionRow | null {
-      const row = db
-        .prepare(
-          `SELECT * FROM upload_sessions
-           WHERE api_origin = ? AND account_id = ? AND participant_id = ?`,
-        )
-        .get(scope.apiOrigin, scope.accountId, scope.participantId);
-      return row ? sessionFromRow(row) : null;
-    },
+    session: sessionRow,
 
     /** The local session whose first-sample estimate anchors the API session. */
     anchor(scope: UploadScope): {
@@ -467,7 +555,7 @@ export function createUploadJournal(
         draft.clockUncertaintyMs,
         draft.muteMode,
       );
-      const row = this.session(scope);
+      const row = sessionRow(scope);
       if (!row) throw new Error('Upload session could not be saved.');
       return row;
     },
@@ -518,11 +606,15 @@ export function createUploadJournal(
       );
     },
 
-    /** Clears the wait on every queued chunk of the scope (Retry now). */
+    /** Clears every wait of the scope (Retry now, network back). */
     clearWaits(scope: UploadScope) {
       db.prepare(
         `UPDATE upload_chunks SET next_attempt_at = NULL
          WHERE api_origin = ? AND account_id = ? AND participant_id = ? AND state = 'queued'`,
+      ).run(scope.apiOrigin, scope.accountId, scope.participantId);
+      db.prepare(
+        `UPDATE upload_manifests SET next_attempt_at = NULL
+         WHERE api_origin = ? AND account_id = ? AND participant_id = ?`,
       ).run(scope.apiOrigin, scope.accountId, scope.participantId);
     },
 
@@ -571,6 +663,191 @@ export function createUploadJournal(
       db.prepare(
         'UPDATE recording_chunks SET file_state = ? WHERE session_id = ? AND sequence = ?',
       ).run(state, chunk.sessionId, chunk.sequence);
+    },
+
+    // --- Sealed manifest ----------------------------------------------------
+
+    /** Participants of this account whose open API session is not sealed yet. */
+    unsealedScopes(origin: string, accountId: string): UploadScope[] {
+      return db
+        .prepare(
+          `SELECT u.meeting_id, u.participant_id FROM upload_sessions u
+           LEFT JOIN upload_manifests m
+             ON m.api_origin = u.api_origin AND m.account_id = u.account_id
+             AND m.participant_id = u.participant_id
+           WHERE u.api_origin = ? AND u.account_id = ? AND u.api_session_id IS NOT NULL
+             AND (u.blocked_reason IS NULL OR u.blocked_reason = 'window_closed')
+             AND m.sealed_at IS NULL AND m.blocked_reason IS NULL`,
+        )
+        .all(origin, accountId)
+        .map((row) => ({
+          apiOrigin: origin,
+          accountId,
+          meetingId: text(row.meeting_id),
+          participantId: text(row.participant_id),
+        }));
+    },
+
+    /**
+     * True when only the server's view of the meeting still stands between
+     * this participant and a sealed manifest: an open API session that is not
+     * sealed, no local session recording or awaiting recovery, and no chunk
+     * still being written.
+     */
+    readyToSeal(scope: UploadScope): boolean {
+      const manifest = manifestRow(scope);
+      return (
+        sealable(sessionRow(scope)) &&
+        !manifest?.sealedAt &&
+        !manifest?.blockedReason &&
+        !recordingOpen(scope) &&
+        !chunkStaged(scope)
+      );
+    },
+
+    manifest: manifestRow,
+
+    /**
+     * Returns the stored manifest, computing and saving it on first use. It is
+     * computed once: every later attempt sends the same bytes. Returns null
+     * while the journal is not ready, and 'invalid' if the API sequences have
+     * a hole, which the queue never creates.
+     */
+    prepareManifest(scope: UploadScope): ManifestRow | 'invalid' | null {
+      return recordingTransaction(db, () => {
+        const stored = manifestRow(scope);
+        if (stored) return stored;
+        const session = sessionRow(scope);
+        if (!sealable(session) || recordingOpen(scope) || chunkStaged(scope))
+          return null;
+        const owner = [scope.apiOrigin, scope.accountId, scope.participantId];
+        const unmapped = db
+          .prepare(
+            `SELECT 1 FROM recording_chunks c
+             JOIN recording_sessions s ON s.id = c.session_id
+             LEFT JOIN upload_chunks u
+               ON u.session_id = c.session_id AND u.sequence = c.sequence
+             WHERE s.api_origin = ? AND s.account_id = ? AND s.participant_id = ?
+               AND u.session_id IS NULL LIMIT 1`,
+          )
+          .get(...owner);
+        if (unmapped) return null;
+        const chunks = db
+          .prepare(
+            `SELECT u.api_sequence, u.session_id, c.start_offset_ms, c.duration_ms
+             FROM upload_chunks u
+             JOIN recording_chunks c
+               ON c.session_id = u.session_id AND c.sequence = u.sequence
+             WHERE u.api_origin = ? AND u.account_id = ? AND u.participant_id = ?`,
+          )
+          .all(...owner)
+          .map((row) => ({
+            apiSequence: Number(row.api_sequence),
+            sessionId: text(row.session_id),
+            startOffsetMs: Number(row.start_offset_ms),
+            durationMs: Number(row.duration_ms),
+          }));
+        const sessions = db
+          .prepare(
+            `SELECT id, started_at, ended_at, stop_reason, status
+             FROM recording_sessions
+             WHERE api_origin = ? AND account_id = ? AND participant_id = ?`,
+          )
+          .all(...owner)
+          .map((row) => ({
+            id: text(row.id),
+            startedAt: row.started_at === null ? null : text(row.started_at),
+            endedAt: row.ended_at === null ? null : text(row.ended_at),
+            stopReason: row.stop_reason === null ? null : text(row.stop_reason),
+            interrupted: text(row.status) === 'interrupted',
+          }));
+        // Sessions whose last journaled boundary is a pause.
+        const openPauses = new Set(
+          db
+            .prepare(
+              `SELECT e.session_id FROM recording_events e
+               JOIN recording_sessions s ON s.id = e.session_id
+               WHERE s.api_origin = ? AND s.account_id = ? AND s.participant_id = ?
+                 AND e.event = 'pause'
+                 AND e.sequence = (SELECT MAX(sequence) FROM recording_events
+                                   WHERE session_id = e.session_id)`,
+            )
+            .all(...owner)
+            .map((row) => text(row.session_id)),
+        );
+        const result = buildManifest({
+          apiStartedAt: session!.startedAt,
+          sessions,
+          chunks,
+          openPauses,
+        });
+        if (!result.ok) return 'invalid';
+        db.prepare(
+          `INSERT INTO upload_manifests
+             (api_origin, account_id, meeting_id, participant_id, api_session_id,
+              expected_chunk_count, body, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        ).run(
+          scope.apiOrigin,
+          scope.accountId,
+          scope.meetingId,
+          scope.participantId,
+          session!.apiSessionId,
+          result.manifest.expectedChunkCount,
+          JSON.stringify(result.manifest),
+          now(),
+        );
+        return manifestRow(scope);
+      });
+    },
+
+    /** Records the server's acceptance. Idempotent: the first time stays. */
+    markSealed(scope: UploadScope) {
+      db.prepare(
+        `UPDATE upload_manifests
+         SET sealed_at = ?, next_attempt_at = NULL, last_error = NULL
+         WHERE api_origin = ? AND account_id = ? AND participant_id = ?
+           AND sealed_at IS NULL AND blocked_reason IS NULL`,
+      ).run(now(), scope.apiOrigin, scope.accountId, scope.participantId);
+    },
+
+    /** The server refused the manifest for good. It is never sent again. */
+    blockManifest(scope: UploadScope, reason: UploadReason) {
+      db.prepare(
+        `UPDATE upload_manifests SET blocked_reason = ?, next_attempt_at = NULL
+         WHERE api_origin = ? AND account_id = ? AND participant_id = ?
+           AND sealed_at IS NULL AND blocked_reason IS NULL`,
+      ).run(reason, scope.apiOrigin, scope.accountId, scope.participantId);
+    },
+
+    recordSealFailure(
+      scope: UploadScope,
+      code: UploadReason,
+      nextAttemptAt: number,
+    ) {
+      db.prepare(
+        `UPDATE upload_manifests
+         SET attempts = attempts + 1, last_error = ?, next_attempt_at = ?
+         WHERE api_origin = ? AND account_id = ? AND participant_id = ?`,
+      ).run(
+        code,
+        new Date(nextAttemptAt).toISOString(),
+        scope.apiOrigin,
+        scope.accountId,
+        scope.participantId,
+      );
+    },
+
+    sealState(scope: UploadScope): {
+      seal: UploadSealState;
+      sealReason: UploadReason | null;
+    } {
+      const manifest = manifestRow(scope);
+      if (manifest?.blockedReason)
+        return { seal: 'blocked', sealReason: manifest.blockedReason };
+      if (manifest?.sealedAt) return { seal: 'sealed', sealReason: null };
+      const waiting = sealable(sessionRow(scope)) && !recordingOpen(scope);
+      return { seal: waiting ? 'waiting' : 'none', sealReason: null };
     },
 
     // --- Status -------------------------------------------------------------
