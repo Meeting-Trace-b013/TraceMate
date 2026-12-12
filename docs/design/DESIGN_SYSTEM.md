@@ -1,6 +1,6 @@
 # TraceMate desktop design system
 
-This is the baseline for future renderer work, pending review in the design-foundation PR. The current app still uses [its existing stylesheet](../../apps/desktop/src/renderer/styles/app.css). Introduce these standards incrementally through the [redesign plan](AUDIT.md#redesign-order).
+FE-02 implements the [semantic tokens](../../apps/desktop/src/renderer/styles/tokens.css), [component styles](../../apps/desktop/src/renderer/styles/primitives.css) and [React primitives](../../apps/desktop/src/renderer/ui/index.ts). The existing production pages still use [the application stylesheet](../../apps/desktop/src/renderer/styles/app.css). Its recording and warning colors now use the centralized tokens. Adopt the primitives in production one flow at a time through the [redesign plan](AUDIT.md#redesign-order).
 
 ## Product direction
 
@@ -10,7 +10,7 @@ Borrow Linear's disciplined alignment and useful density, Raycast's keyboard erg
 
 ## Semantic tokens
 
-Initial dark palette. Apply custom properties in the renderer when the first vertical slice lands. Map roles to component states in CSS and record new roles here. Keep raw palette values in the token definition. Use text and an optional icon with state color. The existing application supports a dark interface. A light theme requires its own complete token mapping and contrast review.
+The renderer loads the dark semantic palette. Component styles map tokens to interactive states. Use text and, where helpful, an icon alongside state color. A future light theme needs its own complete token mapping and contrast review.
 
 | Token                | Value     | Use                                          |
 | -------------------- | --------- | -------------------------------------------- |
@@ -35,6 +35,8 @@ Initial dark palette. Apply custom properties in the renderer when the first ver
 | `--status-recording` | `#FF9386` | Verified active local capture only           |
 
 Reference contrast ratios for opaque pairs are 14.59:1 for primary text on panel, 5.69:1 for muted text on raised, 3.14:1 for control border on raised, and 10.24:1 for text on the primary fill. Check the actual composited colors for each component, including overlays and alternate states. Give controls a border or fill with sufficient contrast when their boundary conveys meaning.
+
+Controls use `--control-height` (36 px) and `--control-compact` (32 px). Focus uses `--focus-width` and `--focus-offset` (2 px each). Disabled controls use the inset surface and muted text. `--surface-scrim` and `--shadow-overlay` are reserved for floating UI. State changes use `--motion-fast` (120 ms) and `--motion-ease`. The busy spinner uses `--motion-spin` and remains visible without animation under reduced motion.
 
 ## Type, spacing and density
 
@@ -65,6 +67,34 @@ Use 6 px radii on controls, 10 px on grouped surfaces and 12 px on overlays. Pre
 | Dialogs and overlays   | Use dialogs for work that needs a local context or confirmation. Give them accessible names, deliberate initial focus and return focus to the trigger. Esc dismisses where safe. Avoid global shortcuts for irreversible or consent actions.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 
 Use purposeful transitions of roughly 100–180 ms for state or layout feedback. Honor `prefers-reduced-motion` and keep state apparent with motion disabled. Show shortcut hints only where the shortcut is implemented. Respect macOS and Windows conventions and preserve editable text shortcuts and IME composition.
+
+## React primitives
+
+| Components                                               | Use                                                                                                                                                                                                                                                                                                                                                               |
+| -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Button`, `IconButton`                                   | Native controls with primary, secondary, ghost and danger variants. Set `type="submit"` for forms. A loading button keeps focus and suppresses activation while exposing busy and disabled states. Set native `disabled` for unavailable controls. Give every `IconButton` a visible-context-appropriate `label`.                                                 |
+| `Input`, `Select`, `Label`, `FormField`, `Checkbox`      | Native form controls. Pass the props supplied by `FormField` to its input or select to associate the label, required flag, help and error. `Checkbox` makes its visible label clickable. Validate values and guard repeated form submissions in the owning form.                                                                                                  |
+| `StatusIndicator`, `Badge`                               | Both show the state in words. Use `announce` on a status that changes and needs to be spoken. A badge labels static content. Reserve the recording tone for verified capture, with a synthetic example in the showcase.                                                                                                                                           |
+| `Dialog`, `Tooltip`                                      | `Dialog` synchronizes React state with the native modal. It focuses the close button by default, accepts an initial-focus ref, and returns focus after dismissal. `Tooltip` provides supplementary text on hover and focus, dismisses with Escape, and supplies `aria-describedby` to the trigger. Keep actions and essential instructions in the page or dialog. |
+| `PageHeader`, `EmptyState`, `ErrorState`, `LoadingState` | Page-level heading and actions, empty guidance, error announcement with separate recovery action, and polite loading feedback. Keep titles and messages specific to the current task.                                                                                                                                                                             |
+
+The [local icon set](../../apps/desktop/src/renderer/ui/Icon.tsx) uses 24-unit line glyphs with a consistent stroke, sized at 16 px and drawn in `currentColor`. The small set covers the implemented controls without an icon library. Icons are decorative to assistive technology. Buttons supply names through text or an accessible label.
+
+## Development showcase
+
+Run the desktop in development with `VITE_TRACEMATE_SHOWCASE=1`:
+
+```sh
+VITE_TRACEMATE_SHOWCASE=1 npm run dev -w @tracemate/desktop
+```
+
+```powershell
+$env:VITE_TRACEMATE_SHOWCASE = '1'
+npm run dev -w @tracemate/desktop
+Remove-Item Env:VITE_TRACEMATE_SHOWCASE
+```
+
+The showcase uses synthetic meeting data and local component state. It needs no account or server connection. The normal dev command opens TraceMate. Vite excludes the showcase module from production builds. [Verification and captures](FE-02-VERIFICATION.md)
 
 ## Accessibility acceptance
 

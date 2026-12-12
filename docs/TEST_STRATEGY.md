@@ -80,6 +80,10 @@ For visible renderer changes, compare before and after screenshots from the runn
 
 The root Vitest suite mounts the real desktop app with fake IPC and exercises revocation followed by sign-in to a second account, explicit sign-out with live status open, and late replies from a closed session. Component tests check that both consent choices use equivalent, keyboard-operable controls. The [Electron acceptance smoke](../scripts/acceptance/electron-smoke.mjs) asserts that the long project name fits emulated 360 px and 180 px content viewports. For native Electron verification, compare the two decisions at the default window and follow the keyboard order through notice, app choice and the decisions. Open a project from a list containing a valid 97-character unbroken name at the 360 × 440 window minimum and repeat at 200% zoom. The document must fit the viewport width. [Results and scope](design/FE-01-AUDIT.md#fe-011--fix-verification)
 
+### FE-02 design foundations
+
+The root suite checks button activation and loading semantics, form labels and field errors, accessible status messages, modal focus return, tooltip dismissal, showcase interactions and semantic token contrast. Review the development showcase in the native Electron window at minimum, default and large sizes. Repeat at 200% zoom and with reduced motion. Check named controls, focus order, dialogs and pressing Escape, and edit a title that mixes Arabic and English. [Commands and recorded results](design/FE-02-VERIFICATION.md)
+
 ## Desktop sign-in and join manual check
 
 Routine CI exercises the desktop account service, IPC checks and screens with a scripted API. Run this check against a real local API before reporting the Electron flow as verified. Record the OS version, TraceMate revision and date. Prerequisites: `npm run infra:up`, `npm run db:migrate` and a graphical desktop session.
@@ -2566,13 +2570,13 @@ The race tests do not depend on timing. A second database client holds one row l
 
 Run on 2026-12-12 on Windows 11 with Node 24 and PostgreSQL 17 in Docker on host port 5433.
 
-`npm run build:packages`, `npm run typecheck`, `npm run lint`, `npm run format:check` and `npm run build` passed. `npm test` passed (84 files, 1,530 tests passed, 3 skipped).
+The results below are for the branch after `dev` was merged into it (with the FE-02 desktop design work). `npm run build:packages`, `npm run typecheck`, `npm run lint`, `npm run format:check` and `npm run build` passed. `npm test` passed (86 files, 1,552 tests passed, 3 skipped), and the OpenAPI test alone passed 39 of 39.
 
-`npm run test:db` ran on the final code, one file at a time in a Linux container (the API image with Node 24 and FFmpeg, `npm ci` inside, PostgreSQL on the host), at default timeouts: all 229 tests passed in 414 s (`processing` 57, `projects` 49, `worker-api` 46, `worker-audio` 21, `recordings` 19, `database` 16, `presence` 13, `meetings` 8). That is the 202 of Task 3.2 plus 27 new database tests. Before the review changes (the restored `eligibleForFinalization` check on the empty-list path and two more tests) two full runs passed 227 of 227, and `processing.integration.ts` also passed natively on Windows (55 of 55). The Python tests did not run, because no worker code changed. Hosted CI has not run.
+`npm run test:db` ran one file at a time in a Linux container (the API image with Node 24 and FFmpeg, `npm ci` inside, PostgreSQL on the host), at default timeouts: all 229 tests passed in 411 s (`processing` 57, `projects` 49, `worker-api` 46, `worker-audio` 21, `recordings` 19, `database` 16, `presence` 13, `meetings` 8). That is the 202 of Task 3.2 plus 27 new database tests. Before the merge, one full run passed 229 of 229, and two full runs before the review changes (the restored `eligibleForFinalization` check on the empty-list path and two more tests) passed 227 of 227. The Python tests did not run, because no worker code changed. Hosted CI has not run.
 
 ### Manual Windows steps
 
-Written for Windows PowerShell 5.1 and run on 2026-12-12 with PowerShell 5.1.26100.10248 and Docker Desktop. The commands below ran as one saved script with a marker line before each step, so each output block is real output, and the pacing of a person between steps is untested. The first run had a mistake in step 9 of the script itself (it read `id` instead of `participant.id` from the own-attendance read); it was corrected and the whole walkthrough ran again from a clean start, which is the run shown. It was run by the author of the change, not by a second person. IDs differ on every run. The steps ran before the review changes named above and were not run again; those changes do not alter any answer the steps expect.
+Written for Windows PowerShell 5.1 and run on 2026-12-12 with PowerShell 5.1.26100.10248 and Docker Desktop. The commands below ran as one saved script with a marker line before each step, so each output block is real output, and the pacing of a person between steps is untested. The first run had a mistake in step 9 of the script itself (it read `id` instead of `participant.id` from the own-attendance read); it was corrected and the whole walkthrough ran again from a clean start, which is the run shown. It was run by the author of the change, not by a second person. IDs differ on every run. The walkthrough ran once more on 2026-12-13, on the merged branch, with the commands taken from this section. Every step matched its **Expect** text. The outputs of steps 1 to 3, 5, 6, 9, 11 and 12 were identical and step 4 differed only in IDs. The outputs of steps 7, 8 and 10 differed only in which progress values the polling caught and in the order of two participant lines, so those three blocks now show this later run.
 
 Run every step in one PowerShell 5.1 window opened in the repository root. The Compose PostgreSQL from `npm run infra:up` (container `tracemate-postgres-1`, host port 5433) must be running, and ports 3300 and 3301 must be free.
 
@@ -2814,7 +2818,8 @@ Run every step in one PowerShell 5.1 window opened in the repository root. The C
    preparing        0%
    transcribing     5%
    synchronizing   50%
-   extracting      85%
+   extracting      60%
+   summarizing     85%
    validating      95%
    succeeded      100%
    worker exit code: 0; stages started: preparing transcribing synchronizing extracting summarizing validating
@@ -2879,7 +2884,7 @@ Run every step in one PowerShell 5.1 window opened in the repository root. The C
    synchronizing   50%
    extracting      60%
    summarizing     85%
-   validating      99%
+   validating      95%
    succeeded      100%
    job: succeeded 100%; coverage partial; omissions 1
      omitted: reason unfinished_session; session is null: False
@@ -2930,8 +2935,8 @@ Run every step in one PowerShell 5.1 window opened in the repository root. The C
 
     ```text
     eligible for complete finalize: False
-    participant complete: 1 session(s)
     participant missing: 0 session(s)
+    participant complete: 1 session(s)
     job: queued 0%; coverage partial; omissions 1
       omitted: reason no_audio; session is null: True
     queued           0%
@@ -2940,7 +2945,7 @@ Run every step in one PowerShell 5.1 window opened in the repository root. The C
     synchronizing   50%
     extracting      60%
     summarizing     85%
-    validating      99%
+    validating      95%
     succeeded      100%
     job: succeeded 100%; coverage partial; omissions 1
       omitted: reason no_audio; session is null: True

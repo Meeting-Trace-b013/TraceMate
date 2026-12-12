@@ -5,9 +5,6 @@
   color-scheme: dark;
   --border: #303d51;
   --muted: #a9b6c9;
-  /* Design-system status roles (docs/design/DESIGN_SYSTEM.md). */
-  --status-recording: #ff9386;
-  --status-warning: #e8bd79;
 }
 
 * {
