@@ -185,7 +185,7 @@ describe('local recording persistence', () => {
     ]);
     using read = db();
     expect(read.prepare('PRAGMA user_version').get()).toEqual({
-      user_version: 5,
+      user_version: 6,
     });
     expect(read.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
     expect(

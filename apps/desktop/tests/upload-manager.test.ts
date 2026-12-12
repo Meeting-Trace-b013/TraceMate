@@ -675,6 +675,10 @@ describe('upload manager', () => {
       const manager = await start(3, { consentRecheckMs: 1_000 });
       await settle(() => h.api.stored().length === 3);
       expect(h.accounts.attendance.mock.calls.length).toBeGreaterThanOrEqual(1);
+      const before = h.accounts.attendance.mock.calls.length;
+      // Withdrawn before the chunk is saved: the sealing recheck of a live
+      // meeting also wakes the queue, so no earlier read may still say yes.
+      h.state.consent = participant({ consentState: 'withdrawn' });
       await h.record({
         sessionId: sessionTwo,
         count: 1,
@@ -682,8 +686,6 @@ describe('upload manager', () => {
         openedAt: '2026-12-10T10:05:00.000Z',
       });
       await vi.advanceTimersByTimeAsync(5_000);
-      const before = h.accounts.attendance.mock.calls.length;
-      h.state.consent = participant({ consentState: 'withdrawn' });
       manager.notifyChunk(sessionTwo);
       await drainAll(1);
       expect(h.accounts.attendance.mock.calls.length).toBeGreaterThan(before);
@@ -1411,6 +1413,8 @@ describe('upload manager', () => {
         'reason',
         'retryInMs',
         'saved',
+        'seal',
+        'sealReason',
         'stalled',
         'uploaded',
         'waiting',

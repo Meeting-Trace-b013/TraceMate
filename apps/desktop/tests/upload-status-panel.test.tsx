@@ -7,6 +7,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   isFullyUploaded,
+  sealMessage,
   reasonCopy,
   UploadStatusPanel,
   UploadStatusView,
@@ -213,6 +214,8 @@ describe('richer upload status (Task 3.8)', () => {
         'rejected',
         'file_missing',
         'file_corrupt',
+        'outside_recording_manifest',
+        'manifest_conflict',
       ].sort(),
     );
     for (const reason of allReasons) {
@@ -328,6 +331,8 @@ describe('richer upload status (Task 3.8)', () => {
       'reason',
       'retryInMs',
       'saved',
+      'seal',
+      'sealReason',
       'stalled',
       'uploaded',
       'waiting',
@@ -460,5 +465,63 @@ describe('connected upload status', () => {
     Reflect.deleteProperty(window, 'traceMate');
     await mount();
     expect(container.innerHTML).toBe('');
+  });
+});
+
+describe('closing a recording (manifest sealing)', () => {
+  const done = { phase: 'idle', uploaded: 5, waiting: 0 } as const;
+
+  it('says nothing while there is nothing to close', () => {
+    expect(sealMessage(status({ ...done, seal: 'none' }))).toBeNull();
+    expect(html(status({ ...done, seal: 'none' }))).not.toContain(
+      'tm-status-indicator',
+    );
+  });
+
+  it('says a stopped recording waits for the meeting to end, with a next step', () => {
+    const markup = html(status({ ...done, seal: 'waiting' }));
+    expect(markup).toContain('Waiting to close');
+    expect(markup).toContain('after the meeting ends');
+    expect(markup).toContain('Next step:');
+    expect(markup).toContain('All uploaded');
+  });
+
+  it.each([
+    'signed_out',
+    'consent_change_pending',
+    'consent_not_current',
+    'consent_withdrawn',
+    'consent_reference_missing',
+  ] as const)('promises nothing while the queue is held by %s', (reason) => {
+    expect(
+      sealMessage(status({ phase: 'blocked', reason, seal: 'waiting' })),
+    ).toBeNull();
+  });
+
+  it('confirms a closed recording in words, not by colour alone', () => {
+    const markup = html(status({ ...done, seal: 'sealed' }));
+    expect(markup).toContain('Recording closed');
+    expect(markup).toContain('data-tone="success"');
+    expect(markup).toContain('<p dir="auto">');
+  });
+
+  it.each([
+    'consent_not_current',
+    'not_permitted',
+    'session_unknown',
+    'manifest_conflict',
+    'rejected',
+  ] as const)('raises an alert with a next step for %s', (sealReason) => {
+    const host = document.createElement('div');
+    host.innerHTML = html(status({ ...done, seal: 'blocked', sealReason }));
+    const alert = host.querySelector('.upload-seal [role="alert"]');
+    expect(alert?.textContent).toContain('Could not close');
+    expect(alert?.textContent).toContain(
+      'Next step: Tell your project leader.',
+    );
+    expect(alert?.textContent).not.toMatch(/\d/u);
+    expect(
+      host.querySelector('.upload-seal [role="status"]')?.textContent,
+    ).toBe('');
   });
 });

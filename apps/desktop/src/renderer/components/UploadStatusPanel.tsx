@@ -5,6 +5,7 @@ import {
   type UploadStatus,
 } from '../../upload';
 import { useUploadStatus } from '../hooks/useUploadStatus';
+import { StatusIndicator } from '../ui';
 
 /**
  * Plain-language reasons, each with what happened and the next step (ADR 027,
@@ -90,7 +91,73 @@ export const reasonCopy: Record<UploadReason, { text: string; next: string }> =
       text: 'Some saved audio files failed their integrity check and were not uploaded. They are kept.',
       next: 'Do not edit files in the recordings folder. Tell your project leader.',
     },
+    outside_recording_manifest: {
+      text: 'Some audio was saved after this recording was closed, so the server cannot accept it. It stays on this computer.',
+      next: 'Tell your project leader. The rest of the recording keeps uploading.',
+    },
+    manifest_conflict: {
+      text: 'The server already has a different final list for this recording. The audio is kept.',
+      next: 'Tell your project leader. Do not delete the recordings folder.',
+    },
   };
+
+export interface SealMessage {
+  label: string;
+  tone: 'neutral' | 'success' | 'danger';
+  text: string;
+  next: string | null;
+  urgent: boolean;
+}
+
+/** Why the queue itself is stopped, so "it closes later" would be untrue. */
+const sealHeldBy: readonly UploadReason[] = [
+  'signed_out',
+  'consent_change_pending',
+  'consent_not_current',
+  'consent_withdrawn',
+  'consent_reference_missing',
+];
+
+/**
+ * Closing a recording: the server needs the final list of it before the
+ * meeting can be processed. Null when there is nothing to say.
+ */
+export function sealMessage(status: UploadStatus): SealMessage | null {
+  switch (status.seal) {
+    case 'none':
+      return null;
+    case 'waiting':
+      if (status.reason && sealHeldBy.includes(status.reason)) return null;
+      return {
+        label: 'Waiting to close',
+        tone: 'neutral',
+        text: 'TraceMate closes this recording after the meeting ends, so it can be processed.',
+        next: 'Stay signed in. If you quit, open TraceMate again after the meeting while online.',
+        urgent: false,
+      };
+    case 'sealed':
+      return {
+        label: 'Recording closed',
+        tone: 'success',
+        text: 'The server has the final list of this recording.',
+        next: null,
+        urgent: false,
+      };
+    case 'blocked': {
+      const reason = status.sealReason;
+      return {
+        label: 'Could not close',
+        tone: 'danger',
+        text:
+          reason === null || reason === 'rejected'
+            ? 'The server refused to close this recording. The audio is kept.'
+            : reasonCopy[reason].text,
+        next: 'Tell your project leader. They can process the meeting without your recording.',
+        urgent: true,
+      };
+    }
+  }
+}
 
 export interface UploadMessage {
   /** Short state word shown first, so meaning never depends on colour. */
@@ -231,6 +298,16 @@ export function UploadStatusView({
 
   const polite = message && !message.urgent ? message : null;
   const urgent = message?.urgent ? message : null;
+  const seal = sealMessage(status);
+  const sealLine = seal && (
+    <p dir="auto">
+      <StatusIndicator tone={seal.tone}>{seal.label}</StatusIndicator>{' '}
+      {seal.text}
+      {seal.next && (
+        <span className="upload-next"> Next step: {seal.next}</span>
+      )}
+    </p>
+  );
   return (
     <section className="upload-status" aria-labelledby="upload-status-heading">
       <h3 id="upload-status-heading">Upload</h3>
@@ -314,6 +391,14 @@ export function UploadStatusView({
             Retry now
           </button>
         )}
+      </div>
+      <div className="upload-seal">
+        <div role="status" aria-live="polite" aria-atomic="true">
+          {!seal?.urgent && sealLine}
+        </div>
+        <div role="alert" aria-atomic="true">
+          {seal?.urgent && sealLine}
+        </div>
       </div>
     </section>
   );

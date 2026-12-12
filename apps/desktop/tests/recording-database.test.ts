@@ -4,6 +4,7 @@ import { migrateRecordingDatabase } from '../src/main/recorder/recording-databas
 
 /** Takes a fully migrated test database back to its schema v4 shape. */
 const dropV5 = `
+  DROP TABLE upload_manifests;
   DROP TABLE upload_chunks;
   DROP TABLE upload_sessions;
   DROP TABLE upload_holds;
@@ -15,7 +16,7 @@ describe('recording database migrations', () => {
     using db = new DatabaseSync(':memory:');
     migrateRecordingDatabase(db);
     expect(db.prepare('PRAGMA user_version').get()).toEqual({
-      user_version: 5,
+      user_version: 6,
     });
     expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
     expect(db.prepare('PRAGMA foreign_keys').get()).toEqual({
@@ -32,7 +33,7 @@ describe('recording database migrations', () => {
 
     migrateRecordingDatabase(db);
     expect(db.prepare('PRAGMA user_version').get()).toEqual({
-      user_version: 5,
+      user_version: 6,
     });
   });
 
@@ -96,7 +97,7 @@ describe('recording database migrations', () => {
     migrateRecordingDatabase(db);
 
     expect(db.prepare('PRAGMA user_version').get()).toEqual({
-      user_version: 5,
+      user_version: 6,
     });
     // Schema v5 adds one nullable column. Every existing value is unchanged.
     expect(db.prepare('SELECT * FROM recording_sessions').all()).toEqual(

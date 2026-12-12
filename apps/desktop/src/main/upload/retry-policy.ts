@@ -122,6 +122,10 @@ export function classifyChunkResponse(
       return { kind: 'session', reason: 'window_closed' };
     if (code === 'chunk_conflict')
       return { kind: 'chunk', reason: 'chunk_conflict' };
+    // The sealed count does not cover this chunk, so it can never be accepted.
+    // Chunks below the count still can, so the session is not blocked.
+    if (code === 'outside_recording_manifest')
+      return { kind: 'chunk', reason: 'outside_recording_manifest' };
     return { kind: 'session', reason: 'session_conflict' };
   }
   if (status === 413) return { kind: 'chunk', reason: 'invalid_audio' };
@@ -136,6 +140,30 @@ export function classifyChunkResponse(
   }
   if (status >= 500) return { kind: 'transient', reason: 'server_unavailable' };
   return { kind: 'chunk', reason: 'rejected' };
+}
+
+/**
+ * Sorts a sealing (`finalization`) response. Only a sign-in problem or a
+ * temporary failure is tried again. Every other refusal ends the seal.
+ */
+export function classifySealResponse(
+  status: number,
+  code: string | undefined,
+): Exclude<ResponseClass, { kind: 'chunk' }> {
+  if (status === 409) {
+    return {
+      kind: 'session',
+      reason:
+        code === 'recording_manifest_conflict'
+          ? 'manifest_conflict'
+          : 'rejected',
+    };
+  }
+  // 401, 403, 404, 408, 429 and 5xx mean what they mean for a chunk.
+  const result = classifyChunkResponse(status, code);
+  return result.kind === 'chunk'
+    ? { kind: 'session', reason: 'rejected' }
+    : result;
 }
 
 /** Sorts a recording-session open response the same way. */
