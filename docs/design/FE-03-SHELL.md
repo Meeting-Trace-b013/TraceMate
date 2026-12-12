@@ -68,6 +68,19 @@ A code review on 13 December 2026 traced every way out of the meeting room durin
 
 The shell regressions were extended for all three. Against the `eb3e6bc` shell, the extended assertions failed in 3 of 9 tests. With the fixes, all 9 passed. Lint, the format check, typecheck and build passed again. `npm test` again gave 1,486 passed, 10 skipped and the same 52 `listen EPERM` failures. The sandbox restrictions were unchanged, so the Electron, screenshot, socket-test, PostgreSQL and smoke checks below remain **not run**.
 
+### Third session (verification only)
+
+A third session on 13 December 2026 ran on macOS (Darwin 25.6.0) with Node 24 at `76f1dcb` and changed no code. Its sandbox still blocked every outstanding check, as each probe showed:
+
+| Resource       | Probe result                                                                                                                                               |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Loopback ports | `listen` on 127.0.0.1 failed with `EPERM`.                                                                                                                 |
+| Docker         | The Docker socket refused the connection (`permission denied`), so no disposable PostgreSQL could start and `npm run test:db` did not run.                 |
+| Electron       | The built app aborted at startup with `bootstrap_check_in … Permission denied` (SIGTRAP), so there are no screenshots, smoke run or recording guard check. |
+| GitHub         | `git fetch` had no credentials and `gh` could not read its configuration, so `dev` was not re-synchronized and no push or PR was possible.                 |
+
+Typecheck and build passed. `npm test` gave the same 1,486 passed, 10 skipped and 52 failures in the same four socket files. Lint and the format check passed on tracked files and failed only on the two Git-ignored local tool files named above.
+
 ## Reproduce in Electron
 
 Follow the [visual verification workflow](VISUAL_VERIFICATION.md) with a local API (`npm run infra:up`, `npm run db:migrate`, `npm run dev:api`) and `npm run build && npm run start:desktop`. Use a disposable account, with an owner project **Fieldwork Studio** holding scheduled, live and ended meetings, and a second project named `تجربة البحث الميداني · ` followed by a 97-character unbroken Latin string.
