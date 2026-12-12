@@ -144,7 +144,9 @@ export function ProjectsPage({
                   className="item"
                   onClick={() => onOpen({ project, role })}
                 >
-                  <span className="item-title">{project.name}</span>
+                  <span className="item-title">
+                    <bdi dir="auto">{project.name}</bdi>
+                  </span>
                   <span className="item-meta">
                     <span className="badge" data-role={role ?? 'unknown'}>
                       {role ? roleLabels[role] : 'Role unavailable'}

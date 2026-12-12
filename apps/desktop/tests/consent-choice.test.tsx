@@ -136,6 +136,18 @@ describe('ConsentChoice', () => {
     expect(view.decline.props.disabled).toBe(true);
     expect(view.fieldset?.props.disabled).toBe(true);
   });
+
+  it('gives both keyboard-reachable decisions the same button treatment', () => {
+    const choice = props({ conferenceApp: 'zoom' });
+    const { agree, decline } = render(choice);
+    expect(agree.props.className).toBe(decline.props.className);
+    expect(agree.props.className).not.toBe('primary');
+    for (const button of [agree, decline]) {
+      expect(button.props.disabled).toBe(false);
+      expect(button.props.tabIndex).toBeUndefined();
+      expect(button.props.autoFocus).toBeUndefined();
+    }
+  });
 });
 
 describe('JoinOutcome', () => {

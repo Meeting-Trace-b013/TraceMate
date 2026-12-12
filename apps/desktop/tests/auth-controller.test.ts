@@ -2,7 +2,9 @@ import { describe, expect, it, vi } from 'vitest';
 import type {
   AccountBridge,
   DesktopResult,
+  ProjectSummaryPage,
   SessionSummary,
+  SessionState,
 } from '../src/bridge';
 import {
   bridgeMissingNotice,
@@ -11,12 +13,21 @@ import {
   sessionExpiredNotice,
   type AuthTimers,
 } from '../src/renderer/auth/auth-controller';
-import { now, user } from './fakes/api';
+import { now, otherUserId, project, user } from './fakes/api';
+import { deferred } from './fakes/deferred';
 
 const summary: SessionSummary = {
   user,
   expiresAt: new Date(now + 60_000).toISOString(),
   remembered: true,
+};
+const otherSummary = {
+  ...summary,
+  user: {
+    id: otherUserId,
+    displayName: 'Other account',
+    email: 'other@example.test',
+  },
 };
 
 function fakeTimers() {
@@ -79,7 +90,7 @@ describe('auth controller', () => {
     );
     expect(remembered.controller.getState()).toEqual({ status: 'loading' });
     await remembered.controller.restore();
-    expect(remembered.controller.getState()).toEqual({
+    expect(remembered.controller.getState()).toMatchObject({
       status: 'signed-in',
       session: summary,
     });
@@ -115,7 +126,7 @@ describe('auth controller', () => {
 
     const working = controllerFor(fakeBridge());
     await working.controller.signIn({ email: user.email, password: 'right' });
-    expect(working.controller.getState()).toEqual({
+    expect(working.controller.getState()).toMatchObject({
       status: 'signed-in',
       session: summary,
     });
@@ -193,6 +204,99 @@ describe('auth controller', () => {
     expect(controller.getState()).toEqual({
       status: 'signed-out',
       notice: null,
+    });
+  });
+
+  it('clears the current workspace before main finishes signing out', async () => {
+    const revocation = deferred<DesktopResult<null>>();
+    const bridge = fakeBridge({ signOut: () => revocation.promise });
+    const { controller } = controllerFor(bridge);
+    await controller.signIn({ email: user.email, password: 'right' });
+
+    const signingOut = controller.signOut();
+    expect(controller.getState()).toEqual({ status: 'signing-out' });
+    expect((await controller.run((api) => api.listProjects(null))).ok).toBe(
+      false,
+    );
+    expect(bridge.listProjects).not.toHaveBeenCalled();
+    expect(
+      (
+        await controller.signIn({
+          email: otherSummary.user.email,
+          password: 'right',
+        })
+      ).ok,
+    ).toBe(false);
+    expect(bridge.signIn).toHaveBeenCalledTimes(1);
+
+    revocation.resolve({ ok: true, value: null });
+    await signingOut;
+    expect(controller.getState()).toEqual({
+      status: 'signed-out',
+      notice: null,
+    });
+  });
+
+  it.each<DesktopResult<ProjectSummaryPage>>([
+    {
+      ok: true,
+      value: {
+        items: [{ project: project(), role: 'owner' }],
+        nextCursor: null,
+      },
+    },
+    { ok: false, error: { kind: 'signed-out', message: 'Old session ended' } },
+  ])(
+    'discards an old account response after the next sign-in (%j)',
+    async (response) => {
+      const pending = deferred<DesktopResult<ProjectSummaryPage>>();
+      const bridge = fakeBridge({
+        signIn: vi.fn<AccountBridge['signIn']>(async ({ email }) => ({
+          ok: true,
+          value: email === user.email ? summary : otherSummary,
+        })),
+        listProjects: () => pending.promise,
+      });
+      const { controller, scheduled } = controllerFor(bridge);
+      await controller.signIn({ email: user.email, password: 'right' });
+      const oldRequest = controller.run((api) => api.listProjects(null));
+
+      await controller.signOut();
+      await controller.signIn({
+        email: otherSummary.user.email,
+        password: 'right',
+      });
+      pending.resolve(response);
+      expect(await oldRequest).toMatchObject({
+        ok: false,
+        error: { kind: 'signed-out' },
+      });
+      scheduled[0]?.callback();
+      expect(controller.getState()).toMatchObject({
+        status: 'signed-in',
+        session: otherSummary,
+      });
+    },
+  );
+
+  it('ignores a late remembered session after a different account signs in', async () => {
+    const pending = deferred<SessionState>();
+    const { controller } = controllerFor(
+      fakeBridge({
+        getSession: () => pending.promise,
+        signIn: async () => ({ ok: true, value: otherSummary }),
+      }),
+    );
+    const restoring = controller.restore();
+    await controller.signIn({
+      email: otherSummary.user.email,
+      password: 'right',
+    });
+    pending.resolve({ status: 'signed-in', session: summary });
+    await restoring;
+    expect(controller.getState()).toMatchObject({
+      status: 'signed-in',
+      session: otherSummary,
     });
   });
 

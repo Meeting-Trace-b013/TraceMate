@@ -226,7 +226,7 @@ export function LiveStatusPage({
   return (
     <section className="panel live-status" aria-labelledby="live-status-title">
       <button type="button" className="link back" onClick={onBack}>
-        ← {summary.project.name}
+        ← <bdi dir="auto">{summary.project.name}</bdi>
       </button>
       <div className="panel-heading">
         <div>

@@ -1,6 +1,6 @@
 # Requirements traceability matrix
 
-**Requirements baseline 0.9.2.** [TraceMate — Features (November 30, 2026)](TraceMate-Features-2026-11-30.pdf) supplies product scope. Page links refer to the PDF's printed page numbers. Foundation entries retain their prior evidence. **Planned** means implementation or acceptance evidence is pending. **Implemented** means inspectable code exists. **Verified** means passing evidence covers the stated acceptance condition.
+**Requirements baseline 0.9.3.** [TraceMate — Features (November 30, 2026)](TraceMate-Features-2026-11-30.pdf) supplies product scope. Page links refer to the PDF's printed page numbers. Foundation entries retain their prior evidence. **Planned** means implementation or acceptance evidence is pending. **Implemented** means inspectable code exists. **Verified** means passing evidence covers the stated acceptance condition.
 
 Implementation work packages below are descriptions for planning. Replace them with issue and PR links as work lands. A passing OpenAPI schema test verifies draft shape consistency. It does not verify the proposed feature. The [test strategy](../TEST_STRATEGY.md) describes the future run conditions.
 
@@ -37,6 +37,10 @@ The Compose stack adds a migration step, the API image, persistent PostgreSQL, R
 ## Task 2.7 · Sign-in, projects, meetings and consent screens
 
 The desktop implements the client portions of [FR-003](SRS.md#fr-003) (registration, sign-in, sign-out and returning to sign-in when a session expires or is revoked), [FR-006](SRS.md#fr-006) (joining a live meeting and choosing the meeting app) and the notice presentation and explicit decision of [FR-007](SRS.md#fr-007) and [FR-008](SRS.md#fr-008). Every screen uses the live v1 API through the Electron main process. Main holds the bearer token, validates each response and each renderer argument, and checks the IPC sender, extending [NFR-001](SRS.md#nfr-001). The project list reads the caller's role from the project member list. Outsiders receive the API's not-found response ([NFR-002](SRS.md#nfr-002)). Main keeps the session across restarts only with OS-backed `safeStorage` encryption ([ADR 017](../decisions/017-desktop-sessions.md), proposed). Vitest covers the API transport, response validation, the account service against a scripted API, IPC argument and sender checks, the preload channels, auth state with expiry and revocation, form checks and the consent component. A scripted run of the main-process service against a local API and PostgreSQL passed 26 of 26 checks on 2026-12-06. The Electron window walkthrough is the [manual sign-in and join check](../TEST_STRATEGY.md#desktop-sign-in-and-join-manual-check) and has not been run. Recording after a grant, withdrawal from the desktop and the microphone picker on the join screen remain with Tasks 2.9 onward. [Account service tests](../../apps/desktop/tests/account-service.test.ts), [IPC tests](../../apps/desktop/tests/account-ipc.test.ts), [consent component tests](../../apps/desktop/tests/consent-choice.test.tsx)
+
+## FE-01.1 · Desktop session isolation and consent presentation
+
+Renderer regressions cover session replacement, late responses and the fresh project list after revocation ([FR-003](SRS.md#fr-003), [NFR-002](SRS.md#nfr-002), [NFR-003](SRS.md#nfr-003)). The consent component gives both explicit decisions equal emphasis and keeps the exact versioned notice available ([FR-006](SRS.md#fr-006) through [FR-008](SRS.md#fr-008)). See [FE-01.1 evidence](../design/FE-01-AUDIT.md#fe-011--fix-verification) for the Electron verification scope.
 
 ## Task 2.8 · Microphone picker, level meter and timer
 
