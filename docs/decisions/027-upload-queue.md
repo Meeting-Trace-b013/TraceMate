@@ -1,8 +1,8 @@
 # ADR 027 · Upload queue with retry and resume after restart
 
-**Status** Implemented for Task 3.6 on 2026-12-10. Automated and local Windows checks pass ([evidence](../TEST_STRATEGY.md#upload-queue-task-36)). Nothing here is marked Verified: macOS hardware, the two-laptop run (Task 3.18), a stable tunnel, a screen reader and hosted CI have not run. The rules in [Implemented choices](#implemented-choices-within-accepted-rules) are choices within the accepted [ADR 004](004-local-recovery.md), [ADR 005](005-upload-coverage.md) and [ADR 018](018-audio-chunk-intake.md) rules. The rules in [Proposed, needs team approval](#proposed-needs-team-approval) are not agreed. [FR-008](../requirements/SRS.md#fr-008), [FR-010](../requirements/SRS.md#fr-010), [FR-022](../requirements/SRS.md#fr-022), [NFR-001](../requirements/SRS.md#nfr-001), [NFR-002](../requirements/SRS.md#nfr-002) and [NFR-004](../requirements/SRS.md#nfr-004) apply. The functional source is Features section 4.5 (local persistence and upload).
+**Status** Implemented for Task 3.6 on 2026-12-10. Manifest sealing was added on 2026-12-13 as desktop manifest sealing (unassigned), described under [Manifest sealing](#manifest-sealing-desktop-manifest-sealing-unassigned). Automated and local Windows checks pass ([upload queue](../TEST_STRATEGY.md#upload-queue-task-36), [sealing](../TEST_STRATEGY.md#desktop-manifest-sealing-unassigned)). Nothing here is marked Verified: macOS hardware, the two-laptop run (Task 3.18), a stable tunnel, a screen reader and hosted CI have not run. The rules in [Implemented choices](#implemented-choices-within-accepted-rules) are choices within the accepted [ADR 004](004-local-recovery.md), [ADR 005](005-upload-coverage.md) and [ADR 018](018-audio-chunk-intake.md) rules. The rules in [Proposed, needs team approval](#proposed-needs-team-approval) are not agreed. [FR-008](../requirements/SRS.md#fr-008), [FR-010](../requirements/SRS.md#fr-010), [FR-011](../requirements/SRS.md#fr-011), [FR-022](../requirements/SRS.md#fr-022), [NFR-001](../requirements/SRS.md#nfr-001), [NFR-002](../requirements/SRS.md#nfr-002) and [NFR-004](../requirements/SRS.md#nfr-004) apply. The functional source is Features section 4.5 (local persistence and upload).
 
-This task adds no server endpoint and changes no contract. Every server need that the work exposes is a proposal below.
+Neither change adds a server endpoint or changes a contract. Sealing calls the route that Task 3.2 implemented. Every server need that the work exposes is a proposal below.
 
 ## Behavior
 
@@ -32,22 +32,23 @@ A failed open request blocks the participant's session and is reported once, wit
 
 ## Response handling
 
-| Response                                                        | Class                        | Result                                                                                                                                  |
-| --------------------------------------------------------------- | ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| 201                                                             | Receipt                      | The journal marks the chunk uploaded and stores the receipt time. The legacy `upload_state` becomes `uploaded` in the same transaction. |
-| 200                                                             | Replay receipt               | The same, once. A crash between the server commit and the journal update therefore ends with one stored chunk.                          |
-| 200 or 201 whose body names another session, sequence or digest | Not a receipt                | Treated as transient (`server_unavailable`). The chunk stays queued.                                                                    |
-| 408, 429, 503, other 5xx, timeout, reset, offline               | Transient                    | Retry with the same bytes and headers after backoff. 429 and 503 honour `Retry-After`.                                                  |
-| 401                                                             | Authentication               | Stop, keep the queue, end that sign-in and resume when the same account signs in again.                                                 |
-| 403                                                             | Session blocked              | Stop for that session. No retry. `consent_not_current` for `recording_consent_required`, otherwise `not_permitted`.                     |
-| 404                                                             | Session blocked              | `session_unknown`. No retry.                                                                                                            |
-| 409 `upload_window_closed`                                      | Session blocked              | `window_closed`, reported once, never retried.                                                                                          |
-| 409 `chunk_conflict`                                            | Chunk failed                 | `chunk_conflict`. The stored chunk has other bytes. Audio stays. The next chunk goes on.                                                |
-| Any other 409                                                   | Session blocked              | `session_conflict`.                                                                                                                     |
-| 413                                                             | Chunk failed                 | `invalid_audio`. Audio stays. The next chunk goes on.                                                                                   |
-| 422 `invalid_recording_timing`                                  | Transient, then chunk failed | Retried up to five attempts in all (see below). Then `timing_rejected`. Audio stays. The next chunk goes on.                            |
-| Any other 422                                                   | Chunk failed                 | `invalid_audio`. Audio stays. The next chunk goes on.                                                                                   |
-| Any other 4xx                                                   | Chunk failed                 | `rejected`.                                                                                                                             |
+| Response                                                        | Class                        | Result                                                                                                                                                                                     |
+| --------------------------------------------------------------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 201                                                             | Receipt                      | The journal marks the chunk uploaded and stores the receipt time. The legacy `upload_state` becomes `uploaded` in the same transaction.                                                    |
+| 200                                                             | Replay receipt               | The same, once. A crash between the server commit and the journal update therefore ends with one stored chunk.                                                                             |
+| 200 or 201 whose body names another session, sequence or digest | Not a receipt                | Treated as transient (`server_unavailable`). The chunk stays queued.                                                                                                                       |
+| 408, 429, 503, other 5xx, timeout, reset, offline               | Transient                    | Retry with the same bytes and headers after backoff. 429 and 503 honour `Retry-After`.                                                                                                     |
+| 401                                                             | Authentication               | Stop, keep the queue, end that sign-in and resume when the same account signs in again.                                                                                                    |
+| 403                                                             | Session blocked              | Stop for that session. No retry. `consent_not_current` for `recording_consent_required`, otherwise `not_permitted`.                                                                        |
+| 404                                                             | Session blocked              | `session_unknown`. No retry.                                                                                                                                                               |
+| 409 `upload_window_closed`                                      | Session blocked              | `window_closed`, reported once, never retried.                                                                                                                                             |
+| 409 `chunk_conflict`                                            | Chunk failed                 | `chunk_conflict`. The stored chunk has other bytes. Audio stays. The next chunk goes on.                                                                                                   |
+| 409 `outside_recording_manifest`                                | Chunk failed                 | `outside_recording_manifest`: the chunk is at or beyond the sealed count and can never be accepted. Never retried. Audio stays. The session is **not** blocked and the next chunk goes on. |
+| Any other 409                                                   | Session blocked              | `session_conflict`.                                                                                                                                                                        |
+| 413                                                             | Chunk failed                 | `invalid_audio`. Audio stays. The next chunk goes on.                                                                                                                                      |
+| 422 `invalid_recording_timing`                                  | Transient, then chunk failed | Retried up to five attempts in all (see below). Then `timing_rejected`. Audio stays. The next chunk goes on.                                                                               |
+| Any other 422                                                   | Chunk failed                 | `invalid_audio`. Audio stays. The next chunk goes on.                                                                                                                                      |
+| Any other 4xx                                                   | Chunk failed                 | `rejected`.                                                                                                                                                                                |
 
 A blocked session sends nothing more, so its unsent chunks are counted as not sent (failed) instead of waiting, and their audio stays on this computer.
 
@@ -75,7 +76,65 @@ Consent state changes block uploads synchronously, before any await:
 
 If consent is withdrawn on another device, the server refuses the next chunk with 403 and the queue stops for that session (checked against the real API). The server is the enforcement point. The 60-second recheck shortens the window in which a request is attempted.
 
-## Local journal (schema v5)
+## Manifest sealing (desktop manifest sealing, unassigned)
+
+Coverage calls a recording complete only when its API session is sealed with the number of chunks to expect ([ADR 030](030-processing-jobs.md#sealing-a-manifest)). The queue calls `PUT /api/v1/recording-sessions/{sessionId}/finalization` itself. One manifest belongs to one API session, so several local sessions of one participant (Stop, then Start again) are sealed together.
+
+### When
+
+All of these must hold:
+
+1. The server says the meeting has ended. It is never sealed while the meeting is in progress, because the participant may Start again and a sealed session refuses every chunk at or beyond its count.
+2. The participant has no local recording session still open or awaiting crash recovery in that meeting.
+3. Every local chunk of the participant has left `staged`.
+4. The API session is open and not blocked, apart from `window_closed`, and consent is still granted. A decline, withdrawal, consent hold, sign-out or another account stops it as it stops an upload.
+
+The meeting status comes from the own-attendance read that the queue already makes for consent (`meetingStatus` in `GET /api/v1/meetings/{meetingId}/participants/me`), so sealing adds no endpoint and no timer. A recording that stops asks again at once. Otherwise the queue asks at most once per 60-second recheck period, and it looks again after a sign-in, an app restart, crash recovery, **Retry now** and a network-online hint. If the status cannot be read, sealing waits. A participant who was offline for the whole meeting never opened an API session, so nothing is sealed and the leader sees them as `missing` and can leave them out ([partial finalize](030-processing-jobs.md#partial-finalize-task-34)).
+
+### What is sent
+
+- `expectedChunkCount` is the number of API sequences given to the session. It includes chunks that failed or whose file is missing or corrupt, so the manifest says what was recorded and the leader can leave that participant out. API sequences are assigned as the highest plus one and are never deleted, so they are contiguous from 0. A hole is refused locally and nothing is sent.
+- `captureGaps` are the holes between the audio spans on the API session's timeline, after the offset shift. Only the offsets and the two contract kinds leave the laptop. A hole inside one local session comes from a journaled pause and is `paused`. A hole between two local sessions is `paused` when the earlier one ended with the participant's own Stop and `interrupted` otherwise. A pause that was still open when a session closed adds a trailing `paused` gap. A crash with no later audio adds no trailing gap, because no end was measured.
+- `clockSamples` is an empty list. The journal holds none until clock alignment (Task 3.7).
+
+Pause reasons, mute observations, control labels, device details and override details stay in the journal.
+
+The request body is computed once, stored in `upload_manifests` and resent unchanged. The server answers 200 to an identical manifest, so a crash between its commit and the journal update ends with one sealed session.
+
+### Responses
+
+| Response                                                 | Result                                                                               |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| 200 naming this session, `finalized` and the sent count  | Sealed.                                                                              |
+| 408, 429, 503, other 5xx, timeout, reset, offline        | The same body again after backoff. `Retry-After` is honoured.                        |
+| 200 naming anything else                                 | Treated as temporary.                                                                |
+| 401                                                      | Stop, keep the manifest, end that sign-in and resume when the same account signs in. |
+| 403 (`recording_consent_required`, quarantined or grant) | Session blocked: `consent_not_current` or `not_permitted`. No retry. Audio stays.    |
+| 404                                                      | Session blocked: `session_unknown`. No retry. Audio stays.                           |
+| 409 `recording_manifest_conflict`                        | Session blocked: `manifest_conflict`. No retry. Audio stays.                         |
+| Any other 4xx                                            | Session blocked: `rejected`. No retry. Audio stays.                                  |
+
+The server checks the meeting status and the 24-hour upload window when it accepts chunks, **not** when it seals. A manifest can therefore be sealed while chunks are still queued, and they upload afterwards if the window is open. It also means a session blocked only by `window_closed` is still sealed, so its coverage shows which chunks are missing instead of an unsealed session.
+
+### After sealing
+
+No new local chunk is mapped onto a sealed (or refused) manifest. Starting the recorder for such a participant is refused before the microphone is used, with a message that the recording is already closed. The server's own refusal of a chunk at or beyond the count stays the last guard (`409 outside_recording_manifest`, above).
+
+### Sealing rules proposed here
+
+These need team approval:
+
+- The mapping of a user's Stop to `paused` and every other boundary to `interrupted`, and no trailing gap after a crash.
+- Sealing a session that only the upload window has closed.
+- Blocking the upload session, and so its queued chunks, when the server refuses the manifest for good.
+
+### Limits
+
+- The app must be running, signed in and online after the meeting ends. Until then the recording shows as `incomplete` and the leader can leave that participant out.
+- The panel that says a recording is waiting to be closed is on the meeting's join screen. An ended meeting cannot be opened from the list, so a participant who restarts the app after the meeting does not see the state, although the queue still seals.
+- A manifest with several thousand gaps would exceed the server's 256 KiB body limit and be refused (`rejected`).
+
+## Local journal (schemas v5 and v6)
 
 Additive migration. It preserves every row. The v4 `recording_chunks.upload_state` column stays and is written together with the receipt. The migration was upgraded and checked from v4 and from the Task 2.10 v1 fixture.
 
@@ -87,15 +146,19 @@ Additive migration. It preserves every row. The v4 `recording_chunks.upload_stat
 | `upload_sessions`                       | Per origin, account and participant: consent ID, Idempotency-Key, anchor local session, `startedAt`, uncertainty, mute mode, API session ID and open time (both or neither), blocked reason. |
 | `upload_chunks`                         | Per local chunk: API sequence (unique per participant), `queued`, `uploaded` or `failed`, attempts, next attempt, last error code, failed reason, uploaded time and receipt time.            |
 
+Schema v6 adds `upload_manifests` and changes no earlier table: one row per API session with the expected count, the exact request body, the attempts, next attempt and last error code, and either the sealed time or a blocked reason. It is `STRICT`, unique per API session and was upgraded from v5 with every row kept.
+
 The tables hold IDs, counts, codes and times. They never hold a token, header, raw response, audio or meeting content. The receipt time and uploaded time are recorded so that the cleanup task can apply the ADR 004 and ADR 007 rules later.
 
 ## Renderer
 
 The recording panel shows saved, uploaded and waiting counts and, when uploads are not moving, a short reason with the next step (`UploadStatusPanel`). The status is a single IPC read plus a push subscription. It uses logical CSS properties, `role="status"`, text and a left-edge bar so meaning does not depend on colour. Task 3.8 adds the richer panel ([ADR 029](029-leader-live-status.md)): the not-uploaded count at zero too, the last successful upload time, the next automatic try, a plain next step for every reason code, and **All uploaded** when every chunk saved for the meeting has a receipt. `UploadStatus` gained `lastUploadedAt`, read from the journal's `uploaded_at`. The renderer still receives counts, times and reason codes only.
 
+Sealing adds `seal` (`none`, `waiting`, `sealed` or `blocked`) and `sealReason` to `UploadStatus`. The same panel shows **Waiting to close**, **Recording closed** or **Could not close** with a next step, and it is also shown on the join screen of a meeting that has ended.
+
 ## Logging
 
-Events carry IDs, sequence numbers, status classes, attempt counts, delays and reason codes only. Tests search the log for the token, a `Bearer` header, file paths and audio.
+Events carry IDs, sequence numbers, status classes, attempt counts, delays and reason codes only. The `sealed`, `seal_retry` and `seal_blocked` events add the API session ID, the expected count and the number of gaps. Tests search the log for the token, a `Bearer` header, file paths and audio.
 
 ## Implemented choices within accepted rules
 
@@ -120,7 +183,7 @@ Events carry IDs, sequence numbers, status classes, attempt counts, delays and r
 1. **Expose the current consent record.** An attendance field (or route) with the current grant ID would remove the local `upload_grants` memory and the `consent_reference_missing` state after a reinstall.
 2. **Late-upload sessions.** Allow opening a session during the 24-hour window after a meeting ends, so a long outage does not lose the track.
 3. **Find or replace an open session.** A read for the participant's open session, or an explicit close, would let a reinstalled client recover instead of reporting `session_conflict`.
-4. **Session finalization and manifest sealing.** Out of scope here. The queue only uploads chunks. The server side is **Task 3.2** (the sealing route, coverage and Finalize, [ADR 030](030-processing-jobs.md)) and is implemented. The desktop side, calling the sealing route when a recording ends, belongs to a **desktop task that is not assigned yet** (this ADR earlier named Task 3.9, which did not take it). Until that task exists, Finalize cannot become eligible for recordings made on real laptops. **That task must make the upload queue treat `409 outside_recording_manifest` (a chunk at or beyond the sealed count) as non-retryable.** Today's response table sends "any other 409" to _session blocked_ with no retry, which would also block the participant's remaining chunks. The queue should give this response its own non-retryable chunk outcome and keep the audio.
+4. **Session finalization and manifest sealing. Implemented on 2026-12-13** as desktop manifest sealing (unassigned). The server side is Task 3.2 ([ADR 030](030-processing-jobs.md)). The queue seals each API session after the meeting ends and gives `409 outside_recording_manifest` its own non-retryable chunk outcome ([Manifest sealing](#manifest-sealing-desktop-manifest-sealing-unassigned)). The choices that still need approval are listed there.
 5. **Re-grant after withdrawal.** Decide whether a new grant starts a new API session or reuses the quarantined one. The queue currently stops at `consent_withdrawn` for the old session, so **audio recorded after a withdrawal and a new grant in the same meeting stays on this computer and is not uploaded** until this is decided. The local files are kept and the status keeps showing the blocked reason.
 6. **Clock skew handling.** Until Task 3.7, a 422 timing response is permanent for that chunk.
 7. **Cleanup after confirmed upload.** The receipt time is stored. Deletion needs the ADR 007 retention rules, local encryption and quotas, and stays a follow-up.
@@ -130,6 +193,7 @@ Events carry IDs, sequence numbers, status classes, attempt counts, delays and r
 - Task 3.3 and 3.4: no change. The queue reads the journal; it writes only the upload tables and `upload_state`.
 - Task 3.7: clock alignment replaces the stored first-sample estimate and uncertainty used to open the session.
 - Task 3.8: the richer upload panel reads the same `UploadStatus` (implemented, [ADR 029](029-leader-live-status.md)).
-- Task 3.9: the pause reason only (ADR 029). Manifest sealing on the desktop is **not** Task 3.9: it belongs to a desktop task that is not assigned yet and builds on `upload_sessions` and the receipts ([ADR 030](030-processing-jobs.md#sealing-ownership-adr-027-adr-029)).
+- Task 3.9: the pause reason only (ADR 029). Manifest sealing on the desktop is **not** Task 3.9. It is desktop manifest sealing (unassigned), above ([ADR 030](030-processing-jobs.md#sealing-ownership-adr-027-adr-029)).
+- Task 3.7 also fills the manifest's `clockSamples`.
 - Task 3.10: production hardening of the extension link is separate.
 - Task 3.18: the two-laptop run exercises outage, restart and withdrawal on both operating systems.

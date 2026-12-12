@@ -1,6 +1,6 @@
 # TraceMate graduation thesis
 
-**Working manuscript · collection version 0.10.0.** Read the chapters in order. The [SRS](../requirements/SRS.md) owns requirement wording, the [decision register](../decisions/README.md) owns decision status and the [traceability matrix](../requirements/TRACEABILITY.md) identifies implementation evidence. The manuscript interprets those sources for an academic reader.
+**Working manuscript · collection version 0.11.0.** Read the chapters in order. The [SRS](../requirements/SRS.md) owns requirement wording, the [decision register](../decisions/README.md) owns decision status and the [traceability matrix](../requirements/TRACEABILITY.md) identifies implementation evidence. The manuscript interprets those sources for an academic reader.
 
 | Chapter                                           | Editorial state                                     |
 | ------------------------------------------------- | --------------------------------------------------- |

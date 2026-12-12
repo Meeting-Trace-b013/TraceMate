@@ -101,7 +101,7 @@ Adds `lease_epoch`, `previous_job_id`, `rerun_mode` and `superseded_at` to `proc
 
 ### Sealing ownership (ADR 027, ADR 029)
 
-[ADR 027](027-upload-queue.md) assigned manifest sealing to Task 3.9 and [ADR 029](029-leader-live-status.md) to Task 3.2 for the same step. The leader settled it on 2026-12-11: **the server side (the sealing route, coverage and Finalize) is Task 3.2. The desktop side, calling the sealing route when a recording ends, belongs to a desktop task that is not assigned yet.** Until that task exists, Finalize cannot become eligible for recordings made on real laptops. When it is built, **the desktop upload queue must treat `409 outside_recording_manifest` (a chunk at or beyond the sealed count) as non-retryable**: the chunk can never be accepted, so it must never be retried. [ADR 027](027-upload-queue.md)'s response table sends "any other 409" to _session blocked_ (`session_conflict`, no retry), so today the queue would not retry it either, but it would block the participant's remaining chunks and report a misleading reason. The desktop task should map `outside_recording_manifest` to an explicit non-retryable outcome for that chunk and keep the audio on the laptop. No desktop code changes in Task 3.2.
+[ADR 027](027-upload-queue.md) assigned manifest sealing to Task 3.9 and [ADR 029](029-leader-live-status.md) to Task 3.2 for the same step. The leader settled it on 2026-12-11: **the server side (the sealing route, coverage and Finalize) is Task 3.2. The desktop side, calling the sealing route, is a separate desktop task.** That task was added without a task number as desktop manifest sealing (unassigned) and is **implemented on the desktop since 2026-12-13**: the upload queue seals each API session once the meeting has ended, and it gives `409 outside_recording_manifest` (a chunk at or beyond the sealed count) its own non-retryable chunk outcome, so the audio stays on the laptop and the participant's other chunks are not held back. Task 3.2 itself changed no desktop code. The rules, the gap mapping and the parts still to approve are in [ADR 027](027-upload-queue.md#manifest-sealing-desktop-manifest-sealing-unassigned).
 
 ## Implemented in part 3
 
@@ -206,7 +206,9 @@ The leader accepted this for now on 2026-12-12. It stays an **open privacy follo
 
 `POST /api/v1/participants/{participantId}/consents` with `granted` adds a `consent_records` row each time it arrives with a new `Idempotency-Key`, also for the same notice version, while the meeting is live and the participant has not withdrawn. The participant's `consent_event_number` then points at the new grant. A recording session keeps the grant it was opened under (`recording_sessions.consent_id`), so an earlier session takes no more chunks and no seal, and coverage counts it incomplete for good, also when every chunk is there. The leader can only leave that participant out, which drops their later recordings too. If nobody else is complete, the meeting cannot be processed.
 
-The desktop does not send a second grant on rejoin, restart or reconnect, and offers a granted participant no way to decline. One path was read in the code and **not run**: a decline stored while offline is not cleared by a later agreement, so it can be sent after that agreement, and agreeing once more then makes a second grant. The leader recorded this on 2026-12-12 as an open issue for the Task 3.18 test and the issue list. Task 3.4 changes no code for it.
+The desktop does not send a second grant on rejoin, restart or reconnect, and offers a granted participant no way to decline. The leader recorded this on 2026-12-12 as an open issue for the Task 3.18 test and the issue list. Task 3.4 changes no code for it.
+
+**Correction (2026-12-13).** This section also said that a decline stored while offline is not cleared by a later agreement, so it can be sent after that agreement and agreeing once more then makes a second grant. That was wrong for the ordinary case. When an agreement returns a new consent record, the desktop calls `recordGrant`, which clears the meeting's stored decline ([ADR 027](027-upload-queue.md#consent-and-withdrawal-come-first)). One narrower case was read in the code and **not run**: if the server already shows the participant as granted when they agree, no new record comes back, `recordGrant` is not called and the stored decline stays to be delivered.
 
 ### No migration
 
@@ -214,7 +216,6 @@ The schema already allowed a partial job. `processing_jobs_coverage_valid` accep
 
 ## Planned, not implemented
 
-- A desktop task, not yet assigned, calls the sealing route (above).
 - The real speech, extraction and summary stages (Tasks 3.11, 3.13 and 3.15).
 - Adding recordings that arrive after Finalize to a job ([known limit](#known-limits)).
 - A desktop screen that lists the coverage and chooses whom to leave out. No desktop task is assigned.
@@ -230,7 +231,7 @@ The schema already allowed a partial job. `processing_jobs_coverage_valid` accep
 - Approve D6, the gap rule and the numbers above, or name changes.
 - Approve the part 2 numbers and rules: lease 60 s, 3 attempts, a 15 s sweep, the progress weights, the 128 KiB checkpoint limit, the three rerun rules (newest job only, `from_start` refused after a withdrawal, `analysis_only` needs the transcript) and the three new public job fields.
 - Decide whether interrupted gaps should ever block Finalize.
-- Assign the desktop task that calls the sealing route, and have it treat `outside_recording_manifest` as non-retryable.
+- Approve the desktop sealing rules that are proposals: the gap kind mapping, sealing a session that only the upload window has closed, and blocking the upload session on a permanent refusal ([ADR 027](027-upload-queue.md#sealing-rules-proposed-here)).
 - Approve the Task 3.4 details: the `participant_omitted` reason (a contract change), the codes `invalid_omission` and `no_recordings_to_process`, the order of the checks and the order-independent idempotency digest.
 - Revisit, with [ADR 007](007-retention-deletion.md), that a later-withdrawn participant stays named in `omissions` (approved by the leader as a proposal).
 - Privacy follow-up, accepted for now by the leader: decide whether only the owner and leader should see the entries in a partial job's `omissions` (a contract change).
