@@ -283,6 +283,11 @@ describe('application shell', () => {
     expect(query('.workspace-connection')?.textContent).toContain(
       'Cannot reach the server.',
     );
+    // The announcement is a sibling of the disclosure, never inside its trigger.
+    expect(query('summary [role="status"]')).toBeNull();
+    expect(query('.workspace-footer > [role="status"]')?.textContent).toBe(
+      'Server unavailable',
+    );
 
     fake.checkBackend.mockResolvedValueOnce({
       status: 'connected',
@@ -325,6 +330,14 @@ describe('application shell', () => {
     expect(document.activeElement).toBe(toggle);
 
     await act(async () => toggle.click());
+    await act(async () =>
+      query('.workspace-main')!.dispatchEvent(
+        new Event('pointerdown', { bubbles: true }),
+      ),
+    );
+    expect(workspace.dataset.navOpen).toBe('false');
+
+    await act(async () => toggle.click());
     await click('Graduation project');
     expect(workspace.dataset.navOpen).toBe('false');
     expect(document.activeElement).toBe(query('h1'));
@@ -339,6 +352,7 @@ describe('application shell', () => {
       menu.dispatchEvent(new Event('toggle'));
     });
     expect(menu.textContent).toContain(user.email);
+    expect(trigger.textContent).toContain(`Account: ${user.displayName}`);
     const signOut = button('Sign out', menu);
     signOut.focus();
     await act(async () =>

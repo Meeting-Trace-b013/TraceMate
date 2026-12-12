@@ -12,6 +12,16 @@
   font: var(--weight-normal) var(--type-body) var(--font-ui);
 }
 
+/* Read by assistive technology, not shown. */
+.workspace-visually-hidden {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 /* Sidebar ---------------------------------------------------------------- */
 
 .workspace-sidebar {

@@ -36,7 +36,8 @@ Consent, Smart Mute, manual Pause, Resume and Stop, the upload queue and IPC are
 ## Keyboard and focus
 
 - Each navigation moves focus to the new page's `h1` (`tabIndex=-1`, without a focus ring) and scrolls the content to the top.
-- Escape closes the compact navigation and returns focus to its toggle. In the account or connection disclosure, Escape closes it and returns focus to its trigger. Moving focus or the pointer outside a disclosure also closes it.
+- Escape closes the compact navigation and returns focus to its toggle. Pressing the pointer in the page content also closes it. In the account or connection disclosure, Escape closes it and returns focus to its trigger. Moving focus or the pointer outside a disclosure also closes it.
+- The account trigger is named “Account: display name” for assistive technology. Server reachability changes are announced from a hidden status next to the connection disclosure, not from inside its trigger.
 - The recording dialog focuses **Stay in meeting** and returns focus to the trigger when it closes.
 - User-authored names use `<bdi dir="auto">`. The sidebar clamps them to two lines and the breadcrumbs truncate them, and both carry the full name in `title`. The page heading shows the full name and wraps.
 
@@ -54,6 +55,18 @@ Consent, Smart Mute, manual Pause, Resume and Stop, the upload queue and IPC are
 | Windows, VoiceOver, NVDA                                                               | **Not run.**                                                                                                                                                                                                                                                                                                                                                                                               |
 
 **Before** captures are the FE-01.1 production baseline: [projects](baseline/fe-01-1/projects-after.png), [consent](baseline/fe-01-1/consent-after.png) and [second account](baseline/fe-01-1/second-account.png). **After** captures still need a run from the steps below. Save them under `baseline/fe-03/`.
+
+### Implementation review (second pass)
+
+A code review on 13 December 2026 traced every way out of the meeting room during capture: the sidebar's Projects and Meetings items, both breadcrumbs, the current-meeting item (no action), sign-out and account switching (confirmation), and session expiry or revocation (stops capture, unchanged). Each path goes through the shell's single guarded navigation or sign-out function. The shell adds no IPC and renders server and account text only as text. The ADR 024 note remains **proposed** and needs team approval. The review fixed three issues:
+
+| Issue                                                                         | Fix                                                                                         |
+| ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| The connection's live status sat inside the disclosure's `summary` control.   | Moved to a hidden `role="status"` sibling that speaks only reachable or unavailable states. |
+| The account trigger was named only by the user's display name.                | Added a hidden “Account:” prefix.                                                           |
+| The compact navigation panel stayed open when you clicked the page behind it. | A pointer press in the content closes it.                                                   |
+
+The shell regressions were extended for all three. Against the `eb3e6bc` shell, the extended assertions failed in 3 of 9 tests. With the fixes, all 9 passed. Lint, the format check, typecheck and build passed again. `npm test` again gave 1,486 passed, 10 skipped and the same 52 `listen EPERM` failures. The sandbox restrictions were unchanged, so the Electron, screenshot, socket-test, PostgreSQL and smoke checks below remain **not run**.
 
 ## Reproduce in Electron
 

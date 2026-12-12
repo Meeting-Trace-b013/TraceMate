@@ -204,6 +204,7 @@ export function Workspace({
               label={
                 <span className="workspace-account-label">
                   <Icon name="user" />
+                  <span className="workspace-visually-hidden">Account: </span>
                   <bdi dir="auto">{user.displayName}</bdi>
                 </span>
               }
@@ -224,7 +225,13 @@ export function Workspace({
         </div>
       </div>
 
-      <main ref={viewport} className="workspace-main">
+      <main
+        ref={viewport}
+        className="workspace-main"
+        onPointerDown={() => {
+          if (navOpen) setNavOpen(false);
+        }}
+      >
         <div
           className="workspace-content"
           data-width={screen.name === 'live-status' ? 'wide' : 'reading'}

@@ -32,34 +32,37 @@ export function WorkspaceConnection({
   const { tone, label } = connectionSummary(connection);
 
   return (
-    <WorkspaceMenu
-      className="workspace-connection"
-      label={
-        <StatusIndicator tone={tone} announce>
-          {label}
-        </StatusIndicator>
-      }
-    >
-      <p className="workspace-menu-text">
-        {connection.status === 'connected'
-          ? `The TraceMate server (version ${connection.version}) answered the last check.`
-          : connection.status === 'unavailable'
-            ? connection.message
-            : 'Checking the configured TraceMate server.'}
+    <>
+      {/* Announced outside the trigger: a live region inside a control is
+          read inconsistently. Background checks only speak on a change. */}
+      <p className="workspace-visually-hidden" role="status">
+        {connection.status === 'checking' ? '' : label}
       </p>
-      {connection.status !== 'connected' && (
-        <p className="workspace-menu-hint">
-          Recordings already on this computer stay saved and upload when the
-          server is reachable.
-        </p>
-      )}
-      <Button
-        icon="refresh"
-        onClick={onRetry}
-        loading={connection.status === 'checking'}
+      <WorkspaceMenu
+        className="workspace-connection"
+        label={<StatusIndicator tone={tone}>{label}</StatusIndicator>}
       >
-        Check again
-      </Button>
-    </WorkspaceMenu>
+        <p className="workspace-menu-text">
+          {connection.status === 'connected'
+            ? `The TraceMate server (version ${connection.version}) answered the last check.`
+            : connection.status === 'unavailable'
+              ? connection.message
+              : 'Checking the configured TraceMate server.'}
+        </p>
+        {connection.status !== 'connected' && (
+          <p className="workspace-menu-hint">
+            Recordings already on this computer stay saved and upload when the
+            server is reachable.
+          </p>
+        )}
+        <Button
+          icon="refresh"
+          onClick={onRetry}
+          loading={connection.status === 'checking'}
+        >
+          Check again
+        </Button>
+      </WorkspaceMenu>
+    </>
   );
 }
