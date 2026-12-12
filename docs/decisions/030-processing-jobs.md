@@ -147,7 +147,7 @@ The team leader decided on 2026-12-12 that the owner or leader can finalize a me
 
 `POST /api/v1/meetings/{meetingId}/processing-jobs` takes one optional field, `omitParticipantIds`: up to 50 participant IDs without duplicates. The permissions are unchanged (`processing.request`, owner or leader).
 
-- No body, `{}` and an empty list mean complete coverage, with the same answers as before Task 3.4.
+- No body, `{}` and an empty list mean complete coverage, with the same answers as before Task 3.4: the write still refuses with `409 recordings_incomplete` whenever `eligibleForFinalization` is false.
 - Another field, a value that is not a list, an ID that is not a UUID, a duplicate (in any letter case) or more than 50 IDs is `400 invalid_input`. The body limit of this route rose from 1 KiB to 4 KiB so that 50 IDs fit.
 
 Under the meeting lock, after the existing checks (a job already exists, the meeting has not ended), the write reads the coverage and applies these rules in order:
@@ -187,18 +187,26 @@ The key works through the existing mechanism. The request digest is taken over t
 ### Withdrawal and reruns
 
 - A participant who is withdrawn when Finalize runs is outside the expected set (D6). They are never in `omissions` and naming them is `invalid_omission`.
-- A participant who was left out and withdraws **later** stays in the stored `omissions` (proposed). The entry was already there before the withdrawal, so it discloses nothing new, and removing it would show that they withdrew and could make a partial job read as complete. Their audio is quarantined like any other. They are not in the job's inputs, so they are not in the internal withdrawal record and their withdrawal does not block `from_start`.
+- A participant who was left out and withdraws **later** stays named in the stored `omissions`. The leader approved this on 2026-12-12 as a proposal, to be revisited with the deletion and retention decision ([ADR 007](007-retention-deletion.md)). The entry was already there before the withdrawal, so it discloses nothing new, and removing it would show that they withdrew and could make a partial job read as complete. Their audio is quarantined like any other. They are not in the job's inputs, so they are not in the internal withdrawal record and their withdrawal does not block `from_start`.
 - A rerun in any mode copies `inputCoverage`, `omissions` and the frozen inputs, so it reads the same chunks.
 
 ### Who can see the omissions
 
-`processing.read` is held by all four roles, so a **reviewer or member can read a partial job**, with the participant IDs, session IDs and reasons of those left out. Neither role can list a meeting's participants (`attendance.read` is owner and leader only), so this is the first place they see another participant's ID. The job holds no name. The shape of the job read did not change. Whether to restrict this is open for the team.
+`processing.read` is held by all four roles, so a **reviewer or member can read a partial job**, with the participant IDs, session IDs and reasons of those left out. Neither role can list a meeting's participants (`attendance.read` is owner and leader only), so this is the first place they see another participant's ID. The job holds no name. The shape of the job read did not change.
+
+The leader accepted this for now on 2026-12-12. It stays an **open privacy follow-up**: showing these entries to the owner and leader only would need a contract change.
 
 ### Known limits
 
 - **Recordings cannot be added after Finalize.** A left-out participant can still finish uploading, and the server keeps the audio, but no job or rerun reads it. A follow-up could let an owner or leader create a new job over fresh coverage; that needs rules for results already reviewed and is not built.
 - No desktop screen offers the choice, and the desktop does not call the Finalize route.
 - At most 50 participants can be left out of one meeting.
+
+### Open issue: accepting the notice again strands earlier recordings
+
+`POST /api/v1/participants/{participantId}/consents` with `granted` adds a `consent_records` row each time it arrives with a new `Idempotency-Key`, also for the same notice version, while the meeting is live and the participant has not withdrawn. The participant's `consent_event_number` then points at the new grant. A recording session keeps the grant it was opened under (`recording_sessions.consent_id`), so an earlier session takes no more chunks and no seal, and coverage counts it incomplete for good, also when every chunk is there. The leader can only leave that participant out, which drops their later recordings too. If nobody else is complete, the meeting cannot be processed.
+
+The desktop does not send a second grant on rejoin, restart or reconnect, and offers a granted participant no way to decline. One path was read in the code and **not run**: a decline stored while offline is not cleared by a later agreement, so it can be sent after that agreement, and agreeing once more then makes a second grant. The leader recorded this on 2026-12-12 as an open issue for the Task 3.18 test and the issue list. Task 3.4 changes no code for it.
 
 ### No migration
 
@@ -223,8 +231,10 @@ The schema already allowed a partial job. `processing_jobs_coverage_valid` accep
 - Approve the part 2 numbers and rules: lease 60 s, 3 attempts, a 15 s sweep, the progress weights, the 128 KiB checkpoint limit, the three rerun rules (newest job only, `from_start` refused after a withdrawal, `analysis_only` needs the transcript) and the three new public job fields.
 - Decide whether interrupted gaps should ever block Finalize.
 - Assign the desktop task that calls the sealing route, and have it treat `outside_recording_manifest` as non-retryable.
-- Approve the Task 3.4 details: the `participant_omitted` reason (a contract change), the codes `invalid_omission` and `no_recordings_to_process`, the order of the checks, the order-independent idempotency digest and keeping a later-withdrawn participant in `omissions`.
-- Decide whether a reviewer and a member should keep seeing the participant IDs in a partial job's `omissions`.
+- Approve the Task 3.4 details: the `participant_omitted` reason (a contract change), the codes `invalid_omission` and `no_recordings_to_process`, the order of the checks and the order-independent idempotency digest.
+- Revisit, with [ADR 007](007-retention-deletion.md), that a later-withdrawn participant stays named in `omissions` (approved by the leader as a proposal).
+- Privacy follow-up, accepted for now by the leader: decide whether only the owner and leader should see the entries in a partial job's `omissions` (a contract change).
+- Open issue for the Task 3.18 test and the issue list: [accepting the notice again strands earlier recordings](#open-issue-accepting-the-notice-again-strands-earlier-recordings).
 - Decide whether late recordings need a follow-up that creates a new job.
 - Approve the notice follow-up for Task 3.11.
 - Decide whether a worker-reported failure should ever requeue (today it does not).

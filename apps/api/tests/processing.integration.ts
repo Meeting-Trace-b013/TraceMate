@@ -1361,6 +1361,77 @@ describe(
         expect((await omit(t, ids, t.leader.token)).status).toBe(202);
       });
 
+      it('checks the meeting end and an earlier job before it judges the omissions', async () => {
+        const t = await team();
+        const complete = await recorded(t.meetingId, t.owner, 2);
+        const absent = await join(t.meetingId, t.leader);
+        const choices = [
+          [absent.participantId],
+          [complete.participantId],
+          [randomUUID()],
+        ];
+
+        for (const ids of choices)
+          expect((await omit(t, ids)).body.code).toBe('meeting_not_ended');
+        expect(await db().select().from(processingJobs)).toHaveLength(0);
+
+        await endMeeting(t.meetingId, t.owner.token);
+        expect((await omit(t, [absent.participantId])).status).toBe(202);
+
+        for (const ids of choices)
+          expect((await omit(t, ids)).body.code).toBe(
+            'processing_already_requested',
+          );
+        // The empty path too, although its coverage is still incomplete.
+        expect((await finalize(t.meetingId, t.owner.token)).body.code).toBe(
+          'processing_already_requested',
+        );
+        expect(await db().select().from(processingJobs)).toHaveLength(1);
+      });
+
+      it('checks the sign-in and the project role before it reads the body', async () => {
+        const t = await ready();
+        const send = async (token: string | undefined, body: string) => {
+          const response = await fetch(
+            `${origin}/api/v1/meetings/${t.meetingId}/processing-jobs`,
+            {
+              method: 'POST',
+              signal: AbortSignal.timeout(15_000),
+              headers: {
+                ...(token ? { authorization: `Bearer ${token}` } : {}),
+                'content-type': 'application/json',
+                'idempotency-key': randomUUID(),
+              },
+              body,
+            },
+          );
+          const { code } = (await response.json()) as { code: string };
+          return [response.status, code];
+        };
+
+        // Not JSON, and JSON with a malformed list: the caller is judged first.
+        for (const body of [
+          '{"omitParticipantIds":',
+          '{"omitParticipantIds":["not-a-uuid"]}',
+        ]) {
+          expect((await send(undefined, body))[0]).toBe(401);
+          expect(await send(t.outsider.token, body)).toEqual([
+            404,
+            'meeting_not_found',
+          ]);
+          expect(await send(t.member.token, body)).toEqual([403, 'forbidden']);
+          expect(await send(t.reviewer.token, body)).toEqual([
+            403,
+            'forbidden',
+          ]);
+          expect(await send(t.owner.token, body)).toEqual([
+            400,
+            'invalid_input',
+          ]);
+        }
+        expect(await db().select().from(processingJobs)).toHaveLength(0);
+      });
+
       it('replays the same choice and conflicts on the same key with another body', async () => {
         const t = await team();
         await recorded(t.meetingId, t.owner, 2);

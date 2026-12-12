@@ -177,6 +177,16 @@ export function requestProcessing(
           'End the meeting before finalizing.',
         );
       const coverage = await readMeetingCoverage(tx, meeting, false);
+      const incomplete = () =>
+        failure(
+          409,
+          'recordings_incomplete',
+          'Every expected recording must be complete before processing.',
+          { coverage },
+        );
+      // With nobody named, the gate is the one from before Task 3.4.
+      if (!omitParticipantIds.length && !coverage.eligibleForFinalization)
+        return incomplete();
       const plan = planOmissions(
         coverage.expectedParticipants,
         omitParticipantIds,
@@ -187,13 +197,7 @@ export function requestProcessing(
           'invalid_omission',
           'A named participant cannot be left out. Read the recording coverage again.',
         );
-      if (plan.kind === 'recordings_incomplete')
-        return failure(
-          409,
-          'recordings_incomplete',
-          'Every expected recording must be complete before processing.',
-          { coverage },
-        );
+      if (plan.kind === 'recordings_incomplete') return incomplete();
       if (plan.kind === 'no_recordings_to_process')
         return failure(
           409,
