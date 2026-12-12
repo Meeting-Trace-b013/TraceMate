@@ -10,6 +10,7 @@ import {
 } from '../projects/authorization.js';
 import type { Capability } from '../projects/capabilities.js';
 import { requireKey, sendIdempotent } from '../projects/http.js';
+import { readFinalizeRequest } from './omissions.js';
 import { isRerunMode, requestRerun } from './rerun.js';
 import {
   getCoverage,
@@ -26,17 +27,6 @@ function unavailable(reply: FastifyReply) {
     503,
     'processing_unavailable',
     'Processing is unavailable.',
-  );
-}
-
-/** Finalize takes no fields. Only an empty object is accepted as a body. */
-function isEmptyBody(body: unknown) {
-  return (
-    body === undefined ||
-    (typeof body === 'object' &&
-      body !== null &&
-      !Array.isArray(body) &&
-      Object.keys(body).length === 0)
   );
 }
 
@@ -160,7 +150,8 @@ export function registerProcessing(
     routes.post<{ Params: { meetingId: string } }>(
       '/api/v1/meetings/:meetingId/processing-jobs',
       {
-        bodyLimit: 1024,
+        // Room for 50 participant IDs, also when a client indents its JSON.
+        bodyLimit: 4096,
         onRequest: [
           app.authenticate,
           scoped('meetingId', 'processing.request', meetingMissing),
@@ -170,12 +161,13 @@ export function registerProcessing(
         if (!database || !request.projectAccess) return unavailable(reply);
         const key = requireKey(request, reply);
         if (!key) return;
-        if (!isEmptyBody(request.body))
+        const omitted = readFinalizeRequest(request.body);
+        if (!omitted)
           return sendError(
             reply,
             400,
             'invalid_input',
-            'Finalize & process takes no request fields.',
+            'Send no body, {} or {"omitParticipantIds": [...]} with up to 50 distinct participant IDs.',
           );
         try {
           return sendIdempotent(
@@ -185,6 +177,7 @@ export function registerProcessing(
               request.params.meetingId.toLowerCase(),
               request.projectAccess,
               key,
+              omitted,
             ),
           );
         } catch (error) {
