@@ -13,9 +13,30 @@
 
 Use lowercase, hyphen-separated names and include a task ID when available. Keep direct pushes to `main` and `dev` limited to the initial creation of confirmed missing branches during repository setup. Keep the Actions spending limit at $0 in every mode.
 
-## Execution modes
+## Agent workflow
 
-A PR moves through four modes in this order: **IMPLEMENT**, **REVIEW**, **FINALIZE** and **VERIFY**. **COMPLETE** runs all four in one request. Name the mode in the task request, for example `COMPLETE Task 3.7` or `VERIFY PR #42`. A request to deliver a task that names no mode uses **COMPLETE**. A request that names individual modes runs only those, in this order, and stops at the last one's handoff. Never move on to a mode the request does not name. The modes share the [definition of done](#definition-of-done). No mode merges a pull request. Only an authorized maintainer merges, under [Handle conflicts and reviews](#handle-conflicts-and-reviews) and, while the temporary policy applies, after posting the [merge authorization](#merge).
+Every task follows the same sequence. The modes below name its parts so a request can run all of them or only some.
+
+| Step        | What it covers                                                                                                                               | Mode             |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- |
+| Understand  | The task, its acceptance criteria, any PR handoff, and only the source, tests and document sections it touches                               | IMPLEMENT        |
+| Plan        | Proportional to the task: a one-line scope check for a simple change; files, tests, affected docs and risks for a multi-area or risky change | IMPLEMENT        |
+| Implement   | Code, targeted tests, scoped checks, essential contract updates, commit, push and a draft PR                                                 | IMPLEMENT        |
+| Self-review | The diff against the acceptance criteria, then affected documentation, one sync with `dev` and the verification plan                         | REVIEW, FINALIZE |
+| Verify      | The planned required checks, once, on the final candidate                                                                                    | VERIFY           |
+| Deliver     | Results in the PR, ready for review when eligible, and a short report                                                                        | VERIFY           |
+
+Under COMPLETE, work through the whole sequence without asking for confirmation. Stop only for a genuine blocker, a decision that belongs to the author or a maintainer, or a stop condition below.
+
+### Sessions and handoffs
+
+- One task per session. Do not take on other tasks or unrelated fixes. Note an unrelated problem in one line in the PR.
+- When the context grows large or the work moves to another session, write a compact handoff in the PR: branch, head commit, PR link, completed steps, remaining steps, each check run with its commit and result, and open blockers. The next session starts from the handoff and the PR instead of investigating again.
+- After delivering a task, recommend a fresh session for the next one.
+
+### Execution modes
+
+A PR moves through four modes in this order: **IMPLEMENT**, **REVIEW**, **FINALIZE** and **VERIFY**. **COMPLETE** runs all four. A task request that names no mode uses **COMPLETE**, for example `Task 3.7`. A request that names modes, for example `VERIFY PR #42`, runs only those, in this order, and stops at the last one's handoff. The modes share the [definition of done](#definition-of-done). No mode merges a pull request. Only an authorized maintainer merges, under [Handle conflicts and reviews](#handle-conflicts-and-reviews) and, while the temporary policy applies, after posting the [merge authorization](#merge).
 
 | Mode      | Scope                                                                                                                    | Stops when                                                                         |
 | --------- | ------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------- |
@@ -28,8 +49,8 @@ A PR moves through four modes in this order: **IMPLEMENT**, **REVIEW**, **FINALI
 ### Scope and token use
 
 - Scope work from the task, changed paths, the PR handoff and recorded evidence. Read only task-relevant files, and only the matching sections of large references, found by path, heading or identifier. Avoid whole-repository discovery, repository-wide audits, repeated investigation and unrelated skill loading.
-- Write each command's full output to a log file outside the repository and the conversation. Report only the exit status, test counts and, for a failure, the relevant lines. Do not reopen the logs of checks that passed.
-- Stay within the task. Make no unrelated fixes, refactors or documentation rewrites. Note an unrelated problem in one line in the PR instead. Expand scope only for a concrete dependency or correctness reason and record it briefly.
+- Write each command's full output to a log file outside the repository, for example `<command> > "$LOG" 2>&1; echo "exit $?"`. Read only the exit status, the test counts and, for a failure, the relevant lines (`tail`, `grep`). Do not load whole logs or reopen the logs of checks that passed.
+- Expand scope only for a concrete dependency or correctness reason, and record it briefly in the PR.
 
 ### IMPLEMENT
 
@@ -55,22 +76,21 @@ A PR moves through four modes in this order: **IMPLEMENT**, **REVIEW**, **FINALI
 
 - Start from the candidate that FINALIZE recorded. If the PR head has changed or no longer contains the current `origin/dev`, stop and report that a new FINALIZE is needed.
 - In a clean checkout of the candidate, run the planned commands once each, following [Running checks](#running-checks) and the [temporary local policy](#temporary-local-verification-while-hosted-ci-is-unavailable) while it applies. The plan covers the [baseline](#baseline-checks) and the applicable integration, regression and platform checks. If the plan is missing or no longer matches the selection, stop and report that a new FINALIZE is needed. Check the acceptance criteria through their normal entry points, including the manual and visual checks the policy requires.
-- Reuse passing evidence only when it covers the exact candidate commit, required check, environment and scope. The [documentation-only reuse proposal](#proposed-documentation-only-evidence-reuse) is not in effect until a maintainer approves it.
 - Do not commit in VERIFY. Record a failure with its cause and whether the change caused it. Fixing it takes a new IMPLEMENT or REVIEW request, followed by FINALIZE for a new candidate.
 - Record actual results, skipped checks and reasons, permitted deferrals and blockers in the PR. For manual checks, include the environment, prerequisites, steps, expected result and observed result. When every required check passed and only permitted deferrals remain, mark the PR ready for review. Stop after recording the results and blockers.
 
 ### COMPLETE (default for task requests)
 
-- Run IMPLEMENT, REVIEW, FINALIZE and VERIFY in order, as their sections describe, without asking for confirmation between them. Each mode's stop point becomes a handoff: record it in the PR and continue with the next mode.
-- Run only targeted tests and scoped checks until FINALIZE has prepared the final candidate. VERIFY then runs the planned required checks once on that candidate. Reuse a passing result only when it covers the exact candidate commit, check, environment and scope.
+- Run IMPLEMENT, REVIEW, FINALIZE and VERIFY in order without asking for confirmation between them. Each mode's stop point becomes a handoff: record it in the PR and continue with the next mode.
 - Stop the run and report when a REVIEW issue needs a decision from the author or a maintainer, a required check fails after the permitted [retry](#running-checks) or because of the change, a required check is **Blocked**, or VERIFY finds the candidate stale. COMPLETE does not fix VERIFY failures in the same run. A fix takes a new request.
-- When VERIFY finds the PR eligible, mark it ready for review and stop. A maintainer merges it manually.
+- When VERIFY finds the PR eligible, mark it ready for review, report the result as in [Sessions and handoffs](#sessions-and-handoffs) and stop. A maintainer merges it manually.
 
 ### Running checks
 
 These rules apply in every mode.
 
-- Run each required check once on the commit it covers. Run it again only after a relevant failure is fixed, or when a new commit, environment or scope makes the evidence stale.
+- Test progressively. Before FINALIZE, run only targeted tests and scoped checks. After a fix, rerun the check that failed and the checks for the areas the fix touched, not everything.
+- Run each required check once on the commit it covers. Run it again only after a relevant failure is fixed, or when a new commit, environment or scope makes the evidence stale. Reuse a passing result only when it covers the exact candidate commit, check, environment and scope. The [documentation-only reuse proposal](#proposed-documentation-only-evidence-reuse) is not in effect until a maintainer approves it.
 - Plan the commands before running any of them. For each required check, list the command and platform, or the planned run that covers it. Use the acceptance runner only when the selection needs a check that only the runner provides, such as the Electron UI and synthetic capture check, the `full=true` run or a pull request to `main`. On a platform where the runner is planned, take every check it covers from its `report.json`, including the baseline, PostgreSQL, deployment, the package check and the workers, and do not also run them on their own. Otherwise, plan the individual commands for the selected scope.
 - Do not start a check that is known not to work in the current environment, such as a Windows check on macOS, `recordings.integration.ts` on Windows or a Docker check without Docker. Record a required check that cannot run as **Blocked** with the missing prerequisite, or as **Deferred** where this document permits it to wait.
 - Never retry a deterministic failure: lint, formatting, type checking, a build, or an assertion in code the change touches. Treat a failure as transient only when its cause lies outside the change, such as a timeout, a port or Docker conflict, a download error or a start-up race. Keep the original failure's log and result, then rerun only that check, once, in isolation, on the same commit. Record both runs. A required check counts as **Passed** only when the retry passed and the evidence names the original failure and its cause. If the retry fails or the cause is unclear, record **Failed** and stop. Never rerun a check until it passes.
