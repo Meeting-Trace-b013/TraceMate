@@ -165,12 +165,12 @@ One wrong name refuses the whole request. A refused request releases its `Idempo
 
 `omissions` holds one `{ participantId, sessionId, reason }` entry per session of each named participant, ordered by participant and session ID. A participant with no session has one entry with a null `sessionId`. A specific reason is used whenever it is true.
 
-| Reason                | When                                                                                                                                                                                                                                                                          |
-| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `no_audio`            | The participant has no recording session.                                                                                                                                                                                                                                     |
-| `unfinished_session`  | The session is not sealed.                                                                                                                                                                                                                                                    |
-| `missing_chunks`      | The session is sealed and chunks below its count are missing.                                                                                                                                                                                                                 |
-| `participant_omitted` | None of the above is true: a complete session beside an incomplete one, a sealed session with zero chunks, or a sealed session with every chunk that was opened under an earlier consent grant (the participant accepted the notice again, so coverage counts it incomplete). |
+| Reason                | When                                                                                                                                                                                                                                                                                              |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `no_audio`            | The participant has no recording session.                                                                                                                                                                                                                                                         |
+| `unfinished_session`  | The session is not sealed.                                                                                                                                                                                                                                                                        |
+| `missing_chunks`      | The session is sealed and chunks below its count are missing.                                                                                                                                                                                                                                     |
+| `participant_omitted` | None of the above is true: a complete session beside an incomplete one, a sealed session with zero chunks, or a sealed session with every chunk that was opened under an earlier consent grant (a newer notice version, or a decline followed by an agreement, so coverage counts it incomplete). |
 
 `participant_omitted` is **new in the contract's list of reasons and needs team approval**. `interrupted_capture` stays in the list and is never written, because a capture gap does not make a session incomplete.
 
@@ -202,13 +202,21 @@ The leader accepted this for now on 2026-12-12. It stays an **open privacy follo
 - No desktop screen offers the choice, and the desktop does not call the Finalize route.
 - At most 50 participants can be left out of one meeting.
 
-### Open issue: accepting the notice again strands earlier recordings
+### Accepting the notice again (Task 3.22)
 
-`POST /api/v1/participants/{participantId}/consents` with `granted` adds a `consent_records` row each time it arrives with a new `Idempotency-Key`, also for the same notice version, while the meeting is live and the participant has not withdrawn. The participant's `consent_event_number` then points at the new grant. A recording session keeps the grant it was opened under (`recording_sessions.consent_id`), so an earlier session takes no more chunks and no seal, and coverage counts it incomplete for good, also when every chunk is there. The leader can only leave that participant out, which drops their later recordings too. If nobody else is complete, the meeting cannot be processed.
+A recording session keeps the grant it was opened under (`recording_sessions.consent_id`). Before Task 3.22, `POST /api/v1/participants/{participantId}/consents` with `granted` added a `consent_records` row for every new `Idempotency-Key`, also for the notice already agreed to. The earlier sessions then took no more chunks and no seal, and coverage counted them incomplete for good. The leader recorded this on 2026-12-12 as an open issue.
 
-The desktop does not send a second grant on rejoin, restart or reconnect, and offers a granted participant no way to decline. The leader recorded this on 2026-12-12 as an open issue for the Task 3.18 test and the issue list. Task 3.4 changes no code for it.
+Since 2026-12-13, accepting the **same notice version** while the current grant is `granted` for that version changes nothing: no row, no new event number, and the answer is `201` with the existing consent record. The route checks this after the stale-notice, live-meeting and withdrawal checks, so those refusals are unchanged, and under the same meeting then participant locks, so two first agreements that race also make one grant. The new `Idempotency-Key` stores that record, and a replay returns it without changing consent. The request and response shapes did not change. [Evidence](../TEST_STRATEGY.md#accepting-the-notice-again-task-322).
 
-**Correction (2026-12-13).** This section also said that a decline stored while offline is not cleared by a later agreement, so it can be sent after that agreement and agreeing once more then makes a second grant. That was wrong for the ordinary case. When an agreement returns a new consent record, the desktop calls `recordGrant`, which clears the meeting's stored decline ([ADR 027](027-upload-queue.md#consent-and-withdrawal-come-first)). One narrower case was read in the code and **not run**: if the server already shows the participant as granted when they agree, no new record comes back, `recordGrant` is not called and the stored decline stays to be delivered.
+The desktop already sent no second grant on rejoin, restart or reconnect (it reads attendance first), so this closes the API path for another client, a repeated request with a new key and a race. It does not repair a session that a second grant stranded earlier.
+
+Three cases are unchanged and **open for the team**. Each is covered by a test that records today's behavior:
+
+- **A newer notice version** makes a new grant. Earlier sessions count incomplete, also when sealed with every chunk, and can only be left out. The API serves one version today, so this starts when the notice is replaced (see [D7](#provider-consent-d7)).
+- **Decline, then accept** makes a new grant with the same result for earlier sessions. While declined, the participant is outside the expected set.
+- **A decline stored offline** is cleared when a later agreement returns a new consent record ([ADR 027](027-upload-queue.md#consent-and-withdrawal-come-first)). When the server already shows the participant as granted, no record comes back and the stored decline is still delivered afterwards.
+
+A withdrawal is final for the attendance record ([ADR 015](015-meetings-and-consent.md)): accepting afterwards is `409 consent_withdrawn`, and the quarantined sessions stay excluded.
 
 ### No migration
 
@@ -235,7 +243,7 @@ The schema already allowed a partial job. `processing_jobs_coverage_valid` accep
 - Approve the Task 3.4 details: the `participant_omitted` reason (a contract change), the codes `invalid_omission` and `no_recordings_to_process`, the order of the checks and the order-independent idempotency digest.
 - Revisit, with [ADR 007](007-retention-deletion.md), that a later-withdrawn participant stays named in `omissions` (approved by the leader as a proposal).
 - Privacy follow-up, accepted for now by the leader: decide whether only the owner and leader should see the entries in a partial job's `omissions` (a contract change).
-- Open issue for the Task 3.18 test and the issue list: [accepting the notice again strands earlier recordings](#open-issue-accepting-the-notice-again-strands-earlier-recordings).
+- Decide what earlier recordings should count after a newer notice version or a decline followed by an agreement, and whether a stored offline decline should outlive a later agreement ([accepting the notice again](#accepting-the-notice-again-task-322)).
 - Decide whether late recordings need a follow-up that creates a new job.
 - Approve the notice follow-up for Task 3.11.
 - Decide whether a worker-reported failure should ever requeue (today it does not).

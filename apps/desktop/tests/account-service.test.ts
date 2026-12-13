@@ -611,6 +611,16 @@ describe('meetings and joining', () => {
     expect(unchanged.requests).toHaveLength(1);
   });
 
+  it('sends no second grant when the server already shows one (rejoin, restart)', async () => {
+    const { accounts, requests } = await signedIn({
+      [ownPath]: own('granted'),
+    });
+    expect(
+      await accounts.joinMeeting({ ...join, decision: 'granted' }),
+    ).toMatchObject({ ok: true, value: { consent: null } });
+    expect(requests.map(({ method }) => method)).toEqual(['GET']);
+  });
+
   it('reports a conflict when an old decline response no longer matches current consent', async () => {
     const { accounts } = await signedIn({
       [ownPath]: own('granted'),

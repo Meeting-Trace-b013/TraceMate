@@ -25,8 +25,11 @@ import { readApiConfig } from '../src/config/environment.js';
 import { applyMigrations } from '../src/db/migrations.js';
 import {
   audioChunks,
+  consentNotices,
+  consentRecords,
   jobInputs,
   jobInputSessions,
+  participants,
   processingJobs,
   recordingSessions,
 } from '../src/db/schema.js';
@@ -1124,15 +1127,17 @@ describe(
           reason: 'participant_omitted' as const,
           prepare: async (t: Team) => {
             const person = await recorded(t.meetingId, t.leader, 2);
-            // Accepting the notice again makes a new grant.
-            const again = await request<ConsentRecord>(
-              'POST',
-              `/api/v1/participants/${person.participantId}/consents`,
-              t.leader.token,
-              { decision: 'granted', noticeVersion },
-              randomUUID(),
-            );
-            expect(again.status).toBe(201);
+            // A decline followed by a new agreement makes a new grant.
+            for (const decision of ['declined', 'granted']) {
+              const changed = await request<ConsentRecord>(
+                'POST',
+                `/api/v1/participants/${person.participantId}/consents`,
+                t.leader.token,
+                { decision, noticeVersion },
+                randomUUID(),
+              );
+              expect(changed.status).toBe(201);
+            }
             return person;
           },
         },
@@ -1822,6 +1827,259 @@ describe(
             )
           ).status,
         ).toBe(404);
+      });
+    });
+
+    describe('accepting the notice again (Task 3.22)', () => {
+      const accept = (
+        participantId: string,
+        token: string,
+        key: string = randomUUID(),
+        version = noticeVersion,
+      ) =>
+        request<ConsentRecord & { code?: string }>(
+          'POST',
+          `/api/v1/participants/${participantId}/consents`,
+          token,
+          { decision: 'granted', noticeVersion: version },
+          key,
+        );
+      const decline = (participantId: string, token: string) =>
+        request<ConsentRecord>(
+          'POST',
+          `/api/v1/participants/${participantId}/consents`,
+          token,
+          { decision: 'declined', noticeVersion },
+          randomUUID(),
+        );
+      const history = (participantId: string) =>
+        db()
+          .select()
+          .from(consentRecords)
+          .where(eq(consentRecords.participantId, participantId))
+          .orderBy(consentRecords.eventNumber);
+      const statuses = async (meetingId: string, token: string) =>
+        Object.fromEntries(
+          (await coverage(meetingId, token)).body.expectedParticipants.map(
+            (p) => [p.participantId, p.uploadStatus],
+          ),
+        );
+
+      async function expectAllComplete(
+        meetingId: string,
+        token: string,
+        participantIds: string[],
+      ) {
+        expect(await statuses(meetingId, token)).toEqual(
+          Object.fromEntries(participantIds.map((id) => [id, 'complete'])),
+        );
+        const created = await finalize(meetingId, token);
+        expect(created.status).toBe(202);
+        expect(created.body).toMatchObject({
+          inputCoverage: 'complete',
+          omissions: [],
+        });
+      }
+
+      it('returns the same grant when accepted twice, and a recording bound to the first one seals', async () => {
+        const t = await team();
+        const person = await join(t.meetingId, t.owner);
+        const [before] = await history(person.participantId);
+        const again = await accept(person.participantId, t.owner.token);
+        expect(again.status).toBe(201);
+        expect.soft(again.body).toEqual({
+          id: person.consentId,
+          participantId: person.participantId,
+          decision: 'granted',
+          noticeVersion,
+          recordedAt: before!.recordedAt.toISOString(),
+        });
+        expect.soft(await history(person.participantId)).toEqual([before]);
+        const sessionId = await seedSession(
+          person.participantId,
+          person.consentId!,
+          2,
+        );
+        expect((await seal(sessionId, t.owner.token, manifest(2))).status).toBe(
+          200,
+        );
+        await endMeeting(t.meetingId, t.owner.token);
+        await expectAllComplete(t.meetingId, t.owner.token, [
+          person.participantId,
+        ]);
+      });
+
+      it('keeps a sealed recording complete when accepted again after the seal', async () => {
+        const t = await team();
+        const person = await recorded(t.meetingId, t.owner, 3);
+        const again = await accept(person.participantId, t.owner.token);
+        expect(again.status).toBe(201);
+        expect.soft(again.body.id).toBe(person.consentId);
+        // The sealed manifest still replays under the same grant.
+        expect
+          .soft(
+            (await seal(person.sessionId, t.owner.token, manifest(3))).status,
+          )
+          .toBe(200);
+        await endMeeting(t.meetingId, t.owner.token);
+        // A grant still needs a live meeting, repeated or not.
+        expect(
+          (await accept(person.participantId, t.owner.token)).body.code,
+        ).toBe('meeting_not_live');
+        await expectAllComplete(t.meetingId, t.owner.token, [
+          person.participantId,
+        ]);
+      });
+
+      it('lets an open recording seal after it is accepted again', async () => {
+        const t = await team();
+        const person = await recorded(t.meetingId, t.owner, 2, {
+          seal: false,
+        });
+        expect((await accept(person.participantId, t.owner.token)).status).toBe(
+          201,
+        );
+        expect(
+          (await seal(person.sessionId, t.owner.token, manifest(2))).status,
+        ).toBe(200);
+        await endMeeting(t.meetingId, t.owner.token);
+        await expectAllComplete(t.meetingId, t.owner.token, [
+          person.participantId,
+        ]);
+      });
+
+      it('gives two first accepts that race one grant', async () => {
+        const t = await team();
+        const person = await join(t.meetingId, t.owner, 'pending');
+        const answers = await Promise.all([
+          accept(person.participantId, t.owner.token),
+          accept(person.participantId, t.owner.token),
+        ]);
+        expect(answers.map((a) => a.status)).toEqual([201, 201]);
+        expect.soft(answers[0]!.body).toEqual(answers[1]!.body);
+        expect(await history(person.participantId)).toHaveLength(1);
+      });
+
+      it('stores the existing grant under the new Idempotency-Key and keeps the key rules', async () => {
+        const t = await team();
+        const person = await join(t.meetingId, t.owner);
+        const key = randomUUID();
+        const first = await accept(person.participantId, t.owner.token, key);
+        expect.soft(first.body.id).toBe(person.consentId);
+        expect(
+          (await decline(person.participantId, t.owner.token)).status,
+        ).toBe(201);
+        // A replay is a receipt. It does not grant again.
+        const replay = await accept(person.participantId, t.owner.token, key);
+        expect(replay).toMatchObject({ status: 201, body: first.body });
+        const [row] = await db()
+          .select()
+          .from(participants)
+          .where(eq(participants.id, person.participantId));
+        expect(row?.consentState).toBe('declined');
+        const conflicting = await accept(
+          person.participantId,
+          t.owner.token,
+          key,
+          'recording-v0',
+        );
+        expect(conflicting).toMatchObject({
+          status: 409,
+          body: { code: 'idempotency_key_conflict' },
+        });
+      });
+
+      // The cases below record today's behavior. Task 3.22 did not change it.
+
+      it('makes a new grant for a newer notice, and the earlier recording counts incomplete', async () => {
+        const t = await team();
+        const person = await join(t.meetingId, t.owner, 'pending');
+        // The API serves one version, so an earlier agreement is seeded.
+        await db()
+          .insert(consentNotices)
+          .values({ version: 'recording-v0', text: 'An earlier notice.' });
+        const [older] = await db()
+          .insert(consentRecords)
+          .values({
+            participantId: person.participantId,
+            eventNumber: 1,
+            decision: 'granted',
+            noticeVersion: 'recording-v0',
+          })
+          .returning();
+        await db()
+          .update(participants)
+          .set({ consentState: 'granted', consentEventNumber: 1 })
+          .where(eq(participants.id, person.participantId));
+        const sessionId = await seedSession(person.participantId, older!.id, 2);
+        expect((await seal(sessionId, t.owner.token, manifest(2))).status).toBe(
+          200,
+        );
+
+        const newer = await accept(person.participantId, t.owner.token);
+        expect(newer.status).toBe(201);
+        expect(newer.body.id).not.toBe(older!.id);
+        expect(newer.body.noticeVersion).toBe(noticeVersion);
+        expect(await history(person.participantId)).toHaveLength(2);
+        expect((await seal(sessionId, t.owner.token, manifest(2))).status).toBe(
+          403,
+        );
+        await endMeeting(t.meetingId, t.owner.token);
+        expect(await statuses(t.meetingId, t.owner.token)).toEqual({
+          [person.participantId]: 'incomplete',
+        });
+        expect((await finalize(t.meetingId, t.owner.token)).body.code).toBe(
+          'recordings_incomplete',
+        );
+      });
+
+      it('excludes a participant who declined, and strands the earlier recording if they accept again', async () => {
+        const t = await team();
+        const kept = await recorded(t.meetingId, t.leader, 2);
+        const person = await recorded(t.meetingId, t.owner, 2);
+        expect(
+          (await decline(person.participantId, t.owner.token)).status,
+        ).toBe(201);
+        expect(await statuses(t.meetingId, t.owner.token)).toEqual({
+          [kept.participantId]: 'complete',
+        });
+
+        const again = await accept(person.participantId, t.owner.token);
+        expect(again.status).toBe(201);
+        expect(again.body.id).not.toBe(person.consentId);
+        expect(await history(person.participantId)).toHaveLength(3);
+        await endMeeting(t.meetingId, t.owner.token);
+        expect(await statuses(t.meetingId, t.owner.token)).toEqual({
+          [kept.participantId]: 'complete',
+          [person.participantId]: 'incomplete',
+        });
+        expect((await finalize(t.meetingId, t.owner.token)).body.code).toBe(
+          'recordings_incomplete',
+        );
+      });
+
+      it('refuses to accept after a withdrawal and leaves the recording excluded', async () => {
+        const t = await team();
+        const kept = await recorded(t.meetingId, t.leader, 2);
+        const person = await recorded(t.meetingId, t.owner, 2);
+        expect(
+          (await withdraw(person.participantId, t.owner.token)).status,
+        ).toBe(201);
+        const again = await accept(person.participantId, t.owner.token);
+        expect(again).toMatchObject({
+          status: 409,
+          body: { code: 'consent_withdrawn' },
+        });
+        expect(await history(person.participantId)).toHaveLength(2);
+        const [session] = await db()
+          .select()
+          .from(recordingSessions)
+          .where(eq(recordingSessions.id, person.sessionId));
+        expect(session?.status).toBe('quarantined');
+        await endMeeting(t.meetingId, t.owner.token);
+        await expectAllComplete(t.meetingId, t.owner.token, [
+          kept.participantId,
+        ]);
       });
     });
 
