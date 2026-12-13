@@ -90,11 +90,15 @@ The root suite checks button activation and loading semantics, form labels and f
 
 [Shell regressions](../apps/desktop/tests/workspace-shell.test.tsx) mount the real app with fake IPC and a stand-in recorder phase. They cover sidebar and breadcrumb navigation, `aria-current`, focus on the page title, role-based Live status, long Arabic and English names, the connection status and Check again, compact navigation and Escape, the navigation guard while recording or paused, confirmed sign-out during capture, and the direction of truncated Arabic-first breadcrumbs. Disabling the guard makes the two capture tests fail. Run the Electron steps in the [shell record](design/FE-03-SHELL.md#reproduce-in-electron) at 360 × 440, 900 × 640 and 1280 × 820, at 200% zoom and with reduced motion, then run the Electron recording smoke. On 13 December 2026, macOS 26.7.3 passed the steps in a scripted Electron session (22 of 22 checks) and in the acceptance runner's Electron capture check. The macOS pass was repeated on the merged revision (29 of 29). Windows has not run and is [outstanding](design/FE-03-SHELL.md#merged-revision-9cfb5ca), and screen-reader passes remain open. [Recorded results](design/FE-03-SHELL.md#fourth-session-electron-verification)
 
+### FE-04 authentication
+
+[Sign-in regressions](../apps/desktop/tests/sign-in-page.test.tsx) mount the real app with a fake bridge. They cover labels and autocomplete, the reachability footer and **Check again**, first-error focus, clearing an edited error, the password toggle and its reset on submit, the Caps Lock hint, a busy submit that keeps focus and sends one request, invalid credentials (email kept, password cleared and focused), an unreachable server, a throwing bridge, an existing email in registration, and session restore to the workspace or the form. Run the Electron steps in the [authentication record](design/FE-04-AUTHENTICATION.md#reproduce-in-electron) at 900 × 640 and 360 × 440, at 200% zoom and with reduced motion. On 13 December 2026, macOS 26.7.3 passed a scripted Electron session with 13 of 13 checks, compared against the same script on the previous build. The tier is renderer visual: Windows is [deferred](design/FE-04-AUTHENTICATION.md#deferred-verification), and screen-reader passes remain open.
+
 ## Desktop sign-in and join manual check
 
 Routine CI exercises the desktop account service, IPC checks and screens with a scripted API. Run this check against a real local API before reporting the Electron flow as verified. Record the OS version, TraceMate revision and date. Prerequisites: `npm run infra:up`, `npm run db:migrate` and a graphical desktop session.
 
-1. Run `npm run dev`. The sign-in screen appears and the connection panel shows **Backend connected**.
+1. Run `npm run dev`. The sign-in screen appears and its footer shows **Server reachable**.
 2. Select **Create an account**. Submit an empty form, then a password shorter than 12 characters, then mismatched passwords. Each field explains the problem and nothing is sent. Register with valid details. The project list appears with your name in the header.
 3. The project list is empty and says so. Create a project. It appears with the **Owner** role.
 4. Select **Sign out**, then sign in with a wrong password. The form reads **The email or password is incorrect.** Sign in with the right password.

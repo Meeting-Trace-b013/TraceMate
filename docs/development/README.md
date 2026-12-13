@@ -4,7 +4,7 @@ Run workspace commands from the repository root. The root development, test, and
 
 Use `npm run build:packages` after changing package source while a development session is running. Restart the affected app if it has loaded the previous output.
 
-For a desktop smoke check, start `npm run dev:desktop` before the API and confirm that it displays **Backend unavailable**. Start `npm run dev:api` and click **Retry Connection**. The desktop should display **Backend connected** and the API version.
+For a desktop smoke check, start `npm run dev:desktop` before the API and confirm that the sign-in footer displays **Server unavailable**. Start `npm run dev:api` and click **Check again**. The footer should display **Server reachable**.
 
 The Microphone panel lists inputs and shows a live level after access is granted. Follow the [manual microphone check](../TEST_STRATEGY.md#microphone-picker-manual-check) on real hardware.
 

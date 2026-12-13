@@ -166,7 +166,7 @@ scripts/                     Reserved for repository automation
 | Symptom                                | Check                                                                                                                      |
 | -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
 | Sign-in says the server is unavailable | Start PostgreSQL with `npm run infra:up`, run `npm run db:migrate`, and restart the API.                                   |
-| Desktop shows **Backend unavailable**  | Start the API, verify the health URL, and click **Retry Connection**. Match `TRACEMATE_API_URL` to the API's port.         |
+| Desktop shows **Server unavailable**   | Start the API, verify the health URL, and click **Check again**. Match `TRACEMATE_API_URL` to the API's port.              |
 | API reports `EADDRINUSE`               | Release port 3000 or change both `API_PORT` and `TRACEMATE_API_URL`.                                                       |
 | Vite reports a port conflict           | Release port 5173 for the desktop development server.                                                                      |
 | Electron fails to download or launch   | Check network access for the first binary download and launch from a graphical desktop session.                            |
