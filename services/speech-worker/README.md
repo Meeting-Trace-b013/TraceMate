@@ -36,7 +36,7 @@ Without `local`, the stage uses an energy-based speech detector and only the Gro
    tm-speech transcribe <recording.flac> [more files] --out <runs>/<label> --language ar --vocabulary "TraceMate, backend, Groq"
    ```
 
-   `--language` is the project speech language: `ar` (default), `en`, `mixed` or `auto`. `--engines` overrides the chain, for example `--engines groq:whisper-large-v3` to benchmark one engine without fallbacks, or `--engines local:small`. `--engines placeholder` runs the whole stage without any model.
+   `--language` is the project speech language: `ar` (default), `en`, `mixed` or `auto`. For meetings that mix Arabic and English, use `--language auto` with `--vocabulary` ([ADR 031](../../docs/decisions/031-speech-language-approach.md)). `--engines` overrides the chain, for example `--engines groq:whisper-large-v3` to benchmark one engine without fallbacks, or `--engines local:small`. `--engines placeholder` runs the whole stage without any model.
 
 Each recording produces `<name>.txt`, which `tm-speech-eval score` reads, and `<name>.json` with every line's track time, language, confidence and engine. The tool prints counts only. Keep the output folder outside Git because it contains transcript text.
 
