@@ -39,7 +39,10 @@ const chunk = (
 const a = 'aaaaaaaa-0000-4000-8000-00000000000a';
 const b = 'bbbbbbbb-0000-4000-8000-00000000000b';
 
-const dropV5 = `
+const dropV7 = `
+  DROP TABLE recording_clock_samples;
+  ALTER TABLE recording_sessions DROP COLUMN clock_source;`;
+const dropV5 = `${dropV7}
   DROP TABLE upload_manifests; DROP TABLE upload_chunks; DROP TABLE upload_sessions;
   DROP TABLE upload_holds; DROP TABLE upload_grants;
   ALTER TABLE recording_sessions DROP COLUMN mute_mode;`;
@@ -61,13 +64,13 @@ describe('schema v5 migration', () => {
     migrateRecordingDatabase(db);
 
     expect(db.prepare('PRAGMA user_version').get()).toEqual({
-      user_version: 6,
+      user_version: 7,
     });
     expect(
       db.prepare('SELECT * FROM recording_chunks ORDER BY sequence').all(),
     ).toEqual(before);
     expect(db.prepare('SELECT * FROM recording_sessions').all()).toEqual(
-      sessions.map((row) => ({ ...row, mute_mode: null })),
+      sessions.map((row) => ({ ...row, mute_mode: null, clock_source: null })),
     );
     expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
     for (const table of [
@@ -94,7 +97,7 @@ describe('schema v5 migration', () => {
     db.exec(chunk(a, 1, 'x/1.flac', 'pending'));
     migrateRecordingDatabase(db);
     expect(db.prepare('PRAGMA user_version').get()).toEqual({
-      user_version: 6,
+      user_version: 7,
     });
     expect(
       db
@@ -114,7 +117,7 @@ describe('schema v5 migration', () => {
 
   it('refuses a database from a newer version', () => {
     using db = new DatabaseSync(':memory:');
-    db.exec('PRAGMA user_version = 7');
+    db.exec(`PRAGMA user_version = ${recordingSchemaVersion + 1}`);
     expect(() => migrateRecordingDatabase(db)).toThrow(/Unsupported/u);
   });
 });
@@ -411,10 +414,9 @@ const insertManifest = (
 
 describe('schema v6 migration', () => {
   it('upgrades v5 in place, keeping every row of every table', () => {
-    expect(recordingSchemaVersion).toBe(6);
     using db = new DatabaseSync(':memory:');
     migrateRecordingDatabase(db);
-    db.exec('DROP TABLE upload_manifests; PRAGMA user_version = 5;');
+    db.exec(`${dropV7} DROP TABLE upload_manifests; PRAGMA user_version = 5;`);
     db.exec(session(a, '2026-12-10T10:00:00Z'));
     db.exec(chunk(a, 0, 'x/0.flac', 'uploaded'));
     db.exec(chunk(a, 1, 'x/1.flac'));
@@ -448,9 +450,13 @@ describe('schema v6 migration', () => {
     migrateRecordingDatabase(db);
 
     expect(db.prepare('PRAGMA user_version').get()).toEqual({
-      user_version: 6,
+      user_version: 7,
     });
-    expect(dump()).toEqual(before);
+    // Schema v7 adds recording_sessions.clock_source, NULL for older rows.
+    expect(dump()).toEqual([
+      before[0]!.map((row) => ({ ...row, clock_source: null })),
+      ...before.slice(1),
+    ]);
     expect(
       db.prepare('SELECT count(*) AS n FROM upload_manifests').get(),
     ).toEqual({ n: 0 });

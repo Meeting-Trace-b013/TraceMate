@@ -13,6 +13,7 @@ export default defineConfig({
       'apps/api/tests/meetings.integration.ts',
       'apps/api/tests/presence.integration.ts',
       'apps/api/tests/recordings.integration.ts',
+      'apps/api/tests/clock.integration.ts',
       'apps/api/tests/processing.integration.ts',
       'apps/api/tests/reviews.integration.ts',
       'apps/api/tests/worker-api.integration.ts',

@@ -216,7 +216,15 @@ export interface AudioChunkMetadata {
   receivedAt: UtcTimestamp;
 }
 
-/** One time sample anchored to the monotonic start of a recording (ADR 010). */
+/** One uncached reading of the server clock (ADR 010). */
+export interface ServerTime {
+  serverTime: UtcTimestamp;
+}
+
+/**
+ * One time sample on the API session's timeline (ADR 010): the media offset
+ * where it applies, the server time estimated there and the bound on its error.
+ */
 export interface RecordingClockSample {
   offsetMs: number;
   estimatedServerTime: UtcTimestamp;

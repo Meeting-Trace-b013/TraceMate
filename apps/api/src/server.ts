@@ -8,6 +8,7 @@ import {
 } from './config/environment.js';
 import { createDatabase, type ApiDatabase } from './db/connection.js';
 import { registerAuthentication } from './modules/auth/http.js';
+import { registerServerTime } from './modules/clock/http.js';
 import { loadSigningKey } from './modules/auth/signing-key.js';
 import { registerMeetings } from './modules/meetings/http.js';
 import type { Clock } from './modules/meetings/presence.js';
@@ -83,6 +84,7 @@ export function buildServer(
   registerHealthRoute(app, version);
   const signingKey = database ? loadSigningKey(config.signingKey) : undefined;
   registerAuthentication(app, database, signingKey);
+  registerServerTime(app, database);
   registerProjects(app, database);
   registerMeetings(app, database, signingKey, options.clock);
   registerProcessing(app, database);

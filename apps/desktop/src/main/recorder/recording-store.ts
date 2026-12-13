@@ -53,7 +53,17 @@ export interface ChunkInput {
   sampleCount: number;
   startedAt: string;
   clockUncertaintyMs: number;
+  /** Whether `startedAt` came from the server clock (Task 3.7). */
+  clockSource?: 'measured' | 'assumed';
   elapsedMs?: number;
+}
+
+/** One server clock sample by its media offset from the first audio sample. */
+export interface JournaledClockSample {
+  offsetMs: number;
+  serverTime: string;
+  uncertaintyMs: number;
+  rttMs: number;
 }
 
 interface SavedChunkFile {
@@ -67,6 +77,16 @@ export interface RecordingSessionWriter {
   recordBoundary(event: RecordingBoundary): void;
   /** Journals one edge of the participant's Strict unknown override. */
   recordOverride(event: RecordingOverrideEdge): void;
+  /** Journals server clock samples. A repeated offset is ignored. */
+  recordClockSamples(samples: readonly JournaledClockSample[]): void;
+  /**
+   * Replaces a start taken from the laptop's clock with a measured one, while
+   * the upload queue has sent nothing that used it. False: keep the old one.
+   */
+  upgradeStart(start: {
+    startedAt: string;
+    clockUncertaintyMs: number;
+  }): boolean;
   finish(endedAt: string, reason: RecorderStopReason, elapsedMs?: number): void;
 }
 
@@ -433,6 +453,87 @@ export function createRecordingStore({
           });
           overrideSequence += 1;
         },
+        recordClockSamples(samples) {
+          if (finished) throw new Error('Recording session is closed.');
+          const insert = db.prepare(
+            `INSERT OR IGNORE INTO recording_clock_samples
+               (session_id, offset_ms, server_time, uncertainty_ms, rtt_ms)
+             VALUES (?, ?, ?, ?, ?)`,
+          );
+          recordingTransaction(db, () => {
+            for (const sample of samples) {
+              if (
+                !Number.isSafeInteger(sample.offsetMs) ||
+                !Number.isSafeInteger(sample.uncertaintyMs) ||
+                sample.uncertaintyMs < 0 ||
+                !Number.isSafeInteger(sample.rttMs) ||
+                sample.rttMs < 0 ||
+                new Date(Date.parse(sample.serverTime)).toISOString() !==
+                  sample.serverTime
+              )
+                throw new RangeError('Invalid clock sample.');
+              insert.run(
+                sessionId,
+                sample.offsetMs,
+                sample.serverTime,
+                sample.uncertaintyMs,
+                sample.rttMs,
+              );
+            }
+          });
+        },
+        upgradeStart(start) {
+          if (busy || finished) return false;
+          if (
+            !Number.isSafeInteger(start.clockUncertaintyMs) ||
+            start.clockUncertaintyMs < 0 ||
+            new Date(Date.parse(start.startedAt)).toISOString() !==
+              start.startedAt
+          )
+            throw new RangeError('Invalid recording start time.');
+          return recordingTransaction(db, () => {
+            const row = db
+              .prepare(
+                'SELECT started_at, clock_source FROM recording_sessions WHERE id = ?',
+              )
+              .get(sessionId);
+            if (!row) return false;
+            // Nothing written yet: the first chunk stores the new start.
+            if (row.started_at === null) return true;
+            if (row.clock_source !== 'assumed') return false;
+            const used = db
+              .prepare(
+                `SELECT 1 FROM upload_sessions WHERE anchor_session_id = ?
+                 UNION ALL
+                 SELECT 1 FROM upload_chunks
+                 WHERE session_id = ? AND (attempts > 0 OR state != 'queued')
+                 LIMIT 1`,
+              )
+              .get(sessionId, sessionId);
+            if (used) return false;
+            db.prepare(
+              `UPDATE recording_sessions
+               SET started_at = ?, clock_uncertainty_ms = ?, clock_source = 'measured'
+               WHERE id = ?`,
+            ).run(start.startedAt, start.clockUncertaintyMs, sessionId);
+            const base = Date.parse(start.startedAt);
+            const chunks = db
+              .prepare(
+                'SELECT sequence, start_offset_ms FROM recording_chunks WHERE session_id = ?',
+              )
+              .all(sessionId);
+            const update = db.prepare(
+              'UPDATE recording_chunks SET captured_at = ? WHERE session_id = ? AND sequence = ?',
+            );
+            for (const chunk of chunks)
+              update.run(
+                new Date(base + Number(chunk.start_offset_ms)).toISOString(),
+                sessionId,
+                Number(chunk.sequence),
+              );
+            return true;
+          });
+        },
         finish(endedAt, reason, elapsedMs) {
           if (busy || finished)
             throw new Error('Recording session cannot be closed.');
@@ -524,12 +625,14 @@ export function createRecordingStore({
     recordingTransaction(db, () => {
       const started = db
         .prepare(
-          `UPDATE recording_sessions SET started_at = ?, clock_uncertainty_ms = ?
+          `UPDATE recording_sessions SET started_at = ?, clock_uncertainty_ms = ?,
+             clock_source = coalesce(clock_source, ?)
          WHERE id = ? AND (started_at IS NULL OR (started_at = ? AND clock_uncertainty_ms = ?))`,
         )
         .run(
           chunk.startedAt,
           chunk.clockUncertaintyMs,
+          chunk.clockSource ?? 'assumed',
           sessionId,
           chunk.startedAt,
           chunk.clockUncertaintyMs,

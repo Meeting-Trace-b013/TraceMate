@@ -41,6 +41,7 @@ const sessionId = '9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d';
 function fakeRecorder() {
   const recorder: RecorderService = {
     checkCaptureGap: vi.fn(),
+    clockPending: vi.fn(() => null),
     policySnapshot: vi.fn(),
     applyIntent: vi.fn(),
     applyOverride: vi.fn(),
