@@ -4,6 +4,7 @@ Python package `tracemate_extraction`:
 
 - **Extraction stage** (Task 2.21): a model proposes tasks, decisions, agreements, problems, questions and progress items from numbered transcript lines. Every item cites its evidence lines. The model chain follows the [system architecture](../../docs/architecture/SYSTEM_ARCHITECTURE.md#processing-and-evidence): Groq, then Gemini, then an optional local Ollama model. [ADR 020](../../docs/decisions/020-extraction-stage.md)
 - **Code checks** (Task 2.22): evidence lines must exist, owners must be meeting members and deadlines are computed in code from the spoken words. Repeats merge only for the same owner. Items without valid evidence are marked `unclear`.
+- **Meeting summary** (Task 3.16): an overview, topics and next steps in Arabic or English. Every topic and next step cites transcript lines (FR-028).
 - **Extraction scoring**: precision, recall and F1 against the [Task 2.20 labels](LABELLING.md), with owner, deadline and evidence accuracy.
 
 Nothing here makes an item official. Every item stays `proposed` or `unclear` until a person reviews it ([ADR 006](../../docs/decisions/006-reviewer-permissions.md)).
@@ -82,6 +83,10 @@ The model copies the deadline words. `dates.py` computes the date from the meeti
 | end of the week, آخر الأسبوع                       | the coming Thursday, the end of the Egyptian work week          |
 | the 20th, يوم 20, 20/12, December 20               | that date, in the next month or year if it has passed           |
 | next week, soon, later, الأسبوع الجاي, قريب, بعدين | no date (`deadline_vague`)                                      |
+
+## Summarize a meeting
+
+`summary.summarize(meeting, chain, language="auto")` returns a `MeetingSummary` with an overview, topics and next steps. `language` is `ar`, `en` or `auto`. `auto` counts Arabic and English letters in the transcript, and Arabic wins a tie. Transcripts longer than `chunk_chars` (default 12,000) are sent in parts, with one model call per part. A topic or next step without a cited line that exists in the meeting is dropped. The prompt version is `tm-summary-1`. There is no `tm-extract` command for summaries yet, and the tests use scripted replies.
 
 ## Evaluate extraction
 
