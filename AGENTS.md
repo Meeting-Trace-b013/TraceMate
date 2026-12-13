@@ -1,6 +1,6 @@
 # TraceMate contributor instructions
 
-Follow the [execution modes](docs/development/GIT_WORKFLOW.md#execution-modes). The Git workflow owns mode selection, handoff, verification and merge requirements. Start there, then open only the linked sections that apply to the task.
+Follow the [execution modes](docs/development/GIT_WORKFLOW.md#execution-modes): IMPLEMENT (the default), REVIEW, FINALIZE and VERIFY. Run only the modes the request names, stop at each mode's handoff and never merge without a maintainer's authorization. The Git workflow owns mode selection, handoff, verification and merge requirements. Start there, then open only the linked sections that apply to the task.
 
 ## Canonical requirements and architecture
 

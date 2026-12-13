@@ -15,25 +15,57 @@ Use lowercase, hyphen-separated names and include a task ID when available. Keep
 
 ## Execution modes
 
-Select a mode explicitly in the task request, for example `VERIFY PR #42`. Use **IMPLEMENT** by default when no mode is specified. Run multiple modes when the task explicitly requests their combined outcomes. Otherwise, stop at the selected mode's handoff. The modes divide work within the same PR and share the [definition of done](#definition-of-done).
+A PR moves through four modes in this order: **IMPLEMENT**, **REVIEW**, **FINALIZE** and **VERIFY**. Name the mode in the task request, for example `VERIFY PR #42`. Use **IMPLEMENT** when no mode is named. Run more than one mode only when the request names each of them, and run them in this order. Never move on to a mode the request does not name. Stop at the selected mode's handoff. The modes share the [definition of done](#definition-of-done). No mode merges a pull request. Only an authorized maintainer merges, under [Handle conflicts and reviews](#handle-conflicts-and-reviews) and, while the temporary policy applies, after posting the [merge authorization](#merge).
 
-Use the task, changed paths, existing PR handoff and recorded evidence to scope work. Search by path, heading or identifier and read matching sections of large references. Avoid whole-repository discovery, repeated investigation and unrelated skill loading. Keep command output to status and short summaries. Save detailed logs outside Git and inspect them when needed. Expand scope only for a concrete dependency or correctness reason and record it briefly.
+| Mode      | Scope                                                                                                                    | Stops when                                   |
+| --------- | ------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------- |
+| IMPLEMENT | Implementation, targeted regression tests, scoped static checks, essential contract updates, commit, push and a draft PR | The draft PR is opened or updated            |
+| REVIEW    | Inspect the PR diff and resolve task-related correctness issues                                                          | Findings and requested fixes are reported    |
+| FINALIZE  | Complete affected documentation and synchronize with `dev` once                                                          | The final verification candidate is prepared |
+| VERIFY    | Run the required verification matrix on the final candidate commit                                                       | Results and blockers are recorded in the PR  |
+
+### Scope and token use
+
+- Scope work from the task, changed paths, the PR handoff and recorded evidence. Read only task-relevant files, and only the matching sections of large references, found by path, heading or identifier. Avoid whole-repository discovery, repository-wide audits, repeated investigation and unrelated skill loading.
+- Write each command's full output to a log file outside the repository and the conversation. Report only the exit status, test counts and, for a failure, the relevant lines. Do not reopen the logs of checks that passed.
+- Stay within the task. Make no unrelated fixes, refactors or documentation rewrites. Note an unrelated problem in one line in the PR instead. Expand scope only for a concrete dependency or correctness reason and record it briefly.
 
 ### IMPLEMENT (default)
 
-- Read the task-relevant contracts, source and tests. Implement the requested scope. Add or update targeted automated tests for changed behavior and regressions, run them, and run scoped static checks. For a documentation-only change, validate the changed Markdown and links.
-- Follow the [branch and PR steps](#develop-and-open-a-pull-request) to commit, push and open or update a draft PR to `dev`. The draft can carry pending verification and documentation. List affected docs and traceability, outstanding checks and blockers, and the checks already run with the commit and results. Report the branch, commit and PR link, then stop.
+- Read the task-relevant contracts, source and tests. Implement the requested scope. Update contracts, shared types, schemas and migrations where the change needs them to build or behave correctly. Leave other affected documentation to FINALIZE.
+- Add or update targeted tests for changed behavior and regressions and run only those files, for example `npx vitest run <files>`. Run a changed database integration file on its own against disposable PostgreSQL. Run scoped static checks on the changed files and workspaces: `npx eslint <files>`, `npx prettier --check <files>` and `npm run typecheck -w <workspace>`. For a documentation-only change, check the formatting, links and anchors of the changed Markdown.
+- Do not run full repository suites: the root `npm test`, the whole `npm run test:db`, the full [baseline](#baseline-checks) or the acceptance runner.
+- Follow the [branch and PR steps](#develop-and-open-a-pull-request) to commit, push and open or update a draft PR to `dev`. In the PR, list the checks run with the commit and results, the affected documentation and traceability for FINALIZE, and outstanding checks and blockers. Report the branch, commit and PR link. Stop after opening or updating the draft PR.
 
-### VERIFY
+### REVIEW
 
-- Start from the latest PR commit and its handoff. Review the changes against the acceptance criteria through their normal entry points and run the [baseline](#baseline-checks) and applicable integration, regression and platform checks. Follow the [temporary local policy](#temporary-local-verification-while-hosted-ci-is-unavailable) while it applies.
-- Reuse passing evidence only when it covers the exact current commit, required check, environment and scope under the applicable policy. Rerun missing, failed or stale checks. Fix task-related regressions on the task branch and verify the resulting commit.
-- Record actual results, skipped checks and reasons, permitted deferrals, and blockers in the PR. For manual checks, include the environment, prerequisites, steps, expected result and observed result. Hand off any remaining items.
+- Inspect the PR diff against the acceptance criteria and the IMPLEMENT handoff. Read surrounding code only where the diff depends on it. Look for task-related correctness issues: wrong behavior, missing failure paths, security and privacy boundaries, contract mismatches and missing regression tests.
+- Resolve confirmed task-related issues on the task branch with targeted tests and scoped checks as in IMPLEMENT, then commit and push. When a fix needs a decision from the author or a maintainer, request it instead.
+- Report each finding with its location and outcome: fixed in a named commit, or requested with the fix it needs. Stop after the report.
 
 ### FINALIZE
 
-- Update directly affected documentation and traceability under the [documentation workflow](../DOCUMENTATION.md#maintaining-affected-documents). Update thesis content when academically relevant. Explain briefly in the PR when no affected product documentation needs updating.
-- Complete outstanding mandatory checks and refresh any evidence invalidated by the final commit. Update the PR with the final results and links. Mark it ready for manual review when the [definition of done](#definition-of-done) is satisfied. Keep blockers visible while required work remains open.
+- Update the directly affected documentation and traceability under the [documentation workflow](../DOCUMENTATION.md#maintaining-affected-documents), and thesis content when academically relevant. Explain briefly in the PR when no product documentation is affected.
+- Write these records so they do not depend on results VERIFY has yet to produce. Link the PR for verification evidence. Copy the **Deferred** items that the desktop tier allows into the task's verification record now. Mark a requirement **Verified** only with evidence that already exists.
+- Synchronize with `dev` once: run `git fetch --prune origin` and, if `origin/dev` has moved, merge it as in [Handle conflicts and reviews](#handle-conflicts-and-reviews). Rerun targeted tests and scoped checks only for the areas the conflict resolution touched.
+- Push, then prepare the final verification candidate. Confirm that it contains the current `origin/dev` with `git merge-base --is-ancestor origin/dev <sha>`, record the [classifier](#decide-the-scope) output and propose the desktop tier. Record the full candidate SHA, the selection, the tier and the checks VERIFY must run in the PR. Stop when the candidate is prepared.
+
+### VERIFY
+
+- Start from the candidate that FINALIZE recorded. If the PR head has changed or no longer contains the current `origin/dev`, stop and report that a new FINALIZE is needed.
+- In a clean checkout of the candidate, run the [baseline](#baseline-checks) and the applicable integration, regression and platform checks once each, following [Running checks](#running-checks) and the [temporary local policy](#temporary-local-verification-while-hosted-ci-is-unavailable) while it applies. Check the acceptance criteria through their normal entry points, including the manual and visual checks the policy requires.
+- Reuse passing evidence only when it covers the exact candidate commit, required check, environment and scope. The [documentation-only reuse proposal](#proposed-documentation-only-evidence-reuse) is not in effect until a maintainer approves it.
+- Do not commit in VERIFY. Record a failure with its cause and whether the change caused it. Fixing it takes a new IMPLEMENT or REVIEW request, followed by FINALIZE for a new candidate.
+- Record actual results, skipped checks and reasons, permitted deferrals and blockers in the PR. For manual checks, include the environment, prerequisites, steps, expected result and observed result. When every required check passed and only permitted deferrals remain, mark the PR ready for review. Stop after recording the results and blockers.
+
+### Running checks
+
+These rules apply in every mode.
+
+- Run each required check once on the commit it covers. Run it again only after a relevant failure is fixed, or when a new commit, environment or scope makes the evidence stale.
+- Run the individual commands for the selected scope. Use the acceptance runner only when the selection needs a check that only the runner provides, such as the Electron UI and synthetic capture check, the `full=true` run or a pull request to `main`. Then take the other checks it covers from its `report.json` instead of running them again.
+- Do not start a check that is known not to work in the current environment, such as a Windows check on macOS, `recordings.integration.ts` on Windows or a Docker check without Docker. Record a required check that cannot run as **Blocked** with the missing prerequisite.
+- Never retry a deterministic failure: lint, formatting, type checking, a build, or an assertion in code the change touches. Treat a failure as transient only when its cause lies outside the change, such as a timeout, a port or Docker conflict, a download error or a start-up race. Keep the original failure's log and result, then rerun only that check, once, in isolation, on the same commit. Record both runs. A required check counts as **Passed** only when the retry passed and the evidence names the original failure and its cause. If the retry fails or the cause is unclear, record **Failed** and stop. Never rerun a check until it passes.
 
 ## Definition of done
 
@@ -66,13 +98,13 @@ Run `npm run test:db` against disposable PostgreSQL for API, authentication, dat
 3. Review the diff and stage only task files. Check `git diff --cached --check` and the staged diff for unrelated changes, generated files, local environment files and credentials.
 4. Use Conventional Commits, such as `feat(api): define meeting contracts (TM-002)`. Keep independently reviewable changes in separate commits.
 5. Push with `git push -u origin <task-branch>`. Open or update the PR against `dev` using the [PR template](../../.github/PULL_REQUEST_TEMPLATE.md). For IMPLEMENT, use `gh pr create --draft --base dev --head <task-branch>` for a new PR.
-6. When verifying hosted CI, inspect checks for the latest PR commit, for example with `gh pr checks --watch`. Diagnose failures, rerun transient failures on GitHub and confirm the results.
+6. When verifying hosted CI, inspect checks for the latest PR commit, for example with `gh pr checks --watch`. Diagnose failures. Rerun a transient failure on GitHub once, as in [Running checks](#running-checks), and confirm the result.
 
 If blocked, preserve work on the task branch and report the blocker and unverified scope. Report authentication, push and PR errors with credentials redacted.
 
 ## Handle conflicts and reviews
 
-From the task branch, fetch and merge the latest integration changes with `git fetch --prune origin` and `git merge origin/dev`. Resolve the conflicts in context. Stage the resolved files, run the checks again, and finish the merge with `git commit`. If the resolution is unclear, use `git merge --abort` and coordinate with the other contributor. Preserve published history and use a regular push.
+From the task branch, fetch and merge the latest integration changes with `git fetch --prune origin` and `git merge origin/dev`. Resolve the conflicts in context. Stage the resolved files, run the targeted tests and scoped checks for the areas the resolution touched, and finish the merge with `git commit`. In the [execution modes](#execution-modes), this synchronization happens once, in FINALIZE. If the resolution is unclear, use `git merge --abort` and coordinate with the other contributor. Preserve published history and use a regular push.
 
 Authorized maintainers merge pull requests manually. Confirm the [definition of done](#definition-of-done), resolve any open review conversations and verify that **TraceMate CI** and any other required CI checks pass for the current changes. While hosted CI is unavailable, the [temporary local verification policy](#temporary-local-verification-while-hosted-ci-is-unavailable) replaces this check. Preserve the source branch and its history. Never force-push or merge changes with failing checks.
 
@@ -98,7 +130,7 @@ The organization's free GitHub Actions minutes are used up, so **TraceMate CI** 
 
 ### Decide the scope
 
-Run the checks on the **latest commit of the pull request**, in a clean checkout of that commit (a fresh clone or `git worktree add --detach <dir> <sha>`). A clean checkout keeps Git-ignored local tool files out of lint and formatting. The commit must already contain the current `origin/dev`. Check this with `git merge-base --is-ancestor origin/dev <sha>`. If `dev` has moved, merge it into the branch first, as in [Handle conflicts and reviews](#handle-conflicts-and-reviews). A new commit, including a merge from `dev`, makes earlier evidence stale.
+Run the checks on the **latest commit of the pull request**, in a clean checkout of that commit (a fresh clone or `git worktree add --detach <dir> <sha>`). A clean checkout keeps Git-ignored local tool files out of lint and formatting. The commit must already contain the current `origin/dev`. Check this with `git merge-base --is-ancestor origin/dev <sha>`. If `dev` has moved, stop: FINALIZE merges it into the branch first, as in [Handle conflicts and reviews](#handle-conflicts-and-reviews). A new commit, including a merge from `dev`, makes earlier evidence stale.
 
 Start from the classifier that CI uses, and record its output:
 
@@ -127,7 +159,7 @@ For desktop changes (`platforms=true`), classify the change into one of the thre
 | Desktop, renderer not visual            | On one available supported platform: `npm run test:package -w @tracemate/desktop` and the acceptance runner's Electron UI check. The other platform is **Deferred**.                                                                                                                                               |
 | `full=true` or a pull request to `main` | The acceptance runner with `--local` (or `-Local`) on both macOS and Windows                                                                                                                                                                                                                                       |
 
-The acceptance runner (`./scripts/acceptance/run-macos.sh` or `scripts\acceptance\run-windows.ps1`) covers the baseline, PostgreSQL, deployment, the Electron package and UI checks and both workers in one run, and writes `report.json` with the revision and each exit code. Use it where Docker is available.
+The acceptance runner (`./scripts/acceptance/run-macos.sh` or `scripts\acceptance\run-windows.ps1`) covers the baseline, PostgreSQL, deployment, the Electron package and UI checks and both workers in one run, and writes `report.json` with the revision and each exit code. It needs Docker. Use it only as [Running checks](#running-checks) describes, and take the checks it covers from its report instead of running them again.
 
 ### Record the results
 
@@ -181,6 +213,20 @@ A maintainer authorizes the merge only when all of the following hold:
 5. Review conversations are resolved, and GitHub reports the pull request as mergeable.
 
 Never enable auto-merge, and keep the existing merge methods.
+
+### Proposed: documentation-only evidence reuse
+
+**Status: Proposed, not in effect.** Until a maintainer approves this section, the exact-commit rules above apply unchanged, and any new commit makes earlier evidence stale, including a documentation-only commit. Merging the pull request that adds this proposal does not approve it. To approve it, a maintainer posts a pull request comment approving this section and changes this status line to **Approved**, with the date, the maintainer's name and a link to that comment.
+
+The proposal covers one case: Markdown edits after verification, for example to record results, on a pull request to `dev`. No test, build, lint rule or package reads the Markdown files listed below. Only Prettier checks them. Once approved, the head commit H may reuse the **Local verification** evidence of an earlier commit V when all of the following hold:
+
+1. V has a complete **Local verification** comment in which every required check **Passed** or is a permitted **Deferred** item.
+2. V is an ancestor of H and contains the current `origin/dev`, and `git rev-list --merges V..H` prints nothing.
+3. Every path in `git diff --name-only V H` is a Markdown file under `docs/`, a Markdown file at the repository root or `.github/PULL_REQUEST_TEMPLATE.md`, and the [classifier](#decide-the-scope) reports `docs_only=true`. Any other file needs fresh evidence, including `docs/api/openapi.yaml`, which the API tests read, and design baseline images.
+4. The edits do not change the pull request's acceptance criteria, desktop tier or required checks.
+5. In a clean checkout of H, `npm run format:check` passes, `git diff --check V H` reports nothing, and the links and anchors in the changed files resolve.
+
+Post a **Local verification** comment for H that links the comment for V, lists the changed files and the classifier output, gives the checks rerun at H and marks every other check as "Passed at V (reused)". The maintainer's merge authorization names both commits and acknowledges the documentation-only reuse. Pull requests to `main`, `full=true` runs and any change that fails a condition above need fresh evidence on the head commit. The proposal ends with the temporary policy.
 
 ### Restore hosted CI
 
