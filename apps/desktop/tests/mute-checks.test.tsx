@@ -83,7 +83,8 @@ describe('mute checks list', () => {
         ])}
       />,
     );
-    expect(markup).toContain('<h3 id="mute-checks-title">Mute checks</h3>');
+    // FE-07 nests the list under the Smart Mute section's h3.
+    expect(markup).toContain('<h4 id="mute-checks-title">Mute checks</h4>');
     expect(markup).toContain('Windows microphone mute');
     expect(markup).toContain('Unmuted');
     expect(markup).toContain('The default microphone is not muted.');

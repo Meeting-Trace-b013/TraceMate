@@ -1,0 +1,581 @@
+/* Live recording workspace (FE-07). Logical properties keep it right-to-left
+   safe. Every state is written in words; the leading bar, dot and colour
+   only repeat it. The recording tone marks verified active capture only. */
+
+.recorder-panel {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--space-4);
+}
+
+.recorder-panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-4);
+}
+
+.recorder-panel-head h2 {
+  margin: 0;
+  font: var(--weight-semibold) var(--type-section) var(--font-ui);
+}
+
+.recorder-panel-mode {
+  margin: 0;
+  color: var(--text-muted);
+  font: var(--weight-medium) var(--type-meta) var(--font-ui);
+}
+
+/* Console: the state, the controls, then the clocks ------------------ */
+
+.recorder-sticky {
+  min-inline-size: 0;
+}
+
+.recorder-console {
+  --recorder-tone: var(--border-control);
+
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border: var(--border-width) solid var(--border-subtle);
+  border-inline-start: 3px solid var(--recorder-tone);
+  container-type: inline-size;
+  border-radius: var(--radius-surface);
+  background: var(--surface-panel);
+}
+
+.recorder-console[data-tone='recording'] {
+  --recorder-tone: var(--status-recording);
+}
+
+.recorder-console[data-tone='warning'] {
+  --recorder-tone: var(--status-warning);
+}
+
+.recorder-state {
+  min-inline-size: 0;
+}
+
+.recorder-state-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  color: var(--text-primary);
+  font: var(--weight-semibold) var(--type-section) var(--font-ui);
+}
+
+.recorder-console[data-tone='recording'] .recorder-state-title {
+  color: var(--status-recording);
+}
+
+.recorder-console[data-tone='warning'] .recorder-state-title {
+  color: var(--status-warning);
+}
+
+.recorder-state-dot {
+  flex: 0 0 auto;
+  inline-size: 0.625rem;
+  block-size: 0.625rem;
+  border-radius: 50%;
+  background: var(--recorder-tone);
+}
+
+.recorder-state-detail {
+  max-inline-size: 36rem;
+  margin: var(--space-1) 0 0;
+  color: var(--text-secondary);
+  font: var(--weight-normal) var(--type-body) var(--font-ui);
+}
+
+.recorder-readouts {
+  display: grid;
+  gap: var(--space-2);
+  padding-block-start: var(--space-3);
+  border-block-start: var(--border-width) solid var(--border-subtle);
+}
+
+/* Two clocks side by side, down to the narrowest console. */
+.recorder-clocks {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 12rem));
+  gap: var(--space-2) var(--space-5);
+  margin: 0;
+}
+
+@container (max-width: 15rem) {
+  .recorder-clocks {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.recorder-clock {
+  display: grid;
+  align-content: start;
+  min-inline-size: 0;
+}
+
+.recorder-clock dt {
+  color: var(--text-muted);
+  font: var(--weight-medium) var(--type-meta) var(--font-ui);
+}
+
+.recorder-clock dd {
+  margin: 0;
+}
+
+.recorder-clock-value {
+  color: var(--text-secondary);
+  font: var(--weight-semibold) 1.5rem / 1.875rem var(--font-ui);
+  font-variant-numeric: tabular-nums;
+}
+
+.recorder-clock-value time {
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+
+.recorder-clock[data-active] .recorder-clock-value {
+  color: var(--text-primary);
+}
+
+.recorder-clock-note {
+  color: var(--text-muted);
+  font: var(--weight-normal) var(--type-meta) var(--font-ui);
+}
+
+.recorder-saved {
+  margin: 0;
+  color: var(--text-secondary);
+  font: var(--weight-normal) var(--type-body) var(--font-ui);
+}
+
+.recorder-problem {
+  display: grid;
+  gap: var(--space-1);
+  max-inline-size: 40rem;
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-inline-start: 2px solid var(--status-warning);
+  border-radius: var(--radius-control);
+  background: var(--surface-inset);
+  color: var(--text-primary);
+  font: var(--weight-normal) var(--type-body) var(--font-ui);
+}
+
+.recorder-problem p {
+  margin: 0;
+}
+
+.recorder-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.recorder-actions .tm-button {
+  min-block-size: 2.5rem;
+}
+
+.recorder-main-action {
+  min-inline-size: 10.5rem;
+}
+
+/* Solid record and stop glyphs, the conventions people expect. */
+.recorder-main-action:is(
+    [data-action='start-recording'],
+    [data-action='stop-recording']
+  )
+  .tm-icon
+  path {
+  fill: currentColor;
+}
+
+.recorder-main-action[data-action='stop-recording']:not([aria-disabled='true'])
+  .tm-icon {
+  color: var(--status-recording);
+}
+
+.recorder-actions .recording-folder {
+  margin-inline-start: auto;
+}
+
+.recorder-hint {
+  max-inline-size: 36rem;
+  margin: 0;
+  color: var(--text-muted);
+  font: var(--weight-normal) var(--type-meta) var(--font-ui);
+}
+
+/* While capture is open in a window at least the default 900 by 640, the
+   console stays in view so Stop is always one press away. It sticks only within the recorder, so
+   it never covers the consent step, and focusable content below it keeps
+   clear of it when focus scrolls the page. */
+@media (min-height: 36rem) and (min-width: 45rem) {
+  .recorder-panel[data-capture='open'] .recorder-sticky {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 1;
+    container-type: scroll-state;
+  }
+
+  /* Stuck, the console keeps the state, the controls and the clocks, and
+     moves the explanations off screen. They stay in the accessibility tree,
+     so nothing is announced again when the console sticks or unsticks. */
+  @container scroll-state(stuck: top) {
+    .recorder-console {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: var(--space-2) var(--space-5);
+      padding-block: var(--space-3);
+      border-start-start-radius: 0;
+      border-start-end-radius: 0;
+      box-shadow: var(--shadow-overlay);
+    }
+
+    .recorder-state,
+    .recorder-problem {
+      flex: 1 0 100%;
+    }
+
+    .recorder-readouts {
+      padding: 0;
+      border: 0;
+    }
+
+    .recorder-actions .recording-folder {
+      margin-inline-start: 0;
+    }
+
+    .recorder-clock-value {
+      font-size: 1.125rem;
+      line-height: 1.5rem;
+    }
+
+    :is(
+      .recorder-state-detail,
+      .recorder-clock-note,
+      .recorder-saved,
+      .recorder-hint
+    ) {
+      position: absolute;
+      inline-size: 1px;
+      block-size: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+  }
+
+  .recorder-panel[data-capture='open']
+    > :not(.recorder-sticky)
+    :is(a, button, input, select, summary, textarea, [tabindex]) {
+    scroll-margin-block-start: calc(
+      var(--recorder-sticky-size, 0px) + var(--space-3)
+    );
+  }
+}
+
+/* Sections: microphone, Smart Mute, upload and browser check ---------- */
+
+.recorder-section,
+.browser-extension,
+.recorder-panel > .upload-status {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--space-2);
+  margin: 0;
+  padding: var(--space-4) 0 0;
+  border: 0;
+  border-block-start: var(--border-width) solid var(--border-subtle);
+}
+
+.recorder-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-3);
+}
+
+.recorder-section-head h3,
+.recorder-panel > .upload-status h3 {
+  margin: 0;
+  color: var(--text-primary);
+  font: var(--weight-semibold) var(--type-control) var(--font-ui);
+}
+
+.recorder-note {
+  max-inline-size: 40rem;
+  margin: 0;
+  color: var(--text-muted);
+  font: var(--weight-normal) var(--type-body) var(--font-ui);
+  overflow-wrap: anywhere;
+}
+
+.recorder-section-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* Microphone */
+
+.microphone-state {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.microphone-status {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  color: var(--text-primary);
+  font: var(--weight-semibold) var(--type-control) var(--font-ui);
+}
+
+.microphone-status-dot {
+  flex: 0 0 auto;
+  inline-size: 0.5rem;
+  block-size: 0.5rem;
+  border-radius: 50%;
+  background: var(--text-muted);
+}
+
+.microphone-status:is([data-status='live'], [data-status='extension-connected'])
+  .microphone-status-dot {
+  background: var(--status-success);
+}
+
+.microphone-status:is(
+    [data-status='needs-access'],
+    [data-status='no-device'],
+    [data-status='error'],
+    [data-status='extension-unavailable']
+  )
+  .microphone-status-dot {
+  background: var(--status-warning);
+}
+
+.microphone-status[data-status='blocked'] .microphone-status-dot {
+  background: var(--status-danger);
+}
+
+.microphone-device {
+  display: grid;
+  gap: var(--space-1);
+  max-inline-size: 28rem;
+}
+
+.microphone-device label {
+  color: var(--text-secondary);
+  font: var(--weight-semibold) var(--type-control) var(--font-ui);
+}
+
+/* Input level. The fill is clipped rather than scaled, so each colour band
+   stays at the same level: below −12 dBFS, −12 to −3 dBFS, and above. */
+.level {
+  display: grid;
+  gap: var(--space-1);
+  max-inline-size: 28rem;
+}
+
+.level-meter {
+  position: relative;
+  block-size: 0.5rem;
+  overflow: hidden;
+  border-radius: var(--radius-control);
+  background: var(--surface-inset);
+  box-shadow: inset 0 0 0 var(--border-width) var(--border-subtle);
+}
+
+.level-fill {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    to right,
+    var(--status-success) 0 80%,
+    var(--status-warning) 80% 95%,
+    var(--status-danger) 95%
+  );
+  clip-path: inset(0 calc((1 - var(--level, 0)) * 100%) 0 0);
+  transition: clip-path 60ms linear;
+}
+
+.level-fill:dir(rtl) {
+  background: linear-gradient(
+    to left,
+    var(--status-success) 0 80%,
+    var(--status-warning) 80% 95%,
+    var(--status-danger) 95%
+  );
+  clip-path: inset(0 0 0 calc((1 - var(--level, 0)) * 100%));
+}
+
+.level-peak {
+  position: absolute;
+  inset-block: 0;
+  /* Kept inside the track, so a peak at full scale stays visible. */
+  inset-inline-start: clamp(
+    0px,
+    calc(var(--peak, 0) * 100% - 1px),
+    calc(100% - 2px)
+  );
+  inline-size: 2px;
+  background: var(--text-primary);
+}
+
+.level-hint {
+  margin: 0;
+  color: var(--text-muted);
+  font: var(--weight-normal) var(--type-meta) var(--font-ui);
+}
+
+.level:is([data-level='silent'], [data-level='loud']) .level-hint {
+  color: var(--status-warning);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .level-fill {
+    transition: none;
+  }
+}
+
+/* Smart Mute */
+
+.smart-mute-mode {
+  margin: 0;
+  color: var(--text-secondary);
+  font: var(--weight-semibold) var(--type-meta) var(--font-ui);
+}
+
+.smart-mute-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2);
+  margin: 0;
+  font: var(--weight-normal) var(--type-body) var(--font-ui);
+}
+
+.smart-mute-summary-label {
+  color: var(--text-muted);
+  font: var(--weight-medium) var(--type-meta) var(--font-ui);
+}
+
+.smart-mute-summary[data-state='muted'] strong,
+.smart-mute-summary[data-state='unconfirmed'] strong {
+  color: var(--status-warning);
+}
+
+.smart-mute-summary[data-state='unmuted'] strong {
+  color: var(--status-success);
+}
+
+.mute-checks {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--space-2);
+}
+
+.mute-checks h4 {
+  margin: 0;
+  color: var(--text-muted);
+  font: var(--weight-semibold) var(--type-meta) var(--font-ui);
+}
+
+.mute-checks ul {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  border: var(--border-width) solid var(--border-subtle);
+  border-radius: var(--radius-control);
+  list-style: none;
+}
+
+.mute-check {
+  display: grid;
+  gap: 0.125rem;
+  padding: var(--space-2) var(--space-3);
+  border-inline-start: 2px solid transparent;
+}
+
+.mute-check + .mute-check {
+  border-block-start: var(--border-width) solid var(--border-subtle);
+}
+
+.mute-check:is([data-state='muted'], [data-state='unknown']) {
+  border-inline-start-color: var(--status-warning);
+}
+
+.mute-check-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 var(--space-3);
+  margin: 0;
+  font: var(--weight-semibold) var(--type-control) var(--font-ui);
+}
+
+.mute-check-state {
+  color: var(--text-secondary);
+  font-weight: var(--weight-medium);
+}
+
+.mute-check[data-state='muted'] .mute-check-state {
+  color: var(--status-warning);
+}
+
+.mute-check-reason {
+  margin: 0;
+  color: var(--text-muted);
+  font: var(--weight-normal) var(--type-meta) var(--font-ui);
+  overflow-wrap: anywhere;
+}
+
+.control-text {
+  color: var(--text-primary);
+}
+
+.control-hint {
+  white-space: nowrap;
+}
+
+/* Unknown-mute notice (Task 2.14). The bar and the bold lead text carry the
+   meaning, not colour alone. */
+.mute-notice {
+  display: grid;
+  gap: var(--space-2);
+  max-inline-size: 40rem;
+  padding: var(--space-3);
+  border: var(--border-width) solid var(--border-subtle);
+  border-inline-start: 2px solid var(--status-warning);
+  border-radius: var(--radius-control);
+  background: var(--surface-inset);
+  font: var(--weight-normal) var(--type-body) var(--font-ui);
+}
+
+.mute-notice p,
+.mute-notice ul {
+  margin: 0;
+}
+
+.mute-notice ul {
+  padding-inline-start: var(--space-5);
+}
+
+.mute-notice:focus-visible {
+  outline: var(--focus-width) solid var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+.mute-notice .recorder-section-actions {
+  margin-block-start: var(--space-1);
+}

@@ -8,6 +8,7 @@ import {
 } from '@tracemate/contracts';
 import type {
   LivePauseReason,
+  LiveStatusRow,
   LiveStatusSummary,
   RecorderStatusKey,
 } from '../../live-status';
@@ -32,6 +33,7 @@ export const recorderStatusLabels: Record<RecorderStatusKey, string> = {
 
 /** Short explanations, shown as a note and a tooltip. */
 export const recorderStatusNotes: Partial<Record<RecorderStatusKey, string>> = {
+  idle: 'Their TraceMate is reporting but not recording.',
   no_signal: `No report in ${recorderNoSignalAfterMs / 1000} s: stopped, closed the app or lost connection.`,
   not_reported: 'Joined, but this laptop has not started recording.',
 };
@@ -142,21 +144,65 @@ export function formatClockTime(epochMs: number): string {
   );
 }
 
-/** One sentence for the summary line, so it reads the same to everyone. */
-export function summaryCountsText(summary: LiveStatusSummary): string {
-  const reasons = summary.pausedByReason
-    .map(({ reason, count }) => `${count} ${pauseReasonText(reason).summary}`)
-    .join(', ');
-  return [
-    `${summary.recording} recording`,
-    reasons
-      ? `${summary.paused} paused (${reasons})`
-      : `${summary.paused} paused`,
-    `${summary.idle} idle`,
-    `${summary.noSignal} no signal`,
-    `${summary.notReported} not reported yet`,
-  ].join(', ');
-}
-
 export const waitingUploadsNote =
   'From the latest heartbeats, not a final count. Confirming that every recording is in comes with finalization.';
+
+/**
+ * How the leader's table marks a row (FE-07). Consent comes first: a
+ * participant who declined or withdrew cannot be recorded, whatever their
+ * laptop last reported. Otherwise the server's recorder status decides:
+ * `connected` is a laptop that reports while idle, `stale` one with No signal,
+ * and `waiting` a participant whose laptop has never reported.
+ */
+export type LiveRowTone =
+  'recording' | 'paused' | 'connected' | 'stale' | 'waiting' | 'unavailable';
+
+export function liveRowTone(row: LiveStatusRow): LiveRowTone {
+  if (row.consentState === 'declined' || row.consentState === 'withdrawn')
+    return 'unavailable';
+  switch (row.recorder) {
+    case 'recording':
+      return 'recording';
+    case 'paused':
+      return 'paused';
+    case 'idle':
+      return 'connected';
+    case 'no_signal':
+      return 'stale';
+    case 'not_reported':
+      return 'waiting';
+  }
+}
+
+const consentOrder: readonly MeetingParticipant['consentState'][] = [
+  'granted',
+  'pending',
+  'declined',
+  'withdrawn',
+];
+
+/**
+ * Attendance and recording readiness in one sentence: everyone who joined,
+ * then consent by state, with Granted always named and empty states left out.
+ */
+export function attendanceText(rows: readonly LiveStatusRow[]): string {
+  const counts = new Map<MeetingParticipant['consentState'], number>();
+  for (const row of rows)
+    counts.set(row.consentState, (counts.get(row.consentState) ?? 0) + 1);
+  const consent = consentOrder
+    .filter((state) => state === 'granted' || (counts.get(state) ?? 0) > 0)
+    .map(
+      (state) =>
+        `${counts.get(state) ?? 0} ${consentLabels[state].toLowerCase()}`,
+    )
+    .join(', ');
+  return `${rows.length} joined. Recording consent: ${consent}.`;
+}
+
+/** The paused breakdown, or null when nobody is paused for a known reason. */
+export function pausedReasonsText(summary: LiveStatusSummary): string | null {
+  if (summary.pausedByReason.length === 0) return null;
+  return summary.pausedByReason
+    .map(({ reason, count }) => `${count} ${pauseReasonText(reason).summary}`)
+    .join(', ');
+}

@@ -1,5 +1,9 @@
 # Documentation change history
 
+## 2026-12-13 · FE-07 live recording
+
+Recorded the participant recorder console, the Microphone and Smart Mute sections and the leader's live status table in the [FE-07 record](design/FE-07-LIVE-RECORDING.md), with before and after captures under `design/baseline/fe-07/`. Added the FE-07 test-strategy section. The microphone, Strict override, Google Meet and live status manual procedures now quote the new mute wording, the 1.5 s silence rule, **Last known** and the count strip. Added an FE-07 presentation note to [ADR 029](decisions/029-leader-live-status.md#fe-07-presentation). Updated the SRS delivery note, the traceability narrative, the design system, the audits, the shell record, the README's presence sentence and the thesis implementation chapter. The change is platform-sensitive. Windows verification is blocked until a Windows desktop is available, and hosted CI is deferred.
+
 ## 2026-12-13 · Task 3.22 accepting the notice again
 
 Accepting the same notice version while the grant is current now returns that grant and adds no consent record, so earlier sealed recordings stay complete for [FR-011](requirements/SRS.md#fr-011). The request and response shapes and requirement wording are unchanged. A newer notice version, a decline followed by an agreement and a stored offline decline behave as before and are listed as open. Updated [ADR 030](decisions/030-processing-jobs.md#accepting-the-notice-again-task-322), [ADR 015](decisions/015-meetings-and-consent.md), the OpenAPI description, the contract notes, the [test strategy](TEST_STRATEGY.md#accepting-the-notice-again-task-322) and the [traceability matrix](requirements/TRACEABILITY.md).

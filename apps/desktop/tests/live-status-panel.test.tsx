@@ -99,7 +99,8 @@ describe('live status view', () => {
       'Default',
       'Strict',
       '9 / 7 / 2',
-      '(last known)',
+      // FE-07 moves the note under the counts instead of after them.
+      'Last known',
       '4 s ago',
       'Over 20 s ago',
       'Never',
@@ -108,6 +109,52 @@ describe('live status view', () => {
     expect(markup.match(/<tr data-recorder=/gu)).toHaveLength(5);
     expect(markup).toContain('<th scope="row"><bdi dir="auto">Person 00');
     expect(markup).toContain('Participants (5)');
+    // FE-07: the meeting app and mute mode sit under the name and the
+    // recorder status, so five columns fit a compact window.
+    expect(markup.match(/<th scope="col">/gu)).toHaveLength(5);
+    expect(words).toMatch(/Person 00\s+Zoom\s+Recording\s+Default mode/u);
+    expect(words).toMatch(/Paused · By participant\s+Strict mode/u);
+  });
+
+  it('marks recording, paused, connected, stale, waiting and unavailable rows apart (FE-07)', () => {
+    const value = snapshot([
+      presence(),
+      presence({ status: 'paused', pauseReason: 'mute_detected' }),
+      presence({ status: 'idle' }),
+      presence({ status: 'no_signal' }),
+      null,
+      presence({ status: 'idle' }),
+    ]);
+    value.rows[5] = { ...value.rows[5]!, consentState: 'withdrawn' };
+    const markup = html(value);
+    const tones = [
+      ...markup.matchAll(/<tr data-recorder="[^"]+" data-tone="([^"]+)"/gu),
+    ].map((match) => match[1]);
+    expect(tones).toEqual([
+      'recording',
+      'paused',
+      'connected',
+      'stale',
+      'waiting',
+      'unavailable',
+    ]);
+    // Words carry each state, not the bar alone.
+    expect(text(markup)).toMatch(/Withdrawn\s+Not recorded/u);
+    expect(markup).toContain('<dt>Not recorded</dt>');
+    expect(markup).toContain('<dt>Idle</dt>');
+  });
+
+  it('never shows audio levels or other private details to the leader (FE-07)', () => {
+    const markup = html(
+      snapshot([
+        presence(),
+        presence({ status: 'paused', pauseReason: 'manual' }),
+      ]),
+    );
+    expect(markup).not.toMatch(
+      /\d\s?dB\b|class="level|role="meter"|<audio|transcript/u,
+    );
+    expect(text(markup)).not.toMatch(/\blevel\b|microphone input/iu);
   });
 
   // Task 3.9 replaces the Task 3.8 check that a reason was never shown: the
@@ -178,7 +225,7 @@ describe('live status view', () => {
     );
     expect(markup).not.toContain('coffee_break');
     expect(text(markup)).toContain('Paused · Other reason');
-    expect(text(markup)).toContain('1 paused (1 other reason)');
+    expect(text(markup)).toMatch(/Paused:\s+1 other reason\./u);
   });
 
   it('breaks the paused count down by reason, leaving out empty ones (Task 3.9)', () => {
@@ -190,9 +237,10 @@ describe('live status view', () => {
         presence(),
       ]),
     );
-    expect(text(markup)).toContain(
-      '1 recording, 3 paused (2 muted, 1 by participant), 0 idle',
+    expect(text(markup)).toMatch(
+      /Recording\s+1\s+Paused\s+3\s+Idle\s+0\s+No signal\s+0/u,
     );
+    expect(text(markup)).toMatch(/Paused:\s+2 muted, 1 by participant\./u);
     expect(text(markup)).not.toMatch(
       /0 (mute status|microphone|permission|other)/u,
     );
@@ -210,9 +258,14 @@ describe('live status view', () => {
     expect(markup.indexOf('live-status-summary')).toBeLessThan(
       markup.indexOf('<table'),
     );
-    expect(text(markup)).toContain(
-      '1 recording, 0 paused, 0 idle, 1 no signal, 1 not reported yet',
+    expect(text(markup)).toMatch(
+      /Recording\s+1\s+Paused\s+0\s+Idle\s+0\s+No signal\s+1\s+Not reported yet\s+1/u,
     );
+    expect(text(markup)).toContain(
+      '3 joined. Recording consent: 2 granted, 1 pending.',
+    );
+    // Nobody is paused, so there is no paused line.
+    expect(text(markup)).not.toContain('Paused:');
     expect(text(markup)).toMatch(
       /Waiting uploads across reporting laptops:\s+7/u,
     );
@@ -279,17 +332,28 @@ describe('live status view', () => {
   });
 
   it('uses logical CSS only in the panel styles', () => {
-    const css = readFileSync(
-      join(process.cwd(), 'apps/desktop/src/renderer/styles/app.css'),
+    // FE-07 moved the panel styles from app.css into their own file.
+    const block = readFileSync(
+      join(process.cwd(), 'apps/desktop/src/renderer/meetings/live-status.css'),
       'utf8',
     );
-    const start = css.indexOf('/* Leader live status panel (Task 3.8)');
-    const end = css.indexOf('/* Richer upload status (Task 3.8)');
-    const block = css.slice(start, end > start ? end : undefined);
     expect(block).toContain('border-inline-start');
+    expect(block).toContain('inset-inline-start');
     expect(block).not.toMatch(
       /\b(margin-left|margin-right|padding-left|padding-right|border-left|border-right|text-align:\s*(left|right))\b/u,
     );
+  });
+
+  it('sizes each count to its label so narrow windows wrap whole counts', () => {
+    // Regression: a fixed 6.5rem basis split the strip evenly and wrapped
+    // "Not reported yet" onto three lines at the default window size.
+    const css = readFileSync(
+      join(process.cwd(), 'apps/desktop/src/renderer/meetings/live-status.css'),
+      'utf8',
+    );
+    const rule = /\.live-status-count \{([^}]*)\}/u.exec(css)?.[1] ?? '';
+    expect(rule).toMatch(/flex:\s*1 1 auto;/u);
+    expect(css).toMatch(/\.live-status-counts \{[^}]*flex-wrap:\s*wrap;/u);
   });
 });
 

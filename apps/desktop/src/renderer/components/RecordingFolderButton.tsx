@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Button } from '../ui';
 
 export function RecordingFolderButton({ sessionId }: { sessionId: string }) {
   const [error, setError] = useState<string | null>(null);
@@ -21,15 +22,17 @@ export function RecordingFolderButton({ sessionId }: { sessionId: string }) {
 
   return (
     <>
-      <button
-        type="button"
+      <Button
+        variant="ghost"
+        icon="folder"
+        className="recording-folder"
         aria-disabled={pending || undefined}
         onClick={() => void open()}
       >
         Open folder
-      </button>
+      </Button>
       {error && (
-        <p className="form-error" role="alert">
+        <p className="recorder-problem" role="alert">
           {error}
         </p>
       )}

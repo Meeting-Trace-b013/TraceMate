@@ -290,20 +290,8 @@ button.meeting-open > .tm-icon {
   color: var(--status-warning);
 }
 
-/* The recorder (FE-07 scope) keeps its markup; inside a step it sheds its
-   own container and takes the step heading size. */
-.meeting-step-body > .panel {
-  margin: 0;
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-}
-
-.meeting-step-body > .panel .panel-heading h2 {
-  font: var(--weight-semibold) var(--type-section) var(--font-ui);
-}
-
+/* The recorder (FE-07) brings its own layout, and its heading takes the
+   step heading size. */
 .meeting-step-body > .upload-status {
   margin: 0;
 }

@@ -72,6 +72,8 @@ Each row can be delivered and reviewed separately. These are proposed scopes.
 
 [FE-06](FE-06-MEETINGS-CONSENT.md) implements the meeting list, meeting room, scheduling and lifecycle confirmations, and the join and consent rows.
 
+[FE-07](FE-07-LIVE-RECORDING.md) implements the recorder and live-status presentation row. Stop stays in reach, and the leader's table fits the default window.
+
 ## Verification and limits
 
 - Built the workspace packages and desktop with existing dependencies. Desktop Vitest passed **1,133 tests**, with **10 Windows-only tests skipped**. Reviewed the [test strategy](../TEST_STRATEGY.md) and [cross-platform CI](../../.github/workflows/ci.yml#L124).

@@ -981,6 +981,34 @@ describe('meetings and the meeting room', () => {
     });
   });
 
+  describe('authorization loss while the recorder is open (FE-07)', () => {
+    it('reports it once, in the recorder, not again in the step', async () => {
+      const { fake, state } = server({
+        attendance: [
+          participant({ meetingId: live.id, consentState: 'granted' }),
+        ],
+      });
+      await start(fake);
+      await openMeeting('Weekly sync');
+      expect(recorderPanel()).not.toBeNull();
+      await act(async () =>
+        state.authorizationLost.forEach((listener) =>
+          listener(
+            'TraceMate could not reach the server to verify recording consent. Reconnect and enable the microphone again.',
+          ),
+        ),
+      );
+      expect(recorderPanel()).not.toBeNull();
+      expect(step('recording').querySelector('.meeting-step-alert')).toBeNull();
+      expect(
+        recorderPanel()!.querySelector('[role="status"]')?.textContent,
+      ).toContain('TraceMate could not reach the server');
+      expect(
+        step('recording').textContent!.match(/could not reach the server/gu),
+      ).toHaveLength(1);
+    });
+  });
+
   describe('loading and availability', () => {
     it('retries a failed first load', async () => {
       const { fake } = server();

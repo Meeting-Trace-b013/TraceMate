@@ -7,6 +7,7 @@ import {
   type OverrideAction,
   type RecordingPolicySnapshot,
 } from '../../recording-policy';
+import { Button } from '../ui';
 
 const basisText: Record<MuteObservationBasis, string> = {
   reported: 'reported a state',
@@ -138,7 +139,7 @@ export function UnknownMuteNotice({
 
   if (kind === 'checking') {
     return (
-      <p className="detail" role="status" data-notice="checking">
+      <p className="recorder-note" role="status" data-notice="checking">
         Checking whether your microphone is muted…
       </p>
     );
@@ -194,18 +195,17 @@ export function UnknownMuteNotice({
           A detected mute, a new unknown check, or Pause ends this override and
           pauses recording.
         </p>
-        <div className="actions">
-          <button
-            type="button"
+        <div className="recorder-section-actions">
+          <Button
             ref={endRef}
             aria-disabled={pending || undefined}
             onClick={() => void change('end')}
           >
             End override
-          </button>
+          </Button>
         </div>
         {error && (
-          <p className="form-error" role="alert">
+          <p className="recorder-problem" role="alert">
             {error}
           </p>
         )}
@@ -238,21 +238,18 @@ export function UnknownMuteNotice({
         computer. It ends if a check reports mute, if a new check becomes
         unknown, or if you pause or stop.
       </p>
-      <div className="actions">
-        <button
-          type="button"
-          className="primary"
+      <div className="recorder-section-actions">
+        <Button
+          variant="primary"
           aria-disabled={pending || undefined}
           onClick={() => void change('start')}
         >
           I’m unmuted, record anyway
-        </button>
-        <button type="button" onClick={onStayPaused}>
-          Stay paused
-        </button>
+        </Button>
+        <Button onClick={onStayPaused}>Stay paused</Button>
       </div>
       {error && (
-        <p className="form-error" role="alert">
+        <p className="recorder-problem" role="alert">
           {error}
         </p>
       )}

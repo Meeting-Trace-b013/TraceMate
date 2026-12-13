@@ -181,11 +181,6 @@ button:disabled {
   font-weight: 600;
 }
 
-.microphone-state {
-  min-height: 3.5rem;
-  padding-block: 1rem 0.75rem;
-}
-
 .field {
   display: grid;
   gap: 0.4rem;
@@ -219,48 +214,6 @@ select:focus-visible {
   outline-offset: 2px;
 }
 
-.level {
-  margin-bottom: 1rem;
-}
-
-.level-meter {
-  position: relative;
-  height: 0.75rem;
-  overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: 1rem;
-  background: var(--surface-inset);
-}
-
-.level-fill {
-  position: absolute;
-  inset: 0;
-  transform: scaleX(var(--level, 0));
-  transform-origin: left center;
-  background: linear-gradient(
-    90deg,
-    var(--status-success) 0%,
-    var(--status-success) 70%,
-    var(--status-warning) 90%
-  );
-  transition: transform 60ms linear;
-}
-
-.level-peak {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: calc(var(--peak, 0) * 100%);
-  width: 2px;
-  margin-left: -1px;
-  background: var(--text-primary);
-  opacity: 0.85;
-}
-
-.level-hint {
-  margin-top: 0.5rem;
-}
-
 .actions {
   display: flex;
   flex-wrap: wrap;
@@ -269,12 +222,6 @@ select:focus-visible {
 
 button.secondary {
   background: transparent;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .level-fill {
-    transition: none;
-  }
 }
 
 /* Task 2.7: account, project, meeting and consent screens */
@@ -391,87 +338,12 @@ button.primary:hover:not(:disabled) {
 
 .item-title,
 #meetings-title,
-#join-title,
-.live-status .panel-heading .detail {
+#join-title {
   overflow-wrap: anywhere;
 }
 
-.live-status .panel-heading > div {
-  min-inline-size: 0;
-}
-
-/* Recording controls inside the microphone panel */
-
 .field .detail {
   margin-top: 0;
-}
-
-.recorder {
-  margin-top: 1rem;
-  border-top: 1px solid var(--border);
-  padding-top: 1rem;
-}
-
-.recorder .detail {
-  margin-top: 0.35rem;
-}
-
-.recorder .actions {
-  margin-top: 0.85rem;
-}
-
-.recorder .form-error {
-  margin-block: 0.5rem 0;
-}
-
-/* Unavailable during a transition but still focusable. */
-.recorder button[aria-disabled='true'] {
-  opacity: 0.6;
-  cursor: default;
-}
-
-.recorder button[aria-disabled='true']:hover {
-  background: var(--surface-panel);
-}
-
-.recorder button.primary[aria-disabled='true']:hover {
-  background: var(--action-primary);
-}
-
-/* Reserved for verified active local capture. */
-[data-status='recorder-recording'] .status-dot {
-  background: var(--status-recording);
-}
-
-[data-status='recorder-interrupted'] .status-dot,
-[data-status='recorder-reconnecting'] .status-dot,
-[data-status='recorder-paused'] .status-dot {
-  background: var(--status-warning);
-}
-
-/* Unknown-mute notice (Task 2.14). Logical properties keep it right-to-left
-   safe. The bar and the bold lead text carry meaning, not colour alone. */
-.mute-notice {
-  margin-block: 0.85rem 0;
-  border-inline-start: 0.35rem solid var(--status-warning);
-}
-
-.mute-notice p {
-  margin: 0 0 0.5rem;
-}
-
-.mute-notice ul {
-  margin: 0 0 0.5rem;
-  padding-inline-start: 1.25rem;
-}
-
-.mute-notice:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
-}
-
-.mute-notice .actions {
-  margin-top: 0.6rem;
 }
 
 .interrupted-recordings {
@@ -480,108 +352,6 @@ button.primary:hover:not(:disabled) {
 
 .interrupted-recordings li + li {
   margin-block-start: 0.75rem;
-}
-
-[data-status='recorder-ready'] .status-dot,
-[data-status='recorder-stopped'] .status-dot {
-  background: var(--muted);
-}
-
-.microphone {
-  margin-block: 1rem;
-}
-
-/* Mute checks and the Google Meet browser check (Task 2.15). Logical
-   properties keep both right-to-left safe. State is written as text; the
-   dot and the bar only repeat it. */
-.mute-checks,
-.browser-extension {
-  margin-top: 1rem;
-  border-top: 1px solid var(--border);
-  padding-top: 1rem;
-}
-
-.mute-checks h3,
-.browser-extension h3 {
-  margin: 0 0 0.5rem;
-  font-size: 1rem;
-}
-
-.mute-checks ul {
-  display: grid;
-  gap: 0.5rem;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.mute-check {
-  border: 1px solid var(--border);
-  border-inline-start-width: 0.25rem;
-  border-radius: 0.5rem;
-  padding: 0.5rem 0.75rem;
-  background: var(--surface-inset);
-}
-
-.mute-check[data-state='unknown'] {
-  border-inline-start-color: var(--status-warning);
-}
-
-.mute-check-head {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 0.25rem 0.75rem;
-  margin: 0;
-  font-weight: 600;
-  line-height: 1.5;
-}
-
-.mute-check-state {
-  color: var(--muted);
-  font-size: 0.875rem;
-}
-
-.mute-check .detail,
-.mute-checks > .detail {
-  overflow-wrap: anywhere;
-}
-
-.mute-checks > .detail {
-  margin-top: 0.5rem;
-}
-
-.control-text {
-  color: var(--text-primary);
-}
-
-.control-hint {
-  white-space: nowrap;
-}
-
-[data-status='extension-connected'] .status-dot {
-  background: var(--status-success);
-}
-
-[data-status='extension-unavailable'] .status-dot {
-  background: var(--status-warning);
-}
-
-.browser-extension .actions {
-  margin-top: 0.75rem;
-}
-
-.browser-extension .form-error {
-  margin-block: 0.5rem 0;
-}
-
-.browser-extension button[aria-disabled='true'] {
-  opacity: 0.6;
-  cursor: default;
-}
-
-.browser-extension button[aria-disabled='true']:hover {
-  background: var(--surface-panel);
 }
 
 /* Upload status (Task 3.6). Logical properties keep it RTL safe.
@@ -639,142 +409,14 @@ button.primary:hover:not(:disabled) {
   padding-inline-start: 0.5rem;
 }
 
-/* Leader live status panel (Task 3.8). The table needs room, so this screen
-   widens the shell. Logical properties keep it RTL safe. Each state is a word;
-   colour and the leading-edge bar only add to it. */
 .item-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 0.5rem;
 }
 
-.live-status-state p {
-  margin: 0.75rem 0 0;
-  padding-inline-start: 0.6rem;
-  border-inline-start: 0.35rem solid var(--border);
-  line-height: 1.5;
-}
-
-.live-status-state[data-tone='warning'] p {
-  border-inline-start-color: var(--status-warning);
-}
-
-.live-status-state[data-tone='stopped'] p {
-  border-inline-start-color: var(--muted);
-}
-
-.live-status-updated {
-  margin-block-start: 0.5rem;
-}
-
-.live-status-summary {
-  margin-block: 0.75rem;
-}
-
-.live-status-summary p {
-  margin: 0 0 0.35rem;
-  line-height: 1.5;
-}
-
 .numeric {
   font-variant-numeric: tabular-nums;
-}
-
-.live-status-table {
-  overflow-x: auto;
-  border: 1px solid var(--border);
-  border-radius: 0.75rem;
-}
-
-.live-status-table:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
-}
-
-.live-status-table table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 0.875rem;
-}
-
-.live-status-table caption {
-  padding: 0.6rem 0.75rem;
-  color: var(--muted);
-  font-size: 0.8125rem;
-  text-align: start;
-}
-
-.live-status-table th,
-.live-status-table td {
-  padding: 0.5rem 0.75rem;
-  border-block-start: 1px solid var(--border);
-  text-align: start;
-  vertical-align: top;
-  white-space: nowrap;
-}
-
-.live-status-table thead th {
-  color: var(--muted);
-  font-size: 0.75rem;
-  font-weight: 600;
-}
-
-.live-status-table thead abbr {
-  text-decoration: none;
-}
-
-.live-status-table tbody th {
-  font-weight: 600;
-  white-space: normal;
-  min-inline-size: 9rem;
-}
-
-/* A pause reason can be long, so this cell wraps instead of widening the table (Task 3.9). */
-.live-status-table .recorder-cell {
-  white-space: normal;
-  min-inline-size: 7rem;
-  max-inline-size: 14rem;
-}
-
-.recorder-status {
-  display: inline-block;
-  padding-inline-start: 0.45rem;
-  border-inline-start: 0.25rem solid var(--border-control);
-  font-weight: 600;
-}
-
-.recorder-status[data-recorder='recording'] {
-  border-inline-start-color: var(--status-recording);
-}
-
-.recorder-status[data-recorder='paused'],
-.recorder-status[data-recorder='no_signal'] {
-  border-inline-start-color: var(--status-warning);
-}
-
-.recorder-status[data-recorder='not_reported'] {
-  color: var(--muted);
-  font-weight: 500;
-}
-
-.live-status-legend {
-  display: grid;
-  gap: 0.25rem;
-  margin-block: 0.75rem 0;
-}
-
-.live-status-legend div {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.4rem;
-}
-
-.live-status-legend dt {
-  font-weight: 600;
-}
-
-.live-status-legend dd {
-  margin: 0;
 }
 
 /* Richer upload status (Task 3.8). Times sit outside the live regions. */
