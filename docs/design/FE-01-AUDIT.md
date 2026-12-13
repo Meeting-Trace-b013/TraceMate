@@ -70,6 +70,8 @@ Each row can be delivered and reviewed separately. These are proposed scopes.
 
 [FE-05](FE-05-PROJECTS-MEMBERS.md) implements the project and meeting workspace, roster and project settings rows.
 
+[FE-06](FE-06-MEETINGS-CONSENT.md) implements the meeting list, meeting room, scheduling and lifecycle confirmations, and the join and consent rows.
+
 ## Verification and limits
 
 - Built the workspace packages and desktop with existing dependencies. Desktop Vitest passed **1,133 tests**, with **10 Windows-only tests skipped**. Reviewed the [test strategy](../TEST_STRATEGY.md) and [cross-platform CI](../../.github/workflows/ci.yml#L124).

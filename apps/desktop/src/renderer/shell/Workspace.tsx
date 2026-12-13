@@ -331,7 +331,7 @@ export function Workspace({
               controller={controller}
               summary={screen.summary}
               created={screen.created}
-              onJoin={(next) =>
+              onOpen={(next) =>
                 navigate({
                   name: 'join',
                   summary: screen.summary,
@@ -369,6 +369,15 @@ export function Workspace({
                 key={screen.meeting.id}
                 controller={controller}
                 meeting={screen.meeting}
+                role={screen.summary.role}
+                onLiveStatus={(next) =>
+                  navigate({
+                    name: 'live-status',
+                    summary: screen.summary,
+                    meeting: next,
+                  })
+                }
+                onBack={() => openProject(screen.summary)}
               />
             </RecordingActivityContext>
           )}

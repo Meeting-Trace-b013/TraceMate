@@ -3,6 +3,7 @@ import * as bridgeModule from '../src/bridge';
 import type { DesktopBridge } from '../src/bridge';
 import {
   createAccountHandlers,
+  readCreateMeetingInput,
   readJoinMeetingInput,
   registerTrustedHandlers,
   type IpcHandler,
@@ -44,6 +45,9 @@ const accountChannels = [
   bridgeModule.getOwnAttendanceChannel,
   bridgeModule.getConsentNoticeChannel,
   bridgeModule.joinMeetingChannel,
+  bridgeModule.createMeetingChannel,
+  bridgeModule.transitionMeetingChannel,
+  bridgeModule.attendMeetingChannel,
 ];
 
 function fakeService(): AccountService &
@@ -66,6 +70,9 @@ function fakeService(): AccountService &
     getOwnAttendance: vi.fn(async () => result),
     getConsentNotice: vi.fn(async () => result),
     joinMeeting: vi.fn(async () => result),
+    createMeeting: vi.fn(async () => result),
+    transitionMeeting: vi.fn(async () => result),
+    attendMeeting: vi.fn(async () => result),
   } as never;
 }
 
@@ -80,6 +87,12 @@ const addMember = {
   requestId: 'member-1',
 } as const;
 const settings = project().aiSettings;
+
+const validMeeting = {
+  title: 'مراجعة المقابلات · Weekly review',
+  startsAt: '2026-12-08T09:30:00.000Z',
+  requestId: 'meeting-1',
+};
 
 const validJoin = {
   meetingId,
@@ -224,6 +237,101 @@ describe('account IPC handlers', () => {
     );
   });
 
+  it('validates meeting scheduling, start, end and attendance before calling the service', async () => {
+    const service = fakeService();
+    const handlers = createAccountHandlers(service);
+    const call = (channel: string, ...args: unknown[]) =>
+      (handlers[channel] as IpcHandler)(...args);
+    const invalidCalls = [
+      [bridgeModule.createMeetingChannel, '../projects', validMeeting],
+      [
+        bridgeModule.createMeetingChannel,
+        projectId,
+        { ...validMeeting, extra: 1 },
+      ],
+      [
+        bridgeModule.createMeetingChannel,
+        projectId,
+        { ...validMeeting, title: '' },
+      ],
+      [
+        bridgeModule.createMeetingChannel,
+        projectId,
+        { ...validMeeting, title: ' padded ' },
+      ],
+      [
+        bridgeModule.createMeetingChannel,
+        projectId,
+        { ...validMeeting, title: 'a\u0007b' },
+      ],
+      [
+        bridgeModule.createMeetingChannel,
+        projectId,
+        { ...validMeeting, title: '\ud800' },
+      ],
+      [
+        bridgeModule.createMeetingChannel,
+        projectId,
+        { ...validMeeting, title: 'x'.repeat(401) },
+      ],
+      [
+        bridgeModule.createMeetingChannel,
+        projectId,
+        { ...validMeeting, startsAt: '2026-12-08T09:30:00Z' },
+      ],
+      [
+        bridgeModule.createMeetingChannel,
+        projectId,
+        { ...validMeeting, startsAt: '2026-02-30T09:30:00.000Z' },
+      ],
+      [
+        bridgeModule.createMeetingChannel,
+        projectId,
+        { ...validMeeting, startsAt: '2026-12-08T09:30:00.000+02:00' },
+      ],
+      [
+        bridgeModule.createMeetingChannel,
+        projectId,
+        { ...validMeeting, requestId: 'has space' },
+      ],
+      [bridgeModule.transitionMeetingChannel, meetingId, 'scheduled'],
+      [bridgeModule.transitionMeetingChannel, meetingId, 'IN_PROGRESS'],
+      [bridgeModule.transitionMeetingChannel, '../meetings', 'ended'],
+      [bridgeModule.attendMeetingChannel, meetingId, 'webex'],
+      [bridgeModule.attendMeetingChannel, meetingId, null],
+      [bridgeModule.attendMeetingChannel, 'not-a-uuid', 'zoom'],
+    ] as const;
+    for (const [channel, ...args] of invalidCalls) {
+      expect(await call(channel, ...args)).toEqual(invalid);
+    }
+    expect(service.createMeeting).not.toHaveBeenCalled();
+    expect(service.transitionMeeting).not.toHaveBeenCalled();
+    expect(service.attendMeeting).not.toHaveBeenCalled();
+
+    await call(bridgeModule.createMeetingChannel, projectId, validMeeting);
+    await call(bridgeModule.transitionMeetingChannel, meetingId, 'in_progress');
+    await call(bridgeModule.transitionMeetingChannel, meetingId, 'ended');
+    await call(bridgeModule.attendMeetingChannel, meetingId, 'google_meet');
+    expect(service.createMeeting).toHaveBeenCalledWith(projectId, validMeeting);
+    expect(service.transitionMeeting).toHaveBeenNthCalledWith(
+      1,
+      meetingId,
+      'in_progress',
+    );
+    expect(service.transitionMeeting).toHaveBeenNthCalledWith(
+      2,
+      meetingId,
+      'ended',
+    );
+    expect(service.attendMeeting).toHaveBeenCalledWith(
+      meetingId,
+      'google_meet',
+    );
+    expect(
+      readCreateMeetingInput({ ...validMeeting, title: 'x'.repeat(400) }),
+    ).toBeDefined();
+  });
+
   it('validates grant, decline and withdrawal from the join screen', () => {
     expect(readJoinMeetingInput(validJoin)).toEqual(validJoin);
     expect(
@@ -328,6 +436,9 @@ describe('preload bridge', () => {
     await bridge.updateProjectMemberRole(projectId, userId, 'leader');
     await bridge.updateProjectSettings(projectId, settings);
     await bridge.joinMeeting(validJoin as never);
+    await bridge.createMeeting(projectId, validMeeting as never);
+    await bridge.transitionMeeting(meetingId, 'ended');
+    await bridge.attendMeeting(meetingId, 'zoom');
 
     expect(electron.invoke.mock.calls).toEqual([
       [bridgeModule.getSessionChannel],
@@ -345,6 +456,9 @@ describe('preload bridge', () => {
       ],
       [bridgeModule.updateProjectSettingsChannel, projectId, settings],
       [bridgeModule.joinMeetingChannel, validJoin],
+      [bridgeModule.createMeetingChannel, projectId, validMeeting],
+      [bridgeModule.transitionMeetingChannel, meetingId, 'ended'],
+      [bridgeModule.attendMeetingChannel, meetingId, 'zoom'],
     ]);
   });
 
