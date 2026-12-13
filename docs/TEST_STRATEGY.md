@@ -84,6 +84,10 @@ The root Vitest suite mounts the real desktop app with fake IPC and exercises re
 
 The root suite checks button activation and loading semantics, form labels and field errors, accessible status messages, modal focus return, tooltip dismissal, showcase interactions and semantic token contrast. Review the development showcase in the native Electron window at minimum, default and large sizes. Repeat at 200% zoom and with reduced motion. Check named controls, focus order, dialogs and pressing Escape, and edit a title that mixes Arabic and English. [Commands and recorded results](design/FE-02-VERIFICATION.md)
 
+### FE-03 application shell
+
+[Shell regressions](../apps/desktop/tests/workspace-shell.test.tsx) mount the real app with fake IPC and a stand-in recorder phase. They cover sidebar and breadcrumb navigation, `aria-current`, focus on the page title, role-based Live status, long Arabic and English names, the connection status and Check again, compact navigation and Escape, the navigation guard while recording or paused, confirmed sign-out during capture, and the direction of truncated Arabic-first breadcrumbs. Disabling the guard makes the two capture tests fail. Run the Electron steps in the [shell record](design/FE-03-SHELL.md#reproduce-in-electron) at 360 × 440, 900 × 640 and 1280 × 820, at 200% zoom and with reduced motion, then run the Electron recording smoke. On 13 December 2026, macOS 26.7.3 passed the steps in a scripted Electron session (22 of 22 checks) and in the acceptance runner's Electron capture check. Windows and screen-reader passes remain open. [Recorded results](design/FE-03-SHELL.md#fourth-session-electron-verification)
+
 ## Desktop sign-in and join manual check
 
 Routine CI exercises the desktop account service, IPC checks and screens with a scripted API. Run this check against a real local API before reporting the Electron flow as verified. Record the OS version, TraceMate revision and date. Prerequisites: `npm run infra:up`, `npm run db:migrate` and a graphical desktop session.

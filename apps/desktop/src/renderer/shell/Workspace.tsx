@@ -1,0 +1,392 @@
+import type { Meeting } from '@tracemate/contracts';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import type { ProjectSummary, SessionSummary } from '../../bridge';
+import type { RecorderStatus } from '../../recorder';
+import type { AuthController } from '../auth/auth-controller';
+import { useBackendConnection } from '../hooks/useBackendConnection';
+import { roleLabels } from '../meetings/labels';
+import { JoinPage } from '../pages/JoinPage';
+import { LiveStatusPage } from '../pages/LiveStatusPage';
+import { MeetingsPage } from '../pages/MeetingsPage';
+import { ProjectsPage } from '../pages/ProjectsPage';
+import {
+  Button,
+  Dialog,
+  Icon,
+  IconButton,
+  StatusIndicator,
+  type IconName,
+} from '../ui';
+import { RecordingActivityContext } from './recording-activity';
+import { TraceMateBrand } from './TraceMateBrand';
+import { connectionSummary, WorkspaceConnection } from './WorkspaceConnection';
+import { WorkspaceMenu } from './WorkspaceMenu';
+import './workspace.css';
+
+export type Screen =
+  | { name: 'projects' }
+  | { name: 'meetings'; summary: ProjectSummary }
+  | {
+      name: 'join' | 'live-status';
+      summary: ProjectSummary;
+      meeting: Meeting;
+    };
+
+const projectsScreen: Screen = { name: 'projects' };
+
+function sameScreen(a: Screen, b: Screen): boolean {
+  if (a.name !== b.name) return false;
+  if (a.name === 'projects' || b.name === 'projects') return true;
+  if (a.summary.project.id !== b.summary.project.id) return false;
+  return (
+    !('meeting' in a) || !('meeting' in b) || a.meeting.id === b.meeting.id
+  );
+}
+
+const capturePhaseLabels: Record<
+  Exclude<RecorderStatus, 'idle'>,
+  { tone: 'recording' | 'warning' | 'neutral'; label: string }
+> = {
+  starting: { tone: 'neutral', label: 'Starting recording…' },
+  recording: { tone: 'recording', label: 'Recording' },
+  paused: { tone: 'warning', label: 'Recording paused' },
+  stopping: { tone: 'neutral', label: 'Stopping recording…' },
+};
+
+/**
+ * The signed-in workspace. `App` keys it by session generation, so a new
+ * session starts with fresh navigation and no previous account's titles.
+ */
+export function Workspace({
+  user,
+  controller,
+}: {
+  user: SessionSummary['user'];
+  controller: AuthController;
+}) {
+  const [screen, setScreen] = useState<Screen>(projectsScreen);
+  const [navOpen, setNavOpen] = useState(false);
+  const [blocked, setBlocked] = useState<'navigate' | 'sign-out' | null>(null);
+  const [recorderPhase, setRecorderPhase] = useState<RecorderStatus>('idle');
+  const { connection, retry } = useBackendConnection({ monitor: true });
+  const viewport = useRef<HTMLElement>(null);
+  const navToggle = useRef<HTMLButtonElement>(null);
+  const stayButton = useRef<HTMLButtonElement>(null);
+
+  const capturing = screen.name === 'join' && recorderPhase !== 'idle';
+  const summary = screen.name === 'projects' ? null : screen.summary;
+  const meeting = 'meeting' in screen ? screen.meeting : null;
+  const server = connectionSummary(connection);
+
+  // Each page starts at the top with focus on its title.
+  useLayoutEffect(() => {
+    const content = viewport.current;
+    if (!content) return;
+    content.scrollTop = 0;
+    content.querySelector<HTMLElement>('h1')?.focus({ preventScroll: true });
+  }, [screen]);
+
+  function navigate(next: Screen): void {
+    if (sameScreen(screen, next)) {
+      setNavOpen(false);
+      return;
+    }
+    // Leaving the meeting room unmounts its recorder, which stops capture.
+    if (capturing) {
+      setBlocked('navigate');
+      return;
+    }
+    setNavOpen(false);
+    setScreen(next);
+  }
+
+  function signOut(): void {
+    if (capturing) {
+      setBlocked('sign-out');
+      return;
+    }
+    void controller.signOut();
+  }
+
+  const openProject = (project: ProjectSummary) =>
+    navigate({ name: 'meetings', summary: project });
+
+  return (
+    <div className="workspace" data-nav-open={navOpen}>
+      <div
+        className="workspace-sidebar"
+        onKeyDown={(event) => {
+          if (event.key !== 'Escape' || !navOpen) return;
+          setNavOpen(false);
+          navToggle.current?.focus();
+        }}
+      >
+        <div className="workspace-bar">
+          <TraceMateBrand />
+          {import.meta.env.DEV && (
+            <span className="environment">Development</span>
+          )}
+          {connection.status === 'unavailable' && (
+            <span className="workspace-bar-status">
+              <StatusIndicator tone="warning">{server.label}</StatusIndicator>
+            </span>
+          )}
+          <IconButton
+            ref={navToggle}
+            className="workspace-nav-toggle"
+            label="Navigation"
+            icon="menu"
+            variant="ghost"
+            aria-controls="workspace-panel"
+            aria-expanded={navOpen}
+            onClick={() => setNavOpen((open) => !open)}
+          />
+        </div>
+
+        <div id="workspace-panel" className="workspace-panel">
+          <nav className="workspace-navigation" aria-label="Workspace">
+            <NavItem
+              icon="projects"
+              current={screen.name === 'projects'}
+              onSelect={() => navigate(projectsScreen)}
+            >
+              Projects
+            </NavItem>
+            {summary && (
+              <div
+                className="workspace-project"
+                role="group"
+                aria-labelledby="workspace-project-name"
+              >
+                <p className="workspace-project-label">Current project</p>
+                <p
+                  id="workspace-project-name"
+                  className="workspace-project-name"
+                  title={summary.project.name}
+                >
+                  <bdi dir="auto">{summary.project.name}</bdi>
+                </p>
+                <p className="workspace-project-role">
+                  {summary.role ? roleLabels[summary.role] : 'Role unavailable'}
+                </p>
+                <NavItem
+                  icon="calendar"
+                  current={screen.name === 'meetings'}
+                  onSelect={() => openProject(summary)}
+                >
+                  Meetings
+                </NavItem>
+                {meeting && (
+                  <NavItem nested current onSelect={() => setNavOpen(false)}>
+                    <span className="workspace-nav-title" title={meeting.title}>
+                      <bdi dir="auto">{meeting.title}</bdi>
+                    </span>
+                    <span className="workspace-nav-detail">
+                      {screen.name === 'join' ? 'Meeting room' : 'Live status'}
+                    </span>
+                    {capturing && (
+                      <StatusIndicator
+                        tone={capturePhaseLabels[recorderPhase].tone}
+                      >
+                        {capturePhaseLabels[recorderPhase].label}
+                      </StatusIndicator>
+                    )}
+                  </NavItem>
+                )}
+              </div>
+            )}
+          </nav>
+
+          <div className="workspace-footer">
+            <WorkspaceConnection connection={connection} onRetry={retry} />
+            <WorkspaceMenu
+              className="workspace-account"
+              label={
+                <span className="workspace-account-label">
+                  <Icon name="user" />
+                  <span className="workspace-visually-hidden">Account: </span>
+                  <bdi dir="auto">{user.displayName}</bdi>
+                </span>
+              }
+            >
+              <p className="workspace-menu-text">
+                <strong>
+                  <bdi dir="auto">{user.displayName}</bdi>
+                </strong>
+                <br />
+                <bdi dir="auto">{user.email}</bdi>
+              </p>
+              <p className="workspace-menu-hint">
+                To use another account, sign out and sign in again.
+              </p>
+              <Button onClick={signOut}>Sign out</Button>
+            </WorkspaceMenu>
+          </div>
+        </div>
+      </div>
+
+      <main
+        ref={viewport}
+        className="workspace-main"
+        onPointerDown={() => {
+          if (navOpen) setNavOpen(false);
+        }}
+      >
+        <div
+          className="workspace-content"
+          data-width={screen.name === 'live-status' ? 'wide' : 'reading'}
+        >
+          {summary && (
+            <nav className="workspace-breadcrumbs" aria-label="Breadcrumb">
+              {/* Each truncated name sets dir="auto" on its own box, which also
+                  isolates it. A nested <bdi> would hide the text from that
+                  detection and leave the box LTR, so an Arabic-first name
+                  would lose its beginning to the ellipsis. */}
+              <ol>
+                <li>
+                  <button
+                    type="button"
+                    onClick={() => navigate(projectsScreen)}
+                  >
+                    Projects
+                  </button>
+                </li>
+                <li>
+                  {meeting ? (
+                    <button
+                      type="button"
+                      dir="auto"
+                      title={summary.project.name}
+                      onClick={() => openProject(summary)}
+                    >
+                      {summary.project.name}
+                    </button>
+                  ) : (
+                    <span
+                      aria-current="page"
+                      dir="auto"
+                      title={summary.project.name}
+                    >
+                      {summary.project.name}
+                    </span>
+                  )}
+                </li>
+                {meeting && (
+                  <li>
+                    <span aria-current="page" dir="auto" title={meeting.title}>
+                      {screen.name === 'live-status'
+                        ? 'Live status'
+                        : meeting.title}
+                    </span>
+                  </li>
+                )}
+              </ol>
+            </nav>
+          )}
+
+          {screen.name === 'projects' && (
+            <ProjectsPage controller={controller} onOpen={openProject} />
+          )}
+          {screen.name === 'meetings' && (
+            <MeetingsPage
+              key={screen.summary.project.id}
+              controller={controller}
+              summary={screen.summary}
+              onJoin={(next) =>
+                navigate({
+                  name: 'join',
+                  summary: screen.summary,
+                  meeting: next,
+                })
+              }
+              onLiveStatus={(next) =>
+                navigate({
+                  name: 'live-status',
+                  summary: screen.summary,
+                  meeting: next,
+                })
+              }
+            />
+          )}
+          {screen.name === 'join' && (
+            <RecordingActivityContext value={setRecorderPhase}>
+              <JoinPage
+                key={screen.meeting.id}
+                controller={controller}
+                meeting={screen.meeting}
+              />
+            </RecordingActivityContext>
+          )}
+          {screen.name === 'live-status' && (
+            <LiveStatusPage
+              key={screen.meeting.id}
+              controller={controller}
+              summary={screen.summary}
+              meeting={screen.meeting}
+            />
+          )}
+        </div>
+      </main>
+
+      <Dialog
+        open={blocked !== null}
+        title={
+          blocked === 'sign-out'
+            ? 'Sign out while recording?'
+            : 'Recording is still on'
+        }
+        description={
+          blocked === 'sign-out'
+            ? 'Signing out stops recording on this computer. Chunks already saved stay on this computer.'
+            : 'Leaving the meeting room stops recording on this computer. Use Stop recording first, then open another page.'
+        }
+        initialFocus={stayButton}
+        onDismiss={() => setBlocked(null)}
+      >
+        <div className="workspace-dialog-actions">
+          <Button ref={stayButton} onClick={() => setBlocked(null)}>
+            Stay in meeting
+          </Button>
+          {blocked === 'sign-out' && (
+            <Button
+              variant="danger"
+              onClick={() => {
+                setBlocked(null);
+                void controller.signOut();
+              }}
+            >
+              Sign out and stop recording
+            </Button>
+          )}
+        </div>
+      </Dialog>
+    </div>
+  );
+}
+
+function NavItem({
+  icon,
+  current,
+  nested = false,
+  onSelect,
+  children,
+}: {
+  icon?: IconName;
+  current: boolean;
+  nested?: boolean;
+  onSelect: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      className="workspace-nav-item"
+      data-nested={nested || undefined}
+      aria-current={current ? 'page' : undefined}
+      onClick={onSelect}
+    >
+      {icon && <Icon name={icon} />}
+      <span className="workspace-nav-label">{children}</span>
+    </button>
+  );
+}

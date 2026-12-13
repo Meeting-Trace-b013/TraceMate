@@ -1,8 +1,9 @@
 import { createRoot } from 'react-dom/client';
-import { App } from './pages/App';
+// Global styles load first so feature styles can build on them.
 import './styles/tokens.css';
 import './styles/app.css';
 import './styles/primitives.css';
+import { App } from './pages/App';
 
 const root = document.getElementById('root');
 if (!root) throw new Error('TraceMate root element is missing.');

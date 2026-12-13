@@ -21,6 +21,7 @@ import {
   summaryCountsText,
   waitingUploadsNote,
 } from '../meetings/live-status-labels';
+import { PageHeader } from '../ui';
 
 /** What to say when polling has stopped or not started. */
 function stateMessage(
@@ -215,36 +216,33 @@ export function LiveStatusPage({
   controller,
   summary,
   meeting,
-  onBack,
 }: {
   controller: AuthController;
   summary: ProjectSummary;
   meeting: Meeting;
-  onBack: () => void;
 }) {
   const allowed = canSeeLiveStatus(summary.role);
   return (
-    <section className="panel live-status" aria-labelledby="live-status-title">
-      <button type="button" className="link back" onClick={onBack}>
-        ← <bdi dir="auto">{summary.project.name}</bdi>
-      </button>
-      <div className="panel-heading">
-        <div>
-          <h2 id="live-status-title">Live status</h2>
-          <p className="detail">
-            <bdi dir="auto">{meeting.title}</bdi>
+    <>
+      <PageHeader
+        id="live-status-title"
+        title="Live status"
+        description={<bdi dir="auto">{meeting.title}</bdi>}
+      />
+      <section
+        className="panel live-status"
+        aria-labelledby="live-status-title"
+      >
+        {allowed ? (
+          <LiveStatusBody controller={controller} meetingId={meeting.id} />
+        ) : (
+          <p className="live-status-state" data-tone="stopped" role="status">
+            Live status is not available for your role in this project. Owners
+            and leaders can see it.
           </p>
-        </div>
-      </div>
-      {allowed ? (
-        <LiveStatusBody controller={controller} meetingId={meeting.id} />
-      ) : (
-        <p className="live-status-state" data-tone="stopped" role="status">
-          Live status is not available for your role in this project. Owners and
-          leaders can see it.
-        </p>
-      )}
-    </section>
+        )}
+      </section>
+    </>
   );
 }
 
