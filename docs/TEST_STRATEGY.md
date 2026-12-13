@@ -33,9 +33,9 @@ CI validates the commands and assertions registered in the workflow. Task author
 
 The [checklist sync tests](../scripts/checklist/sync.test.mjs) exercise merged PR matching, signed delivery and protected cell updates with fakes in the root Vitest suite. Follow the [live verification steps](development/GIT_WORKFLOW.md#verify-and-recover) after configuring both services.
 
-### Deferred verification for the agent workflow update
+### Deferred verification for the agent workflow updates
 
-Run the PR's hosted **TraceMate CI** on GitHub when free Actions minutes are available again. Follow [Restore hosted CI](development/GIT_WORKFLOW.md#restore-hosted-ci) to record the result.
+Run hosted **TraceMate CI** on GitHub for [PR #66](https://github.com/Meeting-Trace-b013/TraceMate/pull/66) and [PR #71](https://github.com/Meeting-Trace-b013/TraceMate/pull/71) when free Actions minutes are available again. Follow [Restore hosted CI](development/GIT_WORKFLOW.md#restore-hosted-ci) to record the result. Both changes are documentation only, with no desktop tier, so nothing else is deferred.
 
 ## Extending verification as components land
 
