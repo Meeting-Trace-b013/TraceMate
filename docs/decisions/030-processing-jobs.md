@@ -141,7 +141,7 @@ Quarantined audio stays on the API's volume (ADR 018: no deletion policy yet) an
 
 ## Partial finalize (Task 3.4)
 
-The team leader decided on 2026-12-12 that the owner or leader can finalize a meeting while some recordings are missing (D9). This replaces the Task 3.2 position (D8). The API, the shared types and the OpenAPI draft implement it. No desktop screen does. Error codes, the order of the checks, the `participant_omitted` reason and the other details below that the leader did not state are **proposed and need team approval**.
+The team leader decided on 2026-12-12 that the owner or leader can finalize a meeting while some recordings are missing (D9). This replaces the Task 3.2 position (D8). The API, the shared types and the OpenAPI draft implement it, and the [desktop screen](#desktop-finalize-screen-task-321) offers it since Task 3.21. Error codes, the order of the checks, the `participant_omitted` reason and the other details below that the leader did not state are **proposed and need team approval**.
 
 ### The request
 
@@ -199,7 +199,6 @@ The leader accepted this for now on 2026-12-12. It stays an **open privacy follo
 ### Known limits
 
 - **Recordings cannot be added after Finalize.** A left-out participant can still finish uploading, and the server keeps the audio, but no job or rerun reads it. A follow-up could let an owner or leader create a new job over fresh coverage; that needs rules for results already reviewed and is not built.
-- No desktop screen offers the choice, and the desktop does not call the Finalize route.
 - At most 50 participants can be left out of one meeting.
 
 ### Accepting the notice again (Task 3.22)
@@ -222,11 +221,14 @@ A withdrawal is final for the attendance record ([ADR 015](015-meetings-and-cons
 
 The schema already allowed a partial job. `processing_jobs_coverage_valid` accepts `complete` and `partial`, `omissions` is `jsonb` with no check, the identity trigger does not cover either column, and the job still has to hold at least one frozen chunk (`processing_jobs_require_input`), which rule 3 guarantees.
 
+### Desktop Finalize screen (Task 3.21)
+
+Owners and leaders open **Finalize & process** from an ended meeting. Electron main reads the coverage, the latest job and the participant list, and returns names for the expected participants only, so the screen names nobody the coverage does not. Nothing is left out by default. Each missing or incomplete participant has an explicit **Leave out of processing** choice. The request stays unavailable until every outstanding participant is chosen and one complete recording remains. A dialog names the people left out and needs an acknowledgement. One idempotency key covers one choice: a network or `503 processing_busy` retry reuses it, and a changed choice gets a new one. Any coverage refusal re-reads the coverage, which is authoritative. After the request the screen reads `latest` every 3 s, backs off while offline, shows the six stages, the percent and the failure, and stops when the job finishes. Reruns are not on this screen. [Evidence](../TEST_STRATEGY.md#leader-finalize--process-screen-task-321)
+
 ## Planned, not implemented
 
 - The real speech, extraction and summary stages (Tasks 3.11, 3.13 and 3.15).
 - Adding recordings that arrive after Finalize to a job ([known limit](#known-limits)).
-- A desktop screen that lists the coverage and chooses whom to leave out. No desktop task is assigned.
 
 ## Provider consent (D7)
 

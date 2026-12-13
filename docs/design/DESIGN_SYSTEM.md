@@ -8,6 +8,8 @@ FE-02 implements the [semantic tokens](../../apps/desktop/src/renderer/styles/to
 
 [FE-07](FE-07-LIVE-RECORDING.md) adds the recorder console and the leader's live status table. The console puts one status region, then the controls, then the clocks, and marks the state with a leading bar whose recording tone means verified capture only. Its main button is one element from Enable to Stop, so focus survives each change. During capture in a window at least 36 rem tall and 45 rem wide, the console sticks to the top and collapses with a `scroll-state` container query. Explanations it hides stay in the accessibility tree, and controls below it get a matching `scroll-margin`. Live status rows carry a leading bar by tone, broken for stale data, beside words that say the same thing.
 
+Task 3.21 adds the leader's Finalize & process screen from the existing primitives. Participant rows carry a leading bar by upload state beside the state in words. Each row has its own **Leave out of processing** checkbox, unticked by default. An irreversible confirmation opens on **Cancel** and needs an acknowledgement. A six-stage strip and a native progress bar show the job. No new primitive or token was added. [Evidence](../TEST_STRATEGY.md#leader-finalize--process-screen-task-321)
+
 ## Product direction
 
 TraceMate should feel calm before a meeting, explicit during capture, and easy to read during review. Before a meeting, make the next action and its context easy to find. During capture, keep the local microphone state and the reason for any interruption visible. During review, give meeting evidence and its provenance a clear reading order.
