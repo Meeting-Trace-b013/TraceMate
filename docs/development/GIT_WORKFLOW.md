@@ -29,10 +29,91 @@ If a check stays blocked, preserve work on the task branch and report the blocke
 
 From the task branch, fetch and merge the latest integration changes with `git fetch --prune origin` and `git merge origin/dev`. Resolve the conflicts in context. Stage the resolved files, run the checks again, and finish the merge with `git commit`. If the resolution is unclear, use `git merge --abort` and coordinate with the other contributor. Preserve published history and use a regular push.
 
-Authorized maintainers merge pull requests manually. Resolve any open review conversations first and verify that **TraceMate CI** and any other required CI checks pass for the current changes. Preserve the source branch and its history. Never force-push or merge changes with failing checks.
+Authorized maintainers merge pull requests manually. Resolve any open review conversations first and verify that **TraceMate CI** and any other required CI checks pass for the current changes. While hosted CI is unavailable, the [temporary local verification policy](#temporary-local-verification-while-hosted-ci-is-unavailable) replaces this check. Preserve the source branch and its history. Never force-push or merge changes with failing checks.
 
 - **`dev`.** Teammate approval is encouraged and optional once required CI passes.
 - **`main`.** Open a milestone promotion pull request from this repository's `dev`. Require at least one teammate with write access to approve the current changes and require successful CI. Use a merge commit to preserve release ancestry.
+
+## Temporary local verification while hosted CI is unavailable
+
+**In force since 13 December 2026.** The organization's free GitHub Actions minutes are used up, so **TraceMate CI** cannot run. Until hosted CI is restored, local verification replaces it as the merge gate for pull requests to `dev` and `main`. Every other rule in this document still applies. The policy ends as described in [Restore hosted CI](#restore-hosted-ci).
+
+### What stays the same
+
+- Keep `.github/workflows/` and `scripts/ci/` as they are. Do not delete, disable, rename or weaken a workflow, job or step to work around the quota. A change to a CI definition still selects every check and should wait for hosted CI unless it is urgent.
+- Do not enable paid Actions usage. Do not add a payment method for Actions, raise the Actions spending limit above $0, switch to larger runners or start the **CI full cross-platform** workflow while the quota is exhausted.
+- A missing, queued, cancelled or billing-failed GitHub Actions check never counts as passed. Report it as **Blocked: hosted CI unavailable**.
+
+### Run the checks locally
+
+Run the checks on the **latest commit of the pull request**, in a clean checkout of that commit (a fresh clone or `git worktree add --detach <dir> <sha>`). A clean checkout keeps Git-ignored local tool files out of lint and formatting. The commit must already contain the current `origin/dev`. Check with `git merge-base --is-ancestor origin/dev <sha>`, and if `dev` has moved, merge it into the branch first as in [Handle conflicts and reviews](#handle-conflicts-and-reviews). Hosted CI tested the pull request merged with its base, and this step keeps that guarantee.
+
+Select the required checks with the same classifier as CI, and copy its output into the evidence:
+
+```sh
+git diff --name-only origin/dev...<sha> | node scripts/ci/changed-areas.mjs
+```
+
+| Selection                    | Required local checks                                                                                                                                                                                                                                                                                                         |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Always                       | `npm ci`, `npm run lint`, `npm run format:check`, `npm run typecheck`, `npm test` and `npm run build`                                                                                                                                                                                                                         |
+| `database=true`              | `npm run test:db` against disposable PostgreSQL and Redis on macOS or Linux, using a separate Compose project, never your development database. On Windows, `recordings.integration.ts` cannot run (see [Recorder presence](../TEST_STRATEGY.md#recorder-presence-task-33)), so a Windows-only run leaves this check Blocked. |
+| `deployment=true`            | The server deployment and recovery checks, run through the [acceptance runner](TWO_LAPTOP_ACCEPTANCE.md#local-automated-runs) or by following the `deployment` job in [`ci.yml`](../../.github/workflows/ci.yml)                                                                                                              |
+| `platforms=true`             | On **both** macOS and Windows: `npm test`, `npm run build`, `npm run test:package -w @tracemate/desktop`, and the acceptance runner's Electron UI and synthetic capture check. A visible renderer change also needs the [Electron visual verification](../design/VISUAL_VERIFICATION.md).                                     |
+| `worker=true`                | In each changed worker under `services/`: `ruff check .`, `ruff format --check .`, `python -m pytest` and the scoring commands from `ci.yml`. `worker_platforms=true` repeats them on macOS and Windows.                                                                                                                      |
+| `full=true`, or a PR to main | The [acceptance runner](TWO_LAPTOP_ACCEPTANCE.md#local-automated-runs) with `--local` (or `-Local`) on both macOS and Windows                                                                                                                                                                                                 |
+
+The acceptance runner (`./scripts/acceptance/run-macos.sh` or `scripts\acceptance\run-windows.ps1`) covers the always-run checks, PostgreSQL, deployment, the Electron package and UI checks and both workers in one run. It writes `report.json` with the revision, the dirty state and each exit code, so use it where Docker is available. Also run any manual or hardware check that the [test strategy](../TEST_STRATEGY.md) names for the change, exactly as before.
+
+A new commit makes earlier evidence stale, including a merge from `dev`. Rerun the selected checks on the new commit.
+
+### Record the results
+
+Post the evidence as a pull request comment titled **Local verification** for the exact commit, and link it from the PR description. Give each check one of four results:
+
+| Result      | Meaning                                                                                                                          |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| **Passed**  | Ran on this commit and exited 0. Give the test counts, including skipped tests and why they skip.                                |
+| **Failed**  | Ran and exited non-zero. Give the failing step and cause and whether the change caused it.                                       |
+| **Skipped** | Not required, because the classifier did not select it. A selected check cannot be skipped.                                      |
+| **Blocked** | Required but could not run. Name the missing prerequisite, such as a Windows machine, Docker or hosted CI. Never call it passed. |
+
+```md
+### Local verification
+
+Commit: <full sha> · contains origin/dev <sha>: yes · clean checkout: yes
+Selection: database=… deployment=… platforms=… worker=… full=…
+Environment: <OS and version, Node, npm, Docker, Python> · run by <name> on <date>
+
+| Check                           | Platform | Result  | Evidence                       |
+| ------------------------------- | -------- | ------- | ------------------------------ |
+| Hosted CI (TraceMate CI)        | GitHub   | Blocked | Actions quota exhausted        |
+| npm ci, lint, format, typecheck | macOS    | Passed  | exit 0                         |
+| npm test                        | macOS    | Passed  | 1,657 passed, 10 skipped (Win) |
+| …                               |          |         |                                |
+```
+
+Keep logs, `report.json` and Electron profiles outside Git. Remove passwords, tokens, signing keys and personal data from anything you paste.
+
+### Merge
+
+A maintainer merges manually, and only when all of the following hold:
+
+1. The **Local verification** comment is for the current head commit, which contains the current `origin/dev`.
+2. Every required check **Passed**. A **Failed** or **Blocked** required check blocks the merge, even when the cause seems unrelated. A failure in a check that was not required is still reported, but it does not block.
+3. A maintainer who is not the author has reviewed the evidence and submitted a GitHub **Approve** review on the current head commit. An approval of an earlier commit does not count. This applies to `dev` too, where approval is otherwise optional. `main` keeps its existing approval rule as well.
+4. Review conversations are resolved, and GitHub reports the pull request as mergeable.
+
+Never enable auto-merge, and keep the existing merge methods.
+
+### Restore hosted CI
+
+The free Actions quota resets at the start of each GitHub billing cycle. When it does, or when the organization gets free minutes another way:
+
+1. A maintainer confirms that Actions can run without charges (spending limit still $0, no paid runners) and enables Actions for the repository if it was disabled.
+2. Push or reopen an open pull request and confirm that **TraceMate CI** runs and passes.
+3. From then on, the normal rules apply. An open pull request needs **TraceMate CI** to pass on its head commit before it merges, and local evidence no longer replaces it. Pull requests already merged under this policy are not re-run.
+4. Open a documentation pull request that marks this section as ended (with the date) and adds a changelog entry.
 
 ## First-time GitHub setup
 

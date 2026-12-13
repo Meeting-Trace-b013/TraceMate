@@ -35,3 +35,5 @@ Open task pull requests against `dev` using the [PR template](.github/PULL_REQUE
 - **Pull requests to `main`.** Promote stable milestones from this repository's `dev` through a separate pull request. A maintainer can merge after at least one teammate with write access approves the current changes and all required CI checks pass.
 
 Resolve any open review conversations before merging. Merge through GitHub manually, preserve task branches, and keep the existing branch strategy. Never force-push or merge changes with failing checks.
+
+**While hosted CI is unavailable (since 13 December 2026).** The free GitHub Actions minutes are used up, so the [temporary local verification policy](docs/development/GIT_WORKFLOW.md#temporary-local-verification-while-hosted-ci-is-unavailable) applies instead of the CI rules above. Run the selected checks locally on the latest PR commit, post the results as passed, failed, skipped or blocked, and get an **Approve** review on that commit from a maintainer who is not the author. A missing GitHub Actions check never counts as passed.
