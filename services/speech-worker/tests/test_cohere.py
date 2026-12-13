@@ -8,7 +8,7 @@ from tracemate_speech.config import build_engines
 from tracemate_speech.engines.base import EngineUnavailable
 from tracemate_speech.engines.cohere import CohereTranscribe
 from tracemate_speech.engines.scripted import ScriptedTranscriber
-from tracemate_speech.stage import SpeechSettings, SpeechStage
+from tracemate_speech.stage import SpeechSettings, SpeechStage, plan_chunks, plan_windows
 
 S = SAMPLE_RATE
 MODEL = "cohere-transcribe-arabic-07-2026"
@@ -97,20 +97,62 @@ class TextOnly(ScriptedTranscriber):
     prompts = False
 
 
-def test_stage_sends_text_only_engines_one_region_at_a_time():
-    regions = [(1 * S, 3 * S), (5 * S, 9 * S), (12 * S, 13 * S)]
-    texts = iter(["أول جملة", "", "the deadline"])
+def noise(seconds, level=0.3, seed=1):
+    return (np.random.default_rng(seed).standard_normal(int(seconds * S)) * level).astype(np.float32)
+
+
+def test_plan_chunks_joins_neighbouring_regions_up_to_the_limit():
+    regions = [(i * 10 * S, (i * 10 + 8) * S) for i in range(6)]  # six 8 s regions
+    window = plan_windows(regions, ["ar"] * 6, 300, 0.6)[0]
+    chunks = plan_chunks(window.pieces, 30.0)
+    assert [len(c) for c in chunks] == [3, 3]  # 3 x 8 s + 2 gaps = 25.2 s; a fourth would pass 30 s
+    assert all(c[-1].end_s - c[0].start_s <= 30.0 for c in chunks)
+    assert [len(c) for c in plan_chunks(window.pieces, 5.0)] == [1] * 6  # a long piece stays alone
+
+
+def test_stage_sends_text_only_engines_chunks_of_regions():
+    regions = [(1 * S, 3 * S), (5 * S, 9 * S), (40 * S, 41 * S)]
+    texts = iter(["أول جملة the deadline", "تاني جملة"])
     name = f"cohere:{MODEL}"
     engine = TextOnly(name, lambda n, audio, *_: result((0.0, len(audio) / S, next(texts)), model=name))
     stage = SpeechStage([engine], FixedVad(regions))
-    out = stage.run(np.zeros(15 * S, dtype=np.float32), SpeechSettings(language_mode="ar", vocabulary="Rehla, OTP"))
-    assert [c["seconds"] for c in engine.calls] == [2.0, 4.0, 1.0]  # one request per region, no gaps
+    settings = SpeechSettings(language_mode="ar", vocabulary="Rehla, OTP", text_only_chunk_s=7.0)
+    out = stage.run(noise(45), settings)
+    assert [round(c["seconds"], 1) for c in engine.calls] == [6.6, 1.0]  # 2 s + 0.6 s gap + 4 s, then 1 s
     assert all(c["prompt"] is None for c in engine.calls)  # vocabulary is not sent to an engine without prompts
     assert [(round(s.start_s, 2), round(s.end_s, 2), s.text) for s in out.segments] == [
-        (1.0, 3.0, "أول جملة"),
-        (12.0, 13.0, "the deadline"),
+        (1.0, 9.0, "أول جملة the deadline"),
+        (40.0, 41.0, "تاني جملة"),
     ]
-    assert out.windows == 1 and all(s.engine == f"cohere:{MODEL}" and s.language == "ar" for s in out.segments)
+    assert out.windows == 1 and all(s.engine == name and s.language == "ar" for s in out.segments)
+
+
+def test_stage_skips_tiny_or_quiet_chunks_for_text_only_engines():
+    audio = np.concatenate([noise(5), noise(5, level=0.0005), noise(5)])
+    regions = [(1 * S, 4 * S), (6 * S, 9 * S), (12 * S, int(12.3 * S))]  # speech, near-silence, 0.3 s blip
+    engine = TextOnly("cohere:x", lambda n, clip, *_: result((0.0, len(clip) / S, "كلام")))
+    settings = SpeechSettings(text_only_chunk_s=2.0)  # every region is its own chunk
+    out = SpeechStage([engine], FixedVad(regions)).run(audio, settings)
+    assert [round(c["seconds"], 1) for c in engine.calls] == [3.0]
+    assert [(s.start_s, s.end_s) for s in out.segments] == [(1.0, 4.0)]
+
+
+@pytest.mark.parametrize(
+    ("raw", "kept"),
+    [
+        ("ي" + "ا" * 300, ""),
+        ("🎵 🎵", ""),
+        ("@@فراغ", ""),
+        ("*ويويوي*", ""),
+        ("ده @@فراغ الـ backend جاهز", "ده الـ backend جاهز"),
+        ("الدفع 2000 جنيه", "الدفع 2000 جنيه"),
+        ("pagination ممتاز", "pagination ممتاز"),
+    ],
+)
+def test_cohere_drops_noise_output(raw, kept):
+    post = FakePost(Response(200, {"text": raw}))
+    out = cohere(post).transcribe(np.zeros(S, dtype=np.float32), language="ar", prompt=None)
+    assert [s.text for s in out.segments] == ([kept] if kept else [])
 
 
 def test_stage_falls_back_to_groq_when_cohere_fails_mid_window():
@@ -124,7 +166,7 @@ def test_stage_falls_back_to_groq_when_cohere_fails_mid_window():
     first = TextOnly(f"cohere:{MODEL}", cohere_respond)
     groq = ScriptedTranscriber("groq:whisper-large-v3", lambda n, audio, *_: result((0.0, len(audio) / S, "كلام")))
     stage = SpeechStage([first, groq], FixedVad(regions))
-    out = stage.run(np.zeros(10 * S, dtype=np.float32), SpeechSettings())
+    out = stage.run(noise(10), SpeechSettings(text_only_chunk_s=2.0))
     assert len(first.calls) == 2 and len(groq.calls) == 1  # the whole window moves to the next engine
     assert {s.engine for s in out.segments} == {"groq:whisper-large-v3"}
     assert groq.calls[0]["prompt"] is not None  # Whisper still gets the style prompt

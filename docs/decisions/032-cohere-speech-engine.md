@@ -16,22 +16,23 @@ On one read recording, called on the whole file outside the stage, Cohere had th
 
 [Cohere's documentation](https://docs.cohere.com/docs/transcribe) states, for the Arabic model:
 
-- **No timestamps.** The answer is text only. One request per five-minute window would give one transcript line for up to five minutes, which breaks line timing for [FR-013](../requirements/SRS.md#fr-013) and the track merge of Task 3.13. The engine therefore declares `timestamps = False`. For such an engine the stage sends each speech region of the window (at most 25 seconds, from the VAD) as its own request and gives the line that region's start and end on the track. Windows, checkpoints and fallback stay per window: if any region request fails, the whole window moves to the next engine.
+- **No timestamps.** The answer is text only. One request per five-minute window would give one transcript line for up to five minutes, which breaks line timing for [FR-013](../requirements/SRS.md#fr-013) and the track merge of Task 3.13. The engine therefore declares `timestamps = False`. For such an engine the stage joins neighbouring speech regions of the window into chunks of at most 30 seconds of window audio (`TEXT_ONLY_CHUNK_S`) and sends one request per chunk. Each chunk becomes one line from the start of its first region to the end of its last on the track. Chunks with less than 0.5 s of speech or an RMS level below 0.002 (about -54 dBFS) are not sent. Windows, checkpoints and fallback stay per window: if any chunk request fails, the whole window moves to the next engine.
 - **Language is required.** The engine sends the window language when it is `ar` or `en` and `ar` otherwise. The model handles Arabic with English code-switching, so `--language ar` is the intended setting. The local detector of mixed and auto modes is not needed.
-- **No prompt or vocabulary.** The engine declares `prompts = False`, so the stage sends no style prompt and the vocabulary has no effect. The hallucination and repetition guards still run. The low-confidence silence guard has no data, because Cohere returns no confidence.
-- **Size.** 25 MB per request. A 25-second FLAC region is far below it.
-- **Rate limits.** Trial keys allow 20 requests a minute and 1,000 a month ([rate limits](https://docs.cohere.com/docs/rate-limits)) and are for evaluation. A 429 without `Retry-After` waits 15 seconds and retries twice before the engine cools down and the window falls back to Groq. A 401, 403 or 498 cools down every Cohere engine. Per-region requests use more of the quota than per-window requests: roughly 3 to 6 requests per minute of speech per participant.
+- **No prompt or vocabulary.** The engine declares `prompts = False`, so the stage sends no style prompt and the vocabulary has no effect. The hallucination and repetition guards still run. The low-confidence silence guard has no data, because Cohere returns no confidence. Instead the engine removes noise output by its shape (`clean_text_only` in `guards.py`): tokens containing `@@` markers, tokens with no letters or digits (emoji, music notes, symbols), and words of four or more letters that are mostly one unit of up to three letters repeated (`ياااا`, `ويويوي`). Numbers are kept.
+- **Size.** 25 MB per request. A 30-second FLAC chunk is about 1 MB.
+- **Rate limits.** Trial keys allow 20 requests a minute and 1,000 a month ([rate limits](https://docs.cohere.com/docs/rate-limits)) and are for evaluation. A 429 without `Retry-After` waits 15 seconds and retries twice before the engine cools down and the window falls back to Groq. A 401, 403 or 498 cools down every Cohere engine. Chunked requests use about 2 to 3 requests per minute of speech per participant, plus occasional repetition retries.
 
 ## Alternatives
 
 - **One request per five-minute window.** Fewer requests and more context per request, but only one timestamp per window.
 - **Cohere text aligned to Whisper word times.** Keeps longer context, but needs a second engine call for every window and an alignment step.
-- **`cohere-transcribe-2.0`.** Returns word timestamps but is not the Arabic fine-tune and was not measured. It works with this engine through `cohere:cohere-transcribe-2.0`, still sent one region at a time.
+- **One request per speech region.** The first version of this engine. On the Task 2.18 recording it scored 38.7% WER (Arabic words 35.6%, English words 41.9%), against 29.7% for the whole file, and produced noise lines on short or quiet regions, because the model had little context.
+- **`cohere-transcribe-2.0`.** Returns word timestamps but is not the Arabic fine-tune and was not measured. It works with this engine through `cohere:cohere-transcribe-2.0`, still sent in chunks.
 - **ElevenLabs `scribe_v3` first.** Word timestamps and the best English, but formal-Arabic rewriting of the dialect.
 
 ## Limits
 
-The 29.7% came from one request for the whole file. Accuracy on 25-second regions is not measured and may be lower, because the model sees less context. Rerun the Task 2.18 recording with `tm-speech-eval transcribe --engine cohere:cohere-transcribe-arabic-07-2026 --language ar` and then the consented labelled set (Task 3.12) before approving this record. The trial key cannot carry production use. A paid key or a dedicated deployment is needed beyond the graduation demo.
+The 29.7% came from one request for the whole file, and one request per region gave 38.7%. Accuracy with 30-second chunks and the noise filter is not measured yet. Rerun the Task 2.18 recording with `tm-speech-eval transcribe --engine cohere:cohere-transcribe-arabic-07-2026 --language ar` and then the consented labelled set (Task 3.12) before approving this record. The trial key cannot carry production use. A paid key or a dedicated deployment is needed beyond the graduation demo.
 
 ## Privacy
 

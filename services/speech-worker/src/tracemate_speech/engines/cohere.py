@@ -3,8 +3,9 @@
 POST {base}/audio/transcriptions with multipart fields model, language and file. The answer is
 JSON with one field, ``text``. The Arabic model (cohere-transcribe-arabic-07-2026) handles Arabic
 with English code-switching, needs a language code, takes no prompt and returns no timestamps.
-So this engine declares ``timestamps = False`` and ``prompts = False``: the stage sends it one
-speech region at a time and gives each line that region's times (stage.py).
+So this engine declares ``timestamps = False`` and ``prompts = False``: the stage sends it chunks
+of neighbouring speech regions and gives each line its chunk's times (stage.py). Noise output
+(markers, emoji, one letter repeated) is removed by guards.clean_text_only.
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ from collections.abc import Callable
 import numpy as np
 
 from ..audio import SAMPLE_RATE, encode_flac
+from ..guards import clean_text_only
 from .base import EngineResult, EngineSegment, EngineUnavailable
 
 DEFAULT_BASE_URL = "https://api.cohere.com/v2"
@@ -27,7 +29,7 @@ DEFAULT_RATE_WAIT_S = 15.0  # trial keys allow 20 requests a minute; a 429 witho
 
 class CohereTranscribe:
     provider = "cohere"
-    timestamps = False  # text only: the stage transcribes one speech region per request
+    timestamps = False  # text only: the stage sends chunks of speech regions (stage.plan_chunks)
     prompts = False  # no prompt or vocabulary field
 
     def __init__(
@@ -65,7 +67,7 @@ class CohereTranscribe:
         if temperature:
             data.append(("temperature", str(temperature)))
         body = self._send(flac, data)
-        text = str(body.get("text") or "").strip()
+        text = clean_text_only(str(body.get("text") or ""))
         seconds = len(audio) / SAMPLE_RATE
         segments = (EngineSegment(0.0, seconds, text),) if text else ()
         return EngineResult(segments=segments, language=lang, model=self.name)

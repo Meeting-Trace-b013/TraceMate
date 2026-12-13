@@ -59,7 +59,7 @@ The default chain is `groq:whisper-large-v3,groq:whisper-large-v3-turbo,local`. 
 tm-speech transcribe <recording.flac> --out <runs>/cohere --language ar --engines cohere:cohere-transcribe-arabic-07-2026,groq:whisper-large-v3,local
 ```
 
-The model returns text without timestamps, so the stage sends it one speech region (at most 25 s) per request and each line keeps that region's times. It handles Arabic with English terms when `--language ar` is set. It takes no prompt, so `--vocabulary` has no effect on it. A trial key allows 20 requests a minute and 1,000 a month. Only use recordings of team members who know about it, or synthetic content, until the consent notice names Cohere ([ADR 030, D7](../../docs/decisions/030-processing-jobs.md#provider-consent-d7)).
+The model returns text without timestamps, so the stage joins neighbouring speech regions into requests of at most 30 s and each line gets its chunk's times. Tiny or very quiet chunks are not sent, and noise output (`@@` markers, emoji, one letter repeated) is removed. It handles Arabic with English terms when `--language ar` is set. It takes no prompt, so `--vocabulary` has no effect on it. A trial key allows 20 requests a minute and 1,000 a month. Only use recordings of team members who know about it, or synthetic content, until the consent notice names Cohere ([ADR 030, D7](../../docs/decisions/030-processing-jobs.md#provider-consent-d7)).
 
 ## Benchmark speech models (Task 2.17)
 
