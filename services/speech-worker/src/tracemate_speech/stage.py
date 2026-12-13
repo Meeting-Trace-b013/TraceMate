@@ -3,9 +3,10 @@
     track audio --VAD--> speech regions --group--> windows (<= 5 min of speech, one language)
                --engine chain + guards--> segments --map back--> track timeline
 
-Each window is sent to the first available engine (Groq whisper-large-v3, then turbo, then
-local Faster-Whisper). A window's result is reported through ``on_window`` as soon as it is
-finished, so a retry after a failure only does the windows that are left.
+Each window is sent to the first available engine of the chain (TM_SPEECH_ENGINES, see
+config.py). An engine without timestamps gets one request per speech region instead (ADR 032).
+A window's result is reported through ``on_window`` as soon as it is finished, so a retry after
+a failure only does the windows that are left.
 """
 
 from __future__ import annotations
@@ -242,7 +243,10 @@ class SpeechStage:
             if now < self.cooldown.get(engine.name, 0.0):
                 continue
             try:
-                language, result = self._guarded(engine, clip, window.language, settings)
+                if getattr(engine, "timestamps", True):
+                    language, result = self._guarded(engine, clip, window.language, settings)
+                else:
+                    language, result = self._per_region(engine, audio, window, settings)
             except EngineUnavailable as e:
                 log.warning("%s unavailable: %s", engine.name, e)
                 reasons.append(f"{engine.name}: {e}")
@@ -255,17 +259,35 @@ class SpeechStage:
         waits = [t - self._clock() for t in self.cooldown.values()]
         raise AllEnginesUnavailable(window.index, max(1.0, min(waits, default=60.0)), reasons)
 
+    def _per_region(
+        self, engine: Transcriber, audio: np.ndarray, window: Window, settings: SpeechSettings
+    ) -> tuple[str, EngineResult]:
+        """Engines without timestamps (e.g. Cohere's Arabic model) get one request per speech
+        region, so each line keeps its region's times on the track (FR-013)."""
+        language: str | None = window.language
+        segments: list[EngineSegment] = []
+        model = ""
+        for piece in window.pieces:
+            a, b = piece.region
+            language, result = self._guarded(engine, audio[a:b], window.language, settings)
+            model = result.model or model
+            text = " ".join(s.text.strip() for s in result.segments if s.text.strip())
+            if text:
+                segments.append(EngineSegment(piece.start_s, piece.end_s, text))
+        return language or "ar", EngineResult(segments=tuple(segments), language=language, model=model)
+
     def _guarded(
         self, engine: Transcriber, clip: np.ndarray, language: str | None, settings: SpeechSettings
     ) -> tuple[str, EngineResult]:
-        prompt = build_prompt(language, settings.vocabulary, settings.context)
+        takes_prompt = getattr(engine, "prompts", True)
+        prompt = build_prompt(language, settings.vocabulary, settings.context) if takes_prompt else None
         result = engine.transcribe(clip, language=language, prompt=prompt)
         if language is None:
             language = restrict(result.language)
             detected = (result.language or "").lower()
             if detected not in ALLOWED and detected not in ("arabic", "english"):
                 # The engine guessed a language outside the project (e.g. Romanian): force an allowed one.
-                prompt = build_prompt(language, settings.vocabulary, settings.context)
+                prompt = build_prompt(language, settings.vocabulary, settings.context) if takes_prompt else None
                 result = engine.transcribe(clip, language=language, prompt=prompt)
         if prompt and any(leaks_prompt(s.text, prompt) for s in result.segments):
             # Never put prompt words in someone's mouth: redo this window without the prompt.

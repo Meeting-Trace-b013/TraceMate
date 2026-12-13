@@ -1,0 +1,42 @@
+# ADR 032 · Cohere Transcribe as the first speech engine
+
+**Status** Proposed for Task 3.1 on 2026-12-13. Team approval is not recorded. It adds an engine to the speech stage of [ADR 013](013-speech-stage.md) and uses the measurement in [ADR 031](031-speech-language-approach.md). [FR-027](../requirements/SRS.md#fr-027), [FR-013](../requirements/SRS.md#fr-013), [NFR-008](../requirements/SRS.md#nfr-008) and the provider consent rule ([ADR 030, D7](030-processing-jobs.md#provider-consent-d7)) apply.
+
+## Decision
+
+1. Add the engine spec `cohere:<model>`, by default `cohere:cohere-transcribe-arabic-07-2026`. The worker calls `POST https://api.cohere.com/v2/audio/transcriptions` with the fields `model`, `language` and `file` (16 kHz mono FLAC) and reads the `text` field of the answer. The key comes from `COHERE_API_KEY`. Without it, Cohere engines are skipped with a warning, like Groq engines without `GROQ_API_KEY`.
+2. For the demo, run the chain `cohere:cohere-transcribe-arabic-07-2026,groq:whisper-large-v3,groq:whisper-large-v3-turbo,local` with `--language ar`. Groq and local Whisper stay as fallbacks. The built-in default chain stays Groq first until the team approves this record.
+3. Do not build a hybrid of Cohere and ElevenLabs. ElevenLabs `scribe_v3` can be added later as another engine.
+
+## Why Cohere
+
+On one read recording, called on the whole file outside the stage, Cohere had the lowest word error rate (29.7%) and the lowest Arabic-word error rate (31.7%) of the models tried. ElevenLabs had 32.7% overall and was best on English words (6.7%), but rewrote Egyptian dialect as formal Arabic (53.0% on Arabic words). Groq `whisper-large-v3` in auto mode with hints had 40.0%. A hybrid of Cohere and ElevenLabs reached 28.9%, which does not justify running two providers per window. Full tables are in [ADR 031](031-speech-language-approach.md#results).
+
+## How the engine fits the stage
+
+[Cohere's documentation](https://docs.cohere.com/docs/transcribe) states, for the Arabic model:
+
+- **No timestamps.** The answer is text only. One request per five-minute window would give one transcript line for up to five minutes, which breaks line timing for [FR-013](../requirements/SRS.md#fr-013) and the track merge of Task 3.13. The engine therefore declares `timestamps = False`. For such an engine the stage sends each speech region of the window (at most 25 seconds, from the VAD) as its own request and gives the line that region's start and end on the track. Windows, checkpoints and fallback stay per window: if any region request fails, the whole window moves to the next engine.
+- **Language is required.** The engine sends the window language when it is `ar` or `en` and `ar` otherwise. The model handles Arabic with English code-switching, so `--language ar` is the intended setting. The local detector of mixed and auto modes is not needed.
+- **No prompt or vocabulary.** The engine declares `prompts = False`, so the stage sends no style prompt and the vocabulary has no effect. The hallucination and repetition guards still run. The low-confidence silence guard has no data, because Cohere returns no confidence.
+- **Size.** 25 MB per request. A 25-second FLAC region is far below it.
+- **Rate limits.** Trial keys allow 20 requests a minute and 1,000 a month ([rate limits](https://docs.cohere.com/docs/rate-limits)) and are for evaluation. A 429 without `Retry-After` waits 15 seconds and retries twice before the engine cools down and the window falls back to Groq. A 401, 403 or 498 cools down every Cohere engine. Per-region requests use more of the quota than per-window requests: roughly 3 to 6 requests per minute of speech per participant.
+
+## Alternatives
+
+- **One request per five-minute window.** Fewer requests and more context per request, but only one timestamp per window.
+- **Cohere text aligned to Whisper word times.** Keeps longer context, but needs a second engine call for every window and an alignment step.
+- **`cohere-transcribe-2.0`.** Returns word timestamps but is not the Arabic fine-tune and was not measured. It works with this engine through `cohere:cohere-transcribe-2.0`, still sent one region at a time.
+- **ElevenLabs `scribe_v3` first.** Word timestamps and the best English, but formal-Arabic rewriting of the dialect.
+
+## Limits
+
+The 29.7% came from one request for the whole file. Accuracy on 25-second regions is not measured and may be lower, because the model sees less context. Rerun the Task 2.18 recording with `tm-speech-eval transcribe --engine cohere:cohere-transcribe-arabic-07-2026 --language ar` and then the consented labelled set (Task 3.12) before approving this record. The trial key cannot carry production use. A paid key or a dedicated deployment is needed beyond the graduation demo.
+
+## Privacy
+
+Cohere is a third-party provider like Groq. Under [ADR 030, D7](030-processing-jobs.md#provider-consent-d7), no real participant's audio goes to it until the active consent notice names that processing. Until then use team members who know about it and synthetic content. The Task 3.11 notice update must name Cohere. The key stays on the server ([FR-038](../requirements/SRS.md#fr-038)) and never appears in logs or errors.
+
+## Consequences
+
+If approved: the default chain in `config.py` becomes Cohere first, and the [FR-027](../requirements/SRS.md#fr-027) wording and the speech-to-text row of the [system architecture](../architecture/SYSTEM_ARCHITECTURE.md) name Cohere before the Groq and Faster-Whisper chain. Until then FR-027 is met by the unchanged default chain and Cohere is opt-in. Task 3.1 also covers the extraction models, which this record does not choose.

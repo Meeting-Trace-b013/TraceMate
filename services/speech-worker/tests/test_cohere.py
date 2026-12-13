@@ -1,0 +1,130 @@
+import numpy as np
+import pytest
+
+from tests.helpers import FixedVad, result
+from tests.test_groq_config_cli import FakePost, Response
+from tracemate_speech.audio import SAMPLE_RATE
+from tracemate_speech.config import build_engines
+from tracemate_speech.engines.base import EngineUnavailable
+from tracemate_speech.engines.cohere import CohereTranscribe
+from tracemate_speech.engines.scripted import ScriptedTranscriber
+from tracemate_speech.stage import SpeechSettings, SpeechStage
+
+S = SAMPLE_RATE
+MODEL = "cohere-transcribe-arabic-07-2026"
+
+
+def cohere(post, sleep=lambda s: None):
+    return CohereTranscribe(MODEL, "test-key", post=post, sleep=sleep)
+
+
+def test_cohere_request_and_response():
+    post = FakePost(Response(200, {"text": " هنخلص الـ backend بكرة "}))
+    out = cohere(post).transcribe(np.zeros(2 * S, dtype=np.float32), language="ar", prompt="TraceMate")
+    call = post.calls[0]
+    assert call["url"] == "https://api.cohere.com/v2/audio/transcriptions"
+    assert call["headers"]["Authorization"] == "Bearer test-key"
+    _, data, mime = call["files"]["file"]
+    assert data.startswith(b"fLaC") and mime == "audio/flac"
+    assert dict(call["data"]) == {"model": MODEL, "language": "ar"}  # no prompt field: the model takes none
+    assert [(s.start_s, s.end_s, s.text) for s in out.segments] == [(0.0, 2.0, "هنخلص الـ backend بكرة")]
+    assert out.language == "ar" and out.model == f"cohere:{MODEL}"
+
+
+@pytest.mark.parametrize(("language", "sent"), [("en", "en"), (None, "ar"), ("mixed", "ar")])
+def test_cohere_always_sends_a_language(language, sent):
+    post = FakePost(Response(200, {"text": "ok"}))
+    out = cohere(post).transcribe(np.zeros(100, dtype=np.float32), language=language, prompt=None)
+    assert dict(post.calls[0]["data"])["language"] == sent and out.language == sent
+
+
+def test_cohere_sends_temperature_only_on_retries_and_handles_empty_text():
+    post = FakePost(Response(200, {"text": "  "}), Response(200, {}))
+    engine = cohere(post)
+    assert engine.transcribe(np.zeros(100, dtype=np.float32), language="ar", prompt=None).segments == ()
+    engine.transcribe(np.zeros(100, dtype=np.float32), language="ar", prompt=None, temperature=0.3)
+    assert "temperature" not in dict(post.calls[0]["data"]) and dict(post.calls[1]["data"])["temperature"] == "0.3"
+
+
+def test_cohere_waits_on_a_short_rate_limit():
+    waited = []
+    post = FakePost(Response(429), Response(200, {"text": "ok"}))
+    cohere(post, sleep=waited.append).transcribe(np.zeros(100, dtype=np.float32), language="ar", prompt=None)
+    assert waited == [15.0] and len(post.calls) == 2
+
+
+@pytest.mark.parametrize(
+    ("response", "retry_after", "provider_wide"),
+    [
+        (Response(429, headers={"retry-after": "90"}), 90, False),
+        (Response(401, text="invalid api token"), 3600, True),
+        (Response(498, text="invalid token"), 3600, True),
+        (Response(404, text="model not found"), 86400, False),
+        (Response(413), 3600, False),
+        (Response(503), 30, False),
+        (Response(422, text="bad file"), 60, False),
+        (ConnectionError("offline"), 30, False),
+    ],
+)
+def test_cohere_failures_become_engine_unavailable(response, retry_after, provider_wide):
+    with pytest.raises(EngineUnavailable) as err:
+        cohere(FakePost(response)).transcribe(np.zeros(100, dtype=np.float32), language="ar", prompt=None)
+    assert err.value.retry_after == retry_after
+    assert err.value.provider_wide is provider_wide
+    assert "test-key" not in str(err.value)
+
+
+def test_cohere_requires_a_key():
+    with pytest.raises(ValueError, match="COHERE_API_KEY"):
+        CohereTranscribe(MODEL, "", post=FakePost())
+
+
+def test_build_engines_adds_cohere_only_with_a_key():
+    spec = "cohere,groq:whisper-large-v3,local:small"
+    assert [e.name for e in build_engines(spec, {"GROQ_API_KEY": "g"})] == ["groq:whisper-large-v3", "local:small"]
+    engines = build_engines(spec, {"GROQ_API_KEY": "g", "COHERE_API_KEY": "c"})
+    assert [e.name for e in engines] == [f"cohere:{MODEL}", "groq:whisper-large-v3", "local:small"]
+    assert build_engines("cohere:cohere-transcribe-2.0", {"COHERE_API_KEY": "c"})[0].model == "cohere-transcribe-2.0"
+    with pytest.raises(ValueError, match="no usable"):
+        build_engines("cohere", {})
+
+
+# ---- stage with an engine that returns no timestamps ----
+
+
+class TextOnly(ScriptedTranscriber):
+    timestamps = False
+    prompts = False
+
+
+def test_stage_sends_text_only_engines_one_region_at_a_time():
+    regions = [(1 * S, 3 * S), (5 * S, 9 * S), (12 * S, 13 * S)]
+    texts = iter(["أول جملة", "", "the deadline"])
+    name = f"cohere:{MODEL}"
+    engine = TextOnly(name, lambda n, audio, *_: result((0.0, len(audio) / S, next(texts)), model=name))
+    stage = SpeechStage([engine], FixedVad(regions))
+    out = stage.run(np.zeros(15 * S, dtype=np.float32), SpeechSettings(language_mode="ar", vocabulary="Rehla, OTP"))
+    assert [c["seconds"] for c in engine.calls] == [2.0, 4.0, 1.0]  # one request per region, no gaps
+    assert all(c["prompt"] is None for c in engine.calls)  # vocabulary is not sent to an engine without prompts
+    assert [(round(s.start_s, 2), round(s.end_s, 2), s.text) for s in out.segments] == [
+        (1.0, 3.0, "أول جملة"),
+        (12.0, 13.0, "the deadline"),
+    ]
+    assert out.windows == 1 and all(s.engine == f"cohere:{MODEL}" and s.language == "ar" for s in out.segments)
+
+
+def test_stage_falls_back_to_groq_when_cohere_fails_mid_window():
+    regions = [(1 * S, 3 * S), (5 * S, 9 * S)]
+
+    def cohere_respond(n, audio, *_):
+        if n == 2:
+            raise EngineUnavailable("rate limit reached", retry_after=60)
+        return result((0.0, len(audio) / S, "نص"))
+
+    first = TextOnly(f"cohere:{MODEL}", cohere_respond)
+    groq = ScriptedTranscriber("groq:whisper-large-v3", lambda n, audio, *_: result((0.0, len(audio) / S, "كلام")))
+    stage = SpeechStage([first, groq], FixedVad(regions))
+    out = stage.run(np.zeros(10 * S, dtype=np.float32), SpeechSettings())
+    assert len(first.calls) == 2 and len(groq.calls) == 1  # the whole window moves to the next engine
+    assert {s.engine for s in out.segments} == {"groq:whisper-large-v3"}
+    assert groq.calls[0]["prompt"] is not None  # Whisper still gets the style prompt
