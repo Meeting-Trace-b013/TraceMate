@@ -147,12 +147,46 @@ def test_stage_skips_tiny_or_quiet_chunks_for_text_only_engines():
         ("ده @@فراغ الـ backend جاهز", "ده الـ backend جاهز"),
         ("الدفع 2000 جنيه", "الدفع 2000 جنيه"),
         ("pagination ممتاز", "pagination ممتاز"),
+        ("<hesitation> طيب الـ <noise>backend</noise> جاهز", "طيب الـ backend جاهز"),
+        ("<hesitation>", ""),
     ],
 )
 def test_cohere_drops_noise_output(raw, kept):
     post = FakePost(Response(200, {"text": raw}))
     out = cohere(post).transcribe(np.zeros(S, dtype=np.float32), language="ar", prompt=None)
     assert [s.text for s in out.segments] == ([kept] if kept else [])
+
+
+class LevelDetector:
+    """Fake language detector: loud regions are Arabic, softer ones English."""
+
+    def language_probabilities(self, audio):
+        return [("ar", 0.9), ("en", 0.1)] if np.abs(audio).mean() > 0.15 else [("en", 0.95), ("ar", 0.05)]
+
+
+@pytest.mark.parametrize("mode", ["mixed", "auto"])
+def test_text_only_engine_gets_each_chunk_in_its_detected_language(mode):
+    # ar 0-4 s, ar 5-8 s, en 10-13 s, ar 15-18 s: windows split where the language changes,
+    # so a chunk never mixes languages and each request carries one language.
+    loud, soft = noise(5), noise(5, level=0.1, seed=2)
+    audio = np.concatenate([loud, loud[: 5 * S], soft, loud])
+    regions = [(0, 4 * S), (5 * S, 8 * S), (10 * S, 13 * S), (15 * S, 18 * S)]
+    engine = TextOnly("cohere:x", lambda n, clip, language, *_: result((0.0, len(clip) / S, "كلام"), language=language))
+    out = SpeechStage([engine], FixedVad(regions), LevelDetector()).run(audio, SpeechSettings(mode))
+    assert [c["language"] for c in engine.calls] == ["ar", "en", "ar"]
+    assert [(s.start_s, s.end_s, s.language) for s in out.segments] == [
+        (0.0, 8.0, "ar"),
+        (10.0, 13.0, "en"),
+        (15.0, 18.0, "ar"),
+    ]
+    assert out.windows == 3
+
+
+def test_text_only_engine_in_arabic_mode_sends_everything_as_arabic():
+    regions = [(0, 4 * S), (10 * S, 13 * S)]
+    engine = TextOnly("cohere:x", lambda n, clip, *_: result((0.0, len(clip) / S, "كلام")))
+    SpeechStage([engine], FixedVad(regions), LevelDetector()).run(noise(15), SpeechSettings("ar"))
+    assert [c["language"] for c in engine.calls] == ["ar"]  # no detection in ar mode: one chunk, Arabic
 
 
 def test_stage_falls_back_to_groq_when_cohere_fails_mid_window():
