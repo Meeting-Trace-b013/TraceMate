@@ -7,6 +7,8 @@ import { useBackendConnection } from '../hooks/useBackendConnection';
 import { roleLabels } from '../meetings/labels';
 import { JoinPage } from '../pages/JoinPage';
 import { LiveStatusPage } from '../pages/LiveStatusPage';
+import { MembersPage } from '../pages/MembersPage';
+import { ProjectSettingsPage } from '../pages/ProjectSettingsPage';
 import { MeetingsPage } from '../pages/MeetingsPage';
 import { ProjectsPage } from '../pages/ProjectsPage';
 import {
@@ -25,7 +27,8 @@ import './workspace.css';
 
 export type Screen =
   | { name: 'projects' }
-  | { name: 'meetings'; summary: ProjectSummary }
+  | { name: 'meetings'; summary: ProjectSummary; created?: boolean }
+  | { name: 'members' | 'project-settings'; summary: ProjectSummary }
   | {
       name: 'join' | 'live-status';
       summary: ProjectSummary;
@@ -75,6 +78,12 @@ export function Workspace({
 
   const capturing = screen.name === 'join' && recorderPhase !== 'idle';
   const summary = screen.name === 'projects' ? null : screen.summary;
+  const projectDestination =
+    screen.name === 'members'
+      ? 'Members'
+      : screen.name === 'project-settings'
+        ? 'Settings'
+        : null;
   const meeting = 'meeting' in screen ? screen.meeting : null;
   const server = connectionSummary(connection);
 
@@ -176,6 +185,24 @@ export function Workspace({
                 >
                   Meetings
                 </NavItem>
+                <NavItem
+                  icon="members"
+                  current={screen.name === 'members'}
+                  onSelect={() => navigate({ name: 'members', summary })}
+                >
+                  Members
+                </NavItem>
+                {summary.role === 'owner' && (
+                  <NavItem
+                    icon="settings"
+                    current={screen.name === 'project-settings'}
+                    onSelect={() =>
+                      navigate({ name: 'project-settings', summary })
+                    }
+                  >
+                    Settings
+                  </NavItem>
+                )}
                 {meeting && (
                   <NavItem nested current onSelect={() => setNavOpen(false)}>
                     <span className="workspace-nav-title" title={meeting.title}>
@@ -252,7 +279,7 @@ export function Workspace({
                   </button>
                 </li>
                 <li>
-                  {meeting ? (
+                  {meeting || projectDestination ? (
                     <button
                       type="button"
                       dir="auto"
@@ -271,6 +298,11 @@ export function Workspace({
                     </span>
                   )}
                 </li>
+                {projectDestination && (
+                  <li>
+                    <span aria-current="page">{projectDestination}</span>
+                  </li>
+                )}
                 {meeting && (
                   <li>
                     <span aria-current="page" dir="auto" title={meeting.title}>
@@ -285,13 +317,20 @@ export function Workspace({
           )}
 
           {screen.name === 'projects' && (
-            <ProjectsPage controller={controller} onOpen={openProject} />
+            <ProjectsPage
+              controller={controller}
+              onOpen={openProject}
+              onCreated={(project) =>
+                navigate({ name: 'meetings', summary: project, created: true })
+              }
+            />
           )}
           {screen.name === 'meetings' && (
             <MeetingsPage
               key={screen.summary.project.id}
               controller={controller}
               summary={screen.summary}
+              created={screen.created}
               onJoin={(next) =>
                 navigate({
                   name: 'join',
@@ -308,6 +347,22 @@ export function Workspace({
               }
             />
           )}
+          {screen.name === 'members' && (
+            <MembersPage
+              key={screen.summary.project.id}
+              controller={controller}
+              summary={screen.summary}
+              user={user}
+            />
+          )}
+          {screen.name === 'project-settings' &&
+            screen.summary.role === 'owner' && (
+              <ProjectSettingsPage
+                key={screen.summary.project.id}
+                projectId={screen.summary.project.id}
+                controller={controller}
+              />
+            )}
           {screen.name === 'join' && (
             <RecordingActivityContext value={setRecorderPhase}>
               <JoinPage

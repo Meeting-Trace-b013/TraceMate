@@ -1,6 +1,9 @@
 import type {
   AuthSession,
   OwnAttendance,
+  Project,
+  ProjectMember,
+  ProjectMemberPage,
   ProjectRoleKey,
 } from '@tracemate/contracts';
 import type {
@@ -20,6 +23,8 @@ import {
   isMeetingPage,
   isMeetingParticipant,
   isProject,
+  isProjectAiSettings,
+  isProjectMember,
   isProjectMemberPage,
   isProjectPage,
 } from './api-validation';
@@ -79,9 +84,6 @@ const signedOutMessage = 'Your session has ended. Sign in again.';
 const invalidResponseMessage =
   'The server returned an unexpected response. Check the TraceMate API URL.';
 
-/** Member pages to read while looking for the caller's own role. */
-const maxMemberPages = 20;
-
 const conflictMessages: Record<string, string> = {
   meeting_not_live: 'This meeting is not live. Refresh the meeting list.',
   stale_consent_notice:
@@ -101,6 +103,18 @@ function fail<T>(
     ok: false,
     error: code ? { kind, message, code } : { kind, message },
   };
+}
+
+function projectPath(projectId: string): string {
+  return `/api/v1/projects/${encodeURIComponent(projectId)}`;
+}
+
+function cursorQuery(cursor: string | null): string {
+  return cursor ? `?cursor=${encodeURIComponent(cursor)}` : '';
+}
+
+function matchesId(actual: string, expected: string): boolean {
+  return actual.toLowerCase() === expected.toLowerCase();
 }
 
 function invalidResponse<T>(): DesktopResult<T> {
@@ -247,8 +261,15 @@ export function createAccountService({
     request: ApiRequest,
     isValid: (body: unknown) => body is T,
     observe?: (observation: AttendanceObservation) => void,
+    projectSession?: AuthSession,
   ): Promise<DesktopResult<T>> {
-    const session = await activeSession();
+    const session = projectSession ?? (await activeSession());
+    if (
+      projectSession &&
+      (current !== projectSession || isExpired(projectSession))
+    ) {
+      return fail('signed-out', signedOutMessage);
+    }
     if (!session) {
       observe?.({ outcome: 'authentication_unavailable' });
       return fail('signed-out', signedOutMessage);
@@ -257,6 +278,12 @@ export function createAccountService({
       ...request,
       token: session.accessToken,
     });
+    if (
+      projectSession &&
+      (current !== projectSession || isExpired(projectSession))
+    ) {
+      return fail('signed-out', signedOutMessage);
+    }
     if (response.kind === 'ok') {
       if (isValid(response.body)) {
         observe?.({ outcome: 'valid_response', httpStatus: response.status });
@@ -293,33 +320,53 @@ export function createAccountService({
     return { ok: false, error };
   }
 
+  async function projectRequest<T>(
+    request: ApiRequest,
+    isValid: (body: unknown) => body is T,
+    session?: AuthSession,
+  ): Promise<DesktopResult<T>> {
+    const account = session ?? (await activeSession());
+    return account
+      ? authed(request, isValid, undefined, account)
+      : fail('signed-out', signedOutMessage);
+  }
+
+  function membersPage(
+    projectId: string,
+    cursor: string | null,
+    session?: AuthSession,
+  ) {
+    return projectRequest(
+      {
+        method: 'GET',
+        path: `${projectPath(projectId)}/members${cursorQuery(cursor)}`,
+      },
+      (body): body is ProjectMemberPage =>
+        isProjectMemberPage(body) &&
+        body.items.every((member) => matchesId(member.projectId, projectId)),
+      session,
+    );
+  }
+
   async function roleIn(
     projectId: string,
-    userId: string,
+    session: AuthSession,
   ): Promise<DesktopResult<ProjectRoleKey | null>> {
+    const cursors = new Set<string>();
     let cursor: string | null = null;
-    for (let page = 0; page < maxMemberPages; page += 1) {
-      const query: string = cursor
-        ? `?cursor=${encodeURIComponent(cursor)}`
-        : '';
-      const result = await authed(
-        {
-          method: 'GET',
-          path: `/api/v1/projects/${encodeURIComponent(projectId)}/members${query}`,
-        },
-        isProjectMemberPage,
+    do {
+      const result = await membersPage(projectId, cursor, session);
+      if (!result.ok) return result;
+      const own = result.value.items.find(
+        (item) => item.userId === session.user.id,
       );
-      if (!result.ok) {
-        // Membership changed after the project list was read.
-        return result.error.kind === 'not-found'
-          ? { ok: true, value: null }
-          : result;
-      }
-      const own = result.value.items.find((item) => item.userId === userId);
       if (own) return { ok: true, value: own.roleKey };
       cursor = result.value.nextCursor;
-      if (!cursor) break;
-    }
+      if (cursor) {
+        if (cursors.has(cursor)) return invalidResponse();
+        cursors.add(cursor);
+      }
+    } while (cursor);
     return { ok: true, value: null };
   }
 
@@ -455,32 +502,33 @@ export function createAccountService({
 
     async listProjects(cursor) {
       const session = await activeSession();
-      const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : '';
-      const page = await authed(
-        { method: 'GET', path: `/api/v1/projects${query}` },
+      if (!session) return fail('signed-out', signedOutMessage);
+      const page = await projectRequest(
+        { method: 'GET', path: `/api/v1/projects${cursorQuery(cursor)}` },
         isProjectPage,
+        session,
       );
-      if (!page.ok || !session) return page.ok ? invalidResponse() : page;
+      if (!page.ok) return page;
 
       const roles = await Promise.all(
-        page.value.items.map((project) => roleIn(project.id, session.user.id)),
+        page.value.items.map((project) => roleIn(project.id, session)),
       );
-      const failed = roles.find((role) => !role.ok);
-      if (failed && !failed.ok) return failed;
-      return {
-        ok: true,
-        value: {
-          items: page.value.items.map((project, index) => {
-            const role = roles[index];
-            return { project, role: role?.ok ? role.value : null };
-          }),
-          nextCursor: page.value.nextCursor,
-        },
-      };
+      if (current !== session || isExpired(session)) {
+        return fail('signed-out', signedOutMessage);
+      }
+      const items = [];
+      for (const [index, project] of page.value.items.entries()) {
+        const role = roles[index];
+        if (!role) return invalidResponse();
+        if (role.ok) items.push({ project, role: role.value });
+        // The project may have been removed from this account since the list read.
+        else if (role.error.kind !== 'not-found') return role;
+      }
+      return { ok: true, value: { items, nextCursor: page.value.nextCursor } };
     },
 
     async createProject(input) {
-      const created = await authed(
+      const created = await projectRequest(
         {
           method: 'POST',
           path: '/api/v1/projects',
@@ -493,6 +541,57 @@ export function createAccountService({
       return created.ok
         ? { ok: true, value: { project: created.value, role: 'owner' } }
         : created;
+    },
+
+    getProject(projectId) {
+      return projectRequest(
+        { method: 'GET', path: projectPath(projectId) },
+        (body): body is Project =>
+          isProject(body) && matchesId(body.id, projectId),
+      );
+    },
+
+    listProjectMembers: membersPage,
+
+    addProjectMember(projectId, { email, roleKey, requestId }) {
+      return projectRequest(
+        {
+          method: 'POST',
+          path: `${projectPath(projectId)}/members`,
+          body: { email, roleKey },
+          idempotencyKey: requestId,
+        },
+        (body): body is ProjectMember =>
+          isProjectMember(body) &&
+          matchesId(body.projectId, projectId) &&
+          body.roleKey === roleKey,
+      );
+    },
+
+    updateProjectMemberRole(projectId, userId, roleKey) {
+      return projectRequest(
+        {
+          method: 'PUT',
+          path: `${projectPath(projectId)}/members/${encodeURIComponent(userId)}`,
+          body: { roleKey },
+        },
+        (body): body is ProjectMember =>
+          isProjectMember(body) &&
+          matchesId(body.projectId, projectId) &&
+          matchesId(body.userId, userId) &&
+          body.roleKey === roleKey,
+      );
+    },
+
+    updateProjectSettings(projectId, settings) {
+      return projectRequest(
+        {
+          method: 'PUT',
+          path: `${projectPath(projectId)}/ai-settings`,
+          body: settings,
+        },
+        isProjectAiSettings,
+      );
     },
 
     listMeetings(projectId, cursor) {

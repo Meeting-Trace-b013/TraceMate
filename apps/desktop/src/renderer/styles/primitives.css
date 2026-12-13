@@ -115,7 +115,7 @@
   font: var(--weight-semibold) var(--type-control) var(--font-ui);
 }
 
-:is(input.tm-input, select.tm-select) {
+:is(input.tm-input, select.tm-select, textarea.tm-textarea) {
   min-inline-size: 0;
   inline-size: 100%;
   max-inline-size: 100%;
@@ -129,11 +129,16 @@
   font: var(--weight-normal) var(--type-body) var(--font-ui);
 }
 
+textarea.tm-textarea {
+  padding: var(--space-2);
+  resize: vertical;
+}
+
 input.tm-input::placeholder {
   color: var(--text-muted);
 }
 
-:is(input.tm-input, select.tm-select):hover:not(
+:is(input.tm-input, select.tm-select, textarea.tm-textarea):hover:not(
     :disabled,
     [readonly],
     [aria-invalid='true']
@@ -141,11 +146,15 @@ input.tm-input::placeholder {
   border-color: var(--text-muted);
 }
 
-:is(input.tm-input, select.tm-select)[aria-invalid='true'] {
+:is(
+  input.tm-input,
+  select.tm-select,
+  textarea.tm-textarea
+)[aria-invalid='true'] {
   border-color: var(--status-danger);
 }
 
-:is(input.tm-input, select.tm-select):disabled {
+:is(input.tm-input, select.tm-select, textarea.tm-textarea):disabled {
   opacity: 1;
   border-color: var(--border-subtle);
   color: var(--text-disabled);
@@ -196,6 +205,7 @@ input.tm-input::placeholder {
   .tm-button,
   input.tm-input,
   select.tm-select,
+  textarea.tm-textarea,
   .tm-checkbox input
 ):focus-visible {
   outline: var(--focus-width) solid var(--focus-ring);

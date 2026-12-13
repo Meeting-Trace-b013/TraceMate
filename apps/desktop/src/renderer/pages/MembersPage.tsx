@@ -1,0 +1,383 @@
+import type { AccountUser, ProjectMember } from '@tracemate/contracts';
+import { useCallback, useRef, useState, type FormEvent } from 'react';
+import type {
+  AssignableProjectRole,
+  DesktopError,
+  ProjectSummary,
+} from '../../bridge';
+import type { AuthController } from '../auth/auth-controller';
+import { roleLabels } from '../meetings/labels';
+import {
+  assignableRoles,
+  formatProjectDate,
+  normalizeMemberEmail,
+  submissionKey,
+  validateMemberEmail,
+} from '../projects/project-fields';
+import { ProjectListFeedback } from '../projects/ProjectListFeedback';
+import {
+  deniesProjectAccess,
+  runProjectRequest,
+} from '../projects/project-requests';
+import { useProjectList } from '../projects/useProjectList';
+import {
+  Button,
+  Dialog,
+  EmptyState,
+  FormField,
+  Icon,
+  Input,
+  PageHeader,
+  Select,
+  StatusIndicator,
+} from '../ui';
+
+type Operation = { type: 'add' } | { type: 'edit'; member: ProjectMember };
+const identify = (member: ProjectMember) => member.userId;
+
+export function MembersPage({
+  controller,
+  summary,
+  user,
+}: {
+  controller: AuthController;
+  summary: ProjectSummary;
+  user: AccountUser;
+}) {
+  const projectId = summary.project.id;
+  const read = useCallback(
+    (cursor: string | null) =>
+      runProjectRequest(controller, (bridge) =>
+        bridge.listProjectMembers(projectId, cursor),
+      ),
+    [controller, projectId],
+  );
+  const { page, pending, failure, load, upsert, discard } = useProjectList(
+    read,
+    identify,
+  );
+  const [operation, setOperation] = useState<Operation | null>(null);
+  const [success, setSuccess] = useState<string>();
+  const addAttempt = useRef<{ body: string; key: string } | null>(null);
+  const manage = summary.role === 'owner' && !!page;
+  const members = page?.items.toSorted(
+    (a, b) => Number(b.roleKey === 'owner') - Number(a.roleKey === 'owner'),
+  );
+
+  function openOperation(next: Operation) {
+    setSuccess(undefined);
+    setOperation(next);
+  }
+
+  return (
+    <>
+      <PageHeader
+        id="members-title"
+        title="Members"
+        description="See who has access to this project."
+        actions={
+          <>
+            <Button
+              variant="ghost"
+              icon="refresh"
+              loading={pending === 'refresh'}
+              disabled={pending === 'more'}
+              onClick={() => load('refresh')}
+            >
+              Refresh
+            </Button>
+            {manage && (
+              <Button
+                variant="primary"
+                icon="plus"
+                disabled={!!pending}
+                onClick={() => openOperation({ type: 'add' })}
+              >
+                Add member
+              </Button>
+            )}
+          </>
+        }
+      />
+      <section className="project-section" aria-labelledby="members-title">
+        <ProjectListFeedback
+          label="members"
+          loaded={!!page}
+          pending={pending}
+          failure={failure}
+          onLoad={load}
+          nextCursor={page?.nextCursor}
+        >
+          {success && page && (
+            <StatusIndicator tone="success" announce>
+              {success}
+            </StatusIndicator>
+          )}
+          {members?.length === 0 && (
+            <EmptyState title="No memberships to show" />
+          )}
+          {!!members?.length && (
+            <ul className="project-rows" data-manage={manage}>
+              {members.map((member) => {
+                const own = member.userId === user.id;
+                return (
+                  <li key={member.userId} className="project-member-row">
+                    <span className="project-glyph">
+                      <Icon name="user" />
+                    </span>
+                    <div className="project-identity">
+                      {own ? (
+                        <>
+                          <strong>
+                            <bdi dir="auto">{user.displayName}</bdi>{' '}
+                            <span className="project-self">(you)</span>
+                          </strong>
+                          <bdi dir="auto" className="project-account-value">
+                            {user.email}
+                          </bdi>
+                        </>
+                      ) : (
+                        <strong className="project-account-id">
+                          <span className="workspace-visually-hidden">
+                            Account ID{' '}
+                          </span>
+                          <bdi dir="ltr">{member.userId}</bdi>
+                        </strong>
+                      )}
+                      <time dateTime={member.joinedAt}>
+                        Joined {formatProjectDate(member.joinedAt)}
+                      </time>
+                    </div>
+                    <span className="project-role">
+                      {roleLabels[member.roleKey]}
+                    </span>
+                    {manage && member.roleKey !== 'owner' && (
+                      <Button
+                        disabled={!!pending}
+                        onClick={() => openOperation({ type: 'edit', member })}
+                        aria-label={`Change role for account ${member.userId}`}
+                      >
+                        Change role
+                      </Button>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </ProjectListFeedback>
+      </section>
+      {operation && (
+        <MemberDialog
+          operation={operation}
+          addKey={(body) => {
+            addAttempt.current = submissionKey(addAttempt.current, body);
+            return addAttempt.current.key;
+          }}
+          resetAddKey={() => {
+            addAttempt.current = null;
+          }}
+          controller={controller}
+          projectId={projectId}
+          onDismiss={() => setOperation(null)}
+          onSuccess={(member) => {
+            upsert(member);
+            setSuccess(
+              operation.type === 'add' ? 'Member added.' : 'Role updated.',
+            );
+            setOperation(null);
+          }}
+          onAccessLost={(error) => {
+            discard(error);
+            setOperation(null);
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+function MemberDialog({
+  operation,
+  projectId,
+  controller,
+  addKey,
+  resetAddKey,
+  onDismiss,
+  onSuccess,
+  onAccessLost,
+}: {
+  operation: Operation;
+  projectId: string;
+  controller: AuthController;
+  addKey: (body: string) => string;
+  resetAddKey: () => void;
+  onDismiss: () => void;
+  onSuccess: (member: ProjectMember) => void;
+  onAccessLost: (error: DesktopError) => void;
+}) {
+  const editing = operation.type === 'edit' ? operation.member : null;
+  const initialRole =
+    editing && editing.roleKey !== 'owner' ? editing.roleKey : 'member';
+  const emailInput = useRef<HTMLInputElement>(null);
+  const roleInput = useRef<HTMLSelectElement>(null);
+  const sending = useRef(false);
+  const [email, setEmail] = useState('');
+  const [role, setRole] = useState<AssignableProjectRole>(initialRole);
+  const [emailError, setEmailError] = useState<string>();
+  const [error, setError] = useState<string>();
+  const [saving, setSaving] = useState(false);
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (sending.current || (editing && role === initialRole)) return;
+    setError(undefined);
+    const normalized = normalizeMemberEmail(email);
+    const problem = editing ? undefined : validateMemberEmail(normalized);
+    setEmailError(problem);
+    if (problem) {
+      emailInput.current?.focus();
+      return;
+    }
+    const requestId = editing ? '' : addKey(JSON.stringify([normalized, role]));
+    sending.current = true;
+    setSaving(true);
+    const result = await runProjectRequest(controller, (bridge) =>
+      editing
+        ? bridge.updateProjectMemberRole(projectId, editing.userId, role)
+        : bridge.addProjectMember(projectId, {
+            email: normalized,
+            roleKey: role,
+            requestId,
+          }),
+    );
+    sending.current = false;
+    setSaving(false);
+    if (result.ok) {
+      if (!editing) resetAddKey();
+      onSuccess(result.value);
+      return;
+    }
+
+    const failure = result.error;
+    if (deniesProjectAccess(failure)) {
+      onAccessLost(failure);
+    } else if (!editing && failure.code === 'account_not_found') {
+      setEmailError(
+        'No registered account has this email. Check the address or ask the person to create an account.',
+      );
+      emailInput.current?.focus();
+    } else if (!editing && failure.code === 'already_member') {
+      setEmailError(
+        'This account is already a member. Change its role from the roster.',
+      );
+      emailInput.current?.focus();
+    } else {
+      if (failure.code === 'idempotency_key_conflict') resetAddKey();
+      setError(failure.message);
+    }
+  }
+
+  return (
+    <Dialog
+      open
+      title={editing ? 'Change role' : 'Add member'}
+      description={
+        editing ? (
+          <>
+            Account{' '}
+            <bdi className="project-account-value" dir="ltr">
+              {editing.userId}
+            </bdi>
+          </>
+        ) : (
+          'Enter the email address the person used to register with TraceMate.'
+        )
+      }
+      initialFocus={editing ? roleInput : emailInput}
+      dismissDisabled={saving}
+      onDismiss={onDismiss}
+    >
+      <form
+        className="project-form"
+        noValidate
+        onSubmit={(event) => void save(event)}
+      >
+        {!editing && (
+          <FormField
+            label="Registered email"
+            error={emailError && <span role="alert">{emailError}</span>}
+            required
+          >
+            {(field) => (
+              <Input
+                {...field}
+                ref={emailInput}
+                name="email"
+                type="email"
+                dir="ltr"
+                autoComplete="off"
+                spellCheck={false}
+                readOnly={saving}
+                value={email}
+                onChange={(event) => {
+                  setEmail(event.target.value);
+                  setEmailError(undefined);
+                  setError(undefined);
+                }}
+              />
+            )}
+          </FormField>
+        )}
+        <FormField label="Role" required>
+          {(field) => (
+            <Select
+              {...field}
+              ref={roleInput}
+              name="role"
+              disabled={saving}
+              value={role}
+              onChange={(event) => {
+                const next = assignableRoles.find(
+                  (role) => role === event.target.value,
+                );
+                if (next) setRole(next);
+                setError(undefined);
+              }}
+            >
+              {assignableRoles.map((role) => (
+                <option key={role} value={role}>
+                  {roleLabels[role]}
+                </option>
+              ))}
+            </Select>
+          )}
+        </FormField>
+        {error && (
+          <p className="tm-field-error" role="alert">
+            {error}
+          </p>
+        )}
+        <div className="project-form-actions">
+          <Button disabled={saving} onClick={onDismiss}>
+            Cancel
+          </Button>
+          <Button
+            type="submit"
+            variant="primary"
+            loading={saving}
+            disabled={!!editing && role === initialRole}
+          >
+            {editing
+              ? saving
+                ? 'Saving…'
+                : 'Save role'
+              : saving
+                ? 'Adding…'
+                : 'Add member'}
+          </Button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}

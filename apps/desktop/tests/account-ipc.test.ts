@@ -9,7 +9,7 @@ import {
 } from '../src/main/account-ipc';
 import type { AccountService } from '../src/main/account-service';
 import { isTrustedIpcSender } from '../src/main/permissions';
-import { meetingId, projectId } from './fakes/api';
+import { meetingId, project, projectId, userId } from './fakes/api';
 
 const electron = vi.hoisted(() => ({
   exposeInMainWorld: vi.fn(),
@@ -34,6 +34,11 @@ const accountChannels = [
   bridgeModule.signOutChannel,
   bridgeModule.listProjectsChannel,
   bridgeModule.createProjectChannel,
+  bridgeModule.getProjectChannel,
+  bridgeModule.listProjectMembersChannel,
+  bridgeModule.addProjectMemberChannel,
+  bridgeModule.updateProjectMemberRoleChannel,
+  bridgeModule.updateProjectSettingsChannel,
   bridgeModule.listMeetingsChannel,
   bridgeModule.getMeetingChannel,
   bridgeModule.getOwnAttendanceChannel,
@@ -51,6 +56,11 @@ function fakeService(): AccountService &
     signOut: vi.fn(async () => result),
     listProjects: vi.fn(async () => result),
     createProject: vi.fn(async () => result),
+    getProject: vi.fn(async () => result),
+    listProjectMembers: vi.fn(async () => result),
+    addProjectMember: vi.fn(async () => result),
+    updateProjectMemberRole: vi.fn(async () => result),
+    updateProjectSettings: vi.fn(async () => result),
     listMeetings: vi.fn(async () => result),
     getMeeting: vi.fn(async () => result),
     getOwnAttendance: vi.fn(async () => result),
@@ -63,6 +73,13 @@ const invalid = {
   ok: false,
   error: { kind: 'invalid-input', message: 'The request is invalid.' },
 };
+
+const addMember = {
+  email: 'new@example.test',
+  roleKey: 'reviewer',
+  requestId: 'member-1',
+} as const;
+const settings = project().aiSettings;
 
 const validJoin = {
   meetingId,
@@ -134,6 +151,77 @@ describe('account IPC handlers', () => {
     expect(service.signIn).not.toHaveBeenCalled();
     expect(service.listMeetings).not.toHaveBeenCalled();
     expect(service.createProject).not.toHaveBeenCalled();
+  });
+
+  it('validates project management arguments before calling the service', async () => {
+    const service = fakeService();
+    const handlers = createAccountHandlers(service);
+    const call = (channel: string, ...args: unknown[]) =>
+      (handlers[channel] as IpcHandler)(...args);
+    const invalidCalls = [
+      [bridgeModule.getProjectChannel, '../projects'],
+      [bridgeModule.listProjectMembersChannel, projectId, ''],
+      [
+        bridgeModule.addProjectMemberChannel,
+        projectId,
+        { ...addMember, roleKey: 'owner' },
+      ],
+      [
+        bridgeModule.addProjectMemberChannel,
+        projectId,
+        { ...addMember, accessToken: 'extra' },
+      ],
+      [
+        bridgeModule.updateProjectMemberRoleChannel,
+        projectId,
+        '../accounts',
+        'leader',
+      ],
+      [bridgeModule.updateProjectMemberRoleChannel, projectId, userId, 'owner'],
+      [
+        bridgeModule.updateProjectSettingsChannel,
+        projectId,
+        { ...settings, vocabulary: Array(201).fill('x') },
+      ],
+      [
+        bridgeModule.updateProjectSettingsChannel,
+        projectId,
+        { ...settings, speechLanguage: 'unsupported' },
+      ],
+    ] as const;
+    for (const [channel, ...args] of invalidCalls) {
+      expect(await call(channel, ...args)).toEqual(invalid);
+    }
+    expect(service.getProject).not.toHaveBeenCalled();
+    expect(service.listProjectMembers).not.toHaveBeenCalled();
+    expect(service.addProjectMember).not.toHaveBeenCalled();
+    expect(service.updateProjectMemberRole).not.toHaveBeenCalled();
+    expect(service.updateProjectSettings).not.toHaveBeenCalled();
+    await call(bridgeModule.getProjectChannel, projectId);
+    await call(bridgeModule.listProjectMembersChannel, projectId, 'cursor');
+    await call(bridgeModule.addProjectMemberChannel, projectId, addMember);
+    await call(
+      bridgeModule.updateProjectMemberRoleChannel,
+      projectId,
+      userId,
+      'leader',
+    );
+    await call(bridgeModule.updateProjectSettingsChannel, projectId, settings);
+    expect(service.getProject).toHaveBeenCalledWith(projectId);
+    expect(service.listProjectMembers).toHaveBeenCalledWith(
+      projectId,
+      'cursor',
+    );
+    expect(service.addProjectMember).toHaveBeenCalledWith(projectId, addMember);
+    expect(service.updateProjectMemberRole).toHaveBeenCalledWith(
+      projectId,
+      userId,
+      'leader',
+    );
+    expect(service.updateProjectSettings).toHaveBeenCalledWith(
+      projectId,
+      settings,
+    );
   });
 
   it('validates grant, decline and withdrawal from the join screen', () => {
@@ -234,6 +322,11 @@ describe('preload bridge', () => {
     await bridge.signOut();
     await bridge.listMeetings(projectId, null);
     await bridge.getConsentNotice(meetingId);
+    await bridge.getProject(projectId);
+    await bridge.listProjectMembers(projectId, 'cursor');
+    await bridge.addProjectMember(projectId, addMember);
+    await bridge.updateProjectMemberRole(projectId, userId, 'leader');
+    await bridge.updateProjectSettings(projectId, settings);
     await bridge.joinMeeting(validJoin as never);
 
     expect(electron.invoke.mock.calls).toEqual([
@@ -241,6 +334,16 @@ describe('preload bridge', () => {
       [bridgeModule.signOutChannel],
       [bridgeModule.listMeetingsChannel, projectId, null],
       [bridgeModule.getConsentNoticeChannel, meetingId],
+      [bridgeModule.getProjectChannel, projectId],
+      [bridgeModule.listProjectMembersChannel, projectId, 'cursor'],
+      [bridgeModule.addProjectMemberChannel, projectId, addMember],
+      [
+        bridgeModule.updateProjectMemberRoleChannel,
+        projectId,
+        userId,
+        'leader',
+      ],
+      [bridgeModule.updateProjectSettingsChannel, projectId, settings],
       [bridgeModule.joinMeetingChannel, validJoin],
     ]);
   });

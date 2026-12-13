@@ -1,5 +1,12 @@
 import {
   createProjectChannel,
+  getProjectChannel,
+  listProjectMembersChannel,
+  addProjectMemberChannel,
+  updateProjectMemberRoleChannel,
+  updateProjectSettingsChannel,
+  type AddProjectMemberInput,
+  type AssignableProjectRole,
   getConsentNoticeChannel,
   getMeetingChannel,
   getOwnAttendanceChannel,
@@ -17,7 +24,7 @@ import {
   type SignInInput,
 } from '../bridge';
 import type { AccountService } from './account-service';
-import { isConferenceApp } from './api-validation';
+import { isConferenceApp, isProjectAiSettings } from './api-validation';
 
 type Fields = Record<string, unknown>;
 
@@ -95,6 +102,27 @@ export function readCreateProjectInput(
   }
 }
 
+function isAssignableRole(value: unknown): value is AssignableProjectRole {
+  return value === 'leader' || value === 'reviewer' || value === 'member';
+}
+
+function readAddMemberInput(value: unknown): AddProjectMemberInput | undefined {
+  const input = fields(value, ['email', 'roleKey', 'requestId']);
+  if (
+    input &&
+    boundedString(input.email, 254) &&
+    isAssignableRole(input.roleKey) &&
+    typeof input.requestId === 'string' &&
+    requestId.test(input.requestId)
+  ) {
+    return {
+      email: input.email,
+      roleKey: input.roleKey,
+      requestId: input.requestId,
+    };
+  }
+}
+
 export function readJoinMeetingInput(
   value: unknown,
 ): JoinMeetingInput | undefined {
@@ -160,6 +188,39 @@ export function createAccountHandlers(
     [createProjectChannel]: async (value) => {
       const input = readCreateProjectInput(value);
       return input ? service.createProject(input) : invalidInput();
+    },
+    [getProjectChannel]: async (projectId) =>
+      isEntityId(projectId) ? service.getProject(projectId) : invalidInput(),
+    [listProjectMembersChannel]: async (projectId, cursor) =>
+      isEntityId(projectId) && isCursor(cursor)
+        ? service.listProjectMembers(projectId, cursor)
+        : invalidInput(),
+    [addProjectMemberChannel]: async (projectId, value) => {
+      const input = readAddMemberInput(value);
+      return isEntityId(projectId) && input
+        ? service.addProjectMember(projectId, input)
+        : invalidInput();
+    },
+    [updateProjectMemberRoleChannel]: async (projectId, userId, roleKey) =>
+      isEntityId(projectId) && isEntityId(userId) && isAssignableRole(roleKey)
+        ? service.updateProjectMemberRole(projectId, userId, roleKey)
+        : invalidInput(),
+    [updateProjectSettingsChannel]: async (projectId, value) => {
+      const settings = fields(value, [
+        'speechLanguage',
+        'summaryLanguage',
+        'vocabulary',
+      ]);
+      return isEntityId(projectId) &&
+        settings &&
+        Array.isArray(settings.vocabulary) &&
+        settings.vocabulary.length <= 200 &&
+        settings.vocabulary.every((entry: unknown) =>
+          boundedString(entry, 200),
+        ) &&
+        isProjectAiSettings(settings)
+        ? service.updateProjectSettings(projectId, settings)
+        : invalidInput();
     },
     [listMeetingsChannel]: async (projectId, cursor) =>
       isEntityId(projectId) && isCursor(cursor)

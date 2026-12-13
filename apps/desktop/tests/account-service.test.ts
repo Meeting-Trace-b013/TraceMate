@@ -1,3 +1,5 @@
+import type { ApiResponse } from '../src/main/api-client';
+import { deferred } from './fakes/deferred';
 import { describe, expect, it } from 'vitest';
 import {
   createAccountService,
@@ -321,16 +323,135 @@ describe('projects', () => {
     expect(result).toEqual({
       ok: true,
       value: {
-        items: [
-          { project: project(), role: 'leader' },
-          { project: second, role: null },
-        ],
+        items: [{ project: project(), role: 'leader' }],
         nextCursor: 'next',
       },
     });
     expect(requests.every((request) => request.token === secretToken)).toBe(
       true,
     );
+  });
+
+  it('drops a late project page after switching accounts without looking up any roles', async () => {
+    const pending = deferred<ApiResponse>();
+    const switched = authSession({
+      user: { ...user, id: otherUserId },
+      accessToken: 'new-session',
+    });
+    let signingIn = 0;
+    const { accounts, requests } = service({
+      [signInPath]: () => ok(signingIn++ === 0 ? authSession() : switched, 201),
+      'DELETE /api/v1/auth/sessions/current': ok(null, 204),
+      'GET /api/v1/projects': () => pending.promise,
+    });
+    const credentials = {
+      email: user.email,
+      password: 'correct horse battery',
+    };
+    await accounts.signIn(credentials);
+    const listing = accounts.listProjects(null);
+    await Promise.resolve();
+    await accounts.signIn(credentials);
+    pending.resolve(ok({ items: [project()], nextCursor: null }));
+    expect(await listing).toMatchObject({
+      ok: false,
+      error: { kind: 'signed-out' },
+    });
+    expect(requests.some((request) => request.path.endsWith('/members'))).toBe(
+      false,
+    );
+    expect(await accounts.getSession()).toMatchObject({
+      status: 'signed-in',
+      session: { user: switched.user },
+    });
+  });
+
+  it('sends scoped roster and settings operations using the signed-in token', async () => {
+    const memberPath = `/api/v1/projects/${projectId}/members`;
+    const member = {
+      projectId,
+      userId: otherUserId,
+      roleKey: 'member',
+      joinedAt: project().createdAt,
+    };
+    const settings = {
+      ...project().aiSettings,
+      vocabulary: ['فريق', 'TraceMate'],
+    };
+    const { accounts, requests } = await signedIn({
+      [`GET /api/v1/projects/${projectId}`]: ok(project()),
+      [`GET ${memberPath}?cursor=next%2F`]: ok({
+        items: [member],
+        nextCursor: null,
+      }),
+      [`POST ${memberPath}`]: ok(member, 201),
+      [`PUT ${memberPath}/${otherUserId}`]: ok({
+        ...member,
+        roleKey: 'leader',
+      }),
+      [`PUT /api/v1/projects/${projectId}/ai-settings`]: ok(settings),
+    });
+    expect((await accounts.getProject(projectId)).ok).toBe(true);
+    expect((await accounts.listProjectMembers(projectId, 'next/')).ok).toBe(
+      true,
+    );
+    expect(
+      (
+        await accounts.addProjectMember(projectId, {
+          email: 'example@example.test',
+          roleKey: 'member',
+          requestId: 'retry-key',
+        })
+      ).ok,
+    ).toBe(true);
+    expect(
+      (await accounts.updateProjectMemberRole(projectId, otherUserId, 'leader'))
+        .ok,
+    ).toBe(true);
+    expect((await accounts.updateProjectSettings(projectId, settings)).ok).toBe(
+      true,
+    );
+    expect(requests.map(({ token }) => token)).toEqual(
+      Array(5).fill(secretToken),
+    );
+    expect(requests[2]).toMatchObject({
+      method: 'POST',
+      idempotencyKey: 'retry-key',
+      body: { email: 'example@example.test', roleKey: 'member' },
+    });
+    expect(requests[3]?.body).toEqual({ roleKey: 'leader' });
+    expect(requests[4]?.body).toEqual(settings);
+  });
+
+  it('rejects another project in a roster response and invalidates a revoked session', async () => {
+    const { accounts, vault } = await signedIn({
+      [membersPath]: ok({
+        items: [
+          {
+            projectId: otherUserId,
+            userId,
+            roleKey: 'member',
+            joinedAt: project().createdAt,
+          },
+        ],
+        nextCursor: null,
+      }),
+      [`PUT /api/v1/projects/${projectId}/ai-settings`]: apiError(
+        401,
+        'invalid_session',
+      ),
+    });
+    expect(await accounts.listProjectMembers(projectId, null)).toMatchObject({
+      ok: false,
+      error: { kind: 'invalid-response' },
+    });
+    expect(
+      await accounts.updateProjectSettings(projectId, project().aiSettings),
+    ).toMatchObject({
+      ok: false,
+      error: { kind: 'signed-out' },
+    });
+    expect(vault.stored).toBeNull();
   });
 
   it('passes the list cursor through', async () => {
