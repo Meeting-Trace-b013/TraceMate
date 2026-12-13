@@ -156,6 +156,8 @@ describe('upload IPC', () => {
       'reason',
       'retryInMs',
       'saved',
+      'seal',
+      'sealReason',
       'stalled',
       'uploaded',
       'waiting',

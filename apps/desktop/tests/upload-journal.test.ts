@@ -40,13 +40,12 @@ const a = 'aaaaaaaa-0000-4000-8000-00000000000a';
 const b = 'bbbbbbbb-0000-4000-8000-00000000000b';
 
 const dropV5 = `
-  DROP TABLE upload_chunks; DROP TABLE upload_sessions;
+  DROP TABLE upload_manifests; DROP TABLE upload_chunks; DROP TABLE upload_sessions;
   DROP TABLE upload_holds; DROP TABLE upload_grants;
   ALTER TABLE recording_sessions DROP COLUMN mute_mode;`;
 
 describe('schema v5 migration', () => {
-  it('is the current version and upgrades v4 in place, keeping every row and upload_state', () => {
-    expect(recordingSchemaVersion).toBe(5);
+  it('upgrades v4 in place, keeping every row and upload_state', () => {
     using db = new DatabaseSync(':memory:');
     migrateRecordingDatabase(db);
     db.exec(`${dropV5} PRAGMA user_version = 4;`);
@@ -62,7 +61,7 @@ describe('schema v5 migration', () => {
     migrateRecordingDatabase(db);
 
     expect(db.prepare('PRAGMA user_version').get()).toEqual({
-      user_version: 5,
+      user_version: 6,
     });
     expect(
       db.prepare('SELECT * FROM recording_chunks ORDER BY sequence').all(),
@@ -95,7 +94,7 @@ describe('schema v5 migration', () => {
     db.exec(chunk(a, 1, 'x/1.flac', 'pending'));
     migrateRecordingDatabase(db);
     expect(db.prepare('PRAGMA user_version').get()).toEqual({
-      user_version: 5,
+      user_version: 6,
     });
     expect(
       db
@@ -115,7 +114,7 @@ describe('schema v5 migration', () => {
 
   it('refuses a database from a newer version', () => {
     using db = new DatabaseSync(':memory:');
-    db.exec('PRAGMA user_version = 6');
+    db.exec('PRAGMA user_version = 7');
     expect(() => migrateRecordingDatabase(db)).toThrow(/Unsupported/u);
   });
 });
@@ -386,5 +385,163 @@ describe('journal behavior', () => {
       expect(
         await journal.readVerified({ ...base, relativePath: hostile }),
       ).toEqual({ ok: false, reason: 'file_corrupt' });
+  });
+});
+
+const insertUploadSession = (participant: string, apiSession: string) =>
+  `INSERT INTO upload_sessions VALUES ('${origin}', '${userId}', '${meetingId}', '${participant}',
+     'consent', 'key', '${a}', '2026-12-10T10:00:00Z', 50, 'default', '${apiSession}', 'now', NULL)`;
+const insertManifest = (
+  participant: string,
+  apiSession: string,
+  over: {
+    count?: number;
+    body?: string;
+    sealed?: string;
+    blocked?: string;
+  } = {},
+) =>
+  `INSERT INTO upload_manifests
+     (api_origin, account_id, meeting_id, participant_id, api_session_id,
+      expected_chunk_count, body, created_at, sealed_at, blocked_reason)
+   VALUES ('${origin}', '${userId}', '${meetingId}', '${participant}', '${apiSession}',
+     ${over.count ?? 1}, '${over.body ?? '{}'}', 'now',
+     ${over.sealed ? `'${over.sealed}'` : 'NULL'},
+     ${over.blocked ? `'${over.blocked}'` : 'NULL'})`;
+
+describe('schema v6 migration', () => {
+  it('upgrades v5 in place, keeping every row of every table', () => {
+    expect(recordingSchemaVersion).toBe(6);
+    using db = new DatabaseSync(':memory:');
+    migrateRecordingDatabase(db);
+    db.exec('DROP TABLE upload_manifests; PRAGMA user_version = 5;');
+    db.exec(session(a, '2026-12-10T10:00:00Z'));
+    db.exec(chunk(a, 0, 'x/0.flac', 'uploaded'));
+    db.exec(chunk(a, 1, 'x/1.flac'));
+    db.exec(`
+      INSERT INTO recording_events VALUES ('${a}', 0, 'pause', 'manual', 400, 6400, '2026-12-10T10:00:00.400Z');
+      INSERT INTO recording_overrides VALUES ('${a}', 0, 'start', 'strict', '[]', 0, NULL, 500, '2026-12-10T10:00:00.500Z');
+      INSERT INTO recording_orphans VALUES ('x/orphan.flac', 'now');
+      INSERT INTO upload_grants VALUES ('${origin}', '${userId}', '${meetingId}', '${participantId}', 'consent', 'now');
+      INSERT INTO upload_holds VALUES ('${origin}', '${userId}', 'other-meeting', 'declined', '2026-12-05', 'r', 'zoom', 'now');
+      ${insertUploadSession(participantId, 'api-session')};
+      INSERT INTO upload_chunks
+        (session_id, sequence, api_origin, account_id, participant_id, api_sequence, state, uploaded_at, queued_at)
+        VALUES ('${a}', 0, '${origin}', '${userId}', '${participantId}', 0, 'uploaded', 'now', 'now');
+    `);
+    const tables = [
+      'recording_sessions',
+      'recording_chunks',
+      'recording_events',
+      'recording_overrides',
+      'recording_orphans',
+      'upload_grants',
+      'upload_holds',
+      'upload_sessions',
+      'upload_chunks',
+    ];
+    const dump = () =>
+      tables.map((table) => db.prepare(`SELECT * FROM ${table}`).all());
+    const before = dump();
+    expect(before.every((rows) => rows.length > 0)).toBe(true);
+
+    migrateRecordingDatabase(db);
+
+    expect(db.prepare('PRAGMA user_version').get()).toEqual({
+      user_version: 6,
+    });
+    expect(dump()).toEqual(before);
+    expect(
+      db.prepare('SELECT count(*) AS n FROM upload_manifests').get(),
+    ).toEqual({ n: 0 });
+    expect(
+      db
+        .prepare(
+          "SELECT strict FROM pragma_table_list WHERE name = 'upload_manifests'",
+        )
+        .get(),
+    ).toEqual({ strict: 1 });
+    expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+  });
+
+  it('allows one seal per API session, of an existing upload session', () => {
+    using db = new DatabaseSync(':memory:');
+    migrateRecordingDatabase(db);
+    db.exec(session(a, '2026-12-10T10:00:00Z'));
+    db.exec(insertUploadSession(participantId, 'api-1'));
+    db.exec(insertUploadSession('other-participant', 'api-1'));
+    expect(() => db.exec(insertManifest('nobody', 'api-9'))).toThrow(
+      /FOREIGN KEY/u,
+    );
+    expect(() =>
+      db.exec(insertManifest(participantId, 'api-1', { count: -1 })),
+    ).toThrow(/CHECK/u);
+    expect(() =>
+      db.exec(insertManifest(participantId, 'api-1', { body: 'not json' })),
+    ).toThrow(/CHECK/u);
+    expect(() =>
+      db.exec(
+        insertManifest(participantId, 'api-1', {
+          sealed: 'now',
+          blocked: 'rejected',
+        }),
+      ),
+    ).toThrow(/CHECK/u);
+    db.exec(insertManifest(participantId, 'api-1'));
+    expect(() => db.exec(insertManifest(participantId, 'api-2'))).toThrow(
+      /UNIQUE/u,
+    );
+    expect(() => db.exec(insertManifest('other-participant', 'api-1'))).toThrow(
+      /UNIQUE/u,
+    );
+  });
+
+  it('computes a manifest once, only when nothing is open, staged or unmapped', () => {
+    using db = new DatabaseSync(':memory:');
+    migrateRecordingDatabase(db);
+    db.exec(session(a, '2026-12-10T10:00:00Z'));
+    db.exec(chunk(a, 0, 'x/0.flac'));
+    db.exec(insertUploadSession(participantId, 'api-1'));
+    const journal = createUploadJournal(db, tmpdir());
+
+    // Still recording (no end yet).
+    expect(journal.prepareManifest(scope)).toBeNull();
+    db.exec(
+      "UPDATE recording_sessions SET ended_at = '2026-12-10T10:00:01Z', stop_reason = 'user'",
+    );
+    // The chunk has no API sequence yet.
+    expect(journal.prepareManifest(scope)).toBeNull();
+    journal.enqueue(origin, userId);
+    db.exec("UPDATE recording_chunks SET file_state = 'staged'");
+    expect(journal.prepareManifest(scope)).toBeNull();
+    db.exec("UPDATE recording_chunks SET file_state = 'available'");
+
+    const first = journal.prepareManifest(scope);
+    expect(first).toMatchObject({
+      apiSessionId: 'api-1',
+      expectedChunkCount: 1,
+      body: '{"expectedChunkCount":1,"captureGaps":[],"clockSamples":[]}',
+      sealedAt: null,
+      blockedReason: null,
+    });
+    db.exec('UPDATE recording_chunks SET start_offset_ms = 5000');
+    expect(journal.prepareManifest(scope)).toEqual(first);
+  });
+
+  it('does not prepare a manifest for a session blocked for a reason other than the upload window', () => {
+    using db = new DatabaseSync(':memory:');
+    migrateRecordingDatabase(db);
+    db.exec(session(a, '2026-12-10T10:00:00Z'));
+    db.exec(
+      "UPDATE recording_sessions SET ended_at = '2026-12-10T10:00:01Z', stop_reason = 'user'",
+    );
+    db.exec(insertUploadSession(participantId, 'api-1'));
+    const journal = createUploadJournal(db, tmpdir());
+    journal.blockSession(scope, 'consent_not_current');
+    expect(journal.prepareManifest(scope)).toBeNull();
+    expect(journal.unsealedScopes(origin, userId)).toEqual([]);
+    db.exec("UPDATE upload_sessions SET blocked_reason = 'window_closed'");
+    expect(journal.unsealedScopes(origin, userId)).toEqual([scope]);
+    expect(journal.readyToSeal(scope)).toBe(true);
   });
 });

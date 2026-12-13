@@ -407,11 +407,12 @@ async function launch(): Promise<void> {
     fallbackMuteMode: muteMode === 'strict' ? 'strict' : 'default',
     onStatus: (status) => broadcast(uploadStatusChangedChannel, status),
     log: (event) => {
-      // IDs, sequence numbers, status classes and reason codes only.
+      // IDs, sequence numbers, counts, status classes and reason codes only.
       if (
         event.event === 'uploaded' ||
         event.event === 'replayed' ||
-        event.event === 'session_opened'
+        event.event === 'session_opened' ||
+        event.event === 'sealed'
       ) {
         if (process.env.TRACEMATE_UPLOAD_DIAGNOSTICS === '1')
           console.info('[upload]', JSON.stringify(event));
@@ -651,6 +652,9 @@ async function launch(): Promise<void> {
       });
       authorization.clear();
     }
+    // The journal has closed the session, so its manifest may now be due.
+    if (snapshot.status === 'idle' && snapshot.session)
+      uploads.notifyRecordingStopped(snapshot.session.sessionId);
     broadcast(recorderStateChangedChannel, snapshot);
   });
   recorder.onChunkSaved((chunk) => {

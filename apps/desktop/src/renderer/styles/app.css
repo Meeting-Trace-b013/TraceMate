@@ -804,8 +804,13 @@ button.link:hover:not(:disabled) {
   font-variant-numeric: tabular-nums;
 }
 
-.upload-message p {
+.upload-message p,
+.upload-seal p {
   margin: 0 0 0.5rem;
+}
+
+.upload-seal p {
+  margin-block-start: 0.5rem;
 }
 
 .upload-message:focus-visible {

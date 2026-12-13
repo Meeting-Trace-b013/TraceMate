@@ -1121,7 +1121,7 @@ The proxy steps forward the member app through a local Node proxy, kept outside 
 
 ## Processing jobs and Finalize (Task 3.2)
 
-[ADR 030](decisions/030-processing-jobs.md) records the design. Status: **part 1 implemented. Verified by automated tests and by the PowerShell steps below on one Windows laptop.** Not verified: any worker (none exists yet), a desktop that seals a manifest (the desktop never calls the sealing route), two laptops, macOS and hosted CI. Part 2 (worker API, leases, reruns) is covered by [its own section](#private-worker-api-leases-and-reruns-task-32-part-2). Part 3 (the checked audio read) is covered by [its own section](#checked-audio-read-task-32-part-3).
+[ADR 030](decisions/030-processing-jobs.md) records the design. Status: **part 1 implemented. Verified by automated tests and by the PowerShell steps below on one Windows laptop.** Not verified: any worker (none exists yet), a desktop that seals a manifest (the desktop did not call the sealing route then; see [Desktop manifest sealing](#desktop-manifest-sealing-unassigned)), two laptops, macOS and hosted CI. Part 2 (worker API, leases, reruns) is covered by [its own section](#private-worker-api-leases-and-reruns-task-32-part-2). Part 3 (the checked audio read) is covered by [its own section](#checked-audio-read-task-32-part-3).
 
 ### Automated checks
 
@@ -3007,6 +3007,277 @@ Run every step in one PowerShell 5.1 window opened in the repository root. The C
     **Expect:** The container name, `DROP DATABASE`, `image left: 0` and `scratch folder left: False`.
 
 **Not run by hand.** A participant with a sealed session that misses chunks, the three `participant_omitted` cases, leaving everyone out (`no_recordings_to_process`), the body limits, the races with an upload, a withdrawal or a second Finalize, and the lock-timeout 503. The automated suites cover them.
+
+## Desktop manifest sealing (unassigned)
+
+The upload queue seals each participant's API recording session after the meeting ends, and gives `409 outside_recording_manifest` its own non-retryable chunk outcome ([ADR 027](decisions/027-upload-queue.md#manifest-sealing-desktop-manifest-sealing-unassigned)). This work has no task number.
+
+### Automated checks
+
+| Suite                                                              | What it shows                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Manifest builder](../apps/desktop/tests/upload-manifest.test.ts)  | The count includes failed chunks. Gaps sit on the API session's timeline across two local sessions, with `paused` or `interrupted` as ADR 027 states. No leading gap, no invented end after a crash, empty clock samples, the same input gives the same bytes and a hole in the API sequences is refused.                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| [Sealing in the queue](../apps/desktop/tests/upload-seal.test.ts)  | Fake API and a real journal. Seals only after the meeting ended with nothing open or staged; waits while it runs and while offline; seals after Stop, after a crash-recovered Interrupted session, after a restart and after a reconnect; a replay after a crash between the server commit and the journal update; every response class; a refused manifest is never resent, and with chunks still queued they keep uploading unless the refusal is a 403 or 404; `outside_recording_manifest` keeps the audio and later chunks go on; nothing for a withdrawn or declined participant, without an API session or signed out; account switch and origin scope; no new chunk onto a sealed session and no recorder start for it. |
+| [Journal](../apps/desktop/tests/upload-journal.test.ts)            | The v5 to v6 upgrade keeps every row, the new table is `STRICT`, one manifest per API session, the constraints and a body computed once.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| [Retry policy](../apps/desktop/tests/upload-retry-policy.test.ts)  | The new chunk outcome and the response table of the sealing route.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| [Status panel](../apps/desktop/tests/upload-status-panel.test.tsx) | Waiting, closed and could-not-close states, the two new reason codes and the states that say nothing.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+
+One assertion order changed in the existing [upload manager tests](../apps/desktop/tests/upload-manager.test.ts): the "rechecks consent after it goes stale" case now withdraws consent before the second recording is saved, because the sealing recheck also wakes the queue. What it asserts is unchanged.
+
+### Real-API run
+
+Run on 2026-12-13 on Windows 11 against the production API image in a container with a memory-backed audio folder, on a disposable database of the local PostgreSQL 17. A one-off test, not committed, drove the real recorder, journal, upload queue and transport over live HTTP. The audio was synthetic and no window or microphone was used. Three cases, 14 checks, passed in five runs in a row.
+
+- **Live meeting, then ended.** Three chunks uploaded. After three seconds nothing was sealed, the state was `waiting` and coverage was `incomplete`. After the end it was sealed, coverage `complete`, `eligibleForFinalization` true, 3 of 3 chunks. Replaying the identical manifest answered 200, a different one 409 `recording_manifest_conflict`, and Finalize 202.
+- **Crash.** The app went away while a second local session was recording. Before the restart coverage was `incomplete`. After it, coverage was `complete`, the count was 4, the gaps were one `paused` gap from 2,000 to about 3,800 ms between the two sessions, and Finalize answered 202.
+- **Two participants, one never seals.** Coverage showed the owner `complete` and the member `incomplete`, so it was not eligible. Finalize without names answered 409 `recordings_incomplete`, and naming the member answered 202 with `partial` coverage and one `unfinished_session` omission.
+
+After the change that lets queued chunks keep uploading when a manifest is refused, the same test passed six more times, the last with its 14 check lines read. It refuses no manifest while chunks are queued, so that path rests on the automated suites.
+
+An earlier attempt failed because the script started recording within milliseconds of consent. The recorder dates its first sample slightly earlier, and the API refuses audio from before the consent record (`timing_rejected`). That is existing Task 3.6 behaviour and a case for clock alignment (Task 3.7). The script now waits one second after joining.
+
+### Local verification
+
+Run on 2026-12-13 on Windows 11 with Node 24 and PostgreSQL 17 in Docker on host port 5433. `npm run build:packages`, `npm run typecheck`, `npm run lint`, `npm run format:check` and `npm run build` passed. `npm test` passed (88 files, 1,654 tests passed, 3 skipped), of which the desktop tests are 66 files with 1,272 passed and 2 skipped. `npm run test:db` ran one file at a time in a Linux container (the API image with Node 24 and FFmpeg, `npm ci` inside, PostgreSQL on the host): 8 files, all 229 tests passed in 386 s. That run was made before the refusal change, which touched only desktop code and documents, so it was not repeated. `npm run test:package -w @tracemate/desktop`, whose check now expects schema v6, passed on Windows x64. The Python tests did not run, because no worker code changed. Hosted CI did not run. macOS was not run.
+
+### Manual Windows steps
+
+Written for Windows PowerShell 5.1 and run on 2026-12-13. The output blocks come from one run of these commands as a saved script. In that run a script clicked through the app over Electron's DevTools port instead of a person, and the microphone was the laptop's real one. It was run by the author of the change, not by a second person, so the pacing of a person between steps is untested. IDs, the email and times differ on every run. In an earlier run the app window did not close within 15 seconds of one close request, for a reason not found, so steps 6 and 8 end the process if that happens, after printing `False`.
+
+Run every block in one PowerShell 5.1 window opened in the repository root. You need `npm install`, Docker Desktop, the Compose PostgreSQL from `npm run infra:up` (container `tracemate-postgres-1`, host port 5433), a microphone that Windows lets desktop apps use and a free port 3310. If `node_modules\electron\dist\electron.exe` is missing, run `npx install-electron` once. Close any TraceMate window first.
+
+1. **Build, and start a throwaway API with its own database.** The Windows development API has no audio storage, so this container has a memory-backed audio folder. If the database exists from an earlier attempt, drop it first (step 8), because it remembers the audio volume of that container.
+
+   ```powershell
+   npm run build | Out-Null
+   docker build -q -f apps/api/Dockerfile -t tracemate-api:seal-check . | Out-Null
+   docker exec tracemate-postgres-1 psql -U tracemate -d postgres -c "CREATE DATABASE tracemate_seal_check"
+   $secret = [guid]::NewGuid().ToString("N") + [guid]::NewGuid().ToString("N")
+   docker run -d --rm --name tm-seal-api -p 127.0.0.1:3310:3000 --tmpfs "/var/lib/tracemate/audio:uid=1000,gid=1000,mode=700" -e NODE_ENV=production -e API_HOST=0.0.0.0 -e API_PORT=3000 -e "DATABASE_URL=postgresql://tracemate:tracemate_local@host.docker.internal:5433/tracemate_seal_check" -e API_AUDIO_STORAGE_DIRECTORY=/var/lib/tracemate/audio -e "JWT_SECRET=$secret" tracemate-api:seal-check sh -c "node dist/db/migrate-cli.js && node dist/index.js" | Out-Null
+   Start-Sleep -Seconds 8
+   "health: $((Invoke-RestMethod http://127.0.0.1:3310/api/v1/health).status)"
+   ```
+
+   ```text
+   CREATE DATABASE
+   health: ok
+   ```
+
+   **Expect:** `CREATE DATABASE` and `health: ok`.
+
+2. **Define the helpers and make a throwaway account.** `ShowJournal` reads the app's local journal, `StartApp` starts the built desktop app against the throwaway API with 2-second chunks, and `ShowSealLog` prints the sealing lines of the app's log.
+
+   ```powershell
+   $Api = "http://127.0.0.1:3310"
+   $Scratch = Join-Path $env:TEMP ("tm-seal-" + [guid]::NewGuid().ToString("N"))
+   $Data = Join-Path $Scratch "app-data"
+   New-Item -ItemType Directory -Path $Data | Out-Null
+   function NewKey { [guid]::NewGuid().ToString() }
+   function Call($Method, $Path, $Token, $Body) {
+     $headers = @{ "Idempotency-Key" = (NewKey) }
+     if ($Token) { $headers["Authorization"] = "Bearer $Token" }
+     $request = @{ Method = $Method; Uri = "$Api$Path"; Headers = $headers; UseBasicParsing = $true }
+     if ($null -ne $Body) {
+       $request.Body = ($Body | ConvertTo-Json -Compress -Depth 8)
+       $request.ContentType = "application/json"
+     }
+     try { Invoke-RestMethod @request }
+     catch { Write-Host "HTTP $([int]$_.Exception.Response.StatusCode) $($_.ErrorDetails.Message)" -ForegroundColor Yellow }
+   }
+   $Email = "seal-$([guid]::NewGuid().ToString('N'))@example.test"
+   $Password = [guid]::NewGuid().ToString("N")
+   $null = Call POST "/api/v1/auth/accounts" $null @{ email = $Email; password = $Password; displayName = "Seal Check" }
+   $Token = (Call POST "/api/v1/auth/sessions" $null @{ email = $Email; password = $Password }).accessToken
+   function NewMeeting($Name) {
+     $project = Call POST "/api/v1/projects" $Token @{ name = "Project $Name" }
+     $meeting = Call POST "/api/v1/projects/$($project.id)/meetings" $Token @{ title = "Meeting $Name"; startsAt = (Get-Date).ToUniversalTime().ToString("o") }
+     $null = Call PATCH "/api/v1/meetings/$($meeting.id)" $Token @{ status = "in_progress" }
+     [pscustomobject]@{ Id = $meeting.id; Project = "Project $Name"; Title = "Meeting $Name" }
+   }
+   function EndMeeting($M) { "meeting: $((Call PATCH "/api/v1/meetings/$($M.Id)" $Token @{ status = 'ended' }).status)" }
+   function ShowCoverage($M) {
+     $c = Call GET "/api/v1/meetings/$($M.Id)/recording-coverage" $Token
+     "meeting $($c.meetingStatus); eligible for Finalize: $($c.eligibleForFinalization)"
+     foreach ($p in $c.expectedParticipants) {
+       "participant $($p.uploadStatus)"
+       foreach ($s in $p.sessions) { "  session: received $($s.receivedChunkCount) of expected $(if ($null -eq $s.expectedChunkCount) { 'not sealed' } else { $s.expectedChunkCount })" }
+     }
+   }
+   function Finalize($M) {
+     try {
+       $r = Invoke-WebRequest -Method POST -Uri "$Api/api/v1/meetings/$($M.Id)/processing-jobs" -Headers @{ Authorization = "Bearer $Token"; "Idempotency-Key" = (NewKey) } -Body "{}" -ContentType "application/json" -UseBasicParsing
+       $j = $r.Content | ConvertFrom-Json
+       "Finalize: HTTP $($r.StatusCode); job $($j.status); coverage $($j.inputCoverage)"
+     } catch { "Finalize: HTTP $([int]$_.Exception.Response.StatusCode) $($_.ErrorDetails.Message)" }
+   }
+   function ShowJournal {
+     node -e "const {DatabaseSync}=require('node:sqlite');const db=new DatabaseSync(process.argv[1],{readOnly:true,timeout:2000});const rows=db.prepare('SELECT body, sealed_at FROM upload_manifests ORDER BY created_at').all();console.log('manifests in the journal: '+rows.length);for(const r of rows)console.log('  '+(r.sealed_at?'sealed  ':'pending ')+r.body)" (Join-Path $Data "recordings\v1\journal.sqlite")
+   }
+   $Run = 0
+   function StartApp {
+     $env:TRACEMATE_API_URL = $Api
+     $env:TRACEMATE_RECORDER_CHUNK_MS = "2000"
+     $env:TRACEMATE_UPLOAD_DIAGNOSTICS = "1"
+     $script:Run += 1
+     $script:App = Start-Process -FilePath ".\node_modules\electron\dist\electron.exe" -ArgumentList @("apps\desktop", "--user-data-dir=$Data") -PassThru -RedirectStandardOutput (Join-Path $Scratch "app$($script:Run).out.log") -RedirectStandardError (Join-Path $Scratch "app$($script:Run).err.log")
+     "app started"
+   }
+   function ShowSealLog {
+     $lines = @(Get-Content (Join-Path $Scratch "app*.log") | Where-Object { $_ -match '"event":"seal' })
+     "seal log lines: $($lines.Count)"
+     $lines | ForEach-Object { "  " + ($_ -replace '"apiSessionId":"[0-9a-f-]+"', '"apiSessionId":"<id>"') }
+   }
+   "signed-up account ready: $($Token.Length -gt 20)"
+   ```
+
+   ```text
+   signed-up account ready: True
+   ```
+
+   **Expect:** `signed-up account ready: True`.
+
+3. **Record a short meeting.** Start the app and print the throwaway sign-in.
+
+   ```powershell
+   $A = NewMeeting "A"
+   StartApp
+   "email:    $Email"
+   "password: $Password"
+   ```
+
+   In the app: sign in with that email and password, open **Project A**, choose **Join** on **Meeting A**, pick **Teams**, choose **Agree and join**, then **Enable microphone**, then **Start recording**. Speak for about 10 seconds and choose **Stop recording**. Wait for **All uploaded** in the Upload panel.
+
+   **Expect:** **Saved** and **Uploaded** show the same number (5 in the run shown) and **Not uploaded** is 0. Below them: **Waiting to close**, "TraceMate closes this recording after the meeting ends, so it can be processed."
+
+4. **While the meeting is still running, nothing is sealed.** The wait is longer than the queue's 60-second recheck. Leave the app open.
+
+   ```powershell
+   Start-Sleep -Seconds 90
+   ShowCoverage $A
+   ShowJournal
+   ShowSealLog
+   ```
+
+   ```text
+   meeting in_progress; eligible for Finalize: False
+   participant incomplete
+     session: received 5 of expected not sealed
+   manifests in the journal: 0
+   seal log lines: 0
+   ```
+
+   **Expect:** `not sealed`, no manifest and no seal line. The panel still says **Waiting to close**.
+
+5. **End the meeting; the seal appears.** The queue notices within its 60-second recheck.
+
+   ```powershell
+   EndMeeting $A
+   Start-Sleep -Seconds 70
+   ShowCoverage $A
+   ShowJournal
+   ShowSealLog
+   Finalize $A
+   ```
+
+   ```text
+   meeting: ended
+   meeting ended; eligible for Finalize: True
+   participant complete
+     session: received 5 of expected 5
+   manifests in the journal: 1
+     sealed  {"expectedChunkCount":5,"captureGaps":[],"clockSamples":[]}
+   seal log lines: 1
+     [upload] {"event":"sealed","apiSessionId":"<id>","expectedChunkCount":5,"gapCount":0,"httpStatus":200}
+   Finalize: HTTP 202; job queued; coverage complete
+   ```
+
+   **Expect:** participant `complete`, eligible `True`, one `sealed` manifest and Finalize `202`. The panel says **Recording closed**. Your chunk count depends on how long you spoke.
+
+6. **Crash while recording.** Close the app, make a second meeting and start the app again.
+
+   ```powershell
+   "close requested: $($App.CloseMainWindow())"
+   "closed within 15 s: $($App.WaitForExit(15000))"
+   if (-not $App.HasExited) { taskkill /PID $App.Id /T /F | Out-Null; $App.WaitForExit(15000) | Out-Null }
+   $B = NewMeeting "B"
+   StartApp
+   ```
+
+   In the app (you stay signed in): open **Project B**, **Join** **Meeting B**, pick **Teams**, **Agree and join**, **Enable microphone**, **Start recording** and speak for about 10 seconds. **Do not stop.** Kill the app from PowerShell while it records:
+
+   ```powershell
+   taskkill /PID $App.Id /T /F | Out-Null
+   $App.WaitForExit(15000) | Out-Null
+   "app killed while recording: $($App.HasExited)"
+   EndMeeting $B
+   ShowCoverage $B
+   ```
+
+   ```text
+   close requested: True
+   closed within 15 s: True
+   app started
+   app killed while recording: True
+   meeting: ended
+   meeting ended; eligible for Finalize: False
+   participant incomplete
+     session: received 5 of expected not sealed
+   ```
+
+   **Expect:** the meeting has ended and the session is still `not sealed`, because the app is gone.
+
+7. **Restart; recovery, upload and seal happen on their own.** Do not click anything.
+
+   ```powershell
+   StartApp
+   Start-Sleep -Seconds 20
+   ShowCoverage $B
+   ShowJournal
+   Finalize $B
+   ```
+
+   ```text
+   app started
+   meeting ended; eligible for Finalize: True
+   participant complete
+     session: received 5 of expected 5
+   manifests in the journal: 2
+     sealed  {"expectedChunkCount":5,"captureGaps":[],"clockSamples":[]}
+     sealed  {"expectedChunkCount":5,"captureGaps":[],"clockSamples":[]}
+   Finalize: HTTP 202; job queued; coverage complete
+   ```
+
+   **Expect:** participant `complete`, two sealed manifests and Finalize `202`. The crash adds no trailing gap, because no end was measured. Audio that was only in memory when the app was killed is not in the count.
+
+8. **Clean up.** This stops only the app and the container this guide started, drops only its database and removes only its image and scratch folder, including the recordings. The Compose PostgreSQL keeps running.
+
+   ```powershell
+   "close requested: $($App.CloseMainWindow())"
+   "closed within 15 s: $($App.WaitForExit(15000))"
+   if (-not $App.HasExited) { taskkill /PID $App.Id /T /F | Out-Null; $App.WaitForExit(15000) | Out-Null }
+   docker stop tm-seal-api
+   docker exec tracemate-postgres-1 psql -U tracemate -d postgres -c "DROP DATABASE tracemate_seal_check WITH (FORCE)"
+   docker rmi tracemate-api:seal-check | Out-Null
+   "image left: $(@(docker images -q tracemate-api:seal-check).Count)"
+   Remove-Item -Recurse -Force $Scratch
+   $env:TRACEMATE_API_URL = $null; $env:TRACEMATE_RECORDER_CHUNK_MS = $null; $env:TRACEMATE_UPLOAD_DIAGNOSTICS = $null
+   "scratch folder left: $(Test-Path $Scratch)"
+   ```
+
+   ```text
+   close requested: True
+   closed within 15 s: True
+   tm-seal-api
+   DROP DATABASE
+   image left: 0
+   scratch folder left: False
+   ```
+
+   **Expect:** as shown.
+
+Captures of the panel from an earlier run of the same flow: waiting to close at [900×640](design/manifest-sealing/waiting-900x640.png) and [360×440](design/manifest-sealing/waiting-360x440.png), and [closed](design/manifest-sealing/closed-900x640.png). The sizes were set through DevTools emulation, not by resizing the native window. No capture of the panel before this change was taken.
+
+**Not run by hand.** A pause or a second local session in one meeting, offline sealing, every refusal of the sealing route, a withdrawal or account switch, the refused recorder start for a sealed session, two laptops and macOS. The automated suites cover the logic, not the platforms. A keyboard, screen reader or 200% zoom pass on the new panel lines was not run.
 
 ## Smart Mute platform verification
 
