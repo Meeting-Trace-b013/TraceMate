@@ -114,7 +114,13 @@ A `200` answers with the **job view**. Every state-changing route returns the sa
       "captureGaps": [
         { "startOffsetMs": 100, "endOffsetMs": 200, "kind": "paused" }
       ],
-      "clockSamples": []
+      "clockSamples": [
+        {
+          "offsetMs": 0,
+          "estimatedServerTime": "2026-12-20T17:00:00.000Z",
+          "uncertaintyMs": 40
+        }
+      ]
     }
   ],
   "chunks": [

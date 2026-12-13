@@ -6,7 +6,27 @@
  * Only offsets and the two gap kinds of the contract leave the laptop. Pause
  * reasons, mute observations, device details and overrides stay in the journal.
  */
-import type { CaptureGap, RecordingFinalize } from '@tracemate/contracts';
+import type {
+  CaptureGap,
+  RecordingClockSample,
+  RecordingFinalize,
+} from '@tracemate/contracts';
+import { estimateServerTime, thinClockSamples } from '@tracemate/shared';
+
+/**
+ * Clock samples in one manifest at most. One every 30 seconds fills this in
+ * two hours; longer recordings keep an even spread of the tightest ones. At
+ * about 90 bytes each this stays far below the server's 256 KiB body limit.
+ */
+export const maxManifestClockSamples = 240;
+
+/** A journaled server clock sample of one local session (ADR 010). */
+export interface ManifestClockSample {
+  /** Media offset from the local session's first audio sample. */
+  offsetMs: number;
+  serverTime: string;
+  uncertaintyMs: number;
+}
 
 /** One chunk with a place in the API session. */
 export interface ManifestChunk {
@@ -35,6 +55,8 @@ export interface ManifestInput {
   chunks: readonly ManifestChunk[];
   /** Journaled pauses that no Resume followed, by local session. */
   openPauses: ReadonlySet<string>;
+  /** Journaled clock samples by local session, any order. */
+  clockSamples?: ReadonlyMap<string, readonly ManifestClockSample[]>;
 }
 
 export type ManifestResult =
@@ -50,6 +72,63 @@ function endedBy(session: ManifestSession): CaptureGap['kind'] {
   return !session.interrupted && session.stopReason === 'user'
     ? 'paused'
     : 'interrupted';
+}
+
+/**
+ * Places each local session's clock samples on the API session's timeline.
+ * Every session with samples contributes the estimate where its audio begins
+ * (its local offset 0) and each later sample. Pre-roll samples taken before
+ * the first audio only inform that first estimate. Offsets strictly increase.
+ */
+export function manifestClockSamples(
+  zero: number,
+  sessions: readonly ManifestSession[],
+  clockSamples: ReadonlyMap<string, readonly ManifestClockSample[]>,
+  max = maxManifestClockSamples,
+): RecordingClockSample[] {
+  const placed: { at: number; serverTimeMs: number; uncertaintyMs: number }[] =
+    [];
+  for (const session of sessions) {
+    const samples = clockSamples.get(session.id);
+    if (!session.startedAt || !samples?.length) continue;
+    const base = Date.parse(session.startedAt) - zero;
+    const model = [...samples]
+      .sort((a, b) => a.offsetMs - b.offsetMs)
+      .map((sample) => ({
+        at: sample.offsetMs,
+        serverTimeMs: Date.parse(sample.serverTime),
+        uncertaintyMs: sample.uncertaintyMs,
+        rttMs: 0,
+      }));
+    const atStart = estimateServerTime(model, 0);
+    if (atStart) placed.push({ at: base, ...atStart });
+    for (const sample of model)
+      if (sample.at > 0)
+        placed.push({
+          at: base + sample.at,
+          serverTimeMs: sample.serverTimeMs,
+          uncertaintyMs: sample.uncertaintyMs,
+        });
+  }
+  placed.sort((a, b) => a.at - b.at || a.uncertaintyMs - b.uncertaintyMs);
+  const increasing: typeof placed = [];
+  for (const sample of placed) {
+    if (
+      !Number.isSafeInteger(sample.at) ||
+      sample.at < 0 ||
+      !Number.isFinite(sample.serverTimeMs) ||
+      sample.at <= (increasing.at(-1)?.at ?? -1)
+    )
+      continue;
+    increasing.push(sample);
+  }
+  return thinClockSamples(increasing, max).map((sample) => ({
+    offsetMs: sample.at,
+    estimatedServerTime: new Date(
+      Math.round(sample.serverTimeMs),
+    ).toISOString(),
+    uncertaintyMs: Math.ceil(sample.uncertaintyMs),
+  }));
 }
 
 export function buildManifest(input: ManifestInput): ManifestResult {
@@ -114,8 +193,11 @@ export function buildManifest(input: ManifestInput): ManifestResult {
     manifest: {
       expectedChunkCount: chunks.length,
       captureGaps,
-      // The journal holds no clock samples yet. Clock sync will add them.
-      clockSamples: [],
+      clockSamples: manifestClockSamples(
+        zero,
+        input.sessions,
+        input.clockSamples ?? new Map(),
+      ),
     },
   };
 }

@@ -767,9 +767,10 @@ describe('recorder service', () => {
         sessionId,
         participantId,
         // The first batch (100 ms) ended at the clock; half the 100 ms
-        // delivery allowance is the uncertainty.
+        // delivery allowance plus the 1,000 ms bound for an unmeasured
+        // laptop clock (no server sample, Task 3.7) is the uncertainty.
         startedAt: new Date(clock - 100 - 50).toISOString(),
-        clockUncertaintyMs: 50,
+        clockUncertaintyMs: 1_050,
         chunkDurationMs: 10_000,
       },
       chunksSaved: 3,
@@ -1041,7 +1042,8 @@ describe('recorder service', () => {
         .get(),
     ).toEqual({
       started_at: new Date(clock + 20).toISOString(),
-      clock_uncertainty_ms: 50,
+      // No server sample: the laptop's clock, with the wider bound (Task 3.7).
+      clock_uncertainty_ms: 1_050,
       ended_at: new Date(clock + 2_400).toISOString(),
       elapsed_ms: 2_400,
     });

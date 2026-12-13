@@ -4,9 +4,9 @@ info:
   title: TraceMate API
   version: 1.0.0-draft
   description: >-
-    Features-aligned v1 interface. Health, the four account operations and the
-    seven project and membership operations are implemented. The remaining
-    operations are draft. IDs are opaque UUIDs and
+    Features-aligned v1 interface. Operations marked x-tracemate-status
+    implemented are served by the API, including server time for clock
+    alignment. The remaining operations are draft. IDs are opaque UUIDs and
     timestamps are UTC. See CONTRACT_NOTES.md for wire mappings and unresolved
     decisions. Draft errors include a stable code. The foundation envelope uses
     error and message.
@@ -129,10 +129,14 @@ paths:
       tags:
         - Recording
       summary: Sample server time
-      description:
-        Return an uncached server wall-clock sample for clock uncertainty
-        estimation.
-      x-tracemate-status: proposed
+      description: >-
+        Return an uncached reading of the server clock, in UTC with
+        milliseconds, for NTP-style clock alignment (ADR 010). The clock is
+        PostgreSQL clock_timestamp(), the same clock that recording admission
+        compares chunk and session times with. The desktop takes the reading
+        at the midpoint of its round trip and uses half the round trip as the
+        uncertainty. No request body is read.
+      x-tracemate-status: implemented
       x-authorization: Authenticated user
       responses:
         '200':
@@ -147,12 +151,10 @@ paths:
                 type: string
                 enum:
                   - no-store
-        '400':
-          '$ref': '#/components/responses/BadRequest'
         '401':
           '$ref': '#/components/responses/Unauthenticated'
-        '403':
-          '$ref': '#/components/responses/Forbidden'
+        '503':
+          '$ref': '#/components/responses/Unavailable'
         default:
           '$ref': '#/components/responses/Unexpected'
   '/projects':

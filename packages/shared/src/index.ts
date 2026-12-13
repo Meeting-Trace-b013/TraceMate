@@ -6,6 +6,21 @@ export function parseTcpPort(value: string): number | undefined {
 }
 
 export {
+  clockDriftPpm,
+  clockSampleFromExchange,
+  driftAllowanceMs,
+  estimateServerTime,
+  isRoundTripOutlier,
+  lowestRoundTrip,
+  outlierMinimumHistory,
+  outlierRttFactor,
+  outlierRttSlackMs,
+  serverTimeResolutionMs,
+  thinClockSamples,
+  type ClockEstimate,
+  type ClockSample,
+} from './clock.js';
+export {
   defaultFlacBlockSize,
   encodeFlac,
   flacBitsPerSample,

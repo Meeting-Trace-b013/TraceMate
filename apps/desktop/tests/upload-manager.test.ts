@@ -1443,4 +1443,91 @@ describe('upload manager', () => {
       });
     });
   });
+
+  describe('clock alignment (Task 3.7)', () => {
+    const measured = '2026-12-10T09:58:00.120Z';
+
+    it('waits while a live start is still the laptop clock, then opens with the measured start', async () => {
+      await h.record({ sessionId: sessionOne, count: 2, finish: false });
+      let pending = true;
+      const clockPending = vi.fn((id: string) =>
+        pending && id === sessionOne ? 1_000 : null,
+      );
+      const manager = h.manager({ clockPending });
+      await manager.start();
+      manager.notifyChunk(sessionOne);
+      for (let round = 0; round < 5; round += 1) {
+        await settle(undefined, 15);
+        await vi.advanceTimersByTimeAsync(1_000);
+      }
+      // Nothing that uses the start leaves the laptop while it may change.
+      expect(h.api.posts()).toHaveLength(0);
+      expect(h.api.puts()).toHaveLength(0);
+      expect(clockPending).toHaveBeenCalledWith(sessionOne);
+      expect((await journal()).session(scope)).toBeNull();
+
+      // The recorder replaced the start with the measured one.
+      {
+        using db = new DatabaseSync(dbPath());
+        db.prepare(
+          `UPDATE recording_sessions SET started_at = ?, clock_uncertainty_ms = 57,
+             clock_source = 'measured' WHERE id = ?`,
+        ).run(measured, sessionOne);
+      }
+      pending = false;
+      await vi.advanceTimersByTimeAsync(1_000);
+      await settle(() => h.api.puts().length === 2);
+      expect(h.api.posts()[0]?.body).toMatchObject({
+        startedAt: measured,
+        clockUncertaintyMs: 57,
+      });
+      expect(
+        h.api.puts().map((request) => request.headers?.['x-chunk-start-ms']),
+      ).toEqual(['0', '1000']);
+      expect(h.logs.map((event) => event.reason)).not.toContain(
+        'timing_rejected',
+      );
+    });
+
+    it('seals the journaled clock samples on the API timeline', async () => {
+      await h.record({ sessionId: sessionOne, count: 3 });
+      {
+        using db = new DatabaseSync(dbPath());
+        const insert = db.prepare(
+          'INSERT INTO recording_clock_samples VALUES (?, ?, ?, ?, ?)',
+        );
+        const zero = Date.parse(firstStart);
+        // Server readings by media offset, one just before the first audio.
+        insert.run(sessionOne, -800, new Date(zero - 800).toISOString(), 9, 16);
+        insert.run(
+          sessionOne,
+          1_500,
+          new Date(zero + 1_500).toISOString(),
+          6,
+          10,
+        );
+      }
+      const manager = h.manager();
+      await manager.start();
+      await settle(() => h.api.puts().length === 3);
+      h.state.meetingStatus = 'ended';
+      manager.notifyRecordingStopped(sessionOne);
+      await vi.advanceTimersByTimeAsync(61_000);
+      await settle(() => h.api.seals().length === 1);
+      expect(h.api.seals()[0]?.body).toEqual({
+        expectedChunkCount: 3,
+        captureGaps: [],
+        clockSamples: [
+          { offsetMs: 0, estimatedServerTime: firstStart, uncertaintyMs: 9 },
+          {
+            offsetMs: 1_500,
+            estimatedServerTime: new Date(
+              Date.parse(firstStart) + 1_500,
+            ).toISOString(),
+            uncertaintyMs: 6,
+          },
+        ],
+      });
+    });
+  });
 });

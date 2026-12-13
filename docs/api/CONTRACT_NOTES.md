@@ -1,6 +1,6 @@
 # TraceMate v1 contract notes
 
-[OpenAPI](openapi.yaml) describes the v1 REST interface for the approved [Features requirements](../requirements/SRS.md) and [system architecture](../architecture/SYSTEM_ARCHITECTURE.md). Health, account, project, membership, meeting, consent, recorder presence, recording-session creation and chunk upload operations are implemented. The public [health endpoint](health.md) retains its existing response and foundation error envelope. The other operations are draft.
+[OpenAPI](openapi.yaml) describes the v1 REST interface for the approved [Features requirements](../requirements/SRS.md) and [system architecture](../architecture/SYSTEM_ARCHITECTURE.md). Health, account, project, membership, meeting, consent, recorder presence, server time, recording-session creation and chunk upload operations are implemented. The public [health endpoint](health.md) retains its existing response and foundation error envelope. The other operations are draft.
 
 ## Accounts and sessions
 
@@ -69,6 +69,10 @@ Use existing camelCase property names, lowercase snake_case enum values, UUIDs, 
 - **Retention.** The owner configures archive and deletion ages and may request a run of the same retention checks used by the scheduler. Pending review blocks both server archival and full-audio deletion. Evidence playback can use the retained media representation.
 
 The draft uses REST and polling. Payload limits, retry-key lifetime, exact mute reason classification, late arrivals after Finalize, grant edge cases, priority and severity values, per-type details, rerun publication and exceptional privacy rules await the relevant implementation decisions. See the [decision register](../decisions/README.md#open-decisions-and-implementation-follow-up).
+
+## Server time
+
+`GET /api/v1/time` (`sampleServerTime`, Task 3.7) returns `{ "serverTime": "2026-12-13T10:00:00.123Z" }`: PostgreSQL `clock_timestamp()` in UTC, truncated to the millisecond. That is the clock recording admission compares times with ([ADR 018](../decisions/018-audio-chunk-intake.md)). It requires a valid session (401 `invalid_session` otherwise), reads no body and always answers `Cache-Control: no-store`. A database failure returns 503 `time_unavailable`. The desktop reads its monotonic clock around the request. It places the reading at the midpoint, with half the round trip plus 1 ms as the bound ([ADR 010](../decisions/010-clock-alignment.md#sampling)). The resulting start goes in `RecordingSessionCreate.startedAt` and `clockUncertaintyMs`. The samples go in `RecordingFinalize.clockSamples`, as media offsets on the session's timeline with strictly increasing `offsetMs`. Like other authenticated reads, the route has no per-route rate limiter. A desktop sends a burst of six, then one request every 30 seconds while recording.
 
 ## Review API (Task 3.5)
 
