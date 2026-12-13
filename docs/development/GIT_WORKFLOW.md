@@ -15,14 +15,15 @@ Use lowercase, hyphen-separated names and include a task ID when available. Keep
 
 ## Execution modes
 
-A PR moves through four modes in this order: **IMPLEMENT**, **REVIEW**, **FINALIZE** and **VERIFY**. Name the mode in the task request, for example `VERIFY PR #42`. Use **IMPLEMENT** when no mode is named. Run more than one mode only when the request names each of them, and run them in this order. Never move on to a mode the request does not name. Stop at the selected mode's handoff. The modes share the [definition of done](#definition-of-done). No mode merges a pull request. Only an authorized maintainer merges, under [Handle conflicts and reviews](#handle-conflicts-and-reviews) and, while the temporary policy applies, after posting the [merge authorization](#merge).
+A PR moves through four modes in this order: **IMPLEMENT**, **REVIEW**, **FINALIZE** and **VERIFY**. **COMPLETE** runs all four in one request. Name the mode in the task request, for example `COMPLETE Task 3.7` or `VERIFY PR #42`. A request to deliver a task that names no mode uses **COMPLETE**. A request that names individual modes runs only those, in this order, and stops at the last one's handoff. Never move on to a mode the request does not name. The modes share the [definition of done](#definition-of-done). No mode merges a pull request. Only an authorized maintainer merges, under [Handle conflicts and reviews](#handle-conflicts-and-reviews) and, while the temporary policy applies, after posting the [merge authorization](#merge).
 
-| Mode      | Scope                                                                                                                    | Stops when                                   |
-| --------- | ------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------- |
-| IMPLEMENT | Implementation, targeted regression tests, scoped static checks, essential contract updates, commit, push and a draft PR | The draft PR is opened or updated            |
-| REVIEW    | Inspect the PR diff and resolve task-related correctness issues                                                          | Findings and requested fixes are reported    |
-| FINALIZE  | Complete affected documentation and synchronize with `dev` once                                                          | The final verification candidate is prepared |
-| VERIFY    | Run the required verification matrix on the final candidate commit                                                       | Results and blockers are recorded in the PR  |
+| Mode      | Scope                                                                                                                    | Stops when                                                                         |
+| --------- | ------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------- |
+| IMPLEMENT | Implementation, targeted regression tests, scoped static checks, essential contract updates, commit, push and a draft PR | The draft PR is opened or updated                                                  |
+| REVIEW    | Inspect the PR diff and resolve task-related correctness issues                                                          | Findings and requested fixes are reported                                          |
+| FINALIZE  | Complete affected documentation and synchronize with `dev` once                                                          | The final verification candidate is prepared                                       |
+| VERIFY    | Run the required verification matrix on the final candidate commit                                                       | Results and blockers are recorded in the PR                                        |
+| COMPLETE  | IMPLEMENT, REVIEW, FINALIZE and VERIFY in order, without confirmation between them                                       | VERIFY has recorded its results, or an unresolved failure or blocker stops the run |
 
 ### Scope and token use
 
@@ -30,7 +31,7 @@ A PR moves through four modes in this order: **IMPLEMENT**, **REVIEW**, **FINALI
 - Write each command's full output to a log file outside the repository and the conversation. Report only the exit status, test counts and, for a failure, the relevant lines. Do not reopen the logs of checks that passed.
 - Stay within the task. Make no unrelated fixes, refactors or documentation rewrites. Note an unrelated problem in one line in the PR instead. Expand scope only for a concrete dependency or correctness reason and record it briefly.
 
-### IMPLEMENT (default)
+### IMPLEMENT
 
 - Read the task-relevant contracts, source and tests. Implement the requested scope. Update contracts, shared types, schemas and migrations where the change needs them to build or behave correctly. Leave other affected documentation to FINALIZE.
 - Add or update targeted tests for changed behavior and regressions and run only those files, for example `npx vitest run <files>`. Run a changed database integration file on its own against disposable PostgreSQL. Run scoped static checks on the changed files and workspaces: `npx eslint <files>`, `npx prettier --check <files>` and `npm run typecheck -w <workspace>`. For a documentation-only change, check the formatting, links and anchors of the changed Markdown.
@@ -57,6 +58,13 @@ A PR moves through four modes in this order: **IMPLEMENT**, **REVIEW**, **FINALI
 - Reuse passing evidence only when it covers the exact candidate commit, required check, environment and scope. The [documentation-only reuse proposal](#proposed-documentation-only-evidence-reuse) is not in effect until a maintainer approves it.
 - Do not commit in VERIFY. Record a failure with its cause and whether the change caused it. Fixing it takes a new IMPLEMENT or REVIEW request, followed by FINALIZE for a new candidate.
 - Record actual results, skipped checks and reasons, permitted deferrals and blockers in the PR. For manual checks, include the environment, prerequisites, steps, expected result and observed result. When every required check passed and only permitted deferrals remain, mark the PR ready for review. Stop after recording the results and blockers.
+
+### COMPLETE (default for task requests)
+
+- Run IMPLEMENT, REVIEW, FINALIZE and VERIFY in order, as their sections describe, without asking for confirmation between them. Each mode's stop point becomes a handoff: record it in the PR and continue with the next mode.
+- Run only targeted tests and scoped checks until FINALIZE has prepared the final candidate. VERIFY then runs the planned required checks once on that candidate. Reuse a passing result only when it covers the exact candidate commit, check, environment and scope.
+- Stop the run and report when a REVIEW issue needs a decision from the author or a maintainer, a required check fails after the permitted [retry](#running-checks) or because of the change, a required check is **Blocked**, or VERIFY finds the candidate stale. COMPLETE does not fix VERIFY failures in the same run. A fix takes a new request.
+- When VERIFY finds the PR eligible, mark it ready for review and stop. A maintainer merges it manually.
 
 ### Running checks
 
