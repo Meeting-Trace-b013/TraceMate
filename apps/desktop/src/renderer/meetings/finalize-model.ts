@@ -133,10 +133,12 @@ export function sessionDetail(session: RecordingSessionCoverage): string {
   if (expected === 0 && received === 0) return 'Finished with no audio';
   const counted = `${received} of ${expected} chunks received`;
   if (session.uploadStatus === 'complete') return counted;
-  const missing = session.missingSequenceRanges.map(rangeText).join(', ');
-  return missing
-    ? `${counted} · missing ${missing}`
-    : `${counted} · recorded under an earlier consent decision`;
+  const ranges = session.missingSequenceRanges;
+  if (ranges.length === 0)
+    return `${counted} · recorded under an earlier consent decision`;
+  const [only] = ranges;
+  const single = ranges.length === 1 && only?.first === only?.last;
+  return `${counted} · missing ${single ? 'chunk' : 'chunks'} ${ranges.map(rangeText).join(', ')}`;
 }
 
 export const processingStageOrder: readonly ProcessingStage[] = [

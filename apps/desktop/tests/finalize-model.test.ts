@@ -128,8 +128,17 @@ describe('session detail', () => {
     ).toBe(
       '4 of 4 chunks received · recorded under an earlier consent decision',
     );
+    expect(
+      sessionDetail({
+        sessionId,
+        uploadStatus: 'incomplete',
+        expectedChunkCount: 3,
+        receivedChunkCount: 2,
+        missingSequenceRanges: [{ first: 1, last: 1 }],
+      }),
+    ).toBe('2 of 3 chunks received · missing chunk 1');
     expect(sessionDetail(incompleteEntry().sessions[0])).toBe(
-      '7 of 10 chunks received · missing 3–4, 9',
+      '7 of 10 chunks received · missing chunks 3–4, 9',
     );
   });
 });

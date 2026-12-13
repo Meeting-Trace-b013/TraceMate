@@ -175,7 +175,7 @@ describe('Finalize & process screen (Task 3.21)', () => {
     expect(rows[0]?.textContent).toContain('سارة');
     expect(rows[0]?.textContent).toContain('No recording received');
     expect(rows[1]?.textContent).toContain(
-      '7 of 10 chunks received · missing 3–4, 9',
+      '7 of 10 chunks received · missing chunks 3–4, 9',
     );
     expect(rows[2]?.textContent).toContain('12 of 12 chunks received');
     expect(rows[2]?.querySelector('input')).toBeNull();
