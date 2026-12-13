@@ -53,8 +53,13 @@ class EngineUnavailable(Exception):
 
 
 class Transcriber(Protocol):
+    """Optional class attributes, read with getattr and True when missing:
+    timestamps: False when the engine returns text without times; the stage then sends one
+        speech region per request and uses the region's times (ADR 032).
+    prompts: False when the engine takes no prompt; the stage then never sends one."""
+
     name: str  # e.g. "groq:whisper-large-v3"
-    provider: str  # e.g. "groq", "local"
+    provider: str  # e.g. "groq", "local", "cohere"
 
     def transcribe(
         self, audio: np.ndarray, *, language: str | None, prompt: str | None, temperature: float = 0.0

@@ -3,9 +3,10 @@
     track audio --VAD--> speech regions --group--> windows (<= 5 min of speech, one language)
                --engine chain + guards--> segments --map back--> track timeline
 
-Each window is sent to the first available engine (Groq whisper-large-v3, then turbo, then
-local Faster-Whisper). A window's result is reported through ``on_window`` as soon as it is
-finished, so a retry after a failure only does the windows that are left.
+Each window is sent to the first available engine of the chain (TM_SPEECH_ENGINES, see
+config.py). An engine without timestamps gets one request per speech region instead (ADR 032).
+A window's result is reported through ``on_window`` as soon as it is finished, so a retry after
+a failure only does the windows that are left.
 """
 
 from __future__ import annotations
@@ -38,6 +39,13 @@ log = logging.getLogger("tracemate.speech.stage")
 MAX_WINDOW_S = 300.0  # SYSTEM_ARCHITECTURE: at most five minutes of speech per request
 WINDOW_GAP_S = 0.6  # silence placed between regions inside one window
 RETRY_TEMPERATURE = 0.3
+# Engines without timestamps (ADR 032): neighbouring speech regions are joined into requests of
+# at most TEXT_ONLY_CHUNK_S of window audio, so the model has context and each line still gets
+# the times of the regions it covers. Chunks with too little or too quiet speech are not sent,
+# because text-only models invent text for them.
+TEXT_ONLY_CHUNK_S = 30.0
+TEXT_ONLY_MIN_SPEECH_S = 0.5
+TEXT_ONLY_MIN_RMS = 0.002  # about -54 dBFS
 
 
 @dataclass(frozen=True)
@@ -47,6 +55,9 @@ class SpeechSettings:
     context: str = ""  # project name, meeting title, participant names
     max_window_s: float = MAX_WINDOW_S
     gap_s: float = WINDOW_GAP_S
+    text_only_chunk_s: float = TEXT_ONLY_CHUNK_S
+    text_only_min_speech_s: float = TEXT_ONLY_MIN_SPEECH_S
+    text_only_min_rms: float = TEXT_ONLY_MIN_RMS
 
 
 @dataclass(frozen=True)
@@ -147,6 +158,21 @@ def plan_windows(
     return windows
 
 
+def plan_chunks(pieces: Sequence[_Piece], max_s: float) -> list[tuple[_Piece, ...]]:
+    """Join consecutive pieces of a window while the chunk spans at most max_s of window audio.
+    A single piece longer than max_s (not produced by the VAD) is its own chunk."""
+    chunks: list[tuple[_Piece, ...]] = []
+    current: list[_Piece] = []
+    for piece in pieces:
+        if current and piece.end_s - current[0].start_s > max_s:
+            chunks.append(tuple(current))
+            current = []
+        current.append(piece)
+    if current:
+        chunks.append(tuple(current))
+    return chunks
+
+
 class AllEnginesUnavailable(Exception):
     """No engine could transcribe a window. Finished windows were already reported."""
 
@@ -242,7 +268,10 @@ class SpeechStage:
             if now < self.cooldown.get(engine.name, 0.0):
                 continue
             try:
-                language, result = self._guarded(engine, clip, window.language, settings)
+                if getattr(engine, "timestamps", True):
+                    language, result = self._guarded(engine, clip, window.language, settings)
+                else:
+                    language, result = self._text_only(engine, clip, window, settings)
             except EngineUnavailable as e:
                 log.warning("%s unavailable: %s", engine.name, e)
                 reasons.append(f"{engine.name}: {e}")
@@ -255,17 +284,40 @@ class SpeechStage:
         waits = [t - self._clock() for t in self.cooldown.values()]
         raise AllEnginesUnavailable(window.index, max(1.0, min(waits, default=60.0)), reasons)
 
+    def _text_only(
+        self, engine: Transcriber, clip: np.ndarray, window: Window, settings: SpeechSettings
+    ) -> tuple[str, EngineResult]:
+        """Engines without timestamps (e.g. Cohere's Arabic model) get one request per chunk of
+        neighbouring speech regions (plan_chunks). Each chunk becomes one line with the start of
+        its first region and the end of its last, mapped back to the track (FR-013)."""
+        language: str | None = window.language
+        segments: list[EngineSegment] = []
+        model = ""
+        for chunk in plan_chunks(window.pieces, settings.text_only_chunk_s):
+            start, end = chunk[0].start_s, chunk[-1].end_s
+            audio = clip[int(round(start * SAMPLE_RATE)) : int(round(end * SAMPLE_RATE))]
+            speech_s = sum(p.end_s - p.start_s for p in chunk)
+            if speech_s < settings.text_only_min_speech_s or rms(audio) < settings.text_only_min_rms:
+                continue
+            language, result = self._guarded(engine, audio, window.language, settings)
+            model = result.model or model
+            text = " ".join(s.text.strip() for s in result.segments if s.text.strip())
+            if text:
+                segments.append(EngineSegment(start, end, text))
+        return language or "ar", EngineResult(segments=tuple(segments), language=language, model=model)
+
     def _guarded(
         self, engine: Transcriber, clip: np.ndarray, language: str | None, settings: SpeechSettings
     ) -> tuple[str, EngineResult]:
-        prompt = build_prompt(language, settings.vocabulary, settings.context)
+        takes_prompt = getattr(engine, "prompts", True)
+        prompt = build_prompt(language, settings.vocabulary, settings.context) if takes_prompt else None
         result = engine.transcribe(clip, language=language, prompt=prompt)
         if language is None:
             language = restrict(result.language)
             detected = (result.language or "").lower()
             if detected not in ALLOWED and detected not in ("arabic", "english"):
                 # The engine guessed a language outside the project (e.g. Romanian): force an allowed one.
-                prompt = build_prompt(language, settings.vocabulary, settings.context)
+                prompt = build_prompt(language, settings.vocabulary, settings.context) if takes_prompt else None
                 result = engine.transcribe(clip, language=language, prompt=prompt)
         if prompt and any(leaks_prompt(s.text, prompt) for s in result.segments):
             # Never put prompt words in someone's mouth: redo this window without the prompt.

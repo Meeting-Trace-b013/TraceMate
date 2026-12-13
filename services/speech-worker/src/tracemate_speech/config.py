@@ -3,6 +3,8 @@
 Variable                 Default
 GROQ_API_KEY             (none: Groq engines are skipped)
 GROQ_BASE_URL            https://api.groq.com/openai/v1
+COHERE_API_KEY           (none: Cohere engines are skipped)
+COHERE_BASE_URL          https://api.cohere.com/v2
 TM_SPEECH_ENGINES        groq:whisper-large-v3,groq:whisper-large-v3-turbo,local
 TM_LOCAL_MODELS          large-v3-turbo,large-v3,medium,small   (for the "local" engine)
 TM_DETECTOR_MODEL        small    (local model for per-region language detection)
@@ -11,7 +13,8 @@ TM_WHISPER_COMPUTE_TYPE  int8     (float16 on GPU)
 TM_MODELS_DIR            (Faster-Whisper's default cache)
 TM_VAD                   silero   (energy = dependency-free fallback)
 
-Engine specs: "groq:<model>", "local" (best downloaded of TM_LOCAL_MODELS), "local:<model>",
+Engine specs: "groq:<model>", "cohere:<model>" (default cohere-transcribe-arabic-07-2026),
+"local" (best downloaded of TM_LOCAL_MODELS), "local:<model>",
 "placeholder". Keys never appear in logs or errors.
 """
 
@@ -22,6 +25,7 @@ import os
 from collections.abc import Mapping
 from pathlib import Path
 
+from .engines import cohere
 from .engines.base import LanguageDetector, Transcriber
 from .engines.groq import DEFAULT_BASE_URL, GroqWhisper
 from .engines.local import DEFAULT_CANDIDATES, FasterWhisper
@@ -69,8 +73,10 @@ def build_engines(spec: str | None = None, env: Mapping[str, str] | None = None)
     env = os.environ if env is None else env
     spec = spec or env.get("TM_SPEECH_ENGINES") or DEFAULT_ENGINES
     key = env.get("GROQ_API_KEY", "")
+    cohere_key = env.get("COHERE_API_KEY", "")
     engines: list[Transcriber] = []
     skipped_groq = False
+    skipped_cohere = False
     for item in (s.strip() for s in spec.split(",")):
         if not item:
             continue
@@ -80,6 +86,15 @@ def build_engines(spec: str | None = None, env: Mapping[str, str] | None = None)
                 skipped_groq = True
                 continue
             engines.append(GroqWhisper(model or "whisper-large-v3", key, env.get("GROQ_BASE_URL") or DEFAULT_BASE_URL))
+        elif kind == "cohere":
+            if not cohere_key:
+                skipped_cohere = True
+                continue
+            engines.append(
+                cohere.CohereTranscribe(
+                    model or cohere.DEFAULT_MODEL, cohere_key, env.get("COHERE_BASE_URL") or cohere.DEFAULT_BASE_URL
+                )
+            )
         elif kind == "local":
             names = env.get("TM_LOCAL_MODELS")
             candidates = (model,) if model else tuple(n.strip() for n in names.split(",")) if names else None
@@ -87,15 +102,19 @@ def build_engines(spec: str | None = None, env: Mapping[str, str] | None = None)
         elif kind == "placeholder":
             engines.append(PlaceholderTranscriber())
         else:
-            raise ValueError(f"unknown speech engine '{item}' (use groq:<model>, local, local:<model>, placeholder)")
+            raise ValueError(
+                f"unknown speech engine '{item}' (use groq:<model>, cohere:<model>, local, local:<model>, placeholder)"
+            )
+    where = ""
+    if env_file_checked:
+        file, found = env_file_checked
+        where = f" (looked in {file}{'' if found else ', which does not exist'})"
     if skipped_groq:
-        where = ""
-        if env_file_checked:
-            file, found = env_file_checked
-            where = f" (looked in {file}{'' if found else ', which does not exist'})"
         log.warning("GROQ_API_KEY is not set%s; Groq speech engines are skipped", where)
+    if skipped_cohere:
+        log.warning("COHERE_API_KEY is not set%s; Cohere speech engines are skipped", where)
     if not engines:
-        raise ValueError("no usable speech engine (set GROQ_API_KEY or add 'local')")
+        raise ValueError("no usable speech engine (set GROQ_API_KEY or COHERE_API_KEY, or add 'local')")
     return engines
 
 
