@@ -23,15 +23,19 @@ GitHub Actions runs once for each pull request commit to `dev` or `main` and onc
 
 Pull requests to `main`, CI changes, any path the classifier does not recognise and any failure to compute the diff run every job. The manual [**CI full cross-platform**](../.github/workflows/ci-full.yml) workflow runs every job on every platform for milestones, releases and platform-sensitive work. The **TraceMate CI** aggregate fails unless Linux verification and job selection succeed and every selected job succeeds. A job may be skipped only when it was not selected. The aggregate also checks that release pull requests to `main` come from this repository's `dev`, and the small [Release source](../.github/workflows/release-source.yml) workflow repeats that check when a pull request is retargeted. Jobs have timeouts, and npm and pip downloads are cached. [Workflow](../.github/workflows/ci.yml)
 
-**Temporary policy.** The free GitHub Actions minutes are used up. The [temporary local verification policy](development/GIT_WORKFLOW.md#temporary-local-verification-while-hosted-ci-is-unavailable) turns the table above into local checks on the latest PR commit. The baseline is always required. PostgreSQL, deployment and worker checks follow the selection. Platform-sensitive desktop changes need Windows and macOS. Renderer-only desktop changes need Electron checks on one platform, with the other deferred. The workflows are unchanged.
+**Temporary policy.** Use the [local verification requirements](development/GIT_WORKFLOW.md#temporary-local-verification-while-hosted-ci-is-unavailable) while hosted CI is unavailable.
 
 The classifier, the aggregate rules and the workflow structure have Vitest coverage in [`scripts/ci`](../scripts/ci/). To preview the selection locally, run `git diff --name-only origin/dev...HEAD | node scripts/ci/changed-areas.mjs`.
 
-Keep deterministic JavaScript and TypeScript tests in their workspace with names such as `*.test.ts`, `*.spec.ts` or `*.test.tsx`. The root `npm test` uses Vitest's workspace-wide default discovery. Verify a new test with `npm exec -- vitest list --filesOnly` and run the root suite before pushing. If a new component needs a different runner or a service-dependent suite, introduce a reproducible test command and wire it into an appropriate GitHub Actions job in the same PR. [Vitest discovery defaults](https://vitest.dev/config/include)
+Keep deterministic JavaScript and TypeScript tests in their workspace with names such as `*.test.ts`, `*.spec.ts` or `*.test.tsx`. The root `npm test` uses Vitest's workspace-wide default discovery. Confirm discovery with a scoped Vitest run for the changed test files. Follow the [execution modes](development/GIT_WORKFLOW.md#execution-modes) for when to run the full suite. If a new component needs a different runner or a service-dependent suite, introduce a reproducible test command and wire it into an appropriate GitHub Actions job in the same PR. [Vitest discovery defaults](https://vitest.dev/config/include)
 
-CI validates the commands and assertions registered in the workflow. Task authors and active coding agents maintain coverage, documentation, acceptance evidence and CI setup. Reviewers can check that a diff and its evidence cover the intended behavior. The [Definition of done](../CONTRIBUTING.md#definition-of-done) covers those responsibilities.
+CI validates the commands and assertions registered in the workflow. Task authors and active coding agents maintain coverage, documentation, acceptance evidence and CI setup. Reviewers can check that a diff and its evidence cover the intended behavior. The [Definition of done](development/GIT_WORKFLOW.md#definition-of-done) covers those responsibilities.
 
 The [checklist sync tests](../scripts/checklist/sync.test.mjs) exercise merged PR matching, signed delivery and protected cell updates with fakes in the root Vitest suite. Follow the [live verification steps](development/GIT_WORKFLOW.md#verify-and-recover) after configuring both services.
+
+### Deferred verification for the agent workflow update
+
+Run the PR's hosted **TraceMate CI** on GitHub when free Actions minutes are available again. Follow [Restore hosted CI](development/GIT_WORKFLOW.md#restore-hosted-ci) to record the result.
 
 ## Extending verification as components land
 
