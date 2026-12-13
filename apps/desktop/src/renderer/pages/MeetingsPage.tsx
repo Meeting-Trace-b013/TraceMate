@@ -21,6 +21,7 @@ export function MeetingsPage({
   created,
   onOpen,
   onLiveStatus,
+  onFinalize,
 }: {
   controller: AuthController;
   summary: ProjectSummary;
@@ -28,6 +29,8 @@ export function MeetingsPage({
   /** Opens the meeting room for a meeting in any state. */
   onOpen: (meeting: Meeting) => void;
   onLiveStatus?: (meeting: Meeting) => void;
+  /** Owners and leaders check recordings and start processing (Task 3.21). */
+  onFinalize?: (meeting: Meeting) => void;
 }) {
   const { project, role } = summary;
   const manage = canManageMeetings(role);
@@ -134,6 +137,16 @@ export function MeetingsPage({
                     </span>
                     <Icon name="chevron-right" />
                   </button>
+                  {meeting.status === 'ended' && manage && onFinalize && (
+                    <div className="project-row-actions">
+                      <Button
+                        onClick={() => onFinalize(meeting)}
+                        aria-label={`Finalize & process ${meeting.title}`}
+                      >
+                        Finalize & process
+                      </Button>
+                    </div>
+                  )}
                   {meeting.status === 'in_progress' && (
                     <div className="project-row-actions">
                       {onLiveStatus && canSeeLiveStatus(role) && (

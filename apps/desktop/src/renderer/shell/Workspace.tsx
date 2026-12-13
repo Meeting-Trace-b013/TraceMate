@@ -5,6 +5,7 @@ import type { RecorderStatus } from '../../recorder';
 import type { AuthController } from '../auth/auth-controller';
 import { useBackendConnection } from '../hooks/useBackendConnection';
 import { roleLabels } from '../meetings/labels';
+import { FinalizePage } from '../pages/FinalizePage';
 import { JoinPage } from '../pages/JoinPage';
 import { LiveStatusPage } from '../pages/LiveStatusPage';
 import { MembersPage } from '../pages/MembersPage';
@@ -30,12 +31,20 @@ export type Screen =
   | { name: 'meetings'; summary: ProjectSummary; created?: boolean }
   | { name: 'members' | 'project-settings'; summary: ProjectSummary }
   | {
-      name: 'join' | 'live-status';
+      name: 'join' | 'live-status' | 'finalize';
       summary: ProjectSummary;
       meeting: Meeting;
     };
 
 const projectsScreen: Screen = { name: 'projects' };
+
+/** What a meeting screen is called in the navigation and breadcrumbs. */
+const meetingScreenLabels: Record<'join' | 'live-status' | 'finalize', string> =
+  {
+    join: 'Meeting room',
+    'live-status': 'Live status',
+    finalize: 'Finalize & process',
+  };
 
 function sameScreen(a: Screen, b: Screen): boolean {
   if (a.name !== b.name) return false;
@@ -85,6 +94,8 @@ export function Workspace({
         ? 'Settings'
         : null;
   const meeting = 'meeting' in screen ? screen.meeting : null;
+  const meetingLabel =
+    'meeting' in screen ? meetingScreenLabels[screen.name] : null;
   const server = connectionSummary(connection);
 
   // Each page starts at the top with focus on its title.
@@ -208,9 +219,7 @@ export function Workspace({
                     <span className="workspace-nav-title" title={meeting.title}>
                       <bdi dir="auto">{meeting.title}</bdi>
                     </span>
-                    <span className="workspace-nav-detail">
-                      {screen.name === 'join' ? 'Meeting room' : 'Live status'}
-                    </span>
+                    <span className="workspace-nav-detail">{meetingLabel}</span>
                     {capturing && (
                       <StatusIndicator
                         tone={capturePhaseLabels[recorderPhase].tone}
@@ -261,7 +270,11 @@ export function Workspace({
       >
         <div
           className="workspace-content"
-          data-width={screen.name === 'live-status' ? 'wide' : 'reading'}
+          data-width={
+            screen.name === 'live-status' || screen.name === 'finalize'
+              ? 'wide'
+              : 'reading'
+          }
         >
           {summary && (
             <nav className="workspace-breadcrumbs" aria-label="Breadcrumb">
@@ -306,9 +319,7 @@ export function Workspace({
                 {meeting && (
                   <li>
                     <span aria-current="page" dir="auto" title={meeting.title}>
-                      {screen.name === 'live-status'
-                        ? 'Live status'
-                        : meeting.title}
+                      {screen.name === 'join' ? meeting.title : meetingLabel}
                     </span>
                   </li>
                 )}
@@ -345,6 +356,13 @@ export function Workspace({
                   meeting: next,
                 })
               }
+              onFinalize={(next) =>
+                navigate({
+                  name: 'finalize',
+                  summary: screen.summary,
+                  meeting: next,
+                })
+              }
             />
           )}
           {screen.name === 'members' && (
@@ -377,12 +395,27 @@ export function Workspace({
                     meeting: next,
                   })
                 }
+                onFinalize={(next) =>
+                  navigate({
+                    name: 'finalize',
+                    summary: screen.summary,
+                    meeting: next,
+                  })
+                }
                 onBack={() => openProject(screen.summary)}
               />
             </RecordingActivityContext>
           )}
           {screen.name === 'live-status' && (
             <LiveStatusPage
+              key={screen.meeting.id}
+              controller={controller}
+              summary={screen.summary}
+              meeting={screen.meeting}
+            />
+          )}
+          {screen.name === 'finalize' && (
+            <FinalizePage
               key={screen.meeting.id}
               controller={controller}
               summary={screen.summary}

@@ -1,6 +1,7 @@
 import type {
   AccountBridge,
   DesktopResult,
+  FinalizeBridge,
   RegisterInput,
   SessionSummary,
   SignInInput,
@@ -17,6 +18,9 @@ export interface AuthTimers {
   clear(handle: unknown): void;
 }
 
+/** The request methods the controller runs on the signed-in account. */
+export type ControlledBridge = AccountBridge & FinalizeBridge;
+
 export interface AuthController {
   getState(): AuthState;
   subscribe(listener: () => void): () => void;
@@ -29,7 +33,7 @@ export interface AuthController {
    * returns the app to sign-in with a notice.
    */
   run<T>(
-    request: (bridge: AccountBridge) => Promise<DesktopResult<T>>,
+    request: (bridge: ControlledBridge) => Promise<DesktopResult<T>>,
   ): Promise<DesktopResult<T>>;
   dispose(): void;
 }
@@ -48,7 +52,7 @@ const defaultTimers: AuthTimers = {
 };
 
 export function createAuthController(
-  bridge: AccountBridge | null,
+  bridge: ControlledBridge | null,
   { timers = defaultTimers, now = Date.now } = {} as {
     timers?: AuthTimers;
     now?: () => number;

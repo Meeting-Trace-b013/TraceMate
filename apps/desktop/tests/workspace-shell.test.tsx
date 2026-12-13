@@ -12,7 +12,14 @@ import type {
 } from '../src/bridge';
 import type { RecorderStatus } from '../src/recorder';
 import { App } from '../src/renderer/pages/App';
-import { meeting, participant, project, user } from './fakes/api';
+import {
+  completeEntry,
+  coverage,
+  meeting,
+  participant,
+  project,
+  user,
+} from './fakes/api';
 
 // The real recorder needs Web Audio. This stand-in lets each test set the
 // phase that RecordingPanel reports to the workspace.
@@ -89,6 +96,13 @@ function bridge({
     watchLiveStatus: vi.fn(async () => ok(null)),
     unwatchLiveStatus: vi.fn(async () => ok(null)),
     onLiveStatusChanged: () => () => undefined,
+    getFinalizeOverview: vi.fn(async () =>
+      ok({
+        coverage: coverage([completeEntry()]),
+        names: {},
+        latestJob: null,
+      }),
+    ),
   };
 }
 
@@ -202,6 +216,71 @@ describe('application shell', () => {
     );
     expect(heading()).toBe('Live status');
     expect(currentNav()).toEqual(['Weekly syncLive status']);
+  });
+
+  it('offers Finalize & process on ended meetings to owners and leaders only', async () => {
+    const endedMeeting = meeting({
+      status: 'ended',
+      endedAt: '2026-12-06T12:00:00.000Z',
+    });
+    const finalizeButtons = () =>
+      [...container.querySelectorAll('button')].filter(
+        (item) => item.textContent === 'Finalize & process',
+      );
+
+    await start(
+      bridge({
+        projects: [{ project: project(), role: 'member' }],
+        meetings: [endedMeeting],
+      }),
+    );
+    await click('Graduation project');
+    expect(finalizeButtons()).toHaveLength(0);
+    await click('Weekly sync');
+    expect(heading()).toBe('Weekly sync');
+    expect(finalizeButtons()).toHaveLength(0);
+    await act(() => root.unmount());
+
+    // A live meeting offers no Finalize entry, even to a leader.
+    root = createRoot(container);
+    await start(bridge({ projects: [{ project: project(), role: 'leader' }] }));
+    await click('Graduation project');
+    expect(finalizeButtons()).toHaveLength(0);
+    await act(() => root.unmount());
+
+    root = createRoot(container);
+    const fake = await start(
+      bridge({
+        projects: [{ project: project(), role: 'leader' }],
+        meetings: [endedMeeting],
+      }),
+    );
+    await click('Graduation project');
+    expect(finalizeButtons()).toHaveLength(1);
+    expect(finalizeButtons()[0]?.getAttribute('aria-label')).toBe(
+      'Finalize & process Weekly sync',
+    );
+    await act(async () => finalizeButtons()[0]!.click());
+    expect(heading()).toBe('Finalize & process');
+    expect(document.activeElement).toBe(query('h1'));
+    expect(currentNav()).toEqual(['Weekly syncFinalize & process']);
+    expect(
+      breadcrumbs()?.querySelector('[aria-current="page"]')?.textContent,
+    ).toBe('Finalize & process');
+    expect(fake.getFinalizeOverview).toHaveBeenCalledWith(endedMeeting.id);
+
+    // The meeting room offers the same step once the meeting has ended.
+    await click('Graduation project', breadcrumbs()!);
+    await click('Weekly sync');
+    expect(heading()).toBe('Weekly sync');
+    await act(async () =>
+      query<HTMLElement>('.tm-page-actions')!
+        .querySelector<HTMLButtonElement>(
+          'button[aria-label="Finalize & process Weekly sync"]',
+        )!
+        .click(),
+    );
+    expect(heading()).toBe('Finalize & process');
   });
 
   it('keeps a recording participant in the meeting room until capture stops', async () => {
