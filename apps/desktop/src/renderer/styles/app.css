@@ -279,8 +279,7 @@ button.secondary {
 
 /* Task 2.7: account, project, meeting and consent screens */
 
-.field > span,
-.choice-group legend {
+.field > span {
   color: var(--muted);
   font-size: 0.875rem;
   font-weight: 600;
@@ -399,119 +398,6 @@ button.primary:hover:not(:disabled) {
 
 .live-status .panel-heading > div {
   min-inline-size: 0;
-}
-
-.item-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.4rem 0.75rem;
-  margin: 0.25rem 0 0.75rem;
-  color: var(--muted);
-  font-size: 0.85rem;
-}
-
-.item .item-meta {
-  margin: 0;
-}
-
-.badge {
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-control);
-  padding: 0.125rem 0.5rem;
-  color: var(--text-secondary);
-  font-size: 0.75rem;
-  font-weight: 600;
-}
-
-.badge[data-meeting-status='in_progress'] {
-  border-color: var(--status-success);
-  background: color-mix(
-    in srgb,
-    var(--status-success) 12%,
-    var(--surface-panel)
-  );
-  color: var(--status-success);
-}
-
-.badge[data-meeting-status='ended'] {
-  color: var(--muted);
-}
-
-.notice-text {
-  max-height: 14rem;
-  overflow: auto;
-  margin-block: 0.75rem 1rem;
-  border: 1px solid var(--border);
-  border-radius: 0.75rem;
-  padding: 0.9rem 1rem;
-  background: var(--surface-inset);
-  line-height: 1.6;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.notice-text:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
-}
-
-.choice-group {
-  display: flex;
-  flex-wrap: wrap;
-  min-inline-size: 0;
-  gap: 0.5rem 1rem;
-  margin: 0 0 0.75rem;
-  border: 0;
-  padding: 0;
-}
-
-.choice-group legend {
-  margin-bottom: 0.5rem;
-  padding: 0;
-}
-
-.choice {
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
-  font-size: 0.9rem;
-}
-
-.join-panel {
-  padding: clamp(1rem, 4vw, 1.5rem);
-}
-
-.consent {
-  margin-block-start: 0.75rem;
-  border-block-start: 1px solid var(--border);
-  padding-block-start: 0.75rem;
-}
-
-.consent h3 {
-  margin: 0;
-  font-size: 1.15rem;
-}
-
-.consent-actions {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
-  gap: 0.6rem;
-  margin-block-start: 0.75rem;
-}
-
-.consent-actions button {
-  min-block-size: 2.5rem;
-}
-
-.join-outcome[data-consent='granted'] {
-  border-color: var(--status-success);
-}
-
-.slot {
-  border-style: dashed;
-  box-shadow: none;
-  background: transparent;
 }
 
 /* Recording controls inside the microphone panel */

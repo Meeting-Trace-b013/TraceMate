@@ -7,6 +7,11 @@ import {
   updateProjectSettingsChannel,
   type AddProjectMemberInput,
   type AssignableProjectRole,
+  attendMeetingChannel,
+  createMeetingChannel,
+  transitionMeetingChannel,
+  type CreateMeetingInput,
+  type MeetingTransitionTarget,
   getConsentNoticeChannel,
   getMeetingChannel,
   getOwnAttendanceChannel,
@@ -123,6 +128,56 @@ function readAddMemberInput(value: unknown): AddProjectMemberInput | undefined {
   }
 }
 
+/**
+ * The renderer limits titles to 200 characters. This bound keeps any request
+ * well inside the API's 4 KiB meeting body limit.
+ */
+const maxMeetingTitleLength = 400;
+const canonicalUtc = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u;
+
+/** Mirrors the API: trimmed, nonblank, no control or unpaired surrogates. */
+function isMeetingTitle(value: unknown): value is string {
+  return (
+    boundedString(value, maxMeetingTitleLength) &&
+    value.trim() === value &&
+    value.length > 0 &&
+    !/[\p{Cc}\p{Surrogate}]/u.test(value)
+  );
+}
+
+function isCanonicalUtc(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    canonicalUtc.test(value) &&
+    !value.startsWith('0000') &&
+    Number.isFinite(Date.parse(value)) &&
+    new Date(value).toISOString() === value
+  );
+}
+
+export function readCreateMeetingInput(
+  value: unknown,
+): CreateMeetingInput | undefined {
+  const input = fields(value, ['title', 'startsAt', 'requestId']);
+  if (
+    input &&
+    isMeetingTitle(input.title) &&
+    isCanonicalUtc(input.startsAt) &&
+    typeof input.requestId === 'string' &&
+    requestId.test(input.requestId)
+  ) {
+    return {
+      title: input.title,
+      startsAt: input.startsAt,
+      requestId: input.requestId,
+    };
+  }
+}
+
+function isTransitionTarget(value: unknown): value is MeetingTransitionTarget {
+  return value === 'in_progress' || value === 'ended';
+}
+
 export function readJoinMeetingInput(
   value: unknown,
 ): JoinMeetingInput | undefined {
@@ -226,6 +281,16 @@ export function createAccountHandlers(
       isEntityId(projectId) && isCursor(cursor)
         ? service.listMeetings(projectId, cursor)
         : invalidInput(),
+    [createMeetingChannel]: async (projectId, value) => {
+      const input = readCreateMeetingInput(value);
+      return isEntityId(projectId) && input
+        ? service.createMeeting(projectId, input)
+        : invalidInput();
+    },
+    [transitionMeetingChannel]: async (meetingId, status) =>
+      isEntityId(meetingId) && isTransitionTarget(status)
+        ? service.transitionMeeting(meetingId, status)
+        : invalidInput(),
     [getMeetingChannel]: async (meetingId) =>
       isEntityId(meetingId) ? service.getMeeting(meetingId) : invalidInput(),
     [getOwnAttendanceChannel]: async (meetingId) =>
@@ -235,6 +300,10 @@ export function createAccountHandlers(
     [getConsentNoticeChannel]: async (meetingId) =>
       isEntityId(meetingId)
         ? service.getConsentNotice(meetingId)
+        : invalidInput(),
+    [attendMeetingChannel]: async (meetingId, conferenceApp) =>
+      isEntityId(meetingId) && isConferenceApp(conferenceApp)
+        ? service.attendMeeting(meetingId, conferenceApp)
         : invalidInput(),
     [joinMeetingChannel]: async (value) => {
       const input = readJoinMeetingInput(value);

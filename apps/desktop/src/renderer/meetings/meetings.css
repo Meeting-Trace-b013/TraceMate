@@ -1,0 +1,520 @@
+/* Meetings list and meeting room (FE-06). Logical properties keep it RTL safe. */
+
+/* A live region must exist before its message arrives. Empty, it takes no
+   space in the grid or flow around it. */
+.meeting-live-region:empty {
+  position: absolute;
+}
+
+/* List */
+
+.meeting-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+button.meeting-open {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-3);
+  inline-size: 100%;
+  min-block-size: 3.5rem;
+  padding: var(--space-3) var(--space-2);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text-primary);
+  text-align: start;
+  font: inherit;
+  transition: background-color var(--motion-fast) var(--motion-ease);
+}
+
+button.meeting-open:hover {
+  background: var(--surface-panel);
+}
+
+button.meeting-open:focus-visible {
+  outline: var(--focus-width) solid var(--focus-ring);
+  outline-offset: calc(-1 * var(--focus-width));
+}
+
+button.meeting-open > .tm-icon {
+  color: var(--text-muted);
+}
+
+/* Join and Live status carry the row's action, so the chevron would add a
+   third affordance. The whole row still opens the meeting. */
+.meeting-row[data-status='in_progress'] button.meeting-open > .tm-icon {
+  display: none;
+}
+
+.meeting-row > .project-row-actions {
+  padding-inline-end: var(--space-2);
+}
+
+.meeting-open-text {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--space-1);
+}
+
+/* Titles wrap in full. A clamp ends an Arabic-first title at its visual
+   left, which cuts the middle of a Latin run. */
+.meeting-title {
+  overflow-wrap: anywhere;
+  font: var(--weight-semibold) var(--type-body) var(--font-ui);
+}
+
+.meeting-row[data-status='ended'] .meeting-title {
+  color: var(--text-secondary);
+  font-weight: var(--weight-medium);
+}
+
+.meeting-state {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-3);
+  min-inline-size: 0;
+  color: var(--text-muted);
+  font: var(--weight-normal) var(--type-meta) var(--font-ui);
+}
+
+.meeting-state-time {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Meeting room */
+
+.meeting-room {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--space-5);
+}
+
+.meeting-room > .panel {
+  margin: 0;
+}
+
+.meeting-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-6);
+  margin: 0;
+  padding-block: var(--space-3);
+  border-block: var(--border-width) solid var(--border-subtle);
+}
+
+.meeting-facts div {
+  display: grid;
+  gap: 0.125rem;
+}
+
+.meeting-facts dt {
+  color: var(--text-muted);
+  font: var(--weight-medium) var(--type-meta) var(--font-ui);
+}
+
+.meeting-facts dd {
+  margin: 0;
+  font: var(--weight-normal) var(--type-body) var(--font-ui);
+  font-variant-numeric: tabular-nums;
+}
+
+.meeting-note {
+  display: grid;
+  gap: var(--space-1);
+  max-inline-size: 40rem;
+}
+
+.meeting-note h2 {
+  margin: 0;
+  font: var(--weight-semibold) var(--type-section) var(--font-ui);
+}
+
+.meeting-note p {
+  margin: 0;
+  color: var(--text-secondary);
+  font: var(--weight-normal) var(--type-body) var(--font-ui);
+}
+
+/* Participation steps: a numbered rail with one heading per step. */
+
+.meeting-steps {
+  display: grid;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.meeting-step {
+  --meeting-marker: 1.75rem;
+
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--meeting-marker) minmax(0, 1fr);
+  column-gap: var(--space-3);
+  min-inline-size: 0;
+  padding-block-end: var(--space-5);
+}
+
+.meeting-step:last-child {
+  padding-block-end: 0;
+}
+
+.meeting-step:not(:last-child)::before {
+  content: '';
+  position: absolute;
+  inset-block: calc(var(--meeting-marker) + var(--space-1)) var(--space-1);
+  inset-inline-start: calc(var(--meeting-marker) / 2 - var(--border-width) / 2);
+  inline-size: var(--border-width);
+  background: var(--border-subtle);
+}
+
+.meeting-step-marker {
+  display: grid;
+  place-items: center;
+  inline-size: var(--meeting-marker);
+  block-size: var(--meeting-marker);
+  border: var(--border-width) solid var(--border-control);
+  border-radius: 50%;
+  background: var(--surface-canvas);
+  color: var(--text-secondary);
+  font: var(--weight-semibold) var(--type-meta) var(--font-ui);
+  font-variant-numeric: tabular-nums;
+}
+
+.meeting-step-marker .tm-icon {
+  inline-size: 0.875rem;
+  block-size: 0.875rem;
+}
+
+.meeting-step[data-progress='current'] .meeting-step-marker {
+  border-color: var(--action-primary);
+  background: var(--action-primary);
+  color: var(--text-on-action);
+}
+
+.meeting-step[data-progress='done'] .meeting-step-marker {
+  border-color: var(--action-pressed);
+  background: var(--surface-selected);
+  color: var(--action-primary);
+}
+
+.meeting-step[data-progress='off'] .meeting-step-marker {
+  border-style: dashed;
+  color: var(--text-muted);
+}
+
+.meeting-step-body {
+  display: grid;
+  align-content: start;
+  min-inline-size: 0;
+  gap: var(--space-3);
+  /* Centres the heading's first line on the marker. */
+  padding-block-start: 0.125rem;
+}
+
+.meeting-step-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-3);
+}
+
+.meeting-step-heading h2 {
+  margin: 0;
+  font: var(--weight-semibold) var(--type-section) var(--font-ui);
+}
+
+/* Focus moves here after a step completes; the heading is not a control. */
+.meeting-step-heading h2:focus {
+  outline: none;
+}
+
+.meeting-step:is([data-progress='upcoming'], [data-progress='off'])
+  .meeting-step-heading
+  h2 {
+  color: var(--text-secondary);
+}
+
+.meeting-step-status {
+  color: var(--text-muted);
+  font: var(--weight-medium) var(--type-meta) var(--font-ui);
+}
+
+.meeting-step-text,
+.meeting-step-hint {
+  max-inline-size: 40rem;
+  margin: 0;
+}
+
+.meeting-step-text {
+  color: var(--text-secondary);
+  font: var(--weight-normal) var(--type-body) var(--font-ui);
+}
+
+.meeting-step-hint {
+  color: var(--text-muted);
+  font: var(--weight-normal) var(--type-meta) var(--font-ui);
+}
+
+.meeting-step-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+.meeting-step-alert {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  max-inline-size: 40rem;
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-inline-start: 2px solid var(--status-warning);
+  border-radius: var(--radius-control);
+  background: var(--surface-inset);
+  color: var(--text-primary);
+  font: var(--weight-normal) var(--type-body) var(--font-ui);
+}
+
+.meeting-step-alert > .tm-icon {
+  flex: 0 0 auto;
+  margin-block-start: 0.125rem;
+  color: var(--status-warning);
+}
+
+/* The recorder (FE-07 scope) keeps its markup; inside a step it sheds its
+   own container and takes the step heading size. */
+.meeting-step-body > .panel {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.meeting-step-body > .panel .panel-heading h2 {
+  font: var(--weight-semibold) var(--type-section) var(--font-ui);
+}
+
+.meeting-step-body > .upload-status {
+  margin: 0;
+}
+
+/* Join form */
+
+.meeting-join {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--space-3);
+}
+
+.meeting-app-choice {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.meeting-app-choice legend {
+  margin-block-end: var(--space-2);
+  padding: 0;
+  color: var(--text-primary);
+  font: var(--weight-medium) var(--type-body) var(--font-ui);
+}
+
+.meeting-app-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.meeting-app-option {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-block-size: var(--control-compact);
+  padding-inline: var(--space-3);
+  border: var(--border-width) solid var(--border-control);
+  border-radius: var(--radius-control);
+  background: var(--surface-panel);
+  color: var(--text-primary);
+  font: var(--weight-medium) var(--type-control) var(--font-ui);
+  cursor: pointer;
+  transition: background-color var(--motion-fast) var(--motion-ease);
+}
+
+.meeting-app-option:hover {
+  background: var(--surface-raised);
+}
+
+.meeting-app-option:has(input:checked) {
+  border-color: var(--action-primary);
+  background: var(--surface-selected);
+}
+
+.meeting-app-option:has(input:focus-visible) {
+  outline: var(--focus-width) solid var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+.meeting-app-option input {
+  margin: 0;
+  accent-color: var(--action-primary);
+}
+
+.meeting-app-choice:disabled .meeting-app-option {
+  color: var(--text-disabled);
+  cursor: default;
+}
+
+.meeting-app-choice:disabled .meeting-app-option:hover {
+  background: var(--surface-panel);
+}
+
+/* Recording consent */
+
+.consent-choice {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--space-3);
+}
+
+.consent-notice {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--space-2);
+  margin: 0;
+}
+
+.consent-notice figcaption {
+  color: var(--text-muted);
+  font: var(--weight-medium) var(--type-meta) var(--font-ui);
+}
+
+/* Bounded so Agree and Decline stay reachable in a short window or at 200%
+   zoom; the full notice scrolls inside. */
+.consent-notice-text {
+  max-block-size: clamp(8rem, 40vh, 16rem);
+  overflow: auto;
+  padding: var(--space-3) var(--space-4);
+  border: var(--border-width) solid var(--border-subtle);
+  border-radius: var(--radius-control);
+  background: var(--surface-inset);
+  color: var(--text-primary);
+  font: var(--weight-normal) var(--type-body) var(--font-ui);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.consent-notice-text:focus-visible {
+  outline: var(--focus-width) solid var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+.consent-choice-hint {
+  margin: 0;
+  color: var(--text-muted);
+  font: var(--weight-normal) var(--type-meta) var(--font-ui);
+}
+
+/* Equal weight: same variant, same width, no default choice. */
+.consent-actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: var(--space-2);
+  max-inline-size: 32rem;
+}
+
+.consent-actions .tm-button {
+  min-block-size: 2.5rem;
+}
+
+.consent-notice-disclosure summary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-block-size: var(--control-compact);
+  border-radius: var(--radius-control);
+  color: var(--text-secondary);
+  font: var(--weight-medium) var(--type-control) var(--font-ui);
+  cursor: pointer;
+}
+
+.consent-notice-disclosure summary::-webkit-details-marker {
+  display: none;
+}
+
+.consent-notice-disclosure summary .tm-icon {
+  transition: transform var(--motion-fast) var(--motion-ease);
+}
+
+.consent-notice-disclosure[open] summary .tm-icon {
+  transform: rotate(90deg);
+}
+
+.consent-notice-disclosure summary:hover {
+  color: var(--text-primary);
+}
+
+.consent-notice-disclosure summary:focus-visible {
+  outline: var(--focus-width) solid var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+.consent-notice-disclosure[open] summary {
+  margin-block-end: var(--space-2);
+}
+
+/* Dialogs */
+
+.meeting-dialog-error {
+  margin-block-start: var(--space-3);
+}
+
+.meeting-dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin-block-start: var(--space-4);
+}
+
+.meeting-schedule-when {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+  gap: var(--space-4);
+}
+
+@media (max-width: 37.5rem) {
+  .meeting-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+
+  .meeting-row > .project-row-actions {
+    justify-content: flex-start;
+    padding: 0 var(--space-2) var(--space-3);
+  }
+
+  .meeting-step {
+    --meeting-marker: 1.5rem;
+
+    column-gap: var(--space-2);
+  }
+
+  .meeting-step-body {
+    padding-block-start: 0;
+  }
+
+  .meeting-facts {
+    column-gap: var(--space-4);
+  }
+}

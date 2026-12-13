@@ -1,168 +1,128 @@
-import type { ConferenceApp } from '@tracemate/contracts';
-import {
-  Children,
-  isValidElement,
-  type ReactElement,
-  type ReactNode,
-} from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it, vi } from 'vitest';
+// @vitest-environment happy-dom
+
+import type { Meeting, MeetingParticipant } from '@tracemate/contracts';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   ConsentChoice,
-  JoinOutcome,
+  consentSummary,
   type ConsentChoiceProps,
 } from '../src/renderer/components/ConsentChoice';
-import { participant } from './fakes/api';
-
-type Props = Record<string, unknown> & { children?: ReactNode };
 
 const notice = {
   version: '2026-12-05',
-  text: 'TraceMate records only your own microphone if you agree.',
+  text: 'TraceMate records only your own microphone if you agree.\n\nSecond paragraph.',
 };
 
-function props(
-  overrides: Partial<ConsentChoiceProps> = {},
-): ConsentChoiceProps {
-  return {
-    notice,
-    conferenceApp: null,
-    busy: false,
-    onConferenceAppChange: vi.fn(),
-    onAgree: vi.fn(),
-    onDecline: vi.fn(),
-    ...overrides,
-  };
-}
-
-/**
- * ConsentChoice has no hooks and renders only host elements, so calling it
- * yields the complete element tree. The test finds controls in that tree and
- * calls their handlers the way a click would.
- */
-function elements(node: ReactNode): ReactElement<Props>[] {
-  const found: ReactElement<Props>[] = [];
-  Children.forEach(node, (child) => {
-    if (!isValidElement<Props>(child)) return;
-    found.push(child);
-    found.push(...elements(child.props.children));
-  });
-  return found;
-}
-
-function textOf(node: ReactNode): string {
-  if (typeof node === 'string' || typeof node === 'number') return String(node);
-  if (!isValidElement<Props>(node)) {
-    return Array.isArray(node) ? node.map(textOf).join('') : '';
-  }
-  return textOf(node.props.children);
-}
-
-function render(choice: ConsentChoiceProps) {
-  const tree = elements(ConsentChoice(choice));
-  const button = (decision: string) => {
-    const match = tree.find(
-      (element) =>
-        element.type === 'button' &&
-        element.props['data-decision'] === decision,
-    );
-    if (!match) throw new Error(`No ${decision} button`);
-    return match;
-  };
-  const radios = tree.filter(
-    (element) => element.type === 'input' && element.props.type === 'radio',
-  );
-  return {
-    agree: button('granted'),
-    decline: button('declined'),
-    radios,
-    fieldset: tree.find((element) => element.type === 'fieldset'),
-  };
-}
-
-const click = (element: ReactElement<Props>) =>
-  (element.props.onClick as () => void)();
-
 describe('ConsentChoice', () => {
-  it('shows the exact notice text and version with nothing chosen in advance', () => {
-    const markup = renderToStaticMarkup(<ConsentChoice {...props()} />);
-    expect(markup).toContain(notice.text);
-    expect(markup).toContain('Notice version 2026-12-05');
-    expect(markup).not.toContain('checked');
+  let container: HTMLDivElement;
+  let root: Root;
 
-    const view = render(props());
-    expect(view.radios.map((radio) => radio.props.value)).toEqual([
-      'teams',
-      'zoom',
-      'google_meet',
-      'discord',
-      'other',
-    ]);
-    expect(view.agree.props.disabled).toBe(true);
-    expect(view.decline.props.disabled).toBe(true);
+  beforeEach(() => {
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
   });
 
-  it('reports the meeting app the member picks', () => {
-    const onConferenceAppChange = vi.fn<(app: ConferenceApp) => void>();
-    const view = render(props({ onConferenceAppChange }));
-    (view.radios[3]?.props.onChange as () => void)();
-    expect(onConferenceAppChange).toHaveBeenCalledWith('discord');
+  afterEach(async () => {
+    await act(() => root.unmount());
+    container.remove();
+    globalThis.IS_REACT_ACT_ENVIRONMENT = undefined;
   });
 
-  it('agrees only when the member presses Agree', () => {
-    const choice = props({ conferenceApp: 'teams' });
-    const view = render(choice);
-    expect(view.agree.props.disabled).toBe(false);
-    expect(textOf(view.agree)).toBe('Agree and join');
+  async function render(overrides: Partial<ConsentChoiceProps> = {}) {
+    const props: ConsentChoiceProps = {
+      notice,
+      busy: null,
+      onAgree: vi.fn(),
+      onDecline: vi.fn(),
+      ...overrides,
+    };
+    await act(() => root.render(<ConsentChoice {...props} />));
+    const decision = (value: string) =>
+      container.querySelector<HTMLButtonElement>(
+        `button[data-decision="${value}"]`,
+      )!;
+    return { props, agree: decision('granted'), decline: decision('declined') };
+  }
 
-    click(view.agree);
-    expect(choice.onAgree).toHaveBeenCalledTimes(1);
-    expect(choice.onDecline).not.toHaveBeenCalled();
+  it('shows the exact versioned notice in a keyboard-scrollable region', async () => {
+    await render();
+    const region = container.querySelector<HTMLElement>(
+      '[role="region"][aria-label="Recording notice text"]',
+    )!;
+    expect(region.textContent).toBe(notice.text);
+    expect(region.tabIndex).toBe(0);
+    expect(region.getAttribute('dir')).toBe('auto');
+    expect(container.querySelector('figcaption')?.textContent).toBe(
+      'Recording notice · version 2026-12-05',
+    );
   });
 
-  it('declines and still joins without recording', () => {
-    const choice = props({ conferenceApp: 'other' });
-    const view = render(choice);
-    expect(textOf(view.decline)).toBe('Decline and join without recording');
-
-    click(view.decline);
-    expect(choice.onDecline).toHaveBeenCalledTimes(1);
-    expect(choice.onAgree).not.toHaveBeenCalled();
-  });
-
-  it('locks both choices while a decision is being sent', () => {
-    const view = render(props({ conferenceApp: 'zoom', busy: true }));
-    expect(view.agree.props.disabled).toBe(true);
-    expect(view.decline.props.disabled).toBe(true);
-    expect(view.fieldset?.props.disabled).toBe(true);
-  });
-
-  it('gives both keyboard-reachable decisions the same button treatment', () => {
-    const choice = props({ conferenceApp: 'zoom' });
-    const { agree, decline } = render(choice);
-    expect(agree.props.className).toBe(decline.props.className);
-    expect(agree.props.className).not.toBe('primary');
+  it('offers two equal, unselected decisions that are not about joining', async () => {
+    const { agree, decline } = await render();
+    expect(agree.textContent).toBe('Agree to recording');
+    expect(decline.textContent).toBe('Decline recording');
+    expect(agree.dataset.variant).toBe(decline.dataset.variant);
+    expect(agree.dataset.variant).not.toBe('primary');
     for (const button of [agree, decline]) {
-      expect(button.props.disabled).toBe(false);
-      expect(button.props.tabIndex).toBeUndefined();
-      expect(button.props.autoFocus).toBeUndefined();
+      expect(button.disabled).toBe(false);
+      expect(button.hasAttribute('autofocus')).toBe(false);
     }
+    expect(container.textContent).not.toMatch(/join/iu);
+    expect(container.querySelector('input')).toBeNull();
   });
+
+  it('calls only the decision the member presses', async () => {
+    const { props, agree, decline } = await render();
+    await act(() => agree.click());
+    expect(props.onAgree).toHaveBeenCalledTimes(1);
+    expect(props.onDecline).not.toHaveBeenCalled();
+    await act(() => decline.click());
+    expect(props.onDecline).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['granted', 'declined'] as const)(
+    'locks the other decision while %s is being saved',
+    async (busy) => {
+      const { agree, decline } = await render({ busy });
+      const [sending, other] =
+        busy === 'granted' ? [agree, decline] : [decline, agree];
+      expect(sending.textContent).toContain('Saving…');
+      expect(sending.getAttribute('aria-busy')).toBe('true');
+      expect(other.disabled).toBe(true);
+    },
+  );
 });
 
-describe('JoinOutcome', () => {
-  it('confirms a decline means no recording', () => {
-    const markup = renderToStaticMarkup(
-      <JoinOutcome participant={participant({ consentState: 'declined' })} />,
+describe('consentSummary', () => {
+  const summary = (
+    state: MeetingParticipant['consentState'],
+    status: Meeting['status'],
+  ) => consentSummary(state, status);
+
+  it('never points an ended meeting at the microphone step (FE-03 #57 regression)', () => {
+    const text = summary('granted', 'ended');
+    expect(text).toBe(
+      'You agreed to recording. The meeting has ended, so your microphone is off.',
     );
-    expect(markup).toContain('You joined without recording.');
-    expect(markup).toContain('data-consent="declined"');
+    expect(text).not.toMatch(/enable|below|when you are ready/iu);
   });
 
-  it('says that agreeing does not start recording by itself', () => {
-    const markup = renderToStaticMarkup(
-      <JoinOutcome participant={participant({ consentState: 'granted' })} />,
+  it('says agreeing alone does not start recording while live', () => {
+    expect(summary('granted', 'in_progress')).toContain(
+      'only after you enable it in Local recording',
     );
-    expect(markup).toContain('Enable your microphone below when you are ready');
+  });
+
+  it.each([
+    ['declined', 'in_progress', 'You declined recording.'],
+    ['withdrawn', 'in_progress', 'You remain joined.'],
+    ['pending', 'in_progress', 'still pending'],
+    ['pending', 'ended', 'Nothing was recorded.'],
+  ] as const)('describes %s in a %s meeting', (state, status, expected) => {
+    expect(summary(state, status)).toContain(expected);
   });
 });

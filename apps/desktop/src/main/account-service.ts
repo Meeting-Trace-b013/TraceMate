@@ -1,5 +1,7 @@
 import type {
   AuthSession,
+  Meeting,
+  MeetingParticipant,
   OwnAttendance,
   Project,
   ProjectMember,
@@ -90,6 +92,8 @@ const conflictMessages: Record<string, string> = {
     'The recording notice has changed. Read the new notice, then choose again.',
   consent_withdrawn:
     'Recording consent was withdrawn for this attendance and cannot be granted again yet.',
+  invalid_meeting_transition:
+    'This meeting has already moved to another state. Refresh to see its current status.',
   idempotency_key_conflict:
     'This request was already sent with different details. Try again.',
 };
@@ -602,6 +606,53 @@ export function createAccountService({
           path: `/api/v1/projects/${encodeURIComponent(projectId)}/meetings${query}`,
         },
         isMeetingPage,
+      );
+    },
+
+    createMeeting(projectId, { title, startsAt, requestId }) {
+      return projectRequest(
+        {
+          method: 'POST',
+          path: `${projectPath(projectId)}/meetings`,
+          body: { title, startsAt },
+          idempotencyKey: requestId,
+        },
+        // A replayed key returns the original response, which was scheduled.
+        (body): body is Meeting =>
+          isMeeting(body) &&
+          matchesId(body.projectId, projectId) &&
+          body.status === 'scheduled',
+      );
+    },
+
+    transitionMeeting(meetingId, status) {
+      return projectRequest(
+        {
+          method: 'PATCH',
+          path: `/api/v1/meetings/${encodeURIComponent(meetingId)}`,
+          body: { status },
+        },
+        (body): body is Meeting =>
+          isMeeting(body) &&
+          matchesId(body.id, meetingId) &&
+          body.status === status,
+      );
+    },
+
+    async attendMeeting(meetingId, conferenceApp) {
+      const account = await activeSession();
+      if (!account) return fail('signed-out', signedOutMessage);
+      return projectRequest(
+        {
+          method: 'PUT',
+          path: `/api/v1/meetings/${encodeURIComponent(meetingId)}/participants/me`,
+          body: { conferenceApp },
+        },
+        (body): body is MeetingParticipant =>
+          isMeetingParticipant(body) &&
+          body.userId === account.user.id &&
+          body.meetingId === meetingId.toLowerCase(),
+        account,
       );
     },
 

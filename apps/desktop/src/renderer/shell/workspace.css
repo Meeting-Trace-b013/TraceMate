@@ -337,10 +337,6 @@
   margin-block-start: var(--space-5);
 }
 
-.workspace-content .tm-page-heading p .item-meta {
-  margin: 0;
-}
-
 .workspace-breadcrumbs ol {
   display: flex;
   flex-wrap: wrap;

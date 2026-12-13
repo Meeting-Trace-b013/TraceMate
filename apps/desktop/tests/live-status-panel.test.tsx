@@ -351,7 +351,7 @@ describe('live status entry point and page', () => {
         <MeetingsPage
           controller={controller}
           summary={summary(role)}
-          onJoin={() => {}}
+          onOpen={() => {}}
           onLiveStatus={onLiveStatus}
         />,
       );

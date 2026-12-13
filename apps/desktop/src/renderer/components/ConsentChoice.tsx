@@ -1,108 +1,99 @@
-import type { ReactNode } from 'react';
 import type {
-  ConferenceApp,
   ConsentNotice,
+  Meeting,
   MeetingParticipant,
 } from '@tracemate/contracts';
-import { conferenceAppOptions } from '../meetings/labels';
+import { Button } from '../ui';
+
+/** The exact versioned notice, scrollable and readable from the keyboard. */
+export function ConsentNoticeText({ notice }: { notice: ConsentNotice }) {
+  return (
+    <figure className="consent-notice">
+      <figcaption>
+        Recording notice · version <bdi dir="auto">{notice.version}</bdi>
+      </figcaption>
+      <div
+        className="consent-notice-text"
+        tabIndex={0}
+        role="region"
+        aria-label="Recording notice text"
+        dir="auto"
+      >
+        {notice.text}
+      </div>
+    </figure>
+  );
+}
 
 export interface ConsentChoiceProps {
   notice: ConsentNotice;
-  conferenceApp: ConferenceApp | null;
-  busy: boolean;
-  onConferenceAppChange: (app: ConferenceApp) => void;
+  /** The decision being sent, if any. */
+  busy: 'granted' | 'declined' | null;
   onAgree: () => void;
   onDecline: () => void;
 }
 
 /**
- * The recording notice with an explicit agree or decline. Nothing is chosen
- * in advance: the member picks a meeting app and one of the two buttons.
- * Declining still joins the meeting, without recording.
+ * The recording notice with an explicit, equally weighted agree or decline.
+ * Nothing is chosen in advance. Either choice keeps the member in the
+ * meeting; only agreeing allows the microphone step.
  */
 export function ConsentChoice({
   notice,
-  conferenceApp,
   busy,
-  onConferenceAppChange,
   onAgree,
   onDecline,
 }: ConsentChoiceProps) {
-  const ready = conferenceApp !== null && !busy;
-
+  const sending = busy !== null;
   return (
-    <section className="consent" aria-labelledby="consent-title">
-      <h3 id="consent-title">Recording notice</h3>
-      <p className="detail">Notice version {notice.version}</p>
-      <div className="notice-text" tabIndex={0} aria-label="Notice text">
-        {notice.text}
-      </div>
-
-      <fieldset className="choice-group" disabled={busy}>
-        <legend>Which app are you using for this meeting?</legend>
-        {conferenceAppOptions.map((option) => (
-          <label key={option.value} className="choice">
-            <input
-              type="radio"
-              name="conference-app"
-              value={option.value}
-              checked={conferenceApp === option.value}
-              onChange={() => onConferenceAppChange(option.value)}
-            />
-            {option.label}
-          </label>
-        ))}
-      </fieldset>
-
+    <div className="consent-choice">
+      <ConsentNoticeText notice={notice} />
+      <p className="consent-choice-hint">
+        You stay in the meeting whichever you choose.
+      </p>
       <div className="consent-actions">
-        <button
-          type="button"
+        <Button
           data-decision="granted"
-          disabled={!ready}
+          loading={busy === 'granted'}
+          disabled={sending && busy !== 'granted'}
           onClick={onAgree}
         >
-          Agree and join
-        </button>
-        <button
-          type="button"
+          {busy === 'granted' ? 'Saving…' : 'Agree to recording'}
+        </Button>
+        <Button
           data-decision="declined"
-          disabled={!ready}
+          loading={busy === 'declined'}
+          disabled={sending && busy !== 'declined'}
           onClick={onDecline}
         >
-          Decline and join without recording
-        </button>
+          {busy === 'declined' ? 'Saving…' : 'Decline recording'}
+        </Button>
       </div>
-    </section>
+    </div>
   );
 }
 
-const outcomeText: Record<MeetingParticipant['consentState'], string> = {
-  granted:
-    'You agreed to recording. Enable your microphone below when you are ready.',
-  declined:
-    'You joined without recording. TraceMate will not capture your microphone in this meeting.',
-  withdrawn:
-    'Your recording consent for this meeting is withdrawn. You remain joined without recording.',
-  pending: 'You joined. Your recording decision is still pending.',
-};
-
-/** What the member's attendance and consent state mean for them. */
-export function JoinOutcome({
-  participant,
-  children,
-}: {
-  participant: MeetingParticipant;
-  children?: ReactNode;
-}) {
-  return (
-    <section
-      className="panel join-outcome"
-      aria-labelledby="join-outcome-title"
-      data-consent={participant.consentState}
-    >
-      <h2 id="join-outcome-title">You are in this meeting</h2>
-      <p role="status">{outcomeText[participant.consentState]}</p>
-      {children && <div className="actions">{children}</div>}
-    </section>
-  );
+/**
+ * What the member's consent means now. The meeting state matters: once a
+ * meeting ends the microphone step is gone, so the copy must not point to it.
+ */
+export function consentSummary(
+  consentState: MeetingParticipant['consentState'],
+  meetingStatus: Meeting['status'],
+): string {
+  const ended = meetingStatus === 'ended';
+  switch (consentState) {
+    case 'granted':
+      return ended
+        ? 'You agreed to recording. The meeting has ended, so your microphone is off.'
+        : 'You agreed to recording. TraceMate can record only this computer’s microphone, and only after you enable it in Local recording.';
+    case 'declined':
+      return 'You declined recording. TraceMate will not use your microphone in this meeting.';
+    case 'withdrawn':
+      return 'You withdrew recording consent. TraceMate will not use your microphone again in this meeting. You remain joined.';
+    case 'pending':
+      return ended
+        ? 'You did not choose before the meeting ended. Nothing was recorded.'
+        : 'You joined. Your recording decision is still pending.';
+  }
 }
