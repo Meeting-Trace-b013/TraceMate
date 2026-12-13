@@ -28,3 +28,5 @@ The capture run exercised real sign-in, project navigation and opening the conse
 [FE-05](FE-05-PROJECTS-MEMBERS.md) delivers the project and meeting workspace rows, the project roster and the owner settings destination. Its verification record tracks macOS evidence and the outstanding Windows checks.
 
 [FE-06](FE-06-MEETINGS-CONSENT.md) delivers meeting scheduling, start and end, the meeting room for every state and a join step that is separate from recording consent. It fixes the microphone instruction shown after a meeting ends. Windows verification is blocked until a Windows desktop is available.
+
+[FE-07](FE-07-LIVE-RECORDING.md) delivers the participant recorder console, the Microphone and Smart Mute sections and the leader's live status table. It fixes the false No signal hint, the elapsed clock that stalled while paused and the focus lost after **Enable microphone**. Windows verification is blocked until a Windows desktop is available.

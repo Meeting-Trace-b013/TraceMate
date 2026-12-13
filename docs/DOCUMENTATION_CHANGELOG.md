@@ -1,5 +1,9 @@
 # Documentation change history
 
+## 2026-12-13 · FE-07 live recording
+
+Recorded the participant recorder console, the Microphone and Smart Mute sections and the leader's live status table in the [FE-07 record](design/FE-07-LIVE-RECORDING.md), with before and after captures under `design/baseline/fe-07/`. Added the FE-07 test-strategy section. The microphone, Strict override, Google Meet and live status manual procedures now quote the new mute wording, the 1.5 s silence rule, **Last known** and the count strip. Updated the SRS delivery note, the traceability narrative, the design system, the audit, the README's presence sentence and the thesis implementation chapter. The change is platform-sensitive. Windows verification is blocked until a Windows desktop is available, and hosted CI is deferred.
+
 ## 2026-12-13 · FE-06 meetings and consent
 
 Recorded meeting scheduling, start and end for owners and leaders, the meeting room for every state, and the separate join, recording consent and local recording steps in the [FE-06 record](design/FE-06-MEETINGS-CONSENT.md), with before and after captures under `design/baseline/fe-06/`. Added the FE-06 test-strategy section. The sign-in, microphone and recorder manual procedures now use **Join meeting** and **Agree to recording**. Updated the SRS delivery note, the traceability narrative, the design system, the audit and shell cross-references, the API client notes, the README and the thesis implementation chapter. The change is platform-sensitive. Windows verification is blocked until a Windows desktop is available, and hosted CI is deferred.

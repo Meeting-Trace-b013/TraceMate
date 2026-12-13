@@ -1,6 +1,6 @@
 # ADR 029 · Leader live status panel and participant display names
 
-**Status** Implemented for Task 3.8 on 2026-12-11. Task 3.9 added the pause reason on 2026-12-11 ([below](#pause-reason-task-39)). Automated checks pass and the panel ran in the built Electron app on one Windows laptop against synthetic heartbeats ([evidence](../TEST_STRATEGY.md#leader-live-status-panel-task-38)). Nothing here is marked Verified: the two-laptop run, macOS, a screen reader and hosted CI have not run. The `displayName` field below is a **contract change that needs team approval**. The rules in [Implemented choices](#implemented-choices) are choices within [ADR 028](028-recorder-presence.md), [ADR 027](027-upload-queue.md), [ADR 014](014-project-authorization.md) and [ADR 015](015-meetings-and-consent.md). [FR-019](../requirements/SRS.md#fr-019), [FR-010](../requirements/SRS.md#fr-010), [NFR-001](../requirements/SRS.md#nfr-001) and [NFR-003](../requirements/SRS.md#nfr-003) apply. The functional source is Features page 3 ("Live recording status") and page 5 ("Upload status").
+**Status** Implemented for Task 3.8 on 2026-12-11. Task 3.9 added the pause reason on 2026-12-11 ([below](#pause-reason-task-39)). FE-07 redesigned the presentation on 2026-12-13 with the same data ([below](#fe-07-presentation)). Automated checks pass and the panel ran in the built Electron app on one Windows laptop against synthetic heartbeats ([evidence](../TEST_STRATEGY.md#leader-live-status-panel-task-38)). Nothing here is marked Verified: the two-laptop run, a screen reader and hosted CI have not run, and macOS ran only in the FE-07 pass. The `displayName` field below is a **contract change that needs team approval**. The rules in [Implemented choices](#implemented-choices) are choices within [ADR 028](028-recorder-presence.md), [ADR 027](027-upload-queue.md), [ADR 014](014-project-authorization.md) and [ADR 015](015-meetings-and-consent.md). [FR-019](../requirements/SRS.md#fr-019), [FR-010](../requirements/SRS.md#fr-010), [NFR-001](../requirements/SRS.md#nfr-001) and [NFR-003](../requirements/SRS.md#nfr-003) apply. The functional source is Features page 3 ("Live recording status") and page 5 ("Upload status").
 
 ## Behavior
 
@@ -26,7 +26,7 @@ Features page 3 asks the leader to see why a participant is paused. The panel us
 - **Unknown codes.** The validator in main accepts a well-formed unknown code (lower case, digits and underscores, up to 64 characters), so a newer API does not turn the whole panel stale. Main maps it to `other` before it reaches the renderer, so the raw code is never shown. The words are a `Record<PauseReason, …>`, so a new contract value does not compile until it has words.
 - **Summary.** The paused count is broken down by reason, for example "3 paused (2 muted, 1 by participant)". Empty reasons are left out, in a fixed order: muted, by participant, mute status unknown, microphone disconnected, permission lost, other.
 - **Legend.** The legend under the table adds one line for each reason currently shown.
-- **Layout.** The recorder cell wraps between 7 and 14 rem, so the longest reason takes two lines instead of widening the table. At 1280 × 720 with 24 rows the table has no horizontal scroll.
+- **Layout.** The recorder cell wraps between 7 and 14 rem (8 and 16 rem since [FE-07](#fe-07-presentation)), so the longest reason takes two lines instead of widening the table. At 1280 × 720 with 24 rows the table has no horizontal scroll.
 - **Today's desktop.** It sends `manual`, `mute_detected`, `mute_unavailable` and `permission_lost` (for `authorization_unavailable`). It never sends `device_interrupted`: a lost microphone ends the session (`device-lost`), the laptop sends one Idle report and the leader sees Idle, then No signal. The label exists for the contract and for other clients. `permission_lost` from this desktop lasts only while one consent check is retried, and a longer failure stops recording; in a Windows run the server held it for 100 to 200 ms and the leader's five-second poll did not see it ([run](../TEST_STRATEGY.md#pause-reasons-task-39)).
 
 ## Display names (contract change, needs team approval)
@@ -53,7 +53,16 @@ The participant list returned only user IDs, and the project member list returns
 - **Renderer data.** Rows hold the participant ID, display name, consent state, conference app, status, pause reason, mute mode, three counts, a stale-counts flag and the server's last report time. No user ID, token, cursor or raw response reaches the renderer.
 - **Logs.** `[live-status]` lines carry an outcome class and an HTTP status only, once per outcome class during an outage.
 
-**Renderer.** [LiveStatusPage.tsx](../../apps/desktop/src/renderer/pages/LiveStatusPage.tsx) and [RecorderStatus.tsx](../../apps/desktop/src/renderer/components/RecorderStatus.tsx). The state line is the only live region, so the table does not flood a screen reader every five seconds. The table sits in a labelled, focusable region that scrolls sideways in narrow windows. The screen widens the app shell to 78 rem, so all seven columns fit at 1280 × 720. "Time since last report" is display text only: a live status never reads older than 20 seconds, and No signal never reads newer, whatever the laptop clock says.
+**Renderer.** [LiveStatusPage.tsx](../../apps/desktop/src/renderer/pages/LiveStatusPage.tsx) and [RecorderStatus.tsx](../../apps/desktop/src/renderer/components/RecorderStatus.tsx). The state line is the only live region, so the table does not flood a screen reader every five seconds. The table sits in a labelled, focusable region that scrolls sideways in narrow windows. The screen widens the app shell to 78 rem, so all seven columns fit at 1280 × 720. [FE-07](#fe-07-presentation) reduced them to five. "Time since last report" is display text only: a live status never reads older than 20 seconds, and No signal never reads newer, whatever the laptop clock says.
+
+## FE-07 presentation
+
+FE-07 keeps the rows, the poller and the single live region, and changes only how the page presents them ([FE-07 record](../design/FE-07-LIVE-RECORDING.md#leader-live-status)).
+
+- **Summary.** An attendance and consent line comes first, followed by a strip that counts Recording, Paused, Idle, No signal and Not reported yet. A separate line breaks Paused down by reason. Together they replace the summary sentence.
+- **Columns.** There are five columns. The conference app is shown under the name, and the mute mode under the recorder state. The stale flag reads **Last known** under the counts. The recorder cell wraps between 8 and 16 rem.
+- **Row marks.** Each row has a leading bar and words for recording, paused, idle, stale, waiting or not recorded. Consent is checked first, so a declined or withdrawn participant reads **Not recorded**.
+- **Fit.** The table fits a 900 × 640 window without horizontal scrolling, and the name column stays in view when a narrow window scrolls the table.
 
 ## Richer upload status for the participant
 
@@ -89,6 +98,6 @@ The recording panel's upload section ([UploadStatusPanel.tsx](../../apps/desktop
 - `device_interrupted` is never produced by today's desktop (above).
 - No meeting create, start or end screen exists in the desktop. Testers use the PowerShell steps in the [test strategy](../TEST_STRATEGY.md#recorder-presence-task-33).
 - One meeting is watched at a time per app.
-- The two-laptop run, macOS, a screen reader and hosted CI have not run.
+- The two-laptop run, a screen reader and hosted CI have not run. macOS ran only in the FE-07 Electron pass, against synthetic heartbeats from the real API.
 
 [OpenAPI](../api/openapi.yaml), [contract notes](../api/CONTRACT_NOTES.md#recorder-presence), [poller tests](../../apps/desktop/tests/live-status-poller.test.ts), [panel tests](../../apps/desktop/tests/live-status-panel.test.tsx), [model tests](../../apps/desktop/tests/live-status-model.test.ts), [IPC tests](../../apps/desktop/tests/live-status-ipc.test.ts) and [upload panel tests](../../apps/desktop/tests/upload-status-panel.test.tsx)

@@ -139,6 +139,64 @@ Run the built Electron app with an isolated profile against a disposable Fastify
 
 FE-06 changes Electron main, preload and the bridge, so it is platform-sensitive. Record the baseline, package, acceptance runner and visual evidence for macOS and Windows under the [temporary local verification policy](development/GIT_WORKFLOW.md#temporary-local-verification-while-hosted-ci-is-unavailable). Windows cannot be deferred in this tier. [FE-06 record](design/FE-06-MEETINGS-CONSENT.md)
 
+### FE-07 live recording
+
+The renderer tests use fakes for the recorder, the microphone picker, Smart Mute and the bridge, and none opens a microphone. They cover:
+
+- **Recorder model.** The [copy tests](../apps/desktop/tests/recorder-copy.test.ts) (23) cover microphone setup, the panel state for every recorder status, the pause reason for each cause with the checks that found the mute, the next step for each interruption, and the Smart Mute mode and status.
+- **Console.** The [control tests](../apps/desktop/tests/recorder-controls.test.tsx) (27) cover:
+  - the single status region and its tone;
+  - one main button whose focus survives Enable, **Checking consent…**, Start and Stop;
+  - Pause, Resume and **Keep paused** with its explanation;
+  - the unavailable state and a failed consent check;
+  - the next step after device, capture, storage and authorization failures;
+  - the measured level, peak, silence and loud states.
+- **Clocks.** The [clock tests](../apps/desktop/tests/recorder-clocks.test.tsx) (8) use fake timers. Elapsed time keeps counting through a pause from main's last report, re-anchors on each report, never runs backwards in a session and stops with the recorder. Captured audio is never estimated.
+- **Panel.** The [panel tests](../apps/desktop/tests/recording-panel.test.tsx) (12) cover:
+  - Enable to Start focus;
+  - consent failure;
+  - access needed, blocked, no device and error;
+  - **Disable microphone**;
+  - an authorization loss shown in the console and cleared by Enable;
+  - the sticky console only while capture is open, with the navigation phase and device lock;
+  - the released microphone while paused;
+  - the Smart Mute mode and checks.
+- **Level meter.** The [level meter tests](../apps/desktop/tests/level-meter.test.ts) (10) cover the measurement time and No signal only after 1.5 s of exact zeros.
+- **Leader view.** The [model tests](../apps/desktop/tests/live-status-model.test.ts) (55) cover the row tone for every presence and consent combination, with consent first, the attendance line and the paused breakdown. The [panel tests](../apps/desktop/tests/live-status-panel.test.tsx) (40) cover:
+  - the five columns and their second lines;
+  - the count strip, whose counts size to their labels so a label does not wrap at the default window;
+  - row tones, **Last known** and **Not recorded**;
+  - the legend;
+  - logical CSS;
+  - privacy: the leader's markup contains no level, meter, decibel value, audio element or transcript.
+- **Meeting room.** The [meeting-room tests](../apps/desktop/tests/meeting-room.test.tsx) (32) check that an authorization loss with the recorder open is announced once, in the recorder.
+
+Changed assertions, all for intentional behavior:
+
+- The `summaryCountsText` tests became count strip and `pausedReasonsText` tests, because the sentence became a strip.
+- **(last known)** became the **Last known** second line.
+- The Mute checks heading is now h4 inside the Smart Mute section.
+- **Start recording** is no longer rendered before the microphone is enabled, because the main button is **Enable microphone**.
+- An unavailable main button is `aria-disabled` rather than `disabled`, so it keeps focus.
+- Attribute-order regular expressions became DOM queries with the same expectations.
+
+No assertion was weakened.
+
+Run the built Electron app with isolated profiles against a disposable stack (`node scripts/acceptance/server.mjs start <private-directory>`), behind a loopback proxy that can reset connections. Seed a live meeting with a granted participant and synthetic heartbeats for nine participants, including long Arabic and English names. Start the participant with Chromium's fake audio input (`--use-fake-device-for-media-stream`). After each recording, pass its profile and scope to `checkRecording` from the [acceptance checker](../scripts/acceptance/check-recording.mjs) to confirm journal integrity, FLAC chunks, pause events and timeline gaps.
+
+1. At 900 × 640, Tab from **Withdraw recording consent** to **Enable microphone** and press Enter. Focus stays on the same button through **Checking consent…**, **Start recording** and **Stop recording**.
+2. Start recording, then scroll to the end. The console sticks and collapses. Tab and Shift+Tab through the controls below it, and none is covered.
+3. Press Space on **Pause**. Elapsed counts each second while Captured audio holds. Resume, then Stop. Focus returns to **Enable microphone**, and the journal shows the manual pause with a matching gap.
+4. Repeat recording at 360 × 440 and at 200% zoom with the long titles. Stop is visible without scrolling, and the document does not scroll sideways.
+5. Restart with `TRACEMATE_RECORDER_MUTE_MODE=strict`. Recording pauses with the mute status not confirmed. Reach the notice by keyboard with the console stuck, select **I’m unmuted, record anyway**, then **End override**.
+6. Select **System default** and mute the input with the [macOS control](../apps/desktop/tests/native/macos-input-mute.swift) or the [Windows control](../apps/desktop/tests/native/windows-input-mute.cs), as in [Run on macOS and Windows](#run-on-macos-and-windows). Recording pauses and names the check, then resumes after unmute. Restore the input and confirm it.
+7. Reset the proxy's connections for less than the 2.5 s lease. The console shows **Reconnecting**, then **Recording**. Drop it for longer. **Recording unavailable** appears once with a next step, and focus stays on the main button.
+8. Withdraw consent while recording, then start again and reset the participant's password with the API's reset command. Capture stops each time, and the app returns to sign-in after the reset.
+9. As the leader, open **Live status** at 900 × 640, 1280 × 820, 360 × 440 and 200% zoom. Rows match their state, and the table fits 900 × 640. Stop the proxy. The page goes stale and keeps the rows. At 360 × 440, focus the table and scroll it with the arrow keys. The name column stays in view.
+10. Run a screen-reader pass of the console, the sticky collapse and the table when available.
+
+FE-07 changes renderer code that drives recording, the microphone, Smart Mute and upload, so the [temporary local verification policy](development/GIT_WORKFLOW.md#temporary-local-verification-while-hosted-ci-is-unavailable) treats it as platform-sensitive. Record the baseline, package, acceptance runner and visual evidence for macOS and Windows. [FE-07 record](design/FE-07-LIVE-RECORDING.md)
+
 ## Desktop sign-in and join manual check
 
 Routine CI exercises the desktop account service, IPC checks and screens with a scripted API. Run this check against a real local API before reporting the Electron flow as verified. Record the OS version, TraceMate revision and date. Prerequisites: `npm run infra:up`, `npm run db:migrate` and a graphical desktop session.
@@ -168,7 +226,7 @@ Routine CI exercises the microphone picker with fake devices, Web Audio and perm
 3. Speak at a normal level. The bar moves with speech and falls back between words. The white peak marker holds briefly, then falls. Silence leaves the bar low but not stuck.
 4. Choose the headset, close the app and start it again. The headset is selected.
 5. Unplug the headset. The list drops it within a few seconds and the panel names the disconnected device and switches to the system default. Plug it back in. The panel returns to the headset.
-6. Mute the input in OS sound settings or with a hardware switch. The hint reads **No signal. The input is digitally silent.** when the device delivers exact zeros. Some devices deliver low noise instead. Record which.
+6. Mute the input in OS sound settings or with a hardware switch. The hint reads **No signal. The input is digitally silent.** when the device delivers exact zeros for 1.5 s (FE-07). Some devices deliver low noise instead. Record which.
 7. Block access. On macOS, turn TraceMate (or Electron in development) off under **Privacy & Security → Microphone** and restart. On Windows, turn off **Settings → Privacy & security → Microphone → Microphone access**. The panel shows **Microphone blocked**. **Open Settings** opens that settings page. Restore access and select **Check Again**.
 8. Disconnect every microphone, or disable them in the OS. The panel shows **No microphone**. Reconnect one and confirm it opens.
 
@@ -651,7 +709,7 @@ http
 1. In PowerShell run `$env:TRACEMATE_RECORDER_MUTE_MODE = "strict"; npm run dev:desktop`. Sign in, join a meeting, grant consent, enable the microphone and select **Start recording**.
 2. Expected: a short **Checking whether your microphone is muted** line may appear for under 3 seconds with no warning. Then a notice says **Recording is paused: TraceMate cannot tell if you are muted**, lists the meeting app check as not available, and offers **I'm unmuted, record anyway** and **Stay paused**. The status reads **Recording paused**. No chunks are saved while paused.
 3. Select **I'm unmuted, record anyway**. Expected: the status returns to **Recording** after the fresh consent check, the notice becomes **Override on** with **End override**, focus lands on **End override**, and chunks start saving again.
-4. Mute the microphone in Windows Sound settings. Expected: recording pauses at once with **Smart Mute detected a muted microphone**, the override ends and no override button appears while muted. Unmute: recording stays paused and the notice returns, because the override ended.
+4. Mute the microphone in Windows Sound settings. Expected: recording pauses at once with **Smart Mute found your microphone muted** (**Smart Mute detected a muted microphone** before FE-07), the override ends and no override button appears while muted. Unmute: recording stays paused and the notice returns, because the override ended.
 5. Repeat step 3, then select **End override**, then use **Pause**, **Resume**, **Stop recording** and a restart of the app. Expected: each ends the override, Strict pauses again and a restarted app starts with no override.
 6. Stop the recording, close the app and inspect the journal with `node -e "const {DatabaseSync}=require('node:sqlite');const db=new DatabaseSync(process.argv[1],{readOnly:true});console.log(db.prepare('SELECT event,mode,checks,end_reason FROM recording_overrides ORDER BY session_id,sequence').all())" "$env:APPDATA\TraceMate\recordings\v1\journal.sqlite"` (adjust the user data path). Expected: a start and an end row per override, with detector IDs, bases and end reasons and no control text.
 7. Start with `$env:TRACEMATE_RECORDER_MUTE_MODE = "default"`. Expected: recording continues and the notice **Recording continues while some checks are unavailable** names the unknown checks. No override button appears.
@@ -718,7 +776,7 @@ Run on Windows and macOS, in Chrome and Edge, with a Google account that can hos
 1. Build with `npm run build -w @tracemate/browser-extension`. Open `chrome://extensions` or `edge://extensions`, turn on developer mode, choose **Load unpacked** and select `apps/browser-extension/dist`. Expected: the ID is `afjhkjapjeflbcfoeenlphbccleeloph`.
 2. Start TraceMate with `TRACEMATE_RECORDER_MUTE_MODE=strict` and `TRACEMATE_EXTENSION_DIAGNOSTICS=1`. Join a live TraceMate meeting, choose **Google Meet**, agree to recording and select **Copy pairing code**. Paste it into the extension popup within one minute. Expected: the popup says **Connected to TraceMate on this computer.** and the app says **Extension connected**.
 3. Join the Meet call in that browser, enable the microphone in TraceMate and start recording. Expected: **Mute checks** shows **Google Meet in the browser** as **Unmuted** with Meet's button text.
-4. Mute and unmute in Meet with the button and with Ctrl+D. Expected: recording pauses within about half a second with **Smart Mute detected a muted microphone** and resumes after unmute. The button text changes with the state.
+4. Mute and unmute in Meet with the button and with Ctrl+D. Expected: recording pauses within about half a second with **Smart Mute found your microphone muted (Google Meet in the browser)** (**Smart Mute detected a muted microphone** before FE-07) and resumes after unmute. The button text changes with the state.
 5. As the host, use **Mute everyone** or mute the other participant. Expected: the check does not change.
 6. Close the Meet tab, then reopen it and disable the extension in the extensions page. Expected: each time the check becomes **Unknown** and Strict pauses with the notice. Leaving it unknown never resumes recording by itself.
 7. On any other HTTPS page, run `fetch('http://127.0.0.1:47615/v1/messages', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })` in the developer console. Expected: the request fails, the app log shows `rejected` with `preflight`, and recording state does not change.
@@ -1094,17 +1152,17 @@ Written for Windows PowerShell 5.1. They reuse the [recorder presence](#recorder
    | Action                                                                             | Expect in the leader's Live status (within about 5 s)                                                                                                                        |
    | ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
    | Member joined and granted, nothing enabled; `other` joined                         | `member` and `other`: **Not reported yet**, counts —, Last report Never. Consent Granted and Pending                                                                         |
-   | Enable microphone                                                                  | `member`: **Idle**, mute mode Default, 0 / 0 / 0                                                                                                                             |
+   | Enable microphone                                                                  | `member`: **Idle**, **Default mode** below it, 0 / 0 / 0                                                                                                                     |
    | Start recording and speak                                                          | **Recording**, saved rises every 5 s. Waiting rises too, because the Windows API has no audio storage                                                                        |
    | Pause                                                                              | **Paused**, no reason text (Task 3.9)                                                                                                                                        |
    | Resume                                                                             | **Recording**                                                                                                                                                                |
    | System mute (`& $control console mute`, see Recorder presence step 6), then unmute | **Paused · Muted** (Task 3.9), then **Recording**                                                                                                                            |
-   | Stop recording                                                                     | **Idle** at once, then **No signal** about 20 s later with the counts marked (last known), and the tooltip "No report in 20 s"                                               |
+   | Stop recording                                                                     | **Idle** at once, then **No signal** about 20 s later with the counts marked **Last known**, and the tooltip "No report in 20 s"                                             |
    | Start again, then close the member app                                             | **No signal** about 20 s after closing                                                                                                                                       |
    | Stop the API for 30 s (Ctrl+C in window 1), then `npm run dev:api`                 | The panel keeps the rows and says "Cannot reach the server. Showing what was known at …" with **Last updated … (stale)**, then **Updated …** within 5 s of the API returning |
    | `Call PATCH "/api/v1/meetings/$M" $LT @{ status = "ended" }`                       | "This meeting has ended. Live status has stopped updating." and no further participant reads in the API log                                                                  |
 
-   The summary line counts each state and shows **Waiting uploads across reporting laptops** with "From the latest heartbeats, not a final count".
+   The count strip shows each state (the summary line before FE-07), and the summary shows **Waiting uploads across reporting laptops** with "From the latest heartbeats, not a final count".
 
 5. **Member cannot see it.** Start a new live meeting from window 2 (the first block of Recorder presence step 6 again). In the leader app, select **Sign out** and sign in as `member$stamp@example.test`. **Expect:** the live meeting shows **Join** and no **Live status**.
 6. **Upload counts moving.** Uploaded counts rise only against an API with audio storage, which the Windows dev API does not have. Run steps 3 and 4 against the [leader-hosted deployment](development/DEPLOYMENT.md) or the [two-laptop setup](development/TWO_LAPTOP_ACCEPTANCE.md). **Expect:** uploaded rises with saved. Disabling Wi-Fi on the member laptop makes waiting rise (and the member's own panel show **Offline** with a next step), and the counts drain after it returns. The member's upload panel shows **All uploaded** once waiting is 0.

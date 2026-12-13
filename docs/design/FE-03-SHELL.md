@@ -26,6 +26,8 @@ The page contents are the same components as before. Legacy colors in [the appli
 
 [FE-06](FE-06-MEETINGS-CONSENT.md) opens every meeting, not only live ones, in the same Meeting room destination. The guard is unchanged.
 
+[FE-07](FE-07-LIVE-RECORDING.md) redesigns the recorder inside that room. It still reports its phase to the shell, so the guard is unchanged.
+
 ## Recording protection
 
 Leaving the meeting room unmounts the recorder, and the recorder stops capture when it unmounts. Before FE-03, the only exit was **← project name**. The shell adds sidebar items and breadcrumbs, so it now guards every exit:
