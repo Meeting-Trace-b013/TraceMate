@@ -36,73 +36,104 @@ Authorized maintainers merge pull requests manually. Resolve any open review con
 
 ## Temporary local verification while hosted CI is unavailable
 
-**In force since 13 December 2026.** The organization's free GitHub Actions minutes are used up, so **TraceMate CI** cannot run. Until hosted CI is restored, local verification replaces it as the merge gate for pull requests to `dev` and `main`. Every other rule in this document still applies. The policy ends as described in [Restore hosted CI](#restore-hosted-ci).
+The organization's free GitHub Actions minutes are used up, so **TraceMate CI** cannot run. Until the quota resets, this section replaces the hosted CI requirement for pull requests to `dev` and `main`. Every other rule in this document still applies.
+
+### Adoption and scope
+
+- **Effective date.** The policy takes effect when the pull request that adds it is merged into `dev`. That pull request is the first one merged under these rules: it carries its own local evidence and a maintainer's merge authorization, which name the adopting maintainer. The changelog records the date.
+- **Open pull requests.** Pull requests open on the effective date, and any opened later, follow this section. Evidence collected before that date counts if it is for the current head commit and records every check that this section requires.
+- **Earlier merges.** The pull requests merged into `dev` between the last hosted run (8 December 2026) and the effective date are not reopened. Their own records state what was checked. When hosted CI returns, the checks under [Restore hosted CI](#restore-hosted-ci) cover them along with the deferred items.
+- **End.** The policy ends as described in [Restore hosted CI](#restore-hosted-ci). It never applies while **TraceMate CI** can run.
 
 ### What stays the same
 
-- Keep `.github/workflows/` and `scripts/ci/` as they are. Do not delete, disable, rename or weaken a workflow, job or step to work around the quota. A change to a CI definition still selects every check and should wait for hosted CI unless it is urgent.
-- Do not enable paid Actions usage. Do not add a payment method for Actions, raise the Actions spending limit above $0, switch to larger runners or start the **CI full cross-platform** workflow while the quota is exhausted.
-- A missing, queued, cancelled or billing-failed GitHub Actions check never counts as passed. Report it as **Blocked: hosted CI unavailable**.
+- Keep `.github/workflows/` and `scripts/ci/` as they are. Do not delete, disable, rename or weaken a workflow, job or step to work around the quota. A change to a CI definition should wait for hosted CI unless it is urgent.
+- Keep the Actions spending limit at $0. Do not add a payment method for Actions, use larger runners or start the **CI full cross-platform** workflow while the quota is exhausted.
+- A missing, queued, cancelled or billing-failed GitHub Actions check never counts as passed.
 
-### Run the checks locally
+### Decide the scope
 
-Run the checks on the **latest commit of the pull request**, in a clean checkout of that commit (a fresh clone or `git worktree add --detach <dir> <sha>`). A clean checkout keeps Git-ignored local tool files out of lint and formatting. The commit must already contain the current `origin/dev`. Check with `git merge-base --is-ancestor origin/dev <sha>`, and if `dev` has moved, merge it into the branch first as in [Handle conflicts and reviews](#handle-conflicts-and-reviews). Hosted CI tested the pull request merged with its base, and this step keeps that guarantee.
+Run the checks on the **latest commit of the pull request**, in a clean checkout of that commit (a fresh clone or `git worktree add --detach <dir> <sha>`). A clean checkout keeps Git-ignored local tool files out of lint and formatting. The commit must already contain the current `origin/dev`. Check this with `git merge-base --is-ancestor origin/dev <sha>`. If `dev` has moved, merge it into the branch first, as in [Handle conflicts and reviews](#handle-conflicts-and-reviews). A new commit, including a merge from `dev`, makes earlier evidence stale.
 
-Select the required checks with the same classifier as CI, and copy its output into the evidence:
+Start from the classifier that CI uses, and record its output:
 
 ```sh
 git diff --name-only origin/dev...<sha> | node scripts/ci/changed-areas.mjs
 ```
 
-| Selection                    | Required local checks                                                                                                                                                                                                                                                                                                         |
-| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Always                       | `npm ci`, `npm run lint`, `npm run format:check`, `npm run typecheck`, `npm test` and `npm run build`                                                                                                                                                                                                                         |
-| `database=true`              | `npm run test:db` against disposable PostgreSQL and Redis on macOS or Linux, using a separate Compose project, never your development database. On Windows, `recordings.integration.ts` cannot run (see [Recorder presence](../TEST_STRATEGY.md#recorder-presence-task-33)), so a Windows-only run leaves this check Blocked. |
-| `deployment=true`            | The server deployment and recovery checks, run through the [acceptance runner](TWO_LAPTOP_ACCEPTANCE.md#local-automated-runs) or by following the `deployment` job in [`ci.yml`](../../.github/workflows/ci.yml)                                                                                                              |
-| `platforms=true`             | On **both** macOS and Windows: `npm test`, `npm run build`, `npm run test:package -w @tracemate/desktop`, and the acceptance runner's Electron UI and synthetic capture check. A visible renderer change also needs the [Electron visual verification](../design/VISUAL_VERIFICATION.md).                                     |
-| `worker=true`                | In each changed worker under `services/`: `ruff check .`, `ruff format --check .`, `python -m pytest` and the scoring commands from `ci.yml`. `worker_platforms=true` repeats them on macOS and Windows.                                                                                                                      |
-| `full=true`, or a PR to main | The [acceptance runner](TWO_LAPTOP_ACCEPTANCE.md#local-automated-runs) with `--local` (or `-Local`) on both macOS and Windows                                                                                                                                                                                                 |
+For desktop changes (`platforms=true`), classify the change into one of the three tiers below. Use the highest tier that any changed file or behavior reaches. If in doubt, choose the higher tier. The author proposes the tier in the evidence, and the maintainer confirms it when authorizing the merge.
 
-The acceptance runner (`./scripts/acceptance/run-macos.sh` or `scripts\acceptance\run-windows.ps1`) covers the always-run checks, PostgreSQL, deployment, the Electron package and UI checks and both workers in one run. It writes `report.json` with the revision, the dirty state and each exit code, so use it where Docker is available. Also run any manual or hardware check that the [test strategy](../TEST_STRATEGY.md) names for the change, exactly as before.
+| Desktop tier             | What it covers                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Platform-sensitive**   | **Main process and IPC:** `apps/desktop/src/main/`, `src/preload/`, `src/bridge.ts`, the IPC types in `src/*.ts` and `src/renderer/types/window.d.ts`. **Recording and Smart Mute:** `src/renderer/audio/`, the renderer hooks and components that drive the recorder, microphone, mute, upload or browser extension, and shared package code they use (audio, FLAC, chunk or manifest formats). **Behavior:** any change to when capture starts, pauses, resumes or stops, wherever the code lives, for example a navigation or sign-out path that unmounts the recorder. **Native and packaging:** `apps/desktop/native/`, `apps/desktop/package.json`, `electron.vite.config.mts`, `scripts/check-recording-package.mjs` and root dependency or toolchain changes. |
+| **Renderer visual**      | Visible renderer changes that do not reach the tier above, such as pages, the shell, `ui/` primitives, styles and copy                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| **Renderer, not visual** | Other renderer code that neither changes what is shown nor reaches the tier above                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 
-A new commit makes earlier evidence stale, including a merge from `dev`. Rerun the selected checks on the new commit.
+### Required checks
+
+| Scope                                   | Required before merging                                                                                                                                                                                                                                                                                            |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Every pull request                      | The baseline on one platform: `npm ci`, `npm run lint`, `npm run format:check`, `npm run typecheck`, `npm test` and `npm run build`                                                                                                                                                                                |
+| `database=true`                         | `npm run test:db` against disposable PostgreSQL and Redis on macOS or Linux, using a separate Compose project and never your development database. On Windows, `recordings.integration.ts` cannot run (see [Recorder presence](../TEST_STRATEGY.md#recorder-presence-task-33)).                                    |
+| `deployment=true`                       | The deployment and recovery checks, through the [acceptance runner](TWO_LAPTOP_ACCEPTANCE.md#local-automated-runs) or by following the `deployment` job in [`ci.yml`](../../.github/workflows/ci.yml)                                                                                                              |
+| `worker=true`                           | In each changed worker under `services/`: `ruff check .`, `ruff format --check .`, `python -m pytest` and the scoring commands from `ci.yml`                                                                                                                                                                       |
+| Desktop, platform-sensitive             | On **both macOS and Windows**: `npm test`, `npm run build`, `npm run test:package -w @tracemate/desktop`, the acceptance runner's Electron UI and synthetic capture check, and the manual or hardware checks that the [test strategy](../TEST_STRATEGY.md) names for the change. Neither platform can be deferred. |
+| Desktop, renderer visual                | On one available supported platform (macOS or Windows): `npm run test:package -w @tracemate/desktop`, the acceptance runner's Electron UI check and the [Electron visual verification](../design/VISUAL_VERIFICATION.md) of every changed surface. The same checks on the other platform are **Deferred**.         |
+| Desktop, renderer not visual            | On one available supported platform: `npm run test:package -w @tracemate/desktop` and the acceptance runner's Electron UI check. The other platform is **Deferred**.                                                                                                                                               |
+| `full=true` or a pull request to `main` | The acceptance runner with `--local` (or `-Local`) on both macOS and Windows                                                                                                                                                                                                                                       |
+
+The acceptance runner (`./scripts/acceptance/run-macos.sh` or `scripts\acceptance\run-windows.ps1`) covers the baseline, PostgreSQL, deployment, the Electron package and UI checks and both workers in one run, and writes `report.json` with the revision and each exit code. Use it where Docker is available.
 
 ### Record the results
 
-Post the evidence as a pull request comment titled **Local verification** for the exact commit, and link it from the PR description. Give each check one of four results:
+Post the evidence as a pull request comment titled **Local verification** for the exact commit, and link it from the PR description. Give every check one of five results. Only **Passed** means the check ran and succeeded.
 
-| Result      | Meaning                                                                                                                          |
-| ----------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| **Passed**  | Ran on this commit and exited 0. Give the test counts, including skipped tests and why they skip.                                |
-| **Failed**  | Ran and exited non-zero. Give the failing step and cause and whether the change caused it.                                       |
-| **Skipped** | Not required, because the classifier did not select it. A selected check cannot be skipped.                                      |
-| **Blocked** | Required but could not run. Name the missing prerequisite, such as a Windows machine, Docker or hosted CI. Never call it passed. |
+| Result       | Meaning                                                                                                                                                                 |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Passed**   | Ran on this commit and exited 0. Give the counts, including skipped tests and why they skip.                                                                            |
+| **Failed**   | Ran and did not succeed. Give the step, the cause and whether this change caused it.                                                                                    |
+| **Skipped**  | Not required for this scope. A required check cannot be skipped.                                                                                                        |
+| **Deferred** | Not run, and this section allows it to wait: hosted CI, the second platform for renderer-only desktop changes, and manual checks the task record already lists as open. |
+| **Blocked**  | Required for this merge but could not run. Name the missing prerequisite, such as a Windows machine or Docker.                                                          |
+
+List every **Deferred** item under **Deferred verification** in the comment, with what has to run, on which platform and when, for example "when a Windows machine is available" or "when hosted CI returns". Copy the list into the task's verification record (its test strategy or design record) before the merge, so it stays visible after the pull request closes. A deferred check is not passed. The traceability matrix and the thesis must not report as **Verified** any scope that depends on it.
 
 ```md
 ### Local verification
 
 Commit: <full sha> · contains origin/dev <sha>: yes · clean checkout: yes
-Selection: database=… deployment=… platforms=… worker=… full=…
+Selection: database=… deployment=… platforms=… worker=… full=… · desktop tier: …
 Environment: <OS and version, Node, npm, Docker, Python> · run by <name> on <date>
 
-| Check                           | Platform | Result  | Evidence                       |
-| ------------------------------- | -------- | ------- | ------------------------------ |
-| Hosted CI (TraceMate CI)        | GitHub   | Blocked | Actions quota exhausted        |
-| npm ci, lint, format, typecheck | macOS    | Passed  | exit 0                         |
-| npm test                        | macOS    | Passed  | 1,657 passed, 10 skipped (Win) |
-| …                               |          |         |                                |
+| Check                    | Platform | Result   | Evidence                       |
+| ------------------------ | -------- | -------- | ------------------------------ |
+| Hosted CI (TraceMate CI) | GitHub   | Deferred | Actions quota exhausted        |
+| Baseline                 | macOS    | Passed   | 1,657 passed, 10 skipped (Win) |
+| …                        |          |          |                                |
+
+#### Deferred verification
+
+- <check>, <platform>, <when it will run>
 ```
 
-Keep logs, `report.json` and Electron profiles outside Git. Remove passwords, tokens, signing keys and personal data from anything you paste.
+Keep logs, `report.json`, screenshots that are not baselines, and Electron profiles outside Git. Remove passwords, tokens, signing keys and personal data from anything you paste.
 
 ### Merge
 
-A maintainer merges manually, and only when all of the following hold:
+Every merge needs a maintainer's manual authorization. Before merging, the maintainer posts a comment that names the head commit, confirms the desktop tier and acknowledges every Deferred item:
+
+```md
+Merge authorized at <sha> under the temporary local verification policy.
+Tier: <tier>. Deferred items acknowledged: <list or none>.
+```
+
+A maintainer authorizes the merge only when all of the following hold:
 
 1. The **Local verification** comment is for the current head commit, which contains the current `origin/dev`.
-2. Every required check **Passed**. A **Failed** or **Blocked** required check blocks the merge, even when the cause seems unrelated. A failure in a check that was not required is still reported, but it does not block.
-3. A maintainer who is not the author has reviewed the evidence and submitted a GitHub **Approve** review on the current head commit. An approval of an earlier commit does not count. This applies to `dev` too, where approval is otherwise optional. `main` keeps its existing approval rule as well.
-4. Review conversations are resolved, and GitHub reports the pull request as mergeable.
+2. Every required check **Passed**. A **Failed** or **Blocked** required check blocks the merge. A failure in a check that was not required is still reported, but does not block.
+3. Every **Deferred** item is listed in the comment and in the task's verification record.
+4. Approval follows the normal rules. For `dev`, teammate approval is encouraged and optional. For `main`, at least one teammate with write access must approve the current changes.
+5. Review conversations are resolved, and GitHub reports the pull request as mergeable.
 
 Never enable auto-merge, and keep the existing merge methods.
 
@@ -111,8 +142,8 @@ Never enable auto-merge, and keep the existing merge methods.
 The free Actions quota resets at the start of each GitHub billing cycle. When it does, or when the organization gets free minutes another way:
 
 1. A maintainer confirms that Actions can run without charges (spending limit still $0, no paid runners) and enables Actions for the repository if it was disabled.
-2. Push or reopen an open pull request and confirm that **TraceMate CI** runs and passes.
-3. From then on, the normal rules apply. An open pull request needs **TraceMate CI** to pass on its head commit before it merges, and local evidence no longer replaces it. Pull requests already merged under this policy are not re-run.
+2. Push or reopen an open pull request and confirm that **TraceMate CI** runs and passes. From then on, the normal rules apply. An open pull request needs **TraceMate CI** to pass on its head commit before it merges, and local evidence no longer replaces it.
+3. Run the deferred items. If the remaining free minutes allow it, run **CI full cross-platform** on `dev` once. Windows minutes count double and macOS minutes ten times on private repositories, so check the remaining quota first. Otherwise, run the deferred platform checks locally. Record the results in each task's verification record.
 4. Open a documentation pull request that marks this section as ended (with the date) and adds a changelog entry.
 
 ## First-time GitHub setup
