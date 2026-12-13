@@ -743,7 +743,8 @@ paths:
       description:
         Append an explicit grant, decline or withdrawal against the notice
         version and update the participant’s current consent state atomically.
-        Stale notices conflict. Grants and declines require a live meeting.
+        A grant for the notice version the current grant already covers appends
+        nothing and returns that existing record. Stale notices conflict. Grants and declines require a live meeting.
         A withdrawal remains effective for the attendance record and can be
         delivered after the meeting ends. A replay returns the original
         historical decision. Future capture and upload services must check

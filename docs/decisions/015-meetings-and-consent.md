@@ -18,6 +18,8 @@ Attendance begins with pending consent. The API serves the exact versioned notic
 
 Grants and declines require a live meeting. Withdrawal can be recorded after the meeting ends so a delayed delivery can still revoke the grant. Once withdrawn, the record stays withdrawn. A future re-grant protocol must distinguish deliberate new consent from a delayed grant. Neither attendance nor an earlier grant replay supplies current consent.
 
+Accepting the same notice version again while the grant is current keeps that grant and returns it (Task 3.22). No event is appended, so recordings made under it stay bound to current consent. A newer notice version, or an agreement after a decline, appends a new grant. [ADR 030](030-processing-jobs.md#accepting-the-notice-again-task-322) records what happens to earlier recordings then.
+
 The first notice describes optional local-microphone capture, upload, authorized project use and withdrawal. The migration seeds its text. Deploy a new text version by inserting a new notice and updating the API's active version. The database preserves the old text and decision rows.
 
 The own-attendance read uses the existing `meetings.join` capability and exposes only the caller's attendance. It returns meeting status with a null participant before attendance exists. Desktop microphone authorization uses that read without creating attendance or changing consent.

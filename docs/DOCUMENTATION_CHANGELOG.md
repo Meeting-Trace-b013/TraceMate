@@ -1,5 +1,9 @@
 # Documentation change history
 
+## 2026-12-13 · Task 3.22 accepting the notice again
+
+Accepting the same notice version while the grant is current now returns that grant and adds no consent record, so earlier sealed recordings stay complete for [FR-011](requirements/SRS.md#fr-011). The request and response shapes and requirement wording are unchanged. A newer notice version, a decline followed by an agreement and a stored offline decline behave as before and are listed as open. Updated [ADR 030](decisions/030-processing-jobs.md#accepting-the-notice-again-task-322), [ADR 015](decisions/015-meetings-and-consent.md), the OpenAPI description, the contract notes, the [test strategy](TEST_STRATEGY.md#accepting-the-notice-again-task-322) and the [traceability matrix](requirements/TRACEABILITY.md).
+
 ## 2026-12-13 · FE-05 projects and members
 
 Redesigned the desktop project list and meeting workspace, added the project roster and owner controls, and exposed speech language, summary language and vocabulary through five typed desktop methods. Updated the design record, test strategy, requirements evidence, API client notes and thesis implementation. Windows verification and hosted CI are outstanding. [FE-05 record](design/FE-05-PROJECTS-MEMBERS.md)
