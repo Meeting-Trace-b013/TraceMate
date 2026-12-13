@@ -1,4 +1,10 @@
-import { useState, type FormEvent } from 'react';
+import {
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+} from 'react';
 import type { AuthController } from '../auth/auth-controller';
 import {
   hasErrors,
@@ -7,10 +13,19 @@ import {
   type FieldErrors,
   type RegisterFields,
 } from '../auth/validation';
-import { ConnectionPanel } from '../components/ConnectionPanel';
 import { useBackendConnection } from '../hooks/useBackendConnection';
+import { connectionSummary } from '../shell/WorkspaceConnection';
+import {
+  Button,
+  FormField,
+  Icon,
+  IconButton,
+  Input,
+  StatusIndicator,
+} from '../ui';
 
 type Mode = 'sign-in' | 'register';
+type Field = keyof RegisterFields;
 
 const emptyFields: RegisterFields = {
   displayName: '',
@@ -19,13 +34,32 @@ const emptyFields: RegisterFields = {
   confirmPassword: '',
 };
 
-function FieldError({ id, message }: { id: string; message?: string }) {
-  return message ? (
-    <p className="field-error" id={id}>
-      {message}
-    </p>
-  ) : null;
-}
+/** The order a person reads the fields in, so the first error gets focus. */
+const fieldOrder: Field[] = [
+  'displayName',
+  'email',
+  'password',
+  'confirmPassword',
+];
+
+const copy = {
+  'sign-in': {
+    title: 'Sign in to TraceMate',
+    lead: 'Continue to your projects and meetings.',
+    submit: 'Sign in',
+    busy: 'Signing in…',
+    switchPrompt: 'New to TraceMate?',
+    switchAction: 'Create an account',
+  },
+  register: {
+    title: 'Create your account',
+    lead: 'Project owners add you to their projects by this email address.',
+    submit: 'Create account',
+    busy: 'Creating account…',
+    switchPrompt: 'Already have an account?',
+    switchAction: 'Sign in',
+  },
+} as const;
 
 export function SignInPage({
   controller,
@@ -36,21 +70,50 @@ export function SignInPage({
 }) {
   const [mode, setMode] = useState<Mode>('sign-in');
   const [fields, setFields] = useState<RegisterFields>(emptyFields);
-  const [errors, setErrors] = useState<FieldErrors<keyof RegisterFields>>({});
+  const [errors, setErrors] = useState<FieldErrors<Field>>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [passwordVisible, setPasswordVisible] = useState(false);
+  const [capsLock, setCapsLock] = useState(false);
   const { connection, retry } = useBackendConnection();
+  const server = connectionSummary(connection);
+
+  // Enter can submit again before React re-renders with `busy`.
+  const submitting = useRef(false);
+  const inputs = useRef<Partial<Record<Field, HTMLInputElement | null>>>({});
+  const heading = useRef<HTMLHeadingElement>(null);
+  const focusHeading = useRef(false);
 
   const registering = mode === 'register';
+  const text = copy[mode];
 
-  function update(field: keyof RegisterFields, value: string): void {
+  useLayoutEffect(() => {
+    if (!focusHeading.current) return;
+    focusHeading.current = false;
+    heading.current?.focus();
+  }, [mode]);
+
+  function focusField(field: Field): void {
+    inputs.current[field]?.focus();
+  }
+
+  function update(field: Field, value: string): void {
     setFields((previous) => ({ ...previous, [field]: value }));
+    // An edited field is no longer known to be wrong.
+    setErrors((previous) => {
+      if (!previous[field]) return previous;
+      const next = { ...previous };
+      delete next[field];
+      return next;
+    });
   }
 
   function switchMode(next: Mode): void {
+    focusHeading.current = true;
     setMode(next);
     setErrors({});
     setFormError(null);
+    setPasswordVisible(false);
     setFields((previous) => ({
       ...previous,
       password: '',
@@ -58,133 +121,244 @@ export function SignInPage({
     }));
   }
 
+  function trackCapsLock(event: KeyboardEvent<HTMLInputElement>): void {
+    setCapsLock(event.getModifierState('CapsLock'));
+  }
+
   async function submit(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
-    const found = registering
+    if (submitting.current) return;
+    const found: FieldErrors<Field> = registering
       ? validateRegister(fields)
       : validateSignIn(fields);
     setErrors(found);
     setFormError(null);
-    if (hasErrors(found)) return;
+    if (hasErrors(found)) {
+      const first = fieldOrder.find((field) => found[field]);
+      if (first) focusField(first);
+      return;
+    }
 
+    submitting.current = true;
     setBusy(true);
+    setPasswordVisible(false);
     const email = fields.email.trim();
-    const result = registering
-      ? await controller.register({
-          email,
-          password: fields.password,
-          displayName: fields.displayName.trim(),
-        })
-      : await controller.signIn({ email, password: fields.password });
-    setBusy(false);
-    if (!result.ok) {
-      setFormError(result.error.message);
-      if (
-        result.error.kind === 'server-unavailable' ||
-        result.error.kind === 'network'
-      ) {
-        retry();
-      }
+    let result: Awaited<ReturnType<AuthController['signIn']>>;
+    try {
+      result = registering
+        ? await controller.register({
+            email,
+            password: fields.password,
+            displayName: fields.displayName.trim(),
+          })
+        : await controller.signIn({ email, password: fields.password });
+    } catch {
+      // The bridge failed outright; keep the form usable.
+      result = {
+        ok: false,
+        error: {
+          kind: 'configuration',
+          message: 'TraceMate could not complete the request. Try again.',
+        },
+      };
+    } finally {
+      submitting.current = false;
+      setBusy(false);
+    }
+    if (result.ok) return;
+
+    const { error } = result;
+    if (error.kind === 'invalid-credentials') {
+      // Keep the email, clear the rejected password and put the cursor there.
+      setFields((previous) => ({ ...previous, password: '' }));
+      setFormError(error.message);
+      focusField('password');
+      return;
+    }
+    if (error.kind === 'email-in-use') {
+      setErrors({ email: error.message });
+      focusField('email');
+      return;
+    }
+    // Main's messages already say what happened and what to do next.
+    setFormError(error.message);
+    if (error.kind === 'server-unavailable' || error.kind === 'network') {
+      retry();
     }
   }
 
-  const describedBy = (field: keyof RegisterFields) =>
-    errors[field] ? `${field}-error` : undefined;
+  function control(field: Field) {
+    return {
+      ref: (element: HTMLInputElement | null) => {
+        inputs.current[field] = element;
+      },
+      value: fields[field],
+      readOnly: busy,
+      onChange: (event: { target: HTMLInputElement }) =>
+        update(field, event.target.value),
+    };
+  }
+
+  const passwordIds = registering
+    ? 'auth-password auth-confirm-password'
+    : 'auth-password';
+  const passwordType = passwordVisible ? 'text' : 'password';
 
   return (
-    <div className="auth-layout">
-      <section className="panel auth" aria-labelledby="auth-title">
-        <h2 id="auth-title">
-          {registering ? 'Create your account' : 'Sign in to TraceMate'}
-        </h2>
-        {notice && (
-          <p className="notice" role="status">
-            {notice}
-          </p>
-        )}
-        <form
-          className="form"
-          onSubmit={(event) => void submit(event)}
-          noValidate
-        >
-          {registering && (
-            <label className="field">
-              <span>Name</span>
-              <input
+    <section className="auth" aria-labelledby="auth-title">
+      <header className="auth-heading">
+        <h1 id="auth-title" ref={heading} tabIndex={-1}>
+          {text.title}
+        </h1>
+        <p>{text.lead}</p>
+      </header>
+
+      {notice && (
+        <p className="auth-notice" role="status">
+          <Icon name="alert" />
+          <span>{notice}</span>
+        </p>
+      )}
+
+      <form
+        className="auth-form"
+        onSubmit={(event) => void submit(event)}
+        aria-describedby={formError ? 'auth-error' : undefined}
+        noValidate
+      >
+        {registering && (
+          <FormField id="auth-name" label="Name" error={errors.displayName}>
+            {(props) => (
+              <Input
+                {...props}
+                {...control('displayName')}
+                name="name"
                 type="text"
                 autoComplete="name"
-                value={fields.displayName}
-                onChange={(event) => update('displayName', event.target.value)}
-                aria-invalid={Boolean(errors.displayName)}
-                aria-describedby={describedBy('displayName')}
               />
-              <FieldError id="displayName-error" message={errors.displayName} />
-            </label>
-          )}
-          <label className="field">
-            <span>Email</span>
-            <input
+            )}
+          </FormField>
+        )}
+
+        <FormField id="auth-email" label="Email" error={errors.email}>
+          {(props) => (
+            <Input
+              {...props}
+              {...control('email')}
+              name="email"
               type="email"
-              autoComplete="email"
-              value={fields.email}
-              onChange={(event) => update('email', event.target.value)}
-              aria-invalid={Boolean(errors.email)}
-              aria-describedby={describedBy('email')}
+              inputMode="email"
+              autoComplete={registering ? 'email' : 'username'}
+              autoCapitalize="off"
+              spellCheck={false}
             />
-            <FieldError id="email-error" message={errors.email} />
-          </label>
-          <label className="field">
-            <span>Password</span>
-            <input
-              type="password"
-              autoComplete={registering ? 'new-password' : 'current-password'}
-              value={fields.password}
-              onChange={(event) => update('password', event.target.value)}
-              aria-invalid={Boolean(errors.password)}
-              aria-describedby={describedBy('password')}
-            />
-            <FieldError id="password-error" message={errors.password} />
-          </label>
-          {registering && (
-            <label className="field">
-              <span>Confirm password</span>
-              <input
-                type="password"
-                autoComplete="new-password"
-                value={fields.confirmPassword}
-                onChange={(event) =>
-                  update('confirmPassword', event.target.value)
-                }
-                aria-invalid={Boolean(errors.confirmPassword)}
-                aria-describedby={describedBy('confirmPassword')}
-              />
-              <FieldError
-                id="confirmPassword-error"
-                message={errors.confirmPassword}
-              />
-            </label>
           )}
-          {formError && (
-            <p className="form-error" role="alert">
-              {formError}
-            </p>
+        </FormField>
+
+        <FormField
+          id="auth-password"
+          label="Password"
+          description={
+            [
+              registering && 'Use at least 12 characters.',
+              capsLock && 'Caps Lock is on.',
+            ]
+              .filter(Boolean)
+              .join(' ') || undefined
+          }
+          error={errors.password}
+        >
+          {(props) => (
+            <div className="auth-password">
+              <Input
+                {...props}
+                {...control('password')}
+                name="password"
+                type={passwordType}
+                autoComplete={registering ? 'new-password' : 'current-password'}
+                autoCapitalize="off"
+                spellCheck={false}
+                onKeyDown={trackCapsLock}
+                onKeyUp={trackCapsLock}
+                onBlur={() => setCapsLock(false)}
+              />
+              <IconButton
+                variant="ghost"
+                className="auth-password-toggle"
+                icon={passwordVisible ? 'eye-off' : 'eye'}
+                label="Show password"
+                aria-pressed={passwordVisible}
+                aria-controls={passwordIds}
+                onClick={() => setPasswordVisible((visible) => !visible)}
+              />
+            </div>
           )}
-          <button type="submit" className="primary" disabled={busy}>
-            {busy ? 'Please wait…' : registering ? 'Create account' : 'Sign in'}
-          </button>
-        </form>
-        <p className="detail switch-mode">
-          {registering ? 'Already have an account?' : 'New to TraceMate?'}{' '}
-          <button
-            type="button"
-            className="link"
-            onClick={() => switchMode(registering ? 'sign-in' : 'register')}
+        </FormField>
+
+        {registering && (
+          <FormField
+            id="auth-confirm-password"
+            label="Confirm password"
+            error={errors.confirmPassword}
           >
-            {registering ? 'Sign in' : 'Create an account'}
-          </button>
-        </p>
-      </section>
-      <ConnectionPanel connection={connection} retry={retry} />
-    </div>
+            {(props) => (
+              <Input
+                {...props}
+                {...control('confirmPassword')}
+                name="confirm-password"
+                type={passwordType}
+                autoComplete="new-password"
+                autoCapitalize="off"
+                spellCheck={false}
+              />
+            )}
+          </FormField>
+        )}
+
+        {formError && (
+          <div className="auth-error" id="auth-error" role="alert">
+            <Icon name="alert" />
+            <p>{formError}</p>
+          </div>
+        )}
+
+        <Button
+          type="submit"
+          variant="primary"
+          className="auth-submit"
+          loading={busy}
+        >
+          {busy ? text.busy : text.submit}
+        </Button>
+      </form>
+
+      <p className="auth-switch">
+        {text.switchPrompt}{' '}
+        <button
+          type="button"
+          className="auth-link"
+          disabled={busy}
+          onClick={() => switchMode(registering ? 'sign-in' : 'register')}
+        >
+          {text.switchAction}
+        </button>
+      </p>
+
+      <footer className="auth-server">
+        <StatusIndicator tone={server.tone} announce>
+          {server.label}
+        </StatusIndicator>
+        <Button
+          variant="ghost"
+          icon="refresh"
+          className="auth-server-retry"
+          loading={connection.status === 'checking'}
+          onClick={retry}
+        >
+          Check again
+        </Button>
+        {connection.status === 'unavailable' && <p>{connection.message}</p>}
+      </footer>
+    </section>
   );
 }
