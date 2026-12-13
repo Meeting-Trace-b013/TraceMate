@@ -30,13 +30,13 @@ Under COMPLETE, work through the whole sequence without asking for confirmation.
 
 ### Sessions and handoffs
 
-- One task per session. Do not take on other tasks or unrelated fixes. Note an unrelated problem in one line in the PR.
+- One task per session. Do not take on other tasks, unrelated fixes, refactors or documentation rewrites. Note an unrelated problem in one line in the PR.
 - When the context grows large or the work moves to another session, write a compact handoff in the PR: branch, head commit, PR link, completed steps, remaining steps, each check run with its commit and result, and open blockers. The next session starts from the handoff and the PR instead of investigating again.
 - After delivering a task, recommend a fresh session for the next one.
 
 ### Execution modes
 
-A PR moves through four modes in this order: **IMPLEMENT**, **REVIEW**, **FINALIZE** and **VERIFY**. **COMPLETE** runs all four. A task request that names no mode uses **COMPLETE**, for example `Task 3.7`. A request that names modes, for example `VERIFY PR #42`, runs only those, in this order, and stops at the last one's handoff. The modes share the [definition of done](#definition-of-done). No mode merges a pull request. Only an authorized maintainer merges, under [Handle conflicts and reviews](#handle-conflicts-and-reviews) and, while the temporary policy applies, after posting the [merge authorization](#merge).
+A PR moves through four modes in this order: **IMPLEMENT**, **REVIEW**, **FINALIZE** and **VERIFY**. **COMPLETE** runs all four. A task request that names no mode uses **COMPLETE**, for example `Task 3.7`. A request that names modes, for example `VERIFY PR #42`, runs only those, in this order, and stops at the last one's handoff. Never move on to a mode the request does not name. The modes share the [definition of done](#definition-of-done). No mode merges a pull request. Only an authorized maintainer merges, under [Handle conflicts and reviews](#handle-conflicts-and-reviews) and, while the temporary policy applies, after posting the [merge authorization](#merge).
 
 | Mode      | Scope                                                                                                                    | Stops when                                                                         |
 | --------- | ------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------- |
