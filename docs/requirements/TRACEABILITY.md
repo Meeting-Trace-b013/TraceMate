@@ -1,7 +1,6 @@
 # Requirements traceability matrix
 
-**Requirements baseline 0.5.1.** [TraceMate — Features (November 30, 2026)](TraceMate-Features-2026-11-30.pdf) supplies product scope. Page links refer to the PDF's printed page numbers. Foundation entries retain their prior evidence. **Planned** means implementation or acceptance evidence is pending. **Implemented** means inspectable code exists. **Verified** means passing evidence covers the stated acceptance condition.
-**Requirements baseline 0.11.0.** [TraceMate — Features (November 30, 2026)](TraceMate-Features-2026-11-30.pdf) supplies product scope. Page links refer to the PDF's printed page numbers. Foundation entries retain their prior evidence. **Planned** means implementation or acceptance evidence is pending. **Implemented** means inspectable code exists. **Verified** means passing evidence covers the stated acceptance condition.
+**Requirements baseline 0.11.1.** [TraceMate — Features (November 30, 2026)](TraceMate-Features-2026-11-30.pdf) supplies product scope. Page links refer to the PDF's printed page numbers. Foundation entries retain their prior evidence. **Planned** means implementation or acceptance evidence is pending. **Implemented** means inspectable code exists. **Verified** means passing evidence covers the stated acceptance condition.
 
 Implementation work packages below are descriptions for planning. Replace them with issue and PR links as work lands. A passing OpenAPI schema test verifies draft shape consistency. It does not verify the proposed feature. The [test strategy](../TEST_STRATEGY.md) describes the future run conditions.
 
@@ -104,7 +103,7 @@ The desktop main process implements the Default and Strict policy of [FR-024](SR
 
 ## Task 2.16 · Speech evaluation toolkit
 
-The [speech worker package](../../services/speech-worker/README.md) implements the labelled-set manifest, the predeclared `tm-norm-1` normalization, and WER, CER, unnormalized WER and Arabic-script and Latin-script word error rates per language group for the measurement portion of [NFR-006](SRS.md#nfr-006). The [labelling rules](../../services/speech-worker/LABELLING.md) define the reference format. The [speech worker tests](../../services/speech-worker/tests/) check normalization, alignment, attribution, validation and numbers-only result files on the synthetic example, with and without the optional aligner. The consented labelled set stays outside Git. Model measurements are pending Tasks 2.17 and 2.18.
+The [speech worker package](../../services/speech-worker/README.md) implements the labelled-set manifest, the predeclared `tm-norm-1` normalization, and WER, CER, unnormalized WER and Arabic-script and Latin-script word error rates per language group for the measurement portion of [NFR-006](SRS.md#nfr-006). The [labelling rules](../../services/speech-worker/LABELLING.md) define the reference format. The [speech worker tests](../../services/speech-worker/tests/) check normalization, alignment, attribution, validation and numbers-only result files on the synthetic example, with and without the optional aligner. The consented labelled set stays outside Git. A first measurement of language modes and vocabulary hints on one read recording is in [ADR 031](../decisions/031-speech-language-approach.md) (Task 2.18). Benchmark results on the consented labelled set remain pending.
 
 ## Task 2.13.1 · macOS system microphone mute detection
 
