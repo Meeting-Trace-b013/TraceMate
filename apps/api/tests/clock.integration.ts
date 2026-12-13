@@ -268,7 +268,10 @@ describe('server time and clock alignment over HTTP and PostgreSQL', () => {
       const { participantId, consentId } = await grantedParticipant(token);
       // The laptop's own wall clock, wrong by two minutes.
       const laptopNow = () => Date.now() + skewMs;
-      await delay(20);
+      // Admission needs startedAt - clockUncertaintyMs at or after the consent
+      // grant, so capture starts a moment after consent, as on a real laptop.
+      // A start within one bound of the grant is refused whatever the clock.
+      await delay(500);
 
       const best = await burst(token);
       // The first audio sample is captured now, on the monotonic clock.
