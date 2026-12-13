@@ -96,3 +96,31 @@ def collapse_repeats(text: str) -> str:
                 i += 1
         text = " ".join(out)
     return text.strip(" ,،")
+
+
+# Text-only models (Cohere, ADR 032) have no confidence scores, so their noise output is caught by
+# its shape: markers such as "@@فراغ" and "<hesitation>", emoji and symbols, and tokens that are one short unit
+# repeated ("ياااااا", "ويويويوي").
+MARKER = re.compile(r"\S*@@\S*")
+TAG = re.compile(r"<[^<>]{0,40}>")  # event tags such as <hesitation> or <noise>
+REPEATED_UNIT = re.compile(r"(.{1,3}?)\1{2,}")  # a unit of 1 to 3 letters, 3 or more times in a row
+REPEATED_SHARE = 0.6  # drop a token when such a run is at least this share of it
+
+
+def clean_text_only(text: str) -> str:
+    """Remove markers and <tags>, symbol-only tokens and repeated-unit tokens. Returns "" when nothing that
+    looks like words is left, so the line is dropped."""
+    kept = []
+    for token in MARKER.sub(" ", TAG.sub(" ", text)).split():
+        core = "".join(ch for ch in token if ch.isalnum())
+        if not core or (core.isalpha() and _mostly_repeated(core.lower())):  # numbers such as 2000 stay
+            continue
+        kept.append(token)
+    return " ".join(kept)
+
+
+def _mostly_repeated(word: str) -> bool:
+    if len(word) < 4:
+        return False
+    longest = max((len(m.group(0)) for m in REPEATED_UNIT.finditer(word)), default=0)
+    return longest >= REPEATED_SHARE * len(word)
