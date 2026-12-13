@@ -24,7 +24,7 @@ Main encodes each chunk with the in-house native FLAC encoder in `@tracemate/sha
 
 - **Length.** Chunks last 10 seconds by default. `TRACEMATE_RECORDER_CHUNK_MS` accepts whole milliseconds from 1,000 to 25,000. An invalid value disables recording with a clear message. The upper bound keeps every chunk well below the API's 30-second and 2 MiB limits, even for full-scale noise.
 - **Offsets.** The sample clock is the monotonic clock. A chunk's start offset is its first sample index divided by 16, and its duration is `ceil(samples / 16)` milliseconds, which matches the API rule. Chunks are contiguous within each uninterrupted stretch. Sequence numbers start at zero and continue across pauses. Task 2.11 places each resumed stretch on the session timeline with a new monotonic offset. [ADR 024](024-recording-lifecycle.md)
-- **Wall-clock estimate.** When the first batch arrives, main estimates the UTC time of the first sample as arrival time minus the batch length minus half of an assumed 100 ms delivery latency. The uncertainty is half that latency, 50 ms. The session summary keeps both values for the API's recording-session request. Task 3.7 replaces this estimate with measured clock synchronization.
+- **Wall-clock estimate.** When the first batch arrives, main estimates the UTC time of the first sample as arrival time minus the batch length minus half of an assumed 100 ms delivery latency. The uncertainty is half that latency, 50 ms. The session summary keeps both values for the API's recording-session request. **Replaced by Task 3.7** ([ADR 010](010-clock-alignment.md#use)): the first sample's monotonic reading is now mapped to the server clock measured through `GET /api/v1/time`, and the uncertainty is the measured clock bound plus this 50 ms delivery bound. The laptop's wall clock is used only when no server sample exists yet. Its clock bound is then an assumed 1,000 ms (1,050 ms in all), and a measured start replaces it before anything is sent with it.
 - **Metadata.** Each saved chunk reports session, sequence, start offset, duration, sample count, byte length and the SHA-256 of the exact bytes on disk.
 
 ## Local storage
@@ -53,6 +53,6 @@ Stop closes the preview and capture streams. Rejected, failed, or stalled PCM de
 ## Risks and open details
 
 - Task 2.10 adds the SQLite journal and file reconciliation. Task 2.11 adds Pause, Resume and interrupted-session handling. Samples buffered only in memory may be lost on a forced exit. [ADR 024](024-recording-lifecycle.md)
-- Task 3.6 uploads saved chunks ([ADR 027](027-upload-queue.md)). Local session IDs are not API recording-session IDs, so main opens an API session with the stored estimate and maps the sequences.
+- Task 3.6 uploads saved chunks ([ADR 027](027-upload-queue.md)). Local session IDs are not API recording-session IDs, so main opens an API session with the stored estimate and maps the sequences. Since Task 3.7 that estimate is measured against the server clock ([ADR 010](010-clock-alignment.md)).
 - Local encryption, storage quotas and deletion after upload remain open.
 - The recorder is connected to the Smart Mute policy. Native detector and cross-platform hardware acceptance are tracked separately. [Manual acceptance](../TEST_STRATEGY.md#recording-lifecycle-manual-check)

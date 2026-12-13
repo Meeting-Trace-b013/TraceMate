@@ -50,6 +50,8 @@ describe('project capability matrix', () => {
         'processing.request',
         'processing.rerun',
         'processing.read',
+        'reviews.read',
+        'reviews.write',
       ],
       leader: [
         'project.read',
@@ -64,6 +66,8 @@ describe('project capability matrix', () => {
         'processing.request',
         'processing.rerun',
         'processing.read',
+        'reviews.read',
+        'reviews.write',
       ],
       reviewer: [
         'project.read',
@@ -73,6 +77,8 @@ describe('project capability matrix', () => {
         'recordings.writeOwn',
         'presence.reportOwn',
         'processing.read',
+        'reviews.read',
+        'reviews.write',
       ],
       member: [
         'project.read',

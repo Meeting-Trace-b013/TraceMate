@@ -1,6 +1,6 @@
 # ADR 027 · Upload queue with retry and resume after restart
 
-**Status** Implemented for Task 3.6 on 2026-12-10. Manifest sealing was added on 2026-12-13 as desktop manifest sealing (unassigned), described under [Manifest sealing](#manifest-sealing-desktop-manifest-sealing-unassigned). Automated and local Windows checks pass ([upload queue](../TEST_STRATEGY.md#upload-queue-task-36), [sealing](../TEST_STRATEGY.md#desktop-manifest-sealing-unassigned)). Nothing here is marked Verified: macOS hardware, the two-laptop run (Task 3.18), a stable tunnel, a screen reader and hosted CI have not run. The rules in [Implemented choices](#implemented-choices-within-accepted-rules) are choices within the accepted [ADR 004](004-local-recovery.md), [ADR 005](005-upload-coverage.md) and [ADR 018](018-audio-chunk-intake.md) rules. The rules in [Proposed, needs team approval](#proposed-needs-team-approval) are not agreed. [FR-008](../requirements/SRS.md#fr-008), [FR-010](../requirements/SRS.md#fr-010), [FR-011](../requirements/SRS.md#fr-011), [FR-022](../requirements/SRS.md#fr-022), [NFR-001](../requirements/SRS.md#nfr-001), [NFR-002](../requirements/SRS.md#nfr-002) and [NFR-004](../requirements/SRS.md#nfr-004) apply. The functional source is Features section 4.5 (local persistence and upload).
+**Status** Implemented for Task 3.6 on 2026-12-10. Manifest sealing was added on 2026-12-13 as desktop manifest sealing (unassigned), described under [Manifest sealing](#manifest-sealing-desktop-manifest-sealing-unassigned). Task 3.7 (2026-12-13) opens sessions with a start measured against the server clock and fills the manifest's clock samples ([ADR 010](010-clock-alignment.md)). Automated and local Windows checks pass ([upload queue](../TEST_STRATEGY.md#upload-queue-task-36), [sealing](../TEST_STRATEGY.md#desktop-manifest-sealing-unassigned)). Nothing here is marked Verified: macOS hardware, the two-laptop run (Task 3.18), a stable tunnel, a screen reader and hosted CI have not run. The rules in [Implemented choices](#implemented-choices-within-accepted-rules) are choices within the accepted [ADR 004](004-local-recovery.md), [ADR 005](005-upload-coverage.md) and [ADR 018](018-audio-chunk-intake.md) rules. The rules in [Proposed, needs team approval](#proposed-needs-team-approval) are not agreed. [FR-008](../requirements/SRS.md#fr-008), [FR-010](../requirements/SRS.md#fr-010), [FR-011](../requirements/SRS.md#fr-011), [FR-022](../requirements/SRS.md#fr-022), [NFR-001](../requirements/SRS.md#nfr-001), [NFR-002](../requirements/SRS.md#nfr-002) and [NFR-004](../requirements/SRS.md#nfr-004) apply. The functional source is Features section 4.5 (local persistence and upload).
 
 Neither change adds a server endpoint or changes a contract. Sealing calls the route that Task 3.2 implemented. Every server need that the work exposes is a proposal below.
 
@@ -24,9 +24,11 @@ A queue belongs to one API origin, account, meeting and participant. It sends on
 
 ## Opening the API session
 
-The API accepts one open recording session per participant and has no read route for it. Main opens it before the first chunk with the first local session's stored `startedAt` and `clockUncertaintyMs`, the consent record ID, `audio/flac`, one channel, 16,000 Hz and the mute mode recorded with the local session. The Idempotency-Key and the request fields are persisted in `upload_sessions` **before** the POST, so a restart in the middle of opening replays the same request and gets the same session. The API session ID and its open time are stored together once the response arrives.
+The API accepts one open recording session per participant and has no read route for it. Main opens it before the first chunk with the first local session's stored `startedAt` and `clockUncertaintyMs` (measured against the server clock since Task 3.7), the consent record ID, `audio/flac`, one channel, 16,000 Hz and the mute mode recorded with the local session. The Idempotency-Key and the request fields are persisted in `upload_sessions` **before** the POST, so a restart in the middle of opening replays the same request and gets the same session. The API session ID and its open time are stored together once the response arrives.
 
-A later local session of the same participant and meeting (Stop, then Start again) maps onto the same API session with a continuing API sequence. Its start offset is shifted by the difference between the two sessions' `startedAt` values. A chunk whose mapped offset would fall before the API session start fails with `timing_rejected` and keeps its audio.
+A later local session of the same participant and meeting (Stop, then Start again) maps onto the same API session with a continuing API sequence. Its start offset is shifted by the difference between the two sessions' `startedAt` values.
+
+**Waiting for a measured start (Task 3.7).** While a local session is still recording and its start came from the laptop's own clock because no server sample existed yet, the queue neither opens the API session on it nor sends its chunks. It checks again every second for up to 60 seconds from the first audio sample. Nothing is sent that a measured start could still change. After 60 seconds, or for a session that is no longer recording, the stored start is used. [ADR 010](010-clock-alignment.md#use) A chunk whose mapped offset would fall before the API session start fails with `timing_rejected` and keeps its audio.
 
 A failed open request blocks the participant's session and is reported once, with no retry, when it is permanent: 409 `meeting_not_live` gives `meeting_not_live`, any other 409 (including `recording_already_open`) gives `session_conflict`, 422 gives `invalid_audio` (unsupported format), or `timing_rejected` after the retries described under [Clock and timing rejections](#clock-and-timing-rejections-implemented-choice), and 400 or 415 gives `rejected`. A 403, 404 and 401 are handled as for a chunk. Transient failures (network, timeout, 408, 429, 5xx) retry with the same key. `consent_withdrawn` and `consent_reference_missing` come from the consent checks before any request, not from the open response.
 
@@ -60,7 +62,7 @@ Equal-jitter exponential backoff: base 1 s, factor 2, cap 60 s. The delay falls 
 
 ## Clock and timing rejections (implemented choice)
 
-The API rejects a chunk with 422 `invalid_recording_timing` when it ends after the server's own clock (or the meeting's end), or starts before the allowed capture interval. A chunk uploaded right after capture can end a moment after the server's clock when the two clocks differ slightly, and the same bytes pass once the server's time catches up. A timing rejection, for a chunk or for the open request, is therefore retried with the normal backoff for up to five attempts in all (about 15 to 30 seconds), shown as `server_busy`. After the fifth, the chunk fails (or the session blocks) with `timing_rejected` and the audio stays. This bounded retry does not fix a clock that is off by more than a few seconds. That is Task 3.7.
+The API rejects a chunk with 422 `invalid_recording_timing` when it ends after the server's own clock (or the meeting's end), or starts before the allowed capture interval. Since Task 3.7 the session start is measured against that same server clock ([ADR 010](010-clock-alignment.md)), so a laptop whose own clock is minutes off opens its session and uploads normally. This is tested with a laptop two minutes ahead and two minutes behind against the real API. What remains is the measurement bound: a chunk uploaded within its uncertainty of capture can end a few milliseconds after the server's clock, and the same bytes pass once the server's time catches up. A timing rejection, for a chunk or for the open request, is therefore still retried with the normal backoff for up to five attempts in all (about 15 to 30 seconds), shown as `server_busy`. After the fifth, the chunk fails (or the session blocks) with `timing_rejected` and the audio stays. A start taken from the laptop's clock after an offline start that never got a server sample can still be refused this way.
 
 ## Consent and withdrawal come first
 
@@ -95,7 +97,7 @@ The meeting status comes from the own-attendance read that the queue already mak
 
 - `expectedChunkCount` is the number of API sequences given to the session. It includes chunks that failed or whose file is missing or corrupt, so the manifest says what was recorded and the leader can leave that participant out. API sequences are assigned as the highest plus one and are never deleted, so they are contiguous from 0. A hole is refused locally and nothing is sent.
 - `captureGaps` are the holes between the audio spans on the API session's timeline, after the offset shift. Only the offsets and the two contract kinds leave the laptop. A hole inside one local session comes from a journaled pause and is `paused`. A hole between two local sessions is `paused` when the earlier one ended with the participant's own Stop and `interrupted` otherwise. A pause that was still open when a session closed adds a trailing `paused` gap. A crash with no later audio adds no trailing gap, because no end was measured.
-- `clockSamples` is an empty list. The journal holds none until clock alignment (Task 3.7).
+- `clockSamples` (Task 3.7) are the journaled server clock samples on the API session's timeline: for each local session, the estimate at its first audio sample and each later sample, with strictly increasing offsets, at most 240 ([ADR 010](010-clock-alignment.md#use)). Each holds an offset, a UTC time and a bound.
 
 Pause reasons, mute observations, control labels, device details and override details stay in the journal.
 
@@ -138,6 +140,8 @@ These need team approval:
 
 ## Local journal (schemas v5 and v6)
 
+Schema v7 (Task 3.7) adds the clock tables ([ADR 010](010-clock-alignment.md#local-journal)). The queue reads them only to build the manifest.
+
 Additive migration. It preserves every row. The v4 `recording_chunks.upload_state` column stays and is written together with the receipt. The migration was upgraded and checked from v4 and from the Task 2.10 v1 fixture.
 
 | Change                                  | Contents                                                                                                                                                                                     |
@@ -175,7 +179,7 @@ Events carry IDs, sequence numbers, status classes, attempt counts, delays and r
 
 ## Known risks
 
-- **Clock skew.** The API checks the session start against the meeting start and the grant time. A laptop whose clock runs more than a few seconds ahead gets `timing_rejected` (422) after the bounded retries above, and a start estimate that is ahead of the server blocks the session. Task 3.7 (clock alignment, [ADR 010](010-clock-alignment.md)) owns the fix. The queue reports the reason and keeps the audio.
+- **Clock skew. Mitigated by Task 3.7.** The session start is measured against the server clock ([ADR 010](010-clock-alignment.md)), so the laptop's own clock no longer decides admission. Two cases remain. A session that started offline and never got a server sample within 60 seconds keeps the laptop's start and can still be refused (`timing_rejected` after the bounded retries). A start within its uncertainty of the consent grant is refused because the API admits only bounds after the grant. The queue reports the reason and keeps the audio.
 - **No session after the meeting ends.** The API opens a session only while the meeting is in progress. Audio recorded before a long outage cannot start a session afterwards.
 - **An unknown open session.** If the open response is lost and the local key is also lost, the API has no read route for the open session and a second open returns `recording_already_open`. The queue reports `session_conflict` and keeps the audio.
 - **Receipt without journal update.** Covered by the 200 replay rule above.
@@ -187,15 +191,15 @@ Events carry IDs, sequence numbers, status classes, attempt counts, delays and r
 3. **Find or replace an open session.** A read for the participant's open session, or an explicit close, would let a reinstalled client recover instead of reporting `session_conflict`.
 4. **Session finalization and manifest sealing. Implemented on 2026-12-13** as desktop manifest sealing (unassigned). The server side is Task 3.2 ([ADR 030](030-processing-jobs.md)). The queue seals each API session after the meeting ends and gives `409 outside_recording_manifest` its own non-retryable chunk outcome ([Manifest sealing](#manifest-sealing-desktop-manifest-sealing-unassigned)). The choices that still need approval are listed there.
 5. **Re-grant after withdrawal.** Decide whether a new grant starts a new API session or reuses the quarantined one. The queue currently stops at `consent_withdrawn` for the old session, so **audio recorded after a withdrawal and a new grant in the same meeting stays on this computer and is not uploaded** until this is decided. The local files are kept and the status keeps showing the blocked reason.
-6. **Clock skew handling.** Until Task 3.7, a 422 timing response is permanent for that chunk.
+6. **Clock skew handling. Revisited by Task 3.7.** Measured starts remove the skew cause. The bounded five-attempt retry stays for the remaining edge cases above, and a timing response after it is permanent for that chunk. Proposed, needs approval: an API allowance of the declared uncertainty on the chunk-end check, which would remove the edge case instead of retrying through it.
 7. **Cleanup after confirmed upload.** The receipt time is stored. Deletion needs the ADR 007 retention rules, local encryption and quotas, and stays a follow-up.
 
 ## Hand-offs
 
 - Task 3.3 and 3.4: no change. The queue reads the journal; it writes only the upload tables and `upload_state`.
-- Task 3.7: clock alignment replaces the stored first-sample estimate and uncertainty used to open the session.
+- Task 3.7: clock alignment replaces the stored first-sample estimate and uncertainty used to open the session. **Implemented** ([ADR 010](010-clock-alignment.md#use)).
 - Task 3.8: the richer upload panel reads the same `UploadStatus` (implemented, [ADR 029](029-leader-live-status.md)).
 - Task 3.9: the pause reason only (ADR 029). Manifest sealing on the desktop is **not** Task 3.9. It is desktop manifest sealing (unassigned), above ([ADR 030](030-processing-jobs.md#sealing-ownership-adr-027-adr-029)).
-- Task 3.7 also fills the manifest's `clockSamples`.
+- Task 3.7 also fills the manifest's `clockSamples`. **Implemented** ([ADR 010](010-clock-alignment.md#use)).
 - Task 3.10: production hardening of the extension link is separate.
 - Task 3.18: the two-laptop run exercises outage, restart and withdrawal on both operating systems.

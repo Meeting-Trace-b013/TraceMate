@@ -1,6 +1,6 @@
 # TraceMate v1 contract notes
 
-[OpenAPI](openapi.yaml) describes the v1 REST interface for the approved [Features requirements](../requirements/SRS.md) and [system architecture](../architecture/SYSTEM_ARCHITECTURE.md). Health, account, project, membership, meeting, consent, recorder presence, recording-session creation and chunk upload operations are implemented. The public [health endpoint](health.md) retains its existing response and foundation error envelope. The other operations are draft.
+[OpenAPI](openapi.yaml) describes the v1 REST interface for the approved [Features requirements](../requirements/SRS.md) and [system architecture](../architecture/SYSTEM_ARCHITECTURE.md). Health, account, project, membership, meeting, consent, recorder presence, server time, recording-session creation and chunk upload operations are implemented. The public [health endpoint](health.md) retains its existing response and foundation error envelope. The other operations are draft.
 
 ## Accounts and sessions
 
@@ -69,6 +69,18 @@ Use existing camelCase property names, lowercase snake_case enum values, UUIDs, 
 - **Retention.** The owner configures archive and deletion ages and may request a run of the same retention checks used by the scheduler. Pending review blocks both server archival and full-audio deletion. Evidence playback can use the retained media representation.
 
 The draft uses REST and polling. Payload limits, retry-key lifetime, exact mute reason classification, late arrivals after Finalize, grant edge cases, priority and severity values, per-type details, rerun publication and exceptional privacy rules await the relevant implementation decisions. See the [decision register](../decisions/README.md#open-decisions-and-implementation-follow-up).
+
+## Server time
+
+`GET /api/v1/time` (`sampleServerTime`, Task 3.7) returns `{ "serverTime": "2026-12-13T10:00:00.123Z" }`: PostgreSQL `clock_timestamp()` in UTC, truncated to the millisecond. That is the clock recording admission compares times with ([ADR 018](../decisions/018-audio-chunk-intake.md)). It requires a valid session (401 `invalid_session` otherwise), reads no body and always answers `Cache-Control: no-store`. A database failure returns 503 `time_unavailable`. The desktop reads its monotonic clock around the request. It places the reading at the midpoint, with half the round trip plus 1 ms as the bound ([ADR 010](../decisions/010-clock-alignment.md#sampling)). The resulting start goes in `RecordingSessionCreate.startedAt` and `clockUncertaintyMs`. The samples go in `RecordingFinalize.clockSamples`, as media offsets on the session's timeline with strictly increasing `offsetMs`. Like other authenticated reads, the route has no per-route rate limiter. A desktop sends a burst of six, then one request every 30 seconds while recording.
+
+## Review API (Task 3.5)
+
+`GET /api/v1/extracted-items/{itemId}/reviews` reads 50 actions per page in revision order. `POST` requires an idempotency key and the expected pending revision. Edits replace the title and details. When evidence is omitted, the API revalidates the existing citations. An empty array clears them and sets `missing_evidence`. Approval and rejection close the item. `reason` is optional. The response keeps the existing review, item and nullable task fields.
+
+Migration `0009_review_api` provides the tables that the extraction pipeline must populate. For fixture-backed TASK publication, the API maps `description`, `assigneeId`, `dueAt` and `priority` from the draft details object. A missing assignee retains `unclear_owner` and permits an unassigned task. A supplied assignee must be a project member, and a supplied due date must be a UTC timestamp. An approval with an assignee persists a task-assignment record in the same transaction. The notification read and delivery paths are separate work.
+
+Production acceptance requires the [Task 3.15 persistence handoff and policy confirmation](../decisions/006-reviewer-permissions.md#task-35-implementation-and-follow-up). Approval requires at least one currently authorized segment from the same job and returns `409 rerun_publication_pending` for rerun items while reconciliation is open. Self-review policy, reopening and combined edit-and-approve remain open in [ADR 006](../decisions/006-reviewer-permissions.md).
 
 ## Recorder presence
 

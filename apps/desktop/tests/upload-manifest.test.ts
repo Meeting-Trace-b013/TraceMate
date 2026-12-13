@@ -1,10 +1,24 @@
+import type { RecordingFinalize } from '@tracemate/contracts';
 import { describe, expect, it } from 'vitest';
 import {
   buildManifest,
+  manifestClockSamples,
+  maxManifestClockSamples,
+  type ManifestClockSample,
   type ManifestChunk,
   type ManifestInput,
   type ManifestSession,
 } from '../src/main/upload/manifest';
+
+/**
+ * The API's own finalization parser. Loaded by a path the desktop typecheck
+ * does not follow, because the API module depends on its Fastify type
+ * augmentation. Vitest runs the real source.
+ */
+const apiInputs = '../../api/src/modules/recordings/inputs';
+const { readRecordingFinalize } = (await import(apiInputs)) as {
+  readRecordingFinalize(value: unknown): RecordingFinalize | undefined;
+};
 
 const zero = '2026-12-10T10:00:00.000Z';
 const at = (ms: number) => new Date(Date.parse(zero) + ms).toISOString();
@@ -44,7 +58,7 @@ function build(over: Partial<ManifestInput>) {
 }
 
 describe('recording manifest', () => {
-  it('counts every API sequence, whether or not it uploaded, and sends no clock samples', () => {
+  it('counts every API sequence, whether or not it uploaded, and sends no clock samples when none were journaled', () => {
     // The builder is given every queue row: uploaded, queued and failed alike.
     const manifest = build({
       chunks: [chunk(0, 'a', 0), chunk(1, 'a', 1_000), chunk(2, 'a', 2_000)],
@@ -186,5 +200,85 @@ describe('recording manifest', () => {
     ['a repeat', [chunk(0, 'a', 0), chunk(0, 'a', 1_000)]],
   ])('refuses API sequences with %s', (_name, chunks) => {
     expect(buildManifest(input({ chunks }))).toEqual({ ok: false });
+  });
+});
+
+describe('manifest clock samples (Task 3.7)', () => {
+  /** A sample whose server time is the API timeline plus a fixed error. */
+  const sample = (
+    offsetMs: number,
+    sessionStartMs: number,
+    errorMs = 0,
+    uncertaintyMs = 7,
+  ): ManifestClockSample => ({
+    offsetMs,
+    serverTime: at(sessionStartMs + offsetMs + errorMs),
+    uncertaintyMs,
+  });
+
+  it('places samples by media offset, with the estimate where each session starts', () => {
+    const manifest = build({
+      sessions: [session('a', 0), session('b', 90_000)],
+      chunks: [chunk(0, 'a', 0), chunk(1, 'b', 0)],
+      clockSamples: new Map([
+        // A pre-roll sample before the first audio informs only offset 0.
+        ['a', [sample(30_000, 0, 4), sample(-1_200, 0, 2), sample(60_000, 0)]],
+        ['b', [sample(-400, 90_000, 9, 5), sample(30_000, 90_000, 9, 5)]],
+      ]),
+    });
+    expect(manifest.clockSamples).toEqual([
+      // Between -1,200 (error 2) and 30,000 (error 4): interpolated at 0.
+      {
+        offsetMs: 0,
+        estimatedServerTime: at(2),
+        uncertaintyMs: 7,
+      },
+      { offsetMs: 30_000, estimatedServerTime: at(30_004), uncertaintyMs: 7 },
+      { offsetMs: 60_000, estimatedServerTime: at(60_000), uncertaintyMs: 7 },
+      // Session b starts 90 s into the API timeline. Its laptop clock was
+      // 9 ms off by then, which the samples say and the start does not.
+      { offsetMs: 90_000, estimatedServerTime: at(90_009), uncertaintyMs: 5 },
+      { offsetMs: 120_000, estimatedServerTime: at(120_009), uncertaintyMs: 5 },
+    ]);
+  });
+
+  it('keeps offsets strictly increasing and inside the API timeline', () => {
+    const samples = manifestClockSamples(
+      Date.parse(zero),
+      [session('early', -5_000), session('a', 0), session('none', null)],
+      new Map([
+        // Its start is before zero and dropped; its sample lands on 0.
+        ['early', [sample(5_000, -5_000, 0, 9)]],
+        ['a', [sample(0, 0, 0, 3), sample(2_000, 0)]],
+        // A session that never captured audio has no place.
+        ['none', [sample(500, 0)]],
+      ]),
+    );
+    const offsets = samples.map((entry) => entry.offsetMs);
+    expect(offsets).toEqual([0, 2_000]);
+    // Two estimates for offset 0, from two sessions: the tighter one is kept.
+    expect(samples[0]!.uncertaintyMs).toBe(3);
+  });
+
+  it('thins a long recording, and the server validation accepts the result', () => {
+    const minutes = 8 * 60;
+    const long = Array.from({ length: minutes * 2 }, (_, index) =>
+      sample(index * 30_000 + 15_000, 0, index % 5, 4 + (index % 3)),
+    );
+    const manifest = build({
+      chunks: [chunk(0, 'a', 0)],
+      clockSamples: new Map([['a', long]]),
+    });
+    expect(manifest.clockSamples).toHaveLength(maxManifestClockSamples);
+    const offsets = manifest.clockSamples.map((entry) => entry.offsetMs);
+    expect(
+      offsets.every((offset, index) => !index || offset > offsets[index - 1]!),
+    ).toBe(true);
+    expect(offsets[0]).toBe(0);
+    expect(offsets.at(-1)).toBe(long.at(-1)!.offsetMs);
+    const body = JSON.stringify(manifest);
+    expect(body.length).toBeLessThan(256 * 1024);
+    // The exact parser the API runs on PUT .../finalization.
+    expect(readRecordingFinalize(JSON.parse(body))).toEqual(manifest);
   });
 });

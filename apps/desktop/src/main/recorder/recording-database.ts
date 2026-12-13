@@ -185,6 +185,22 @@ const migrations = [
       REFERENCES upload_sessions(api_origin, account_id, participant_id),
     CHECK (sealed_at IS NULL OR blocked_reason IS NULL)
   ) STRICT;`,
+  // Schema v7 (Task 3.7, ADR 010): clock alignment. Additive: every v6 table
+  // and row is untouched. `clock_source` says whether `started_at` came from
+  // the server clock or the laptop's own (NULL for sessions recorded before
+  // v7, which used the laptop's). Each clock sample is stored by its media
+  // offset from the session's first audio sample (negative for a sample taken
+  // just before it): times, bounds and round trips only.
+  `ALTER TABLE recording_sessions ADD COLUMN clock_source TEXT CHECK (clock_source IN ('assumed', 'measured'));
+
+  CREATE TABLE recording_clock_samples (
+    session_id TEXT NOT NULL REFERENCES recording_sessions(id),
+    offset_ms INTEGER NOT NULL,
+    server_time TEXT NOT NULL,
+    uncertainty_ms INTEGER NOT NULL CHECK (uncertainty_ms >= 0),
+    rtt_ms INTEGER NOT NULL CHECK (rtt_ms >= 0),
+    PRIMARY KEY (session_id, offset_ms)
+  ) STRICT;`,
 ];
 
 /** The schema version this build writes. */

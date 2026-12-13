@@ -115,6 +115,12 @@ export interface UploadManagerOptions {
   openTimeoutMs?: number;
   onStatus?: (status: UploadStatus) => void;
   log?: (event: UploadLogEvent) => void;
+  /**
+   * Clock alignment (Task 3.7, ADR 010): milliseconds to wait before using a
+   * live local session's start, because it is still the laptop's own clock
+   * and a measured start may replace it. Null when nothing is pending.
+   */
+  clockPending?: (localSessionId: string) => number | null;
 }
 
 export interface UploadManager {
@@ -253,6 +259,7 @@ export function createUploadManager(
     openTimeoutMs = 15_000,
     onStatus,
     log,
+    clockPending,
   } = options;
 
   const states = new Map<string, ScopeState>();
@@ -555,6 +562,14 @@ export function createUploadManager(
       // 3. Current consent, re-read after a restart or a long pause.
       const consent = await revalidate(state, account, signal, head);
       if (consent !== 'ok' || !ok()) return;
+
+      // A start from the laptop's own clock may still become a measured one.
+      // Nothing that uses it is sent until then, or until the wait ends.
+      const clockWait = clockPending?.(head.sessionId) ?? null;
+      if (clockWait !== null) {
+        scheduleNoLater(state, clockWait);
+        return;
+      }
 
       // 4. The API session.
       const session = await ensureSession(state, account, signal, head);
@@ -900,6 +915,11 @@ export function createUploadManager(
       const anchor = journal.anchor(scope);
       if (!anchor) {
         state.gate = 'rejected';
+        return null;
+      }
+      const anchorWait = clockPending?.(anchor.id) ?? null;
+      if (anchorWait !== null) {
+        scheduleNoLater(state, anchorWait);
         return null;
       }
       // The key and the request are saved before they are sent, so a retry

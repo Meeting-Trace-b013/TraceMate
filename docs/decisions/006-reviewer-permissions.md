@@ -15,3 +15,15 @@ Check project scope, role and revision on the server. OWNER manages membership/s
 ## Risks and open details
 
 Confirm self-review, edit-and-approve and reopening rules. Use the six named extraction types. Only TASK approval creates a new board task. PROGRESS can suggest an update for human confirmation.
+
+## Task 3.5 implementation and follow-up
+
+[PR #69](https://github.com/Meeting-Trace-b013/TraceMate/pull/69) implements review with fixture-backed persistence. Edit keeps the item pending and revalidates its evidence. Approval or rejection closes the current revision. The API preserves the AI original and appends the actor, UTC time, optional reason and protected snapshot. Only TASK approval creates a task. A resolved assignee gets a durable assignment record for later delivery. PROGRESS approval leaves existing tasks intact.
+
+Task 3.15 must use API-owned persistence from [migration 0009](../architecture/DATABASE_DESIGN.md#review-migration-and-deployment). Use stable segment IDs for the exact processing job and its frozen source sessions. Map validated line citations to those IDs. Persist pending items with the immutable original, current details, initial revision and warnings, together with their valid evidence links, before exposing them to review. Mark an evidence-free pending item with `missing_evidence`. Prototype line numbers and opaque job checkpoints are inputs to this handoff. Worker retries must preserve existing originals, reviewer changes and decisions. A replacement job uses its own job-scoped segments and items.
+
+The fixture-backed TASK mapping reads `description`, `assigneeId`, `dueAt` and `priority`. Confirm how model owner names and deadlines become project member IDs and UTC instants, along with type-specific field mappings and the priority and severity vocabularies. Approval requires valid evidence. The draft mapping retains `unclear_owner` for a missing assignee and can publish an unassigned task. Confirm which other warnings should block approval before accepting real extraction outputs.
+
+Rerun items can be edited or rejected. Approval returns `409 rerun_publication_pending` until replacement-run reconciliation is agreed. Earlier decisions and tasks remain intact. Self-review, reopening and combined edit-and-approve remain open.
+
+The [test strategy](../TEST_STRATEGY.md#review-api-task-35) links the fixture results and outstanding production acceptance.

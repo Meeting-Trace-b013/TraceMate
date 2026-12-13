@@ -1,4 +1,15 @@
-import type { CaptureGap, RecordingClockSample } from '@tracemate/contracts';
+import type {
+  CaptureGap,
+  ExtractedItem,
+  ExtractionTypeKey,
+  ItemOriginal,
+  ItemWarning,
+  JsonValue,
+  RecordingClockSample,
+  Review,
+  ReviewStatus,
+  Task,
+} from '@tracemate/contracts';
 import { sql } from 'drizzle-orm';
 import {
   type AnyPgColumn,
@@ -641,5 +652,212 @@ export const jobInputs = pgTable(
       foreignColumns: [jobInputSessions.jobId, jobInputSessions.sessionId],
     }),
     index('job_inputs_session_idx').on(table.sessionId),
+  ],
+);
+
+export const transcriptSegments = pgTable(
+  'transcript_segments',
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    jobId: uuid('job_id').notNull(),
+    sessionId: uuid('session_id').notNull(),
+    startMs: bigint('start_ms', { mode: 'number' }).notNull(),
+    endMs: bigint('end_ms', { mode: 'number' }).notNull(),
+    speakerName: text('speaker_name').notNull(),
+    languageTag: text('language_tag'),
+    originalText: text('original_text').notNull(),
+    text: text().notNull(),
+    revision: bigint({ mode: 'number' }).notNull().default(1),
+  },
+  (table) => [
+    unique('transcript_segments_job_id_id_key').on(table.jobId, table.id),
+    foreignKey({
+      name: 'transcript_segments_job_session_fk',
+      columns: [table.jobId, table.sessionId],
+      foreignColumns: [jobInputSessions.jobId, jobInputSessions.sessionId],
+    }),
+    check(
+      'transcript_segments_timing_valid',
+      sql`${table.startMs} >= 0 AND ${table.endMs} > ${table.startMs} AND ${table.endMs} <= 9007199254740991`,
+    ),
+    check(
+      'transcript_segments_revision_valid',
+      sql`${table.revision} BETWEEN 1 AND 9007199254740991`,
+    ),
+    index('transcript_segments_timeline_idx').on(
+      table.jobId,
+      table.startMs,
+      table.id,
+    ),
+  ],
+);
+
+export const extractedItems = pgTable(
+  'extracted_items',
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    jobId: uuid('job_id')
+      .notNull()
+      .references(() => processingJobs.id),
+    typeKey: text('type_key').$type<ExtractionTypeKey>().notNull(),
+    title: text().notNull(),
+    details: jsonb().$type<Record<string, JsonValue>>().notNull(),
+    original: jsonb().$type<ItemOriginal>().notNull(),
+    warnings: text().array().$type<ItemWarning[]>().notNull(),
+    reviewStatus: text('review_status')
+      .$type<ReviewStatus>()
+      .notNull()
+      .default('pending'),
+    revision: bigint({ mode: 'number' }).notNull().default(1),
+  },
+  (table) => [
+    unique('extracted_items_job_id_id_key').on(table.jobId, table.id),
+    check(
+      'extracted_items_type_valid',
+      sql`${table.typeKey} IN ('task', 'decision', 'agreement', 'problem', 'question', 'progress')`,
+    ),
+    check(
+      'extracted_items_review_status_valid',
+      sql`${table.reviewStatus} IN ('pending', 'approved', 'rejected')`,
+    ),
+    check(
+      'extracted_items_revision_valid',
+      sql`${table.revision} BETWEEN 1 AND 9007199254740991`,
+    ),
+    check(
+      'extracted_items_warnings_valid',
+      sql`${table.warnings} <@ ARRAY['missing_evidence', 'unclear_owner']::text[]`,
+    ),
+    index('extracted_items_queue_idx').on(
+      table.jobId,
+      table.reviewStatus,
+      table.id,
+    ),
+  ],
+);
+
+export const itemEvidence = pgTable(
+  'item_evidence',
+  {
+    itemId: uuid('item_id').notNull(),
+    segmentId: uuid('segment_id').notNull(),
+    jobId: uuid('job_id').notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.itemId, table.segmentId] }),
+    foreignKey({
+      name: 'item_evidence_job_item_fk',
+      columns: [table.jobId, table.itemId],
+      foreignColumns: [extractedItems.jobId, extractedItems.id],
+    }),
+    foreignKey({
+      name: 'item_evidence_job_segment_fk',
+      columns: [table.jobId, table.segmentId],
+      foreignColumns: [transcriptSegments.jobId, transcriptSegments.id],
+    }),
+    index('item_evidence_segment_idx').on(table.jobId, table.segmentId),
+  ],
+);
+
+export const reviews = pgTable(
+  'reviews',
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    itemId: uuid('item_id')
+      .notNull()
+      .references(() => extractedItems.id),
+    reviewerId: uuid('reviewer_id')
+      .notNull()
+      .references(() => users.id),
+    action: text().$type<Review['action']>().notNull(),
+    resultingRevision: bigint('resulting_revision', {
+      mode: 'number',
+    }).notNull(),
+    recordedAt: timestamp('recorded_at', { withTimezone: true })
+      .notNull()
+      .default(sql`clock_timestamp()`),
+    reason: text(),
+    snapshot: jsonb().$type<ExtractedItem>().notNull(),
+  },
+  (table) => [
+    unique('reviews_item_revision_key').on(
+      table.itemId,
+      table.resultingRevision,
+    ),
+    check(
+      'reviews_action_valid',
+      sql`${table.action} IN ('edit', 'approve', 'reject')`,
+    ),
+    check(
+      'reviews_revision_valid',
+      sql`${table.resultingRevision} BETWEEN 2 AND 9007199254740991`,
+    ),
+  ],
+);
+
+export const tasks = pgTable(
+  'tasks',
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id),
+    sourceItemId: uuid('source_item_id')
+      .unique()
+      .references(() => extractedItems.id),
+    sourceMeetingId: uuid('source_meeting_id').references(() => meetings.id),
+    title: text().notNull(),
+    description: text(),
+    assigneeId: uuid('assignee_id'),
+    dueAt: timestamp('due_at', { withTimezone: true }),
+    priority: text(),
+    status: text().$type<Task['status']>().notNull().default('todo'),
+    revision: bigint({ mode: 'number' }).notNull().default(1),
+  },
+  (table) => [
+    foreignKey({
+      name: 'tasks_project_assignee_fk',
+      columns: [table.projectId, table.assigneeId],
+      foreignColumns: [projectMembers.projectId, projectMembers.userId],
+    }),
+    check(
+      'tasks_status_valid',
+      sql`${table.status} IN ('todo', 'in_progress', 'blocked', 'done', 'cancelled')`,
+    ),
+    check(
+      'tasks_revision_valid',
+      sql`${table.revision} BETWEEN 1 AND 9007199254740991`,
+    ),
+    index('tasks_project_status_idx').on(
+      table.projectId,
+      table.status,
+      table.id,
+    ),
+  ],
+);
+
+/** Durable in-app assignment record. Delivery and read routes belong to notifications. */
+export const taskAssignmentNotifications = pgTable(
+  'task_assignment_notifications',
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    taskId: uuid('task_id')
+      .notNull()
+      .unique()
+      .references(() => tasks.id),
+    recipientId: uuid('recipient_id')
+      .notNull()
+      .references(() => users.id),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .default(sql`clock_timestamp()`),
+    readAt: timestamp('read_at', { withTimezone: true }),
+  },
+  (table) => [
+    index('task_assignment_recipient_idx').on(
+      table.recipientId,
+      table.createdAt,
+      table.id,
+    ),
   ],
 );

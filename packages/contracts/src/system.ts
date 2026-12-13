@@ -216,7 +216,15 @@ export interface AudioChunkMetadata {
   receivedAt: UtcTimestamp;
 }
 
-/** One time sample anchored to the monotonic start of a recording (ADR 010). */
+/** One uncached reading of the server clock (ADR 010). */
+export interface ServerTime {
+  serverTime: UtcTimestamp;
+}
+
+/**
+ * One time sample on the API session's timeline (ADR 010): the media offset
+ * where it applies, the server time estimated there and the bound on its error.
+ */
 export interface RecordingClockSample {
   offsetMs: number;
   estimatedServerTime: UtcTimestamp;
@@ -400,10 +408,14 @@ export type ApprovedItem = ExtractedItemFields & {
   evidenceSegmentIds: EvidenceReferences;
 };
 
+export interface ItemOriginal {
+  title: string;
+  details: { [key: string]: JsonValue };
+  evidenceSegmentIds: EntityId[];
+}
+
 export type ExtractedItem = ExtractedItemFields & {
-  original: Pick<ExtractedItemFields, 'title' | 'details'> & {
-    evidenceSegmentIds: EntityId[];
-  };
+  original: ItemOriginal;
 } & (
     | {
         reviewStatus: 'approved' | 'pending';
@@ -430,6 +442,30 @@ export interface Review {
   resultingRevision: number;
   recordedAt: UtcTimestamp;
   reason: string | null;
+}
+
+export type ReviewWrite = {
+  expectedRevision: number;
+  reason?: string;
+} & (
+  | {
+      action: 'edit';
+      title: string;
+      details: ExtractedItem['details'];
+      evidenceSegmentIds?: EntityId[];
+    }
+  | { action: 'approve' | 'reject' }
+);
+
+export interface ReviewPage {
+  items: Review[];
+  nextCursor: string | null;
+}
+
+export interface ReviewResult {
+  review: Review;
+  item: ExtractedItem;
+  task: Task | null;
 }
 
 export interface Task {
