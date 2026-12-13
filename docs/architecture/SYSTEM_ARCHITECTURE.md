@@ -145,6 +145,8 @@ The required stage flow is queue, prepare, transcribe, synchronize, extract, sum
 
 Validate evidence in code. Keep transcript corrections separate from the original speech result and link clips through stable source timing. Retain the AI original in review. Only an owner, leader or reviewer can make an AI item official. A qualifying TASK approval creates one board task and notifies its owner. Pending warnings and review holds affect publication and audio lifecycle independently. [ADR 006](../decisions/006-reviewer-permissions.md)
 
+Task 3.5 implements this review boundary for persisted suggestions. The API derives project access through the item and job, revalidates evidence for edits and approvals, and commits qualifying tasks with their reviews. Task 3.15 must turn worker output and line citations into persisted suggestions and segment links. Rerun approval is held pending reconciliation. [Review API](../api/CONTRACT_NOTES.md#review-api-task-35) · [Database design](DATABASE_DESIGN.md#review-migration-and-deployment)
+
 ### Project chat
 
 Authorize retrieval before ranking or model calls. Search project transcripts, summaries, approved extracted items, task and history records, and live project facts. Resolve follow-ups, rewrite Arabic and English queries, and fuse Arabic-aware keyword and multilingual pgvector results using reciprocal rank fusion. Use content hashes for changed-record indexing. If embeddings are unavailable, use keyword search. Answers cite valid project evidence with deep links or abstain. Keep conversation history scoped to its owner and project and provide clearing. [Features pp. 7–8](../requirements/TraceMate-Features-2026-11-30.pdf#page=7)

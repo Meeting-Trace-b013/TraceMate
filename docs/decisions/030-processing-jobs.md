@@ -91,7 +91,7 @@ Progress weights (proposed): preparing 5, transcribing 45, synchronizing 10, ext
 - `from_start`: from `failed` or `succeeded`. No checkpoints. It is **refused with `409 rerun_blocked_by_withdrawal`** when a participant in the frozen inputs has withdrawn since the freeze, because starting over would drop text that was derived before the withdrawal and the withdrawn audio can never be read again. The answer does not say who. The caller can resume or rerun the analysis instead.
 - `analysis_only`: from `failed` or `succeeded` with the transcript complete (preparing, transcribing and synchronizing). It carries those stages and reruns extracting, summarizing and validating. Otherwise `409 rerun_requires_transcript`.
 - The rerun locks the meeting row first (the Finalize order), so a withdrawal cannot slip between the withdrawal check and the new job. A lock held longer than three seconds gives `503 processing_busy` with `Retry-After: 2`.
-- **Published results.** Nothing publishes yet. A rerun never deletes or edits what an earlier job produced. The routes that publish must decide how a superseding job's output relates to what reviewers already approved, and must not silently invalidate it.
+- **Published results.** Task 3.5 publishes qualifying approvals from persisted first-run items. A rerun never deletes or edits what an earlier job produced. Review returns `409 rerun_publication_pending` on approval of rerun items while the relationship to earlier approvals and tasks remains open. [ADR 006](006-reviewer-permissions.md#task-35-implementation-and-follow-up)
 
 The public job gains `previousJobId`, `rerunMode` and `supersededAt` (all nullable), so a client can tell a rerun from the first job.
 

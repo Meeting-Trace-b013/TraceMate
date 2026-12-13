@@ -72,11 +72,11 @@ The draft uses REST and polling. Payload limits, retry-key lifetime, exact mute 
 
 ## Review API (Task 3.5)
 
-`GET /api/v1/extracted-items/{itemId}/reviews` reads 50 actions per page in revision order. `POST` requires an idempotency key and the expected pending revision. Edits replace the title and details and keep evidence when the field is omitted. Approval and rejection close the item. `reason` is optional. The response keeps the existing review, item and nullable task fields.
+`GET /api/v1/extracted-items/{itemId}/reviews` reads 50 actions per page in revision order. `POST` requires an idempotency key and the expected pending revision. Edits replace the title and details. When evidence is omitted, the API revalidates the existing citations. An empty array clears them and sets `missing_evidence`. Approval and rejection close the item. `reason` is optional. The response keeps the existing review, item and nullable task fields.
 
 Migration `0009_review_api` provides the tables that the extraction pipeline must populate. For fixture-backed TASK publication, the API maps `description`, `assigneeId`, `dueAt` and `priority` from the draft details object. A missing assignee retains `unclear_owner` and permits an unassigned task. A supplied assignee must be a project member, and a supplied due date must be a UTC timestamp. An approval with an assignee persists a task-assignment record in the same transaction. The notification read and delivery paths are separate work.
 
-Production acceptance still requires pipeline persistence and confirmation of the TASK mapping. New publication requires currently authorized evidence and returns `409 rerun_publication_pending` for rerun items while reconciliation is open. Self-review policy, reopening and combined edit-and-approve remain open in [ADR 006](../decisions/006-reviewer-permissions.md).
+Production acceptance requires the [Task 3.15 persistence handoff and policy confirmation](../decisions/006-reviewer-permissions.md#task-35-implementation-and-follow-up). Approval requires at least one currently authorized segment from the same job and returns `409 rerun_publication_pending` for rerun items while reconciliation is open. Self-review policy, reopening and combined edit-and-approve remain open in [ADR 006](../decisions/006-reviewer-permissions.md).
 
 ## Recorder presence
 
