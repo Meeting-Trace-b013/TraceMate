@@ -5,6 +5,7 @@ import {
   createAccountHandlers,
   readCreateMeetingInput,
   readJoinMeetingInput,
+  readRequestProcessingInput,
   registerTrustedHandlers,
   type IpcHandler,
 } from '../src/main/account-ipc';
@@ -48,6 +49,9 @@ const accountChannels = [
   bridgeModule.createMeetingChannel,
   bridgeModule.transitionMeetingChannel,
   bridgeModule.attendMeetingChannel,
+  bridgeModule.getFinalizeOverviewChannel,
+  bridgeModule.getLatestProcessingJobChannel,
+  bridgeModule.requestProcessingChannel,
 ];
 
 function fakeService(): AccountService &
@@ -73,6 +77,9 @@ function fakeService(): AccountService &
     createMeeting: vi.fn(async () => result),
     transitionMeeting: vi.fn(async () => result),
     attendMeeting: vi.fn(async () => result),
+    getFinalizeOverview: vi.fn(async () => result),
+    getLatestProcessingJob: vi.fn(async () => result),
+    requestProcessing: vi.fn(async () => result),
   } as never;
 }
 
@@ -349,6 +356,93 @@ describe('account IPC handlers', () => {
   });
 });
 
+describe('Finalize & process IPC (Task 3.21)', () => {
+  const omitted = '77777777-7777-4777-8777-777777777777';
+  const validRequest = {
+    meetingId,
+    omitParticipantIds: [omitted],
+    requestId: 'finalize-1',
+  };
+
+  it('passes a valid meeting ID and request to the service', async () => {
+    const service = fakeService();
+    const handlers = createAccountHandlers(service);
+    const call = (channel: string, ...args: unknown[]) =>
+      (handlers[channel] as IpcHandler)(...args);
+
+    await call(bridgeModule.getFinalizeOverviewChannel, meetingId);
+    await call(bridgeModule.getLatestProcessingJobChannel, meetingId);
+    await call(bridgeModule.requestProcessingChannel, validRequest);
+    await call(bridgeModule.requestProcessingChannel, {
+      ...validRequest,
+      omitParticipantIds: [],
+    });
+
+    expect(service.getFinalizeOverview).toHaveBeenCalledWith(meetingId);
+    expect(service.getLatestProcessingJob).toHaveBeenCalledWith(meetingId);
+    expect(service.requestProcessing).toHaveBeenNthCalledWith(1, validRequest);
+    expect(service.requestProcessing).toHaveBeenNthCalledWith(2, {
+      ...validRequest,
+      omitParticipantIds: [],
+    });
+  });
+
+  it('refuses malformed IDs, keys and omission lists before the API', async () => {
+    const service = fakeService();
+    const handlers = createAccountHandlers(service);
+    const call = (channel: string, ...args: unknown[]) =>
+      (handlers[channel] as IpcHandler)(...args);
+    const fifty = Array.from(
+      { length: 51 },
+      (_, index) =>
+        `77777777-7777-4777-8777-${String(index).padStart(12, '0')}`,
+    );
+
+    for (const bad of ['not-a-uuid', null, 42, `${meetingId}/x`]) {
+      expect(await call(bridgeModule.getFinalizeOverviewChannel, bad)).toEqual(
+        invalid,
+      );
+      expect(
+        await call(bridgeModule.getLatestProcessingJobChannel, bad),
+      ).toEqual(invalid);
+    }
+    for (const bad of [
+      null,
+      { ...validRequest, meetingId: 'x' },
+      { ...validRequest, requestId: '' },
+      { ...validRequest, requestId: 'has space' },
+      { ...validRequest, omitParticipantIds: 'all' },
+      { ...validRequest, omitParticipantIds: ['x'] },
+      { ...validRequest, omitParticipantIds: [omitted, omitted.toUpperCase()] },
+      { ...validRequest, omitParticipantIds: fifty },
+      { ...validRequest, extra: true },
+      { meetingId, requestId: 'finalize-1' },
+    ]) {
+      expect(await call(bridgeModule.requestProcessingChannel, bad)).toEqual(
+        invalid,
+      );
+    }
+    expect(service.getFinalizeOverview).not.toHaveBeenCalled();
+    expect(service.getLatestProcessingJob).not.toHaveBeenCalled();
+    expect(service.requestProcessing).not.toHaveBeenCalled();
+  });
+
+  it('accepts exactly 50 distinct omissions and copies the list', () => {
+    const ids = Array.from(
+      { length: 50 },
+      (_, index) =>
+        `77777777-7777-4777-8777-${String(index).padStart(12, '0')}`,
+    );
+    const input = readRequestProcessingInput({
+      meetingId,
+      omitParticipantIds: ids,
+      requestId: 'finalize-1',
+    });
+    expect(input?.omitParticipantIds).toEqual(ids);
+    expect(input?.omitParticipantIds).not.toBe(ids);
+  });
+});
+
 describe('registerTrustedHandlers', () => {
   const rendererUrl = 'file:///C:/TraceMate/out/renderer/index.html';
   type Frame = { url: string };
@@ -439,6 +533,13 @@ describe('preload bridge', () => {
     await bridge.createMeeting(projectId, validMeeting as never);
     await bridge.transitionMeeting(meetingId, 'ended');
     await bridge.attendMeeting(meetingId, 'zoom');
+    await bridge.getFinalizeOverview(meetingId);
+    await bridge.getLatestProcessingJob(meetingId);
+    await bridge.requestProcessing({
+      meetingId,
+      omitParticipantIds: [],
+      requestId: 'finalize-1',
+    });
 
     expect(electron.invoke.mock.calls).toEqual([
       [bridgeModule.getSessionChannel],
@@ -459,6 +560,12 @@ describe('preload bridge', () => {
       [bridgeModule.createMeetingChannel, projectId, validMeeting],
       [bridgeModule.transitionMeetingChannel, meetingId, 'ended'],
       [bridgeModule.attendMeetingChannel, meetingId, 'zoom'],
+      [bridgeModule.getFinalizeOverviewChannel, meetingId],
+      [bridgeModule.getLatestProcessingJobChannel, meetingId],
+      [
+        bridgeModule.requestProcessingChannel,
+        { meetingId, omitParticipantIds: [], requestId: 'finalize-1' },
+      ],
     ]);
   });
 

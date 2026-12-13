@@ -3,6 +3,8 @@ import type {
   ConsentRecord,
   Meeting,
   MeetingParticipant,
+  MeetingRecordingCoverage,
+  ProcessingJob,
   Project,
 } from '@tracemate/contracts';
 import type {
@@ -88,6 +90,97 @@ export function consentRecord(
     decision: 'granted',
     noticeVersion: '2026-12-05',
     recordedAt: '2026-12-06T11:05:01.000Z',
+    ...overrides,
+  };
+}
+
+export const otherParticipantId = '77777777-7777-4777-8777-777777777777';
+export const thirdParticipantId = '88888888-8888-4888-8888-888888888888';
+export const sessionId = '99999999-9999-4999-8999-999999999999';
+export const otherSessionId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+export const jobId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+
+type ExpectedParticipant =
+  MeetingRecordingCoverage['expectedParticipants'][number];
+
+export function completeEntry(id = participantId, session = sessionId) {
+  return {
+    participantId: id,
+    uploadStatus: 'complete',
+    sessions: [
+      {
+        sessionId: session,
+        uploadStatus: 'complete',
+        expectedChunkCount: 12,
+        receivedChunkCount: 12,
+        missingSequenceRanges: [],
+      },
+    ],
+  } as const satisfies ExpectedParticipant;
+}
+
+export function incompleteEntry(
+  id = otherParticipantId,
+  session = otherSessionId,
+) {
+  return {
+    participantId: id,
+    uploadStatus: 'incomplete',
+    sessions: [
+      {
+        sessionId: session,
+        uploadStatus: 'incomplete',
+        expectedChunkCount: 10,
+        receivedChunkCount: 7,
+        missingSequenceRanges: [
+          { first: 3, last: 4 },
+          { first: 9, last: 9 },
+        ],
+      },
+    ],
+  } as const satisfies ExpectedParticipant;
+}
+
+export function missingEntry(id = thirdParticipantId) {
+  return {
+    participantId: id,
+    uploadStatus: 'missing',
+    sessions: [],
+  } as const satisfies ExpectedParticipant;
+}
+
+/** Coverage with readiness derived the way the server derives it. */
+export function coverage(
+  expectedParticipants: ExpectedParticipant[],
+  meetingStatus: MeetingRecordingCoverage['meetingStatus'] = 'ended',
+): MeetingRecordingCoverage {
+  const uploadReady =
+    expectedParticipants.length > 0 &&
+    expectedParticipants.every((entry) => entry.uploadStatus === 'complete');
+  return {
+    meetingId,
+    meetingStatus,
+    uploadReady,
+    eligibleForFinalization: uploadReady && meetingStatus === 'ended',
+    expectedParticipants,
+  } as MeetingRecordingCoverage;
+}
+
+export function processingJob(
+  overrides: Partial<ProcessingJob> = {},
+): ProcessingJob {
+  return {
+    id: jobId,
+    meetingId,
+    status: 'queued',
+    inputCoverage: 'complete',
+    omissions: [],
+    createdAt: '2026-12-06T12:30:00.000Z',
+    progressPercent: 0,
+    failure: null,
+    previousJobId: null,
+    rerunMode: null,
+    supersededAt: null,
     ...overrides,
   };
 }

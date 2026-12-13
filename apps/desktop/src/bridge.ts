@@ -6,12 +6,14 @@ import type {
   Meeting,
   MeetingPage,
   MeetingParticipant,
+  MeetingRecordingCoverage,
   MeetingTransition,
   OwnAttendance,
   Project,
   ProjectAiSettings,
   ProjectMember,
   ProjectMemberPage,
+  ProcessingJob,
   ProjectRoleKey,
   UtcTimestamp,
 } from '@tracemate/contracts';
@@ -65,6 +67,7 @@ export interface DesktopBridge
     RecorderBridge,
     UploadBridge,
     LiveStatusBridge,
+    FinalizeBridge,
     BrowserExtensionBridge {
   checkBackend(): Promise<BackendHealth>;
   getMicrophoneAccess(): Promise<MicrophoneAccess>;
@@ -140,6 +143,49 @@ export interface LiveStatusBridge {
   onLiveStatusChanged(
     listener: (snapshot: LiveStatusSnapshot) => void,
   ): () => void;
+}
+
+export const getFinalizeOverviewChannel = 'tracemate:get-finalize-overview';
+export const getLatestProcessingJobChannel =
+  'tracemate:get-latest-processing-job';
+export const requestProcessingChannel = 'tracemate:request-processing';
+
+/**
+ * What the leader's Finalize screen reads (Task 3.21). Everything comes from
+ * the server: the coverage snapshot, the latest job and the display names of
+ * the expected participants only. Nobody outside the expected set is named.
+ */
+export interface FinalizeOverview {
+  coverage: MeetingRecordingCoverage;
+  /** Display names keyed by participant ID, for expected participants only. */
+  names: Record<string, string>;
+  /** The meeting's latest processing job, or null when none was requested. */
+  latestJob: ProcessingJob | null;
+}
+
+export interface RequestProcessingInput {
+  meetingId: string;
+  /** The participants the leader chose to leave out, up to 50 distinct IDs. */
+  omitParticipantIds: string[];
+  /** Reused for retries of the same choice (Idempotency-Key). */
+  requestId: string;
+}
+
+/**
+ * Finalize & process (Task 3.21, ADR 030). Owners and leaders read coverage
+ * and start processing. Any member can read the latest job. The server
+ * rechecks coverage, consent and role on every request.
+ */
+export interface FinalizeBridge {
+  getFinalizeOverview(
+    meetingId: string,
+  ): Promise<DesktopResult<FinalizeOverview>>;
+  getLatestProcessingJob(
+    meetingId: string,
+  ): Promise<DesktopResult<ProcessingJob | null>>;
+  requestProcessing(
+    input: RequestProcessingInput,
+  ): Promise<DesktopResult<ProcessingJob>>;
 }
 
 export const getBrowserExtensionChannel = 'tracemate:get-browser-extension';

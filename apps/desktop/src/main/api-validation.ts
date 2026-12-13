@@ -9,7 +9,11 @@ import type {
   MeetingPage,
   MeetingParticipant,
   MeetingParticipantPage,
+  MeetingRecordingCoverage,
   PauseReason,
+  ProcessingJob,
+  ProcessingRerunMode,
+  ProcessingStage,
   Project,
   ProjectAiSettings,
   ProjectMember,
@@ -273,5 +277,163 @@ export function isApiError(value: unknown): value is APIError {
     isString(value.error) &&
     isString(value.message) &&
     isText(value.code)
+  );
+}
+
+function isNullableText(value: unknown): value is string | null {
+  return value === null || isText(value);
+}
+
+/** A snake-case code, such as an omission reason a newer API may add. */
+function isCode(value: unknown): value is string {
+  return isString(value) && /^[a-z][a-z0-9_]{0,63}$/u.test(value);
+}
+
+function isSequenceRange(value: unknown): boolean {
+  return (
+    isObject(value) &&
+    isCount(value.first) &&
+    isCount(value.last) &&
+    value.first <= value.last
+  );
+}
+
+/** One session in the coverage read (ADR 030). Complete means nothing missing. */
+function isSessionCoverage(value: unknown): boolean {
+  if (
+    !isObject(value) ||
+    !isText(value.sessionId) ||
+    !isCount(value.receivedChunkCount) ||
+    !Array.isArray(value.missingSequenceRanges) ||
+    !value.missingSequenceRanges.every(isSequenceRange)
+  )
+    return false;
+  if (value.uploadStatus === 'complete')
+    return (
+      isCount(value.expectedChunkCount) &&
+      value.missingSequenceRanges.length === 0
+    );
+  return (
+    value.uploadStatus === 'incomplete' &&
+    (value.expectedChunkCount === null || isCount(value.expectedChunkCount))
+  );
+}
+
+function isExpectedParticipant(value: unknown): boolean {
+  if (
+    !isObject(value) ||
+    !isText(value.participantId) ||
+    !Array.isArray(value.sessions) ||
+    !value.sessions.every(isSessionCoverage)
+  )
+    return false;
+  const sessions = value.sessions as Fields[];
+  switch (value.uploadStatus) {
+    case 'missing':
+      return sessions.length === 0;
+    case 'incomplete':
+      return sessions.length > 0;
+    case 'complete':
+      return (
+        sessions.length > 0 &&
+        sessions.every((session) => session.uploadStatus === 'complete')
+      );
+    default:
+      return false;
+  }
+}
+
+/**
+ * The recording coverage read (Task 3.2, ADR 030). Upload readiness needs a
+ * nonempty, all-complete expected set, and eligibility needs readiness and an
+ * ended meeting. A body that breaks these rules is not trusted.
+ */
+export function isMeetingRecordingCoverage(
+  value: unknown,
+): value is MeetingRecordingCoverage {
+  if (
+    !isObject(value) ||
+    !isText(value.meetingId) ||
+    !isOneOf(meetingStatuses, value.meetingStatus) ||
+    typeof value.uploadReady !== 'boolean' ||
+    typeof value.eligibleForFinalization !== 'boolean' ||
+    !Array.isArray(value.expectedParticipants) ||
+    !value.expectedParticipants.every(isExpectedParticipant)
+  )
+    return false;
+  const participants = value.expectedParticipants as Fields[];
+  const ids = new Set(
+    participants.map((entry) => String(entry.participantId).toLowerCase()),
+  );
+  if (ids.size !== participants.length) return false;
+  if (value.uploadReady)
+    return (
+      participants.length > 0 &&
+      participants.every((entry) => entry.uploadStatus === 'complete') &&
+      (!value.eligibleForFinalization || value.meetingStatus === 'ended')
+    );
+  return !value.eligibleForFinalization;
+}
+
+export const processingStages = [
+  'preparing',
+  'transcribing',
+  'synchronizing',
+  'extracting',
+  'summarizing',
+  'validating',
+] as const satisfies readonly ProcessingStage[];
+
+const processingStatuses = [
+  'queued',
+  ...processingStages,
+  'succeeded',
+  'failed',
+  'cancelled',
+] as const satisfies readonly ProcessingJob['status'][];
+
+const rerunModes = [
+  'resume_from_checkpoint',
+  'from_start',
+  'analysis_only',
+] as const satisfies readonly ProcessingRerunMode[];
+
+function isOmission(value: unknown): boolean {
+  return (
+    isObject(value) &&
+    isText(value.participantId) &&
+    isNullableText(value.sessionId) &&
+    // The renderer reads a reason it does not know as "left out".
+    isCode(value.reason)
+  );
+}
+
+function isProcessingFailure(value: unknown): boolean {
+  return (
+    value === null ||
+    (isObject(value) &&
+      isOneOf(processingStages, value.stage) &&
+      isText(value.code) &&
+      isString(value.message))
+  );
+}
+
+/** A public processing job (Task 3.2, Task 3.4). Progress is 0 to 100. */
+export function isProcessingJob(value: unknown): value is ProcessingJob {
+  return (
+    isObject(value) &&
+    isText(value.id) &&
+    isText(value.meetingId) &&
+    isOneOf(processingStatuses, value.status) &&
+    isOneOf(['complete', 'partial'] as const, value.inputCoverage) &&
+    Array.isArray(value.omissions) &&
+    value.omissions.every(isOmission) &&
+    isTimestamp(value.createdAt) &&
+    (value.progressPercent === null ||
+      (isCount(value.progressPercent) && value.progressPercent <= 100)) &&
+    isProcessingFailure(value.failure) &&
+    isNullableText(value.previousJobId) &&
+    (value.rerunMode === null || isOneOf(rerunModes, value.rerunMode)) &&
+    isNullableTimestamp(value.supersededAt)
   );
 }
