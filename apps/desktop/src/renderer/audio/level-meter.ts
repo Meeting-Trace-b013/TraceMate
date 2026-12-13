@@ -1,6 +1,7 @@
 import {
   amplitudeToDb,
   amplitudeToMeter,
+  dbToMeter,
   holdPeak,
   measureFrame,
   meterFloorDb,
@@ -20,6 +21,8 @@ export interface LevelReading {
   digitalSilence: boolean;
   /** Monotonic time continuous digital silence began, or null. */
   silentSince: number | null;
+  /** Monotonic time of the frame this reading describes. */
+  measuredAt: number;
 }
 
 export const silentReading: LevelReading = {
@@ -29,7 +32,30 @@ export const silentReading: LevelReading = {
   peakDb: meterFloorDb,
   digitalSilence: false,
   silentSince: null,
+  measuredAt: 0,
 };
+
+/**
+ * What the level says about the input (FE-07). A single silent frame is
+ * normal between words or tones, so No signal needs continuous exact zeros.
+ */
+export type LevelStatus = 'silent' | 'loud' | 'signal';
+
+/** Continuous digital silence this long reads as No signal. */
+export const noSignalAfterMs = 1_500;
+/** A held peak at or above −1 dBFS reads as too loud. */
+export const loudPeakPosition = dbToMeter(-1);
+
+export function levelStatus(reading: LevelReading): LevelStatus {
+  if (
+    reading.digitalSilence &&
+    reading.silentSince !== null &&
+    reading.measuredAt - reading.silentSince >= noSignalAfterMs
+  )
+    return 'silent';
+  if (reading.peak >= loudPeakPosition) return 'loud';
+  return 'signal';
+}
 
 /** The Web Audio surface the meter uses, so tests can supply fakes. */
 export interface AnalyserLike {
@@ -133,6 +159,7 @@ export function startLevelMeter<Node extends AnalyserLike>(
         peakDb: amplitudeToDb(measured.peak),
         digitalSilence: measured.digitalSilence,
         silentSince,
+        measuredAt: now,
       });
     }
 

@@ -1,11 +1,16 @@
 import type { CSSProperties, ReactNode } from 'react';
-import type { LevelReading } from '../audio/level-meter';
+import {
+  levelStatus,
+  type LevelReading,
+  type LevelStatus,
+} from '../audio/level-meter';
 import type { PickerState } from '../audio/microphone-picker';
 import type { useMicrophonePicker } from '../hooks/useMicrophonePicker';
+import { Button, Select } from '../ui';
 
 export type MicrophonePickerView = ReturnType<typeof useMicrophonePicker>;
 
-const statusLabels: Record<PickerState['status'], string> = {
+export const microphoneStatusLabels: Record<PickerState['status'], string> = {
   checking: 'Checking microphone access',
   'needs-access': 'Microphone access needed',
   blocked: 'Microphone blocked',
@@ -15,15 +20,29 @@ const statusLabels: Record<PickerState['status'], string> = {
   error: 'Microphone unavailable',
 };
 
-function LevelMeter({ reading }: { reading: LevelReading }) {
+const levelHints: Record<LevelStatus, string> = {
+  signal: 'Speak to check that the bar moves.',
+  silent: 'No signal. The input is digitally silent.',
+  loud: 'Very loud. Lower the input level to avoid distortion.',
+};
+
+/**
+ * The input level from the picker's own analyser of this microphone. The
+ * fill covers the RMS level and the marker the held peak, both on a −60 to
+ * 0 dBFS scale, and the colour bands stay at fixed levels. The hint is the
+ * only live part and changes only with the level's status, so it is not
+ * spoken on every reading.
+ */
+export function LevelMeter({ reading }: { reading: LevelReading }) {
   const percent = Math.round(reading.level * 100);
+  const status = levelStatus(reading);
   const style = {
     '--level': reading.level.toFixed(3),
     '--peak': reading.peak.toFixed(3),
   } as CSSProperties;
 
   return (
-    <div className="level">
+    <div className="level" data-level={status}>
       <div
         className="level-meter"
         role="meter"
@@ -37,20 +56,17 @@ function LevelMeter({ reading }: { reading: LevelReading }) {
         <span className="level-fill" />
         <span className="level-peak" />
       </div>
-      <p className="detail level-hint" aria-live="polite">
-        {reading.digitalSilence
-          ? 'No signal. The input is digitally silent.'
-          : 'Speak to check that the bar moves.'}
+      <p className="level-hint" aria-live="polite">
+        {levelHints[status]}
       </p>
     </div>
   );
 }
 
 /**
- * Microphone picker with a live input level. The caller owns the picker and
- * the recorder: `locked`
- * keeps the device fixed while recording, and `children` holds the recording
- * controls.
+ * Microphone access, the device and its live input level. The caller owns
+ * the picker and the recorder: `locked` keeps the device fixed while
+ * recording.
  */
 export function MicrophonePanel({
   picker,
@@ -67,29 +83,32 @@ export function MicrophonePanel({
   const showMeter = status === 'live' || status === 'opening';
 
   return (
-    <section className="microphone" aria-labelledby="microphone-title">
-      <div className="panel-heading">
-        <h2 id="microphone-title">Microphone</h2>
+    <section
+      className="recorder-section microphone"
+      aria-labelledby="microphone-title"
+    >
+      <div className="recorder-section-head">
+        <h3 id="microphone-title">Microphone</h3>
       </div>
 
       <div className="microphone-state" role="status" aria-atomic="true">
-        <p className="status" data-status={status}>
-          <span className="status-dot" aria-hidden="true" />
-          {statusLabels[status]}
+        <p className="microphone-status" data-status={status}>
+          <span className="microphone-status-dot" aria-hidden="true" />
+          {microphoneStatusLabels[status]}
         </p>
-        {error && <p className="detail">{error.message}</p>}
-        {!error && notice && <p className="detail">{notice}</p>}
+        {error && <p className="recorder-note">{error.message}</p>}
+        {!error && notice && <p className="recorder-note">{notice}</p>}
         {status === 'needs-access' && (
-          <p className="detail">
+          <p className="recorder-note">
             TraceMate needs your permission before it can hear your microphone.
           </p>
         )}
       </div>
 
       {showPicker && (
-        <div className="field">
+        <div className="microphone-device">
           <label htmlFor="microphone-select">Input device</label>
-          <select
+          <Select
             id="microphone-select"
             value={selectedId ?? ''}
             onChange={(event) => select(event.target.value)}
@@ -104,9 +123,9 @@ export function MicrophonePanel({
                 {device.label}
               </option>
             ))}
-          </select>
+          </Select>
           {locked && (
-            <p id="microphone-locked" className="detail">
+            <p id="microphone-locked" className="recorder-note">
               Stop recording to change the microphone.
             </p>
           )}
@@ -117,25 +136,28 @@ export function MicrophonePanel({
 
       {children}
 
-      <div className="actions">
-        {status === 'needs-access' && (
-          <button type="button" onClick={requestAccess}>
-            Allow Microphone
-          </button>
-        )}
-        {status === 'blocked' && access.canOpenSettings && (
-          <button type="button" onClick={openSettings}>
-            Open Settings
-          </button>
-        )}
-        {(status === 'blocked' ||
-          status === 'error' ||
-          status === 'no-device') && (
-          <button type="button" className="secondary" onClick={checkAgain}>
-            Check Again
-          </button>
-        )}
-      </div>
+      {(status === 'needs-access' ||
+        status === 'blocked' ||
+        status === 'error' ||
+        status === 'no-device') && (
+        <div className="recorder-section-actions">
+          {status === 'needs-access' && (
+            <Button variant="primary" onClick={requestAccess}>
+              Allow Microphone
+            </Button>
+          )}
+          {status === 'blocked' && access.canOpenSettings && (
+            <Button onClick={openSettings}>Open Settings</Button>
+          )}
+          {(status === 'blocked' ||
+            status === 'error' ||
+            status === 'no-device') && (
+            <Button variant="ghost" icon="refresh" onClick={checkAgain}>
+              Check Again
+            </Button>
+          )}
+        </div>
+      )}
     </section>
   );
 }

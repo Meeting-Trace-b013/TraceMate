@@ -23,7 +23,9 @@ import {
   pauseReasonText,
   recorderStatusLabels,
   reportAgeLabel,
-  summaryCountsText,
+  attendanceText,
+  liveRowTone,
+  pausedReasonsText,
   waitingUploadsNote,
 } from '../src/renderer/meetings/live-status-labels';
 import { participant } from './fakes/api';
@@ -177,8 +179,10 @@ describe('live status summary', () => {
       reportingLaptops: 5,
       waitingUploads: 2 + 3 + 0 + 1 + 4,
     });
-    expect(summaryCountsText(summarizeLiveStatus(rows))).toBe(
-      '2 recording, 1 paused (1 by participant), 1 idle, 1 no signal, 2 not reported yet',
+    // FE-07 shows the counts as a strip and names the paused reasons on
+    // their own line, so the one summary sentence is gone.
+    expect(pausedReasonsText(summarizeLiveStatus(rows))).toBe(
+      '1 by participant',
     );
   });
 
@@ -205,9 +209,52 @@ describe('live status summary', () => {
       { reason: 'permission_lost', count: 1 },
       { reason: 'other', count: 1 },
     ]);
-    expect(summaryCountsText(summary)).toBe(
-      '0 recording, 5 paused (2 muted, 1 by participant, 1 permission lost or unverified, 1 other reason), 0 idle, 0 no signal, 0 not reported yet',
+    expect(pausedReasonsText(summary)).toBe(
+      '2 muted, 1 by participant, 1 permission lost or unverified, 1 other reason',
     );
+  });
+
+  it('has no paused line when nobody is paused (FE-07)', () => {
+    expect(
+      pausedReasonsText(
+        summarizeLiveStatus([
+          toLiveStatusRow(participant({ recorderPresence: presence() })),
+        ]),
+      ),
+    ).toBeNull();
+  });
+
+  it('marks each row by consent first, then by the server status (FE-07)', () => {
+    const row = (
+      consentState: 'pending' | 'granted' | 'declined' | 'withdrawn',
+      value: RecorderPresence | null,
+    ) =>
+      liveRowTone(
+        toLiveStatusRow(participant({ consentState, recorderPresence: value })),
+      );
+    expect(row('granted', presence())).toBe('recording');
+    expect(
+      row('granted', presence({ status: 'paused', pauseReason: 'manual' })),
+    ).toBe('paused');
+    expect(row('granted', presence({ status: 'idle' }))).toBe('connected');
+    expect(row('granted', presence({ status: 'no_signal' }))).toBe('stale');
+    expect(row('granted', null)).toBe('waiting');
+    expect(row('pending', null)).toBe('waiting');
+    // A laptop that last reported Recording before its participant withdrew
+    // is still not someone TraceMate may record.
+    expect(row('withdrawn', presence())).toBe('unavailable');
+    expect(row('declined', null)).toBe('unavailable');
+  });
+
+  it('states attendance and consent, naming only states that occur (FE-07)', () => {
+    const rows = (['granted', 'granted', 'pending', 'withdrawn'] as const).map(
+      (consentState) =>
+        toLiveStatusRow(participant({ consentState, recorderPresence: null })),
+    );
+    expect(attendanceText(rows)).toBe(
+      '4 joined. Recording consent: 2 granted, 1 pending, 1 withdrawn.',
+    );
+    expect(attendanceText([])).toBe('0 joined. Recording consent: 0 granted.');
   });
 
   it('labels the upload total as heartbeat based and not final', () => {

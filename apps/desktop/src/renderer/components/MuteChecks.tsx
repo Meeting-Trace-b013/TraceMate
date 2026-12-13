@@ -40,9 +40,9 @@ function MuteCheckRow({ check }: { check: MuteCheckStatus }) {
         <span className="mute-check-label">{check.label}</span>
         <span className="mute-check-state">{stateText[state]}</span>
       </p>
-      <p className="detail">{reason}</p>
+      <p className="mute-check-reason">{reason}</p>
       {controlText !== null && (
-        <p className="detail">
+        <p className="mute-check-reason">
           Button text: <ControlText text={controlText} />
         </p>
       )}
@@ -68,14 +68,14 @@ export function MuteChecks({
   );
   return (
     <section className="mute-checks" aria-labelledby="mute-checks-title">
-      <h3 id="mute-checks-title">Mute checks</h3>
+      <h4 id="mute-checks-title">Mute checks</h4>
       <ul>
         {policy.checks.map((check) => (
           <MuteCheckRow key={check.detectorId} check={check} />
         ))}
       </ul>
       {showsText && (
-        <p className="detail">Button text stays on this computer.</p>
+        <p className="recorder-note">Button text stays on this computer.</p>
       )}
     </section>
   );

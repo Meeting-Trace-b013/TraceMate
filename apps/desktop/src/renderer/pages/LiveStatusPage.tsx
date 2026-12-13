@@ -5,22 +5,27 @@ import {
   summarizeLiveStatus,
   type LiveStatusRow,
   type LiveStatusSnapshot,
+  type LiveStatusSummary,
+  type RecorderStatusKey,
 } from '../../live-status';
 import type { AuthController } from '../auth/auth-controller';
 import { RecorderStatus } from '../components/RecorderStatus';
 import { useLiveStatus, useNow } from '../hooks/useLiveStatus';
 import {
+  attendanceText,
   canSeeLiveStatus,
   conferenceAppLabel,
   consentLabels,
   formatClockTime,
+  liveRowTone,
   muteModeLabels,
+  pausedReasonsText,
   pauseReasonText,
   recorderStatusNotes,
   reportAgeLabel,
-  summaryCountsText,
   waitingUploadsNote,
 } from '../meetings/live-status-labels';
+import '../meetings/live-status.css';
 import { PageHeader } from '../ui';
 
 /** What to say when polling has stopped or not started. */
@@ -76,6 +81,22 @@ function countsText(row: LiveStatusRow): string {
   return `${row.counts.saved} / ${row.counts.uploaded} / ${row.counts.waiting}`;
 }
 
+const countItems: {
+  key: RecorderStatusKey;
+  label: string;
+  count: (summary: LiveStatusSummary) => number;
+}[] = [
+  { key: 'recording', label: 'Recording', count: (s) => s.recording },
+  { key: 'paused', label: 'Paused', count: (s) => s.paused },
+  { key: 'idle', label: 'Idle', count: (s) => s.idle },
+  { key: 'no_signal', label: 'No signal', count: (s) => s.noSignal },
+  {
+    key: 'not_reported',
+    label: 'Not reported yet',
+    count: (s) => s.notReported,
+  },
+];
+
 /** The table and summary, driven by a snapshot so it can be tested directly. */
 export function LiveStatusView({
   snapshot,
@@ -88,10 +109,12 @@ export function LiveStatusView({
 }) {
   const message = stateMessage(snapshot, failed);
   const summary = summarizeLiveStatus(snapshot.rows);
+  const reasons = pausedReasonsText(summary);
   const showRows =
     snapshot.rows.length > 0 &&
     snapshot.state !== 'forbidden' &&
     snapshot.state !== 'not_found';
+  const stale = snapshot.state === 'stale';
 
   return (
     <>
@@ -104,25 +127,51 @@ export function LiveStatusView({
       >
         {message && <p>{message.text}</p>}
       </div>
-      {snapshot.lastUpdatedAt !== null && showRows && (
-        <p className="detail live-status-updated">
-          {snapshot.state === 'live' ? 'Updated' : 'Last updated'}{' '}
-          <time dateTime={new Date(snapshot.lastUpdatedAt).toISOString()}>
-            {formatClockTime(snapshot.lastUpdatedAt)}
-          </time>
-          {snapshot.state === 'stale' && ' (stale)'}
-        </p>
-      )}
       {showRows && (
         <>
           <div className="live-status-summary">
-            <p>
-              <strong>{summaryCountsText(summary)}.</strong>
-            </p>
-            <p>
+            <div className="live-status-overview">
+              <p className="live-status-attendance">
+                {attendanceText(snapshot.rows)}
+              </p>
+              {snapshot.lastUpdatedAt !== null && (
+                <p
+                  className="live-status-updated"
+                  data-stale={stale || undefined}
+                >
+                  {snapshot.state === 'live' ? 'Updated' : 'Last updated'}{' '}
+                  <time
+                    dateTime={new Date(snapshot.lastUpdatedAt).toISOString()}
+                  >
+                    {formatClockTime(snapshot.lastUpdatedAt)}
+                  </time>
+                  {stale && ' (stale)'}
+                </p>
+              )}
+            </div>
+            <dl className="live-status-counts">
+              {countItems.map((item) => (
+                <div
+                  key={item.key}
+                  className="live-status-count"
+                  data-recorder={item.key}
+                >
+                  <dt>{item.label}</dt>
+                  <dd>{item.count(summary)}</dd>
+                </div>
+              ))}
+            </dl>
+            {reasons && (
+              <p className="live-status-reasons">
+                <strong>Paused:</strong> {reasons}.
+              </p>
+            )}
+            <p className="live-status-uploads">
               Waiting uploads across reporting laptops:{' '}
-              <strong className="numeric">{summary.waitingUploads}</strong>
-              <span className="detail"> {waitingUploadsNote}</span>
+              <strong className="numeric">{summary.waitingUploads}</strong>.{' '}
+              <span className="live-status-sub-inline">
+                {waitingUploadsNote}
+              </span>
             </p>
           </div>
           <div
@@ -130,6 +179,7 @@ export function LiveStatusView({
             role="region"
             aria-labelledby="live-status-caption"
             tabIndex={0}
+            data-stale={stale || undefined}
           >
             <table>
               <caption id="live-status-caption">
@@ -140,8 +190,6 @@ export function LiveStatusView({
                   <th scope="col">Participant</th>
                   <th scope="col">Recorder</th>
                   <th scope="col">Consent</th>
-                  <th scope="col">Meeting app</th>
-                  <th scope="col">Mute mode</th>
                   <th scope="col">
                     <abbr title="Saved, uploaded and waiting chunks">
                       Saved / uploaded / waiting
@@ -152,25 +200,38 @@ export function LiveStatusView({
               </thead>
               <tbody>
                 {snapshot.rows.map((row) => (
-                  <tr key={row.participantId} data-recorder={row.recorder}>
+                  <tr
+                    key={row.participantId}
+                    data-recorder={row.recorder}
+                    data-tone={liveRowTone(row)}
+                  >
                     <th scope="row">
                       <bdi dir="auto">{row.displayName}</bdi>
+                      <span className="live-status-sub">
+                        {conferenceAppLabel(row.conferenceApp)}
+                      </span>
                     </th>
                     <td className="recorder-cell">
                       <RecorderStatus
                         status={row.recorder}
                         pauseReason={row.pauseReason}
                       />
+                      {row.muteMode && (
+                        <span className="live-status-sub">
+                          {muteModeLabels[row.muteMode]} mode
+                        </span>
+                      )}
                     </td>
                     <td data-consent={row.consentState}>
                       {consentLabels[row.consentState]}
+                      {liveRowTone(row) === 'unavailable' && (
+                        <span className="live-status-sub">Not recorded</span>
+                      )}
                     </td>
-                    <td>{conferenceAppLabel(row.conferenceApp)}</td>
-                    <td>{row.muteMode ? muteModeLabels[row.muteMode] : '—'}</td>
                     <td className="numeric">
                       {countsText(row)}
                       {row.countsStale && (
-                        <span className="detail"> (last known)</span>
+                        <span className="live-status-sub">Last known</span>
                       )}
                     </td>
                     <td className="numeric">
@@ -181,7 +242,7 @@ export function LiveStatusView({
               </tbody>
             </table>
           </div>
-          <dl className="live-status-legend detail">
+          <dl className="live-status-legend">
             {summary.pausedByReason.map(({ reason }) => {
               const text = pauseReasonText(reason);
               return (
@@ -192,6 +253,10 @@ export function LiveStatusView({
               );
             })}
             <div>
+              <dt>Idle</dt>
+              <dd>{recorderStatusNotes.idle}</dd>
+            </div>
+            <div>
               <dt>No signal</dt>
               <dd>{recorderStatusNotes.no_signal}</dd>
             </div>
@@ -199,11 +264,18 @@ export function LiveStatusView({
               <dt>Not reported yet</dt>
               <dd>{recorderStatusNotes.not_reported}</dd>
             </div>
+            <div>
+              <dt>Not recorded</dt>
+              <dd>
+                They declined or withdrew consent, so TraceMate does not record
+                them.
+              </dd>
+            </div>
           </dl>
         </>
       )}
       {snapshot.state === 'live' && snapshot.rows.length === 0 && (
-        <p className="empty">
+        <p className="live-status-empty">
           Nobody has joined this meeting yet. Participants appear here when they
           join.
         </p>
@@ -229,10 +301,7 @@ export function LiveStatusPage({
         title="Live status"
         description={<bdi dir="auto">{meeting.title}</bdi>}
       />
-      <section
-        className="panel live-status"
-        aria-labelledby="live-status-title"
-      >
+      <section className="live-status" aria-labelledby="live-status-title">
         {allowed ? (
           <LiveStatusBody controller={controller} meetingId={meeting.id} />
         ) : (

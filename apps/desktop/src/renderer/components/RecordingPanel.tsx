@@ -1,35 +1,105 @@
 import type { MeetingParticipant } from '@tracemate/contracts';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import type { PickerStatus } from '../audio/microphone-picker';
 import { useBrowserExtension } from '../hooks/useBrowserExtension';
 import { useMicrophonePicker } from '../hooks/useMicrophonePicker';
 import { useRecorder } from '../hooks/useRecorder';
 import { useRecordingPolicy } from '../hooks/useRecordingPolicy';
 import { useReportRecorderPhase } from '../shell/recording-activity';
+import { Button } from '../ui';
 import { BrowserExtensionPanel } from './BrowserExtensionPanel';
+import { MicrophonePanel } from './MicrophonePanel';
+import { microphoneSetup, muteModeCopy } from './recorder-copy';
+import { RecorderClocks } from './RecorderClocks';
+import { RecorderControls } from './RecorderControls';
+import { SmartMutePanel } from './SmartMutePanel';
 import { UnknownMuteNotice } from './UnknownMuteNotice';
 import { UploadStatusPanel } from './UploadStatusPanel';
-import { MicrophonePanel } from './MicrophonePanel';
-import { MuteChecks } from './MuteChecks';
-import { RecordedTime } from './RecordedTime';
-import { RecorderControls } from './RecorderControls';
+import './recorder.css';
 
 function MicrophonePreview({
   participantId,
   locked,
   onDeviceChange,
+  onStatusChange,
+  onDisable,
 }: {
   participantId: string;
   locked: boolean;
   onDeviceChange(deviceId: string | null): void;
+  onStatusChange(status: PickerStatus | null): void;
+  /** Close the preview before recording starts. */
+  onDisable: (() => void) | null;
 }) {
   const picker = useMicrophonePicker(participantId);
-  const deviceId =
-    picker.state.status === 'live' ? picker.state.selectedId : null;
+  const { status } = picker.state;
+  const deviceId = status === 'live' ? picker.state.selectedId : null;
   useEffect(() => {
     onDeviceChange(deviceId);
     return () => onDeviceChange(null);
   }, [deviceId, onDeviceChange]);
-  return <MicrophonePanel picker={picker} locked={locked} />;
+  useEffect(() => {
+    onStatusChange(status);
+    return () => onStatusChange(null);
+  }, [status, onStatusChange]);
+  return (
+    <MicrophonePanel picker={picker} locked={locked}>
+      {onDisable && (
+        <div className="recorder-section-actions">
+          <Button variant="ghost" onClick={onDisable}>
+            Disable microphone
+          </Button>
+        </div>
+      )}
+    </MicrophonePanel>
+  );
+}
+
+/**
+ * Publishes the sticky console's height as `--recorder-sticky-size` on the
+ * panel, so controls that receive focus below it scroll clear of it.
+ */
+function useStickySize(
+  panel: RefObject<HTMLElement | null>,
+  sticky: RefObject<HTMLElement | null>,
+) {
+  useEffect(() => {
+    const host = panel.current;
+    const target = sticky.current;
+    if (!host || !target || typeof ResizeObserver === 'undefined')
+      return undefined;
+    const observer = new ResizeObserver(() => {
+      host.style.setProperty(
+        '--recorder-sticky-size',
+        `${Math.ceil(target.getBoundingClientRect().height)}px`,
+      );
+    });
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [panel, sticky]);
+}
+
+/** Shown while main has released the microphone during a pause. */
+function MicrophoneReleased({ stopping }: { stopping: boolean }) {
+  return (
+    <section
+      className="recorder-section microphone"
+      aria-labelledby="microphone-released-title"
+    >
+      <div className="recorder-section-head">
+        <h3 id="microphone-released-title">Microphone</h3>
+      </div>
+      <p className="microphone-status" data-status="released">
+        <span className="microphone-status-dot" aria-hidden="true" />
+        {stopping ? 'Microphone closing' : 'Microphone off while paused'}
+      </p>
+      <p className="recorder-note">
+        {stopping
+          ? 'TraceMate is saving the last chunk and closing the microphone.'
+          : 'TraceMate closed the microphone. It opens it again when recording resumes.'}
+      </p>
+    </section>
+  );
 }
 
 export function RecordingPanel({
@@ -50,19 +120,29 @@ export function RecordingPanel({
   const [preview, setPreview] = useState(false);
   const [enabling, setEnabling] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
+  const [pickerStatus, setPickerStatus] = useState<PickerStatus | null>(null);
   const [authorizationError, setAuthorizationError] = useState<string | null>(
     null,
   );
   const generation = useRef(0);
   const hasStarted = useRef(false);
+  const panelRef = useRef<HTMLElement>(null);
+  const stickyRef = useRef<HTMLDivElement>(null);
+  useStickySize(panelRef, stickyRef);
   const ownSession = snapshot.session?.participantId === participant.id;
+  const sessionActive =
+    ownSession &&
+    (snapshot.status === 'recording' || snapshot.status === 'paused');
 
   useEffect(() => {
     const bridge = window.traceMate;
-    const unsubscribe = bridge?.onMicrophoneAuthorizationLost(() => {
+    // While the recorder is on screen it reports the loss itself, so the
+    // meeting step does not repeat it.
+    const unsubscribe = bridge?.onMicrophoneAuthorizationLost((message) => {
       generation.current += 1;
       setPreview(false);
       setEnabling(false);
+      setAuthorizationError(message);
     });
     return () => {
       generation.current += 1;
@@ -100,101 +180,117 @@ export function RecordingPanel({
       );
   }
 
+  function disable() {
+    setPreview(false);
+    void window.traceMate?.disableMicrophone(scope).catch(() => undefined);
+  }
+
+  const microphone = microphoneSetup({
+    preview,
+    enabling,
+    authorizationError,
+    picker: pickerStatus,
+    selected: selected !== null,
+  });
+  const showPreview =
+    preview &&
+    phase !== 'paused' &&
+    phase !== 'stopping' &&
+    snapshot.status !== 'paused';
+  const released =
+    !showPreview &&
+    ownSession &&
+    (phase === 'paused' ||
+      phase === 'stopping' ||
+      snapshot.status === 'paused');
+
   return (
-    <section className="panel" aria-label="Local recording">
-      <div className="panel-heading">
+    <section
+      ref={panelRef}
+      className="recorder-panel"
+      aria-label="Local recording"
+      data-recorder-phase={phase}
+      data-capture={phase === 'idle' ? undefined : 'open'}
+    >
+      <div className="recorder-panel-head">
         <h2>Local recording</h2>
-        <RecordedTime elapsedMs={ownSession ? snapshot.recordedMs : 0} />
-        <RecordedTime
-          elapsedMs={ownSession ? snapshot.elapsedMs : 0}
-          label="Elapsed"
+        {policy && (
+          <p className="recorder-panel-mode">
+            Smart Mute: {muteModeCopy[policy.mode].label}
+          </p>
+        )}
+      </div>
+
+      <div ref={stickyRef} className="recorder-sticky">
+        <RecorderControls
+          view={recorder.state}
+          participantId={participant.id}
+          canStart={preview && selected !== null && phase === 'idle'}
+          microphone={microphone}
+          onEnable={() => void enable()}
+          policy={policy}
+          clocks={
+            <RecorderClocks snapshot={snapshot} ownSession={ownSession} />
+          }
+          onStart={() => {
+            if (preview && selected !== null) {
+              hasStarted.current = true;
+              recorder.start(participant.id, selected);
+            }
+          }}
+          onStop={() => {
+            setPreview(false);
+            recorder.stop();
+          }}
+          onPause={recorder.pause}
+          onResume={recorder.resume}
         />
       </div>
-      {authorizationError && (
-        <p className="form-error" role="alert">
-          {authorizationError}
-        </p>
+
+      {showPreview && (
+        <MicrophonePreview
+          key={snapshot.captureGeneration ?? 1}
+          participantId={participant.id}
+          locked={phase !== 'idle'}
+          onDeviceChange={setSelected}
+          onStatusChange={setPickerStatus}
+          onDisable={phase === 'idle' ? disable : null}
+        />
       )}
-      {preview &&
-      phase !== 'paused' &&
-      phase !== 'stopping' &&
-      snapshot.status !== 'paused' ? (
-        <>
-          <MicrophonePreview
-            key={snapshot.captureGeneration ?? 1}
-            participantId={participant.id}
-            locked={phase !== 'idle'}
-            onDeviceChange={setSelected}
-          />
-          {phase === 'idle' && (
-            <button
-              type="button"
-              onClick={() => {
-                setPreview(false);
-                void window.traceMate
-                  ?.disableMicrophone(scope)
-                  .catch(() => undefined);
-              }}
-            >
-              Disable microphone
-            </button>
-          )}
-        </>
-      ) : !preview && phase === 'idle' ? (
-        <button
-          type="button"
-          disabled={enabling || phase !== 'idle'}
-          onClick={() => void enable()}
-        >
-          {enabling ? 'Checking consent…' : 'Enable microphone'}
-        </button>
-      ) : null}
-      <RecorderControls
-        view={recorder.state}
-        participantId={participant.id}
-        canStart={preview && selected !== null && phase === 'idle'}
-        onStart={() => {
-          if (preview && selected !== null) {
-            hasStarted.current = true;
-            recorder.start(participant.id, selected);
-          }
-        }}
-        onStop={() => {
-          setPreview(false);
-          recorder.stop();
-        }}
-        onPause={recorder.pause}
-        onResume={recorder.resume}
+      {released && <MicrophoneReleased stopping={phase === 'stopping'} />}
+
+      <SmartMutePanel
+        policy={policy}
+        sessionActive={sessionActive}
+        notice={
+          sessionActive && (
+            <UnknownMuteNotice
+              policy={policy}
+              sessionId={snapshot.session?.sessionId ?? null}
+              onOverride={(action) =>
+                window.traceMate?.requestUnknownOverride(
+                  snapshot.session?.sessionId ?? '',
+                  action,
+                ) ??
+                Promise.resolve({
+                  ok: false as const,
+                  error: {
+                    kind: 'configuration' as const,
+                    message: 'TraceMate could not change this setting.',
+                  },
+                })
+              }
+              onStayPaused={recorder.pause}
+            />
+          )
+        }
       />
+
       <UploadStatusPanel
         meetingId={participant.meetingId}
         participantId={participant.id}
       />
-      {ownSession &&
-        (snapshot.status === 'recording' || snapshot.status === 'paused') && (
-          <UnknownMuteNotice
-            policy={policy}
-            sessionId={snapshot.session?.sessionId ?? null}
-            onOverride={(action) =>
-              window.traceMate?.requestUnknownOverride(
-                snapshot.session?.sessionId ?? '',
-                action,
-              ) ??
-              Promise.resolve({
-                ok: false as const,
-                error: {
-                  kind: 'configuration' as const,
-                  message: 'TraceMate could not change this setting.',
-                },
-              })
-            }
-            onStayPaused={recorder.pause}
-          />
-        )}
-      {ownSession &&
-        (snapshot.status === 'recording' || snapshot.status === 'paused') && (
-          <MuteChecks policy={policy} />
-        )}
+
       {usesMeet && (
         <BrowserExtensionPanel
           status={extension}

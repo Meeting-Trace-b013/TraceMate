@@ -4,6 +4,7 @@ import {
   pairingCodeClipboardMs,
   type BrowserExtensionStatus,
 } from '../../browser-extension';
+import { Button } from '../ui';
 
 export interface ExtensionStatusView {
   /** Drives the status dot colour. Text carries the meaning. */
@@ -104,34 +105,38 @@ export function BrowserExtensionPanel({
       className="browser-extension"
       aria-labelledby="browser-extension-title"
     >
-      <h3 id="browser-extension-title">Google Meet browser check</h3>
-      <div role="status" aria-atomic="true">
-        <p className="status" data-status={`extension-${view.status}`}>
-          <span className="status-dot" aria-hidden="true" />
+      <div className="recorder-section-head">
+        <h3 id="browser-extension-title">Google Meet browser check</h3>
+      </div>
+      <div className="microphone-state" role="status" aria-atomic="true">
+        <p
+          className="microphone-status"
+          data-status={`extension-${view.status}`}
+        >
+          <span className="microphone-status-dot" aria-hidden="true" />
           {view.title}
         </p>
-        <p className="detail">{view.detail}</p>
+        <p className="recorder-note">{view.detail}</p>
       </div>
-      <p className="detail">
+      <p className="recorder-note">
         The extension reads only your own microphone button in Google Meet. It
         sends the button’s state to this computer and nowhere else.
       </p>
-      <div className="actions">
-        <button
-          type="button"
+      <div className="recorder-section-actions">
+        <Button
           aria-disabled={pending || !canCopy || undefined}
           onClick={() => void copy()}
         >
           {pending ? 'Copying…' : 'Copy pairing code'}
-        </button>
+        </Button>
       </div>
-      <p className="detail" role="status">
+      <p className="recorder-note" role="status">
         {copied
           ? 'Pairing code copied. Paste it into the extension. TraceMate removes it from the clipboard after one minute.'
           : ''}
       </p>
       {error && (
-        <p className="form-error" role="alert">
+        <p className="recorder-problem" role="alert">
           {error}
         </p>
       )}

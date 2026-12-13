@@ -321,10 +321,11 @@ export function RecordingStep({
     </p>
   );
 
+  // The mounted recorder reports a lost authorization in its own console
+  // (FE-07), so the step notice is only for when the recorder is gone.
   if (granted && live && !blocked) {
     return (
       <MeetingStep index={3} progress="current" data-step="recording">
-        {notice}
         {recorder}
       </MeetingStep>
     );
