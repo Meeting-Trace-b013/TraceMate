@@ -410,6 +410,27 @@ export function recordConsent(
         );
       }
 
+      // Accepting the same notice again keeps the current grant (Task 3.22,
+      // ADR 030). Recording sessions stay bound to the grant that opened them,
+      // so a second grant would strand the earlier recordings. The participant
+      // lock above makes a racing first accept see the grant that won.
+      if (
+        input.decision === 'granted' &&
+        participant.consentState === 'granted'
+      ) {
+        const [current] = await tx
+          .select()
+          .from(consentRecords)
+          .where(
+            and(
+              eq(consentRecords.participantId, participantId),
+              eq(consentRecords.eventNumber, participant.consentEventNumber),
+            ),
+          );
+        if (current?.noticeVersion === input.noticeVersion)
+          return { kind: 'success', status: 201, body: toConsent(current) };
+      }
+
       const eventNumber = participant.consentEventNumber + 1;
       const [event] = await tx
         .insert(consentRecords)
