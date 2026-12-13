@@ -2,6 +2,7 @@
 
 tm-extract validate <set>/manifest.json
 tm-extract extract  <transcript.json> --meeting-date 2026-12-07 --members "Sara, Omar" [--language ar] --out items.json
+tm-extract cleanup  <transcript.json> --glossary "seat selection screen, staging server" --out cleaned.json
 tm-extract run      <set>/manifest.json --runs <folder> [--chain groq:openai/gpt-oss-120b] [--label name]
 tm-extract score    <set>/manifest.json --predictions <folder> [--out results/] [--details]
 
@@ -18,6 +19,7 @@ import sys
 from collections import Counter
 from pathlib import Path
 
+from .cleanup import CLEANUP_PROMPT_VERSION, clean_transcript
 from .config import DEFAULT_ENV_FILE, build_chain, chain_spec, load_env_file
 from .dates import resolve_deadline
 from .evaluation.run import default_label, run_dataset
@@ -93,6 +95,32 @@ def _cmd_extract(args: argparse.Namespace) -> int:
         f"{meeting.id}: {len(result.items)} items ({flagged} flagged for review) in {result.seconds:.0f} s "
         f"by {', '.join(result.models)}. Saved {args.out} (contains transcript text: keep it outside Git)."
     )
+    return 0
+
+
+def _glossary(args: argparse.Namespace) -> list[str]:
+    text = args.glossary or ""
+    if args.glossary_file:
+        text += "\n" + Path(args.glossary_file).read_text(encoding="utf-8-sig")
+    return [t.strip() for t in text.replace("\n", ",").split(",") if t.strip()]
+
+
+def _cmd_cleanup(args: argparse.Namespace) -> int:
+    data = read_json(Path(args.transcript))
+    if isinstance(data, dict):  # also accept {"lines": [...]}
+        data = data.get("lines", [])
+    if not isinstance(data, list) or not all(isinstance(r, dict) and "text" in r for r in data):
+        raise DatasetError(f"{args.transcript}: a transcript is a list of {{line, speaker, text}}")
+    entries = [{**r, "line": int(r.get("line", i))} for i, r in enumerate(data, 1)]
+    glossary = _glossary(args)
+    lines, models = clean_transcript(entries, build_chain(args.chain), glossary)
+    out = {"promptVersion": CLEANUP_PROMPT_VERSION, "models": models, "glossary": glossary, "lines": lines}
+    Path(args.out).parent.mkdir(parents=True, exist_ok=True)
+    Path(args.out).write_text(json.dumps(out, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    changed = sum(1 for x in lines if x["changed"])
+    refused = dict(Counter(x["refused"] for x in lines if x["refused"]))
+    print(f"{len(lines)} lines, {changed} changed, kept original: {refused or 'none'}, by {', '.join(models) or '-'}.")
+    print(f"Saved {args.out} (contains transcript text: keep it outside Git).")
     return 0
 
 
@@ -174,6 +202,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--chain", help="model specs, best first (default: TM_LLM_CHAIN or the standard chain)")
     p.add_argument("--out", required=True, help="output JSON file")
     p.set_defaults(func=_cmd_extract)
+
+    p = sub.add_parser("cleanup", help="fix misheard terms in a transcript with a glossary")
+    p.add_argument("transcript", help='JSON list of {"line", "speaker", "text"}; other fields are kept')
+    p.add_argument("--glossary", help="comma-separated names and technical terms")
+    p.add_argument("--glossary-file", help="UTF-8 file with one term per line (or comma-separated)")
+    p.add_argument("--chain", help="model specs, best first (default: TM_LLM_CHAIN or the standard chain)")
+    p.add_argument("--out", required=True, help="output JSON file; tm-extract extract can read it")
+    p.set_defaults(func=_cmd_cleanup)
 
     p = sub.add_parser("run", help="extract every meeting of a labelled set (evaluation)")
     p.add_argument("manifest")

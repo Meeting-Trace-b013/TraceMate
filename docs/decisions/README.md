@@ -1,6 +1,6 @@
 # Design decisions
 
-The [November 30 Features specification](../requirements/TraceMate-Features-2026-11-30.pdf) and the approved current stack determine scope. **Accepted** records approved behavior with its source. **Proposed** records a design to validate. **Deferred** leaves a decision open. **Superseded** identifies a retired proposal and its replacement. Delivery and verification are tracked separately. The tracked register uses ADRs 001–030. The external D1–D12 identifiers were unavailable and have no inferred mapping.
+The [November 30 Features specification](../requirements/TraceMate-Features-2026-11-30.pdf) and the approved current stack determine scope. **Accepted** records approved behavior with its source. **Proposed** records a design to validate. **Deferred** leaves a decision open. **Superseded** identifies a retired proposal and its replacement. Delivery and verification are tracked separately. The tracked register uses ADRs 001–033. The external D1–D12 identifiers were unavailable and have no inferred mapping.
 
 | ADR | Decision                                                                                   | Status                                                                                                         |
 | --- | ------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------- |
@@ -36,6 +36,7 @@ The [November 30 Features specification](../requirements/TraceMate-Features-2026
 | 030 | [Processing jobs, Finalize & process and the PostgreSQL job queue](030-processing-jobs.md) | Parts 1 to 3 implemented for Task 3.2 and partial finalize for Task 3.4 (D9); D6, details and numbers proposed |
 | 031 | [Speech language approach](031-speech-language-approach.md)                                | Proposed for Task 2.18; one read recording measured                                                            |
 | 032 | [Cohere speech engine](032-cohere-speech-engine.md)                                        | Proposed for Task 3.1; region accuracy not yet measured                                                        |
+| 033 | [Transcript cleanup with a project glossary](033-transcript-cleanup.md)                    | Proposed; one read recording measured                                                                          |
 
 The approved source settles functional behavior. A merged draft or passing contract test supplies no evidence of working recording, model quality or desktop support. The former manual-only demo proposal, earlier WebM transport example and older leader-upload or meeting-bot PoCs are historical. The current main API uses Node.js and Fastify. [Stack and verification](../architecture/overview.md)
 

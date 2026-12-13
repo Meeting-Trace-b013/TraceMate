@@ -88,6 +88,16 @@ The model copies the deadline words. `dates.py` computes the date from the meeti
 
 `summary.summarize(meeting, chain, language="auto")` returns a `MeetingSummary` with an overview, topics and next steps. `language` is `ar`, `en` or `auto`. `auto` counts Arabic and English letters in the transcript, and Arabic wins a tie. Transcripts longer than `chunk_chars` (default 12,000) are sent in parts, with one model call per part. A topic or next step without a cited line that exists in the meeting is dropped. The prompt version is `tm-summary-1`. There is no `tm-extract` command for summaries yet, and the tests use scripted replies.
 
+## Clean a transcript
+
+`tm-extract cleanup` fixes speech-recognition errors in technical terms before extraction and summaries ([ADR 033](../../docs/decisions/033-transcript-cleanup.md)). A model may only respell misheard words with the project glossary, for example `ستيدجينج سيرفر` → `staging server` or `Aero Handling` → `error handling`. Code checks every line it returns and keeps the original text when the line comes back empty, its word count changes by more than 30% or more than two words, whichever is larger, a new Arabic word appears, or a new English word appears that is neither in the line nor in the glossary.
+
+```sh
+tm-extract cleanup <transcript.json> --glossary "seat selection screen, staging server, error handling" --out <runs>/cleaned.json
+```
+
+`--glossary-file` reads one term per line. The input is the same `[{"line", "speaker", "text"}]` list as `extract`. Other fields, such as times, are kept unchanged. Each output line has the final `text`, the `original` text, `changed`, and `refused` with the reason the model's version was not used (`empty`, `word_count`, `new_arabic_word`, `new_word`, `missing` or `model_error`). The file also names the prompt version (`tm-cleanup-1`), the models that answered and the glossary. `tm-extract extract` reads the output directly. Parts are about 6,000 characters because the model writes every line back. If the model fails, every line keeps its original text. Write full terms in the glossary, such as `seat selection screen`: a word missing from it is not corrected. The output contains transcript text, so keep it outside Git.
+
 ## Evaluate extraction
 
 Real labelled meetings stay **outside the repository** (NFR-003). Write labels by following [LABELLING.md](LABELLING.md).
