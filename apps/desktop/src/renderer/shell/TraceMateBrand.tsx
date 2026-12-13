@@ -1,4 +1,4 @@
-export function TraceMateBrand({ heading = false }: { heading?: boolean }) {
+export function TraceMateBrand() {
   return (
     <div className="brand">
       <span className="brand-mark" aria-hidden="true">
@@ -6,7 +6,7 @@ export function TraceMateBrand({ heading = false }: { heading?: boolean }) {
         <i />
         <i />
       </span>
-      {heading ? <h1>TraceMate</h1> : <strong>TraceMate</strong>}
+      <strong translate="no">TraceMate</strong>
     </div>
   );
 }
