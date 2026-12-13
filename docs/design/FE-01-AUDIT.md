@@ -68,6 +68,8 @@ Each row can be delivered and reviewed separately. These are proposed scopes.
 
 [FE-04](FE-04-AUTHENTICATION.md) implements the P1 account-screen row: shared controls and fields, first-error focus, and a reachability footer that is separate from sign-in failures. Sign-in server setup is still open.
 
+[FE-05](FE-05-PROJECTS-MEMBERS.md) implements the project and meeting workspace, roster and project settings rows.
+
 ## Verification and limits
 
 - Built the workspace packages and desktop with existing dependencies. Desktop Vitest passed **1,133 tests**, with **10 Windows-only tests skipped**. Reviewed the [test strategy](../TEST_STRATEGY.md) and [cross-platform CI](../../.github/workflows/ci.yml#L124).

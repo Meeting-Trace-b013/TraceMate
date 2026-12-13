@@ -11,6 +11,8 @@ import type {
   MeetingParticipantPage,
   PauseReason,
   Project,
+  ProjectAiSettings,
+  ProjectMember,
   ProjectMemberPage,
   ProjectPage,
   ProjectRoleKey,
@@ -39,6 +41,9 @@ export const projectRoles = [
   'reviewer',
   'member',
 ] as const satisfies readonly ProjectRoleKey[];
+
+const speechLanguages = ['arabic', 'english', 'mixed', 'auto'] as const;
+const summaryLanguages = ['meeting_language', 'arabic', 'english'] as const;
 
 const meetingStatuses = ['scheduled', 'in_progress', 'ended'] as const;
 const consentDecisions = ['granted', 'declined', 'withdrawn'] as const;
@@ -111,7 +116,7 @@ export function isProject(value: unknown): value is Project {
     isText(value.id) &&
     isText(value.name) &&
     isTimestamp(value.createdAt) &&
-    isObject(value.aiSettings)
+    isProjectAiSettings(value.aiSettings)
   );
 }
 
@@ -119,18 +124,32 @@ export function isProjectPage(value: unknown): value is ProjectPage {
   return isPage(value, isProject);
 }
 
+export function isProjectAiSettings(
+  value: unknown,
+): value is ProjectAiSettings {
+  return (
+    isObject(value) &&
+    isOneOf(speechLanguages, value.speechLanguage) &&
+    isOneOf(summaryLanguages, value.summaryLanguage) &&
+    Array.isArray(value.vocabulary) &&
+    value.vocabulary.every(isString)
+  );
+}
+
+export function isProjectMember(value: unknown): value is ProjectMember {
+  return (
+    isObject(value) &&
+    isText(value.projectId) &&
+    isText(value.userId) &&
+    isOneOf(projectRoles, value.roleKey) &&
+    isTimestamp(value.joinedAt)
+  );
+}
+
 export function isProjectMemberPage(
   value: unknown,
 ): value is ProjectMemberPage {
-  return isPage(
-    value,
-    (item): item is ProjectMemberPage['items'][number] =>
-      isObject(item) &&
-      isText(item.projectId) &&
-      isText(item.userId) &&
-      isOneOf(projectRoles, item.roleKey) &&
-      isTimestamp(item.joinedAt),
-  );
+  return isPage(value, isProjectMember);
 }
 
 export function isMeeting(value: unknown): value is Meeting {

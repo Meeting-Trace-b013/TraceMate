@@ -2,6 +2,8 @@
 
 FE-02 implements the [semantic tokens](../../apps/desktop/src/renderer/styles/tokens.css), [component styles](../../apps/desktop/src/renderer/styles/primitives.css) and [React primitives](../../apps/desktop/src/renderer/ui/index.ts). FE-03 puts the signed-in pages inside the [application shell](FE-03-SHELL.md) and points every legacy color in [the application stylesheet](../../apps/desktop/src/renderer/styles/app.css) to these tokens. FE-04 rebuilds sign-in, registration and session restore from the primitives ([authentication record](FE-04-AUTHENTICATION.md)). The page contents still use that stylesheet's layout. Adopt the primitives inside the pages one flow at a time through the [redesign plan](AUDIT.md#redesign-order).
 
+[FE-05](FE-05-PROJECTS-MEMBERS.md) applies this system to projects, meetings, the roster and the owner settings form. The vocabulary textarea shares the native field surface, focus ring and error treatment.
+
 ## Product direction
 
 TraceMate should feel calm before a meeting, explicit during capture, and easy to read during review. Before a meeting, make the next action and its context easy to find. During capture, keep the local microphone state and the reason for any interruption visible. During review, give meeting evidence and its provenance a clear reading order.

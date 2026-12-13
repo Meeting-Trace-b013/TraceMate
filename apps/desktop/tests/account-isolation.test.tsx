@@ -108,7 +108,7 @@ describe('account-scoped desktop workspace', () => {
     });
     await click('Sign in');
     expect(container.textContent).toContain('Second account');
-    expect(container.textContent).toContain('You are not in any projects yet.');
+    expect(container.textContent).toContain('No projects yet');
     expect(container.textContent).not.toContain(privateProject.name);
     expect(container.textContent).not.toContain(privateMeeting.title);
     expect(listMeetings).toHaveBeenCalledTimes(2);

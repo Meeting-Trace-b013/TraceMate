@@ -1,216 +1,227 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useRef, useState, type FormEvent } from 'react';
 import type { ProjectSummary } from '../../bridge';
 import type { AuthController } from '../auth/auth-controller';
 import { validateProjectName } from '../auth/validation';
-import { formatDateTime, roleLabels } from '../meetings/labels';
-import { newRequestId } from '../services/request-id';
-import { PageHeader } from '../ui';
+import { roleLabels } from '../meetings/labels';
+import { formatProjectDate, submissionKey } from '../projects/project-fields';
+import { ProjectListFeedback } from '../projects/ProjectListFeedback';
+import { runProjectRequest } from '../projects/project-requests';
+import { useProjectList } from '../projects/useProjectList';
+import {
+  Button,
+  Dialog,
+  EmptyState,
+  FormField,
+  Icon,
+  Input,
+  PageHeader,
+} from '../ui';
+import '../projects/projects.css';
 
-type ListState =
-  | { status: 'loading' }
-  | { status: 'error'; message: string }
-  | { status: 'ready'; items: ProjectSummary[]; nextCursor: string | null };
+const identify = (item: ProjectSummary) => item.project.id;
 
 export function ProjectsPage({
   controller,
   onOpen,
+  onCreated,
 }: {
   controller: AuthController;
   onOpen: (project: ProjectSummary) => void;
+  onCreated: (project: ProjectSummary) => void;
 }) {
-  const [list, setList] = useState<ListState>({ status: 'loading' });
-  const [attempt, setAttempt] = useState(0);
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [name, setName] = useState('');
-  const [nameError, setNameError] = useState<string | null>(null);
-  const [createError, setCreateError] = useState<string | null>(null);
-  const [creating, setCreating] = useState(false);
-  // One key per submission so a retry after a lost response cannot duplicate.
-  const [requestId, setRequestId] = useState(newRequestId);
-
-  useEffect(() => {
-    let active = true;
-    void controller
-      .run((bridge) => bridge.listProjects(null))
-      .then((result) => {
-        if (!active) return;
-        setList(
-          result.ok
-            ? { status: 'ready', ...result.value }
-            : { status: 'error', message: result.error.message },
-        );
-      });
-    return () => {
-      active = false;
-    };
-  }, [controller, attempt]);
-
-  function reload(): void {
-    setList({ status: 'loading' });
-    setAttempt((previous) => previous + 1);
-  }
-
-  async function loadMore(cursor: string): Promise<void> {
-    setLoadingMore(true);
-    const result = await controller.run((bridge) =>
-      bridge.listProjects(cursor),
-    );
-    setLoadingMore(false);
-    if (!result.ok) {
-      setList({ status: 'error', message: result.error.message });
-      return;
-    }
-    setList((previous) =>
-      previous.status === 'ready'
-        ? {
-            status: 'ready',
-            items: [...previous.items, ...result.value.items],
-            nextCursor: result.value.nextCursor,
-          }
-        : previous,
-    );
-  }
-
-  async function create(event: FormEvent<HTMLFormElement>): Promise<void> {
-    event.preventDefault();
-    const problem = validateProjectName(name);
-    setNameError(problem ?? null);
-    setCreateError(null);
-    if (problem) return;
-
-    setCreating(true);
-    const result = await controller.run((bridge) =>
-      bridge.createProject({ name: name.trim(), requestId }),
-    );
-    setCreating(false);
-    if (!result.ok) {
-      setCreateError(result.error.message);
-      return;
-    }
-    setName('');
-    setRequestId(newRequestId());
-    setList((previous) =>
-      previous.status === 'ready'
-        ? {
-            ...previous,
-            items: [
-              result.value,
-              ...previous.items.filter(
-                (item) => item.project.id !== result.value.project.id,
-              ),
-            ],
-          }
-        : previous,
-    );
-  }
+  const read = useCallback(
+    (cursor: string | null) =>
+      runProjectRequest(controller, (bridge) => bridge.listProjects(cursor)),
+    [controller],
+  );
+  const { page, pending, failure, load } = useProjectList(read, identify);
+  const [open, setOpen] = useState(false);
+  const projects = page?.items.toSorted(
+    (a, b) => Date.parse(b.project.createdAt) - Date.parse(a.project.createdAt),
+  );
 
   return (
     <>
       <PageHeader
         id="projects-title"
         title="Projects"
-        description="Open a project to see its meetings."
         actions={
-          <button
-            type="button"
-            onClick={reload}
-            disabled={list.status === 'loading'}
-          >
-            Refresh
-          </button>
+          <>
+            <Button
+              variant="ghost"
+              icon="refresh"
+              loading={pending === 'refresh'}
+              disabled={pending === 'more'}
+              onClick={() => load('refresh')}
+            >
+              Refresh
+            </Button>
+            <Button variant="primary" icon="plus" onClick={() => setOpen(true)}>
+              New project
+            </Button>
+          </>
         }
       />
-      <section className="panel" aria-labelledby="projects-title">
-        {list.status === 'loading' && (
-          <p className="detail" role="status">
-            Loading projects…
-          </p>
-        )}
-        {list.status === 'error' && (
-          <div className="form-error" role="alert">
-            <p>{list.message}</p>
-            <button type="button" onClick={reload}>
-              Try again
-            </button>
-          </div>
-        )}
-        {list.status === 'ready' && list.items.length === 0 && (
-          <p className="empty">
-            You are not in any projects yet. Create one below, or ask a project
-            owner to add your email.
-          </p>
-        )}
-        {list.status === 'ready' && list.items.length > 0 && (
-          <ul className="item-list">
-            {list.items.map(({ project, role }) => (
-              <li key={project.id}>
-                <button
-                  type="button"
-                  className="item"
-                  onClick={() => onOpen({ project, role })}
-                >
-                  <span className="item-title">
-                    <bdi dir="auto">{project.name}</bdi>
-                  </span>
-                  <span className="item-meta">
-                    <span className="badge" data-role={role ?? 'unknown'}>
+      <section className="project-section" aria-labelledby="projects-title">
+        <ProjectListFeedback
+          label="projects"
+          loaded={!!page}
+          pending={pending}
+          failure={failure}
+          onLoad={load}
+          nextCursor={page?.nextCursor}
+        >
+          {projects?.length === 0 && !page?.nextCursor && (
+            <EmptyState
+              title="No projects yet"
+              description="Create a project or ask a project owner to add your registered email."
+            />
+          )}
+          {projects && projects.length > 0 && (
+            <ul className="project-rows">
+              {projects.map(({ project, role }) => (
+                <li key={project.id}>
+                  <button
+                    type="button"
+                    className="project-open"
+                    onClick={() => onOpen({ project, role })}
+                  >
+                    <span className="project-glyph">
+                      <Icon name="projects" />
+                    </span>
+                    <span className="project-identity">
+                      <strong className="item-title">
+                        <bdi dir="auto">{project.name}</bdi>
+                      </strong>
+                      <time dateTime={project.createdAt}>
+                        Created {formatProjectDate(project.createdAt)}
+                      </time>
+                    </span>
+                    <span
+                      className="project-role"
+                      data-role={role ?? undefined}
+                    >
                       {role ? roleLabels[role] : 'Role unavailable'}
                     </span>
-                    <span>Created {formatDateTime(project.createdAt)}</span>
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-        {list.status === 'ready' && list.nextCursor && (
-          <button
-            type="button"
-            disabled={loadingMore}
-            onClick={() => void loadMore(list.nextCursor ?? '')}
-          >
-            {loadingMore ? 'Loading…' : 'Load more projects'}
-          </button>
-        )}
+                    <Icon name="chevron-right" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </ProjectListFeedback>
       </section>
+      <CreateProjectDialog
+        open={open}
+        onDismiss={() => setOpen(false)}
+        controller={controller}
+        onCreated={onCreated}
+      />
+    </>
+  );
+}
 
-      <section className="panel" aria-labelledby="create-project-title">
-        <h2 id="create-project-title">Create a project</h2>
-        <form
-          className="form inline-form"
-          onSubmit={(event) => void create(event)}
-          noValidate
+function CreateProjectDialog({
+  open,
+  onDismiss,
+  controller,
+  onCreated,
+}: {
+  open: boolean;
+  onDismiss: () => void;
+  controller: AuthController;
+  onCreated: (summary: ProjectSummary) => void;
+}) {
+  const input = useRef<HTMLInputElement>(null);
+  const attempt = useRef<{ body: string; key: string } | null>(null);
+  const sending = useRef(false);
+  const [name, setName] = useState('');
+  const [nameError, setNameError] = useState<string>();
+  const [error, setError] = useState<string>();
+  const [saving, setSaving] = useState(false);
+
+  async function create(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (sending.current) return;
+    setError(undefined);
+    const problem = validateProjectName(name);
+    setNameError(problem);
+    if (problem) {
+      input.current?.focus();
+      return;
+    }
+
+    const normalized = name.trim();
+    attempt.current = submissionKey(attempt.current, normalized);
+    const requestId = attempt.current.key;
+    sending.current = true;
+    setSaving(true);
+    const result = await runProjectRequest(controller, (bridge) =>
+      bridge.createProject({ name: normalized, requestId }),
+    );
+    sending.current = false;
+    setSaving(false);
+    if (result.ok) {
+      onCreated(result.value);
+    } else if (result.error.kind === 'invalid-input') {
+      setNameError(result.error.message);
+      input.current?.focus();
+    } else {
+      if (result.error.code === 'idempotency_key_conflict')
+        attempt.current = null;
+      setError(result.error.message);
+    }
+  }
+
+  return (
+    <Dialog
+      open={open}
+      title="Create project"
+      description="You’ll be the owner and can add team members."
+      initialFocus={input}
+      dismissDisabled={saving}
+      onDismiss={onDismiss}
+    >
+      <form
+        className="project-form"
+        noValidate
+        onSubmit={(event) => void create(event)}
+      >
+        <FormField
+          label="Project name"
+          error={nameError && <span role="alert">{nameError}</span>}
+          required
         >
-          <label className="field">
-            <span>Project name</span>
-            <input
-              type="text"
+          {(field) => (
+            <Input
+              {...field}
+              ref={input}
+              name="name"
+              autoComplete="off"
               value={name}
-              maxLength={100}
+              readOnly={saving}
               onChange={(event) => {
                 setName(event.target.value);
-                setRequestId(newRequestId());
+                setNameError(undefined);
+                setError(undefined);
               }}
-              aria-invalid={Boolean(nameError)}
-              aria-describedby={nameError ? 'project-name-error' : undefined}
             />
-            {nameError && (
-              <p className="field-error" id="project-name-error">
-                {nameError}
-              </p>
-            )}
-          </label>
-          <button type="submit" className="primary" disabled={creating}>
-            {creating ? 'Creating…' : 'Create project'}
-          </button>
-        </form>
-        {createError && (
-          <p className="form-error" role="alert">
-            {createError}
+          )}
+        </FormField>
+        {error && (
+          <p className="tm-field-error" role="alert">
+            {error}
           </p>
         )}
-        <p className="detail">You become the owner of projects you create.</p>
-      </section>
-    </>
+        <div className="project-form-actions">
+          <Button disabled={saving} onClick={onDismiss}>
+            Cancel
+          </Button>
+          <Button type="submit" variant="primary" loading={saving}>
+            {saving ? 'Creating…' : 'Create project'}
+          </Button>
+        </div>
+      </form>
+    </Dialog>
   );
 }

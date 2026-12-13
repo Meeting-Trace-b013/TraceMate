@@ -211,7 +211,7 @@ describe('application shell', () => {
     expect(sidebar().textContent).toContain('Recording');
 
     await click('Projects', sidebar());
-    const dialog = query<HTMLDialogElement>('dialog')!;
+    const dialog = query<HTMLDialogElement>('dialog[open]')!;
     expect(dialog.open).toBe(true);
     expect(dialog.textContent).toContain('Recording is still on');
     expect(dialog.textContent).not.toContain('Sign out and stop');
@@ -222,6 +222,13 @@ describe('application shell', () => {
     expect(heading()).toBe('Weekly sync');
     await click('Stay in meeting');
     expect(dialog.open).toBe(false);
+
+    for (const destination of ['Members', 'Settings']) {
+      await click(destination, sidebar());
+      expect(dialog.open).toBe(true);
+      expect(heading()).toBe('Weekly sync');
+      await click('Stay in meeting');
+    }
 
     await act(async () => recorder.set?.('paused'));
     expect(sidebar().textContent).toContain('Recording paused');
@@ -242,7 +249,9 @@ describe('application shell', () => {
 
     await click('Sign out');
     expect(fake.signOut).not.toHaveBeenCalled();
-    expect(query('dialog')?.textContent).toContain('Sign out while recording?');
+    expect(query('dialog[open]')?.textContent).toContain(
+      'Sign out while recording?',
+    );
 
     await click('Sign out and stop recording');
     expect(fake.signOut).toHaveBeenCalledTimes(1);

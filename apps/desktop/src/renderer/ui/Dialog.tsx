@@ -13,6 +13,7 @@ export function Dialog({
   description,
   children,
   onDismiss,
+  dismissDisabled = false,
   initialFocus,
 }: {
   open: boolean;
@@ -20,6 +21,7 @@ export function Dialog({
   description?: ReactNode;
   children: ReactNode;
   onDismiss: () => void;
+  dismissDisabled?: boolean;
   initialFocus?: RefObject<HTMLElement | null>;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -52,7 +54,7 @@ export function Dialog({
       aria-describedby={description ? descriptionId : undefined}
       onCancel={(event) => {
         event.preventDefault();
-        onDismiss();
+        if (!dismissDisabled) onDismiss();
       }}
       onClose={(event) => {
         if (open && !event.currentTarget.open) onDismiss();
@@ -67,6 +69,7 @@ export function Dialog({
           label="Close dialog"
           icon="close"
           variant="ghost"
+          aria-disabled={dismissDisabled}
           onClick={onDismiss}
         />
       </header>

@@ -2,6 +2,11 @@ import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
 import {
   checkBackendChannel,
   createProjectChannel,
+  getProjectChannel,
+  listProjectMembersChannel,
+  addProjectMemberChannel,
+  updateProjectMemberRoleChannel,
+  updateProjectSettingsChannel,
   getConsentNoticeChannel,
   getMeetingChannel,
   getOwnAttendanceChannel,
@@ -80,6 +85,20 @@ const bridge: DesktopBridge = {
   signOut: () => ipcRenderer.invoke(signOutChannel),
   listProjects: (cursor) => ipcRenderer.invoke(listProjectsChannel, cursor),
   createProject: (input) => ipcRenderer.invoke(createProjectChannel, input),
+  getProject: (projectId) => ipcRenderer.invoke(getProjectChannel, projectId),
+  listProjectMembers: (projectId, cursor) =>
+    ipcRenderer.invoke(listProjectMembersChannel, projectId, cursor),
+  addProjectMember: (projectId, input) =>
+    ipcRenderer.invoke(addProjectMemberChannel, projectId, input),
+  updateProjectMemberRole: (projectId, userId, roleKey) =>
+    ipcRenderer.invoke(
+      updateProjectMemberRoleChannel,
+      projectId,
+      userId,
+      roleKey,
+    ),
+  updateProjectSettings: (projectId, settings) =>
+    ipcRenderer.invoke(updateProjectSettingsChannel, projectId, settings),
   listMeetings: (projectId, cursor) =>
     ipcRenderer.invoke(listMeetingsChannel, projectId, cursor),
   getMeeting: (meetingId) => ipcRenderer.invoke(getMeetingChannel, meetingId),

@@ -31,6 +31,8 @@ Both creation operations require an `Idempotency-Key` header. Replays return the
 
 The owner role cannot be assigned or changed. Ownership transfer is not defined, so the API returns `422 ownership_transfer_unsupported` or `422 owner_role_immutable`. An unregistered email or unknown account returns `404 account_not_found`. A duplicate membership returns `409 already_member`. Vocabulary entries must be well-formed Unicode and unique after trimming. Vocabulary violations return `422 invalid_vocabulary`. [ADR 014](../decisions/014-project-authorization.md)
 
+The desktop uses these routes through the authenticated Electron bridge. It shows each roster entry's account ID, role and join date, with the signed-in profile supplying its own display name and email. The desktop reads and writes settings from the dedicated owner-only destination. [FE-05 bridge](../design/FE-05-PROJECTS-MEMBERS.md#desktop-bridge)
+
 ## Meetings and consent
 
 Owners and leaders schedule, start and end meetings. Project members can list and read meetings, obtain the versioned notice and join a live meeting. Only owners and leaders list attendance. Scoped writes authorize before parsing, and resources outside the caller's project return the same not-found response as unknown resources.

@@ -8,6 +8,9 @@ import type {
   MeetingParticipant,
   OwnAttendance,
   Project,
+  ProjectAiSettings,
+  ProjectMember,
+  ProjectMemberPage,
   ProjectRoleKey,
   UtcTimestamp,
 } from '@tracemate/contracts';
@@ -226,6 +229,12 @@ export const registerChannel = 'tracemate:register';
 export const signOutChannel = 'tracemate:sign-out';
 export const listProjectsChannel = 'tracemate:list-projects';
 export const createProjectChannel = 'tracemate:create-project';
+export const getProjectChannel = 'tracemate:get-project';
+export const listProjectMembersChannel = 'tracemate:list-project-members';
+export const addProjectMemberChannel = 'tracemate:add-project-member';
+export const updateProjectMemberRoleChannel =
+  'tracemate:update-project-member-role';
+export const updateProjectSettingsChannel = 'tracemate:update-project-settings';
 export const listMeetingsChannel = 'tracemate:list-meetings';
 export const getOwnAttendanceChannel = 'tracemate:get-own-attendance';
 export const getMeetingChannel = 'tracemate:get-meeting';
@@ -297,6 +306,15 @@ export interface CreateProjectInput {
   requestId: string;
 }
 
+export type AssignableProjectRole = Exclude<ProjectRoleKey, 'owner'>;
+
+export interface AddProjectMemberInput {
+  email: string;
+  roleKey: AssignableProjectRole;
+  /** Reused for retries of the same submission (Idempotency-Key). */
+  requestId: string;
+}
+
 export interface JoinMeetingInput {
   meetingId: string;
   conferenceApp: ConferenceApp;
@@ -324,6 +342,24 @@ export interface AccountBridge {
   createProject(
     input: CreateProjectInput,
   ): Promise<DesktopResult<ProjectSummary>>;
+  getProject(projectId: string): Promise<DesktopResult<Project>>;
+  listProjectMembers(
+    projectId: string,
+    cursor: string | null,
+  ): Promise<DesktopResult<ProjectMemberPage>>;
+  addProjectMember(
+    projectId: string,
+    input: AddProjectMemberInput,
+  ): Promise<DesktopResult<ProjectMember>>;
+  updateProjectMemberRole(
+    projectId: string,
+    userId: string,
+    roleKey: AssignableProjectRole,
+  ): Promise<DesktopResult<ProjectMember>>;
+  updateProjectSettings(
+    projectId: string,
+    settings: ProjectAiSettings,
+  ): Promise<DesktopResult<ProjectAiSettings>>;
   listMeetings(
     projectId: string,
     cursor: string | null,

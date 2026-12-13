@@ -71,7 +71,7 @@ export function validateRegister(
 export function validateProjectName(name: string): string | undefined {
   const trimmed = name.trim();
   if (!trimmed) return 'Enter a project name.';
-  if (trimmed.length > 100) return 'Use 100 characters or fewer.';
+  if ([...trimmed].length > 100) return 'Use 100 characters or fewer.';
   if (/\p{Cc}/u.test(trimmed)) return 'Remove control characters.';
 }
 
