@@ -400,10 +400,14 @@ export type ApprovedItem = ExtractedItemFields & {
   evidenceSegmentIds: EvidenceReferences;
 };
 
+export interface ItemOriginal {
+  title: string;
+  details: { [key: string]: JsonValue };
+  evidenceSegmentIds: EntityId[];
+}
+
 export type ExtractedItem = ExtractedItemFields & {
-  original: Pick<ExtractedItemFields, 'title' | 'details'> & {
-    evidenceSegmentIds: EntityId[];
-  };
+  original: ItemOriginal;
 } & (
     | {
         reviewStatus: 'approved' | 'pending';
@@ -430,6 +434,30 @@ export interface Review {
   resultingRevision: number;
   recordedAt: UtcTimestamp;
   reason: string | null;
+}
+
+export type ReviewWrite = {
+  expectedRevision: number;
+  reason?: string;
+} & (
+  | {
+      action: 'edit';
+      title: string;
+      details: ExtractedItem['details'];
+      evidenceSegmentIds?: EntityId[];
+    }
+  | { action: 'approve' | 'reject' }
+);
+
+export interface ReviewPage {
+  items: Review[];
+  nextCursor: string | null;
+}
+
+export interface ReviewResult {
+  review: Review;
+  item: ExtractedItem;
+  task: Task | null;
 }
 
 export interface Task {

@@ -1316,7 +1316,7 @@ paths:
         - Review
       summary: List reviews
       description: Read the append-only review history with user IDs and resulting revisions.
-      x-tracemate-status: proposed
+      x-tracemate-status: implemented
       x-authorization: Project owner, leader or reviewer
       parameters:
         - '$ref': '#/components/parameters/Cursor'
@@ -1348,7 +1348,7 @@ paths:
         evidence, owner and dates and recompute warnings. Approval requires valid
         evidence. Approval of a task creates one official task and a task-assignment
         notification. A progress suggestion cannot silently change a task.
-      x-tracemate-status: proposed
+      x-tracemate-status: implemented
       x-authorization: Project owner, leader or reviewer
       parameters:
         - '$ref': '#/components/parameters/IdempotencyKey'

@@ -143,7 +143,7 @@ describe('PostgreSQL persistence', () => {
       .values(accountRow)
       .returning();
     expect(accounts).toEqual([{ ...accountRow, id: expect.any(String) }]);
-    expect((await knownMigrations()).rowCount).toBe(9);
+    expect((await knownMigrations()).rowCount).toBe(10);
 
     await expect(
       database.insert(users).values(accountRow),
@@ -165,7 +165,7 @@ describe('PostgreSQL persistence', () => {
       .returning();
     await applyMigrations(config);
     expect(await database.select().from(users)).toEqual([original]);
-    expect((await knownMigrations()).rowCount).toBe(9);
+    expect((await knownMigrations()).rowCount).toBe(10);
   });
 
   it('upgrades the Task 2.1 schema without modifying existing accounts', async () => {
@@ -198,7 +198,7 @@ describe('PostgreSQL persistence', () => {
       await applyMigrations(config);
       expect(await database.select().from(users)).toEqual([original]);
       expect(await database.select().from(authSessions)).toEqual([]);
-      expect((await knownMigrations()).rowCount).toBe(9);
+      expect((await knownMigrations()).rowCount).toBe(10);
     } finally {
       await rm(folder, { recursive: true, force: true });
     }
@@ -229,7 +229,7 @@ describe('PostgreSQL persistence', () => {
         .returning();
 
       await applyMigrations(config);
-      expect((await knownMigrations()).rowCount).toBe(9);
+      expect((await knownMigrations()).rowCount).toBe(10);
       expect(await database.select().from(users)).toEqual([original]);
       const tables = await database.execute(
         sql`select table_name from information_schema.tables
@@ -284,7 +284,7 @@ describe('PostgreSQL persistence', () => {
       await client.query('RESET session_replication_role');
 
       await applyMigrations(config);
-      expect((await knownMigrations()).rowCount).toBe(9);
+      expect((await knownMigrations()).rowCount).toBe(10);
       const { rows } = await client.query(
         `SELECT status, lease_epoch, previous_job_id, rerun_mode, superseded_at
          FROM processing_jobs WHERE id = $1`,
@@ -377,7 +377,7 @@ describe('PostgreSQL persistence', () => {
     }
 
     await applyMigrations(migrationConfig);
-    expect((await knownMigrations()).rowCount).toBe(9);
+    expect((await knownMigrations()).rowCount).toBe(10);
   }, 15_000);
 
   it('rolls back a failed migration and allows the checked-in migration to run afterward', async () => {
@@ -415,7 +415,7 @@ describe('PostgreSQL persistence', () => {
       expect((await knownMigrations()).rowCount).toBe(0);
 
       await applyMigrations(config);
-      expect((await knownMigrations()).rowCount).toBe(9);
+      expect((await knownMigrations()).rowCount).toBe(10);
     } finally {
       await rm(folder, { recursive: true, force: true });
     }

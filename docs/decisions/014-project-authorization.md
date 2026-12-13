@@ -66,3 +66,10 @@ Task 3.2 adds three capabilities ([ADR 030](030-processing-jobs.md)). `recording
 | `recordings.readCoverage` | Yes   | Yes    | No       | No     |
 | `processing.request`      | Yes   | Yes    | No       | No     |
 | `processing.read`         | Yes   | Yes    | Yes      | Yes    |
+
+Task 3.5 resolves the project through the extracted item, processing job and meeting. Review routes use the current project role, including before replaying a write receipt. An outsider and an unknown item return the same 404.
+
+| Capability      | OWNER | LEADER | REVIEWER | MEMBER |
+| --------------- | ----- | ------ | -------- | ------ |
+| `reviews.read`  | Yes   | Yes    | Yes      | No     |
+| `reviews.write` | Yes   | Yes    | Yes      | No     |
