@@ -1,5 +1,8 @@
 export const healthPath = '/api/v1/health';
 
+/** Server time sample for clock alignment (FR-026, ADR 010). */
+export const serverTimePath = '/api/v1/time';
+
 /**
  * Recorder presence timing (FR-019, ADR 028). The desktop reports every
  * interval. The API derives `no_signal` when a report is more than the timeout

@@ -105,6 +105,12 @@ describe('Fastify server', () => {
       },
     });
     expect(response.statusCode).toBe(503);
+
+    // Server time is an authenticated read, so it is unavailable too.
+    const time = await app.inject('/api/v1/time');
+    expect(time.statusCode).toBe(503);
+    expect(time.json()).toMatchObject({ code: 'auth_unavailable' });
+    expect(time.headers['cache-control']).toBe('no-store');
   });
 
   it('sanitizes malformed account input and supports authentication CORS preflight', async () => {

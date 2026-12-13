@@ -27,6 +27,7 @@ import {
   type RecordingHeartbeat,
   type RecordingSession,
   type RegisterAccount,
+  type ServerTime,
   type SignInRequest,
   type Task,
   type TranscriptSegment,
@@ -110,6 +111,7 @@ const examples = {
     user: accountUser,
   } satisfies AuthSession,
   User: { id, displayName: 'Test member' } satisfies User,
+  ServerTime: { serverTime: now } satisfies ServerTime,
   Project: {
     id,
     name: 'Test project',
@@ -297,6 +299,27 @@ describe('v1 design contracts', () => {
     }
   });
 
+  it('documents server time as an uncached authenticated reading in UTC', () => {
+    expect(api.paths?.['/time']?.get).toMatchObject({
+      operationId: 'sampleServerTime',
+      'x-tracemate-status': 'implemented',
+      'x-authorization': 'Authenticated user',
+      responses: {
+        '200': {
+          content: { 'application/json': { schema: schemas.ServerTime } },
+          headers: {
+            'Cache-Control': { schema: { enum: ['no-store'] } },
+          },
+        },
+      },
+    });
+    expect(api.paths?.['/time']?.get?.requestBody).toBeUndefined();
+    expect(
+      validate('ServerTime', { serverTime: '2026-12-02T12:00:00+02:00' }),
+    ).toBe(false);
+    expect(validate('ServerTime', { serverTime: now, extra: 1 })).toBe(false);
+  });
+
   it('keeps the live health response compatible with its published schema', async () => {
     const app = buildServer(readApiConfig({ API_LOG_LEVEL: 'silent' }));
     try {
@@ -347,6 +370,7 @@ describe('v1 design contracts', () => {
       'getProcessingJob',
       'getLatestProcessingJob',
       'rerunProcessing',
+      'sampleServerTime',
     ]);
     for (const [path, resource] of Object.entries(api.paths ?? {})) {
       for (const method of ['get', 'post', 'put', 'patch', 'delete'] as const) {
