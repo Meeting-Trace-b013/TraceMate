@@ -107,6 +107,27 @@ describe('session detail', () => {
         missingSequenceRanges: [],
       }),
     ).toBe('Finished with no audio');
+    // The server marks a sealed empty session complete, but not its owner.
+    expect(
+      sessionDetail({
+        sessionId,
+        uploadStatus: 'complete',
+        expectedChunkCount: 0,
+        receivedChunkCount: 0,
+        missingSequenceRanges: [],
+      }),
+    ).toBe('Finished with no audio');
+    expect(
+      sessionDetail({
+        sessionId,
+        uploadStatus: 'incomplete',
+        expectedChunkCount: 4,
+        receivedChunkCount: 4,
+        missingSequenceRanges: [],
+      }),
+    ).toBe(
+      '4 of 4 chunks received · recorded under an earlier consent decision',
+    );
     expect(sessionDetail(incompleteEntry().sessions[0])).toBe(
       '7 of 10 chunks received · missing 3–4, 9',
     );

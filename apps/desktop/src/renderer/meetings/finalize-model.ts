@@ -120,19 +120,23 @@ function rangeText({ first, last }: SequenceRange): string {
   return first === last ? `${first}` : `${first}–${last}`;
 }
 
-/** One line per session, from the server's receipts and sealed manifest. */
+/**
+ * One line per session, from the server's receipts and sealed manifest. A
+ * session is incomplete with nothing missing only when it was recorded under
+ * an earlier consent decision (ADR 030), so it cannot be used.
+ */
 export function sessionDetail(session: RecordingSessionCoverage): string {
   const received = session.receivedChunkCount;
-  if (session.uploadStatus === 'complete')
-    return `${received} of ${session.expectedChunkCount} chunks received`;
-  if (session.expectedChunkCount === null)
+  const expected = session.expectedChunkCount;
+  if (expected === null)
     return `${received} ${received === 1 ? 'chunk' : 'chunks'} received · recording not finished on the laptop`;
-  if (received === 0 && session.missingSequenceRanges.length === 0)
-    return 'Finished with no audio';
+  if (expected === 0 && received === 0) return 'Finished with no audio';
+  const counted = `${received} of ${expected} chunks received`;
+  if (session.uploadStatus === 'complete') return counted;
   const missing = session.missingSequenceRanges.map(rangeText).join(', ');
   return missing
-    ? `${received} of ${session.expectedChunkCount} chunks received · missing ${missing}`
-    : `${received} of ${session.expectedChunkCount} chunks received`;
+    ? `${counted} · missing ${missing}`
+    : `${counted} · recorded under an earlier consent decision`;
 }
 
 export const processingStageOrder: readonly ProcessingStage[] = [
