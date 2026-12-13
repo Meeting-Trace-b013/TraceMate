@@ -35,7 +35,7 @@ The [checklist sync tests](../scripts/checklist/sync.test.mjs) exercise merged P
 
 ### Deferred verification for the agent workflow updates
 
-Run hosted **TraceMate CI** on GitHub for [PR #66](https://github.com/Meeting-Trace-b013/TraceMate/pull/66) and [PR #71](https://github.com/Meeting-Trace-b013/TraceMate/pull/71) when free Actions minutes are available again. Follow [Restore hosted CI](development/GIT_WORKFLOW.md#restore-hosted-ci) to record the result. Both changes are documentation only, with no desktop tier, so nothing else is deferred.
+Run hosted **TraceMate CI** on GitHub for [PR #66](https://github.com/Meeting-Trace-b013/TraceMate/pull/66), [PR #71](https://github.com/Meeting-Trace-b013/TraceMate/pull/71) and [PR #74](https://github.com/Meeting-Trace-b013/TraceMate/pull/74) when free Actions minutes are available again. Follow [Restore hosted CI](development/GIT_WORKFLOW.md#restore-hosted-ci) to record the result. All three changes are documentation only, with no desktop tier, so nothing else is deferred.
 
 ## Extending verification as components land
 
