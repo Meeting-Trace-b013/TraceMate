@@ -19,6 +19,7 @@ import {
 } from './modules/processing/worker-http.js';
 import { registerProjects } from './modules/projects/http.js';
 import { registerRecordings } from './modules/recordings/http.js';
+import { registerReviews } from './modules/reviews/http.js';
 import { registerErrorHandling } from './plugins/error-handling.js';
 import { registerHealthRoute } from './routes/health.js';
 
@@ -85,6 +86,7 @@ export function buildServer(
   registerProjects(app, database);
   registerMeetings(app, database, signingKey, options.clock);
   registerProcessing(app, database);
+  registerReviews(app, database);
   const recordings = registerRecordings(
     app,
     database,

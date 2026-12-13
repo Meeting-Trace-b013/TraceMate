@@ -70,6 +70,14 @@ Use existing camelCase property names, lowercase snake_case enum values, UUIDs, 
 
 The draft uses REST and polling. Payload limits, retry-key lifetime, exact mute reason classification, late arrivals after Finalize, grant edge cases, priority and severity values, per-type details, rerun publication and exceptional privacy rules await the relevant implementation decisions. See the [decision register](../decisions/README.md#open-decisions-and-implementation-follow-up).
 
+## Review API (Task 3.5)
+
+`GET /api/v1/extracted-items/{itemId}/reviews` reads 50 actions per page in revision order. `POST` requires an idempotency key and the expected pending revision. Edits replace the title and details and keep evidence when the field is omitted. Approval and rejection close the item. `reason` is optional. The response keeps the existing review, item and nullable task fields.
+
+Migration `0009_review_api` provides the tables that the extraction pipeline must populate. For fixture-backed TASK publication, the API maps `description`, `assigneeId`, `dueAt` and `priority` from the draft details object. A missing assignee retains `unclear_owner` and permits an unassigned task. A supplied assignee must be a project member, and a supplied due date must be a UTC timestamp. An approval with an assignee persists a task-assignment record in the same transaction. The notification read and delivery paths are separate work.
+
+Production acceptance still requires pipeline persistence and confirmation of the TASK mapping. New publication requires currently authorized evidence and returns `409 rerun_publication_pending` for rerun items while reconciliation is open. Self-review policy, reopening and combined edit-and-approve remain open in [ADR 006](../decisions/006-reviewer-permissions.md).
+
 ## Recorder presence
 
 `PUT /api/v1/meetings/{meetingId}/participants/me/recording-presence` implements Task 3.3 and [FR-019](../requirements/SRS.md#fr-019). The desktop reports every 5 seconds and at once when its status or pause reason changes. The body has exactly `status` (`idle`, `recording`, `paused`), `pauseReason`, `muteMode`, `chunksSaved`, `chunksUploaded` and `chunksWaiting`. A paused report needs one of the five pause reasons and any other status must send `null`. An extra field, such as raw mute button text, a device name or a client time, returns `400 invalid_input`. The route names no participant, so a caller can only write their own attendance.

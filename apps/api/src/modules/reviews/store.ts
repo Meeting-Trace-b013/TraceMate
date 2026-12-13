@@ -1,0 +1,420 @@
+import type {
+  ExtractedItem,
+  Review,
+  ReviewPage,
+  ReviewResult,
+  ReviewWrite,
+  Task,
+} from '@tracemate/contracts';
+import { and, asc, eq, gt, inArray } from 'drizzle-orm';
+import type { ApiDatabase } from '../../db/connection.js';
+import {
+  extractedItems,
+  itemEvidence,
+  jobInputSessions,
+  meetings,
+  participants,
+  processingJobs,
+  projectMembers,
+  recordingSessions,
+  reviews,
+  taskAssignmentNotifications,
+  tasks,
+  transcriptSegments,
+} from '../../db/schema.js';
+import {
+  digestRequest,
+  failure,
+  runIdempotent,
+  type Transaction,
+} from '../idempotency.js';
+import { utcTimestamp } from '../meetings/inputs.js';
+import { isUuid, type ProjectAccess } from '../projects/authorization.js';
+import { hasCapability, isProjectRole } from '../projects/capabilities.js';
+import { encodeCursor, pageSize } from '../projects/inputs.js';
+import { nonemptyText } from './inputs.js';
+
+export const itemMissing = {
+  code: 'extracted_item_not_found',
+  message: 'Extracted item not found.',
+};
+
+export async function findItemScope(
+  db: Pick<ApiDatabase, 'select'>,
+  itemId: string,
+) {
+  const [scope] = await db
+    .select({
+      projectId: meetings.projectId,
+      meetingId: meetings.id,
+      previousJobId: processingJobs.previousJobId,
+    })
+    .from(extractedItems)
+    .innerJoin(processingJobs, eq(processingJobs.id, extractedItems.jobId))
+    .innerJoin(meetings, eq(meetings.id, processingJobs.meetingId))
+    .where(eq(extractedItems.id, itemId));
+  return scope;
+}
+
+function reviewView(
+  row: Omit<typeof reviews.$inferSelect, 'snapshot'>,
+): Review {
+  return {
+    id: row.id,
+    extractedItemId: row.itemId,
+    reviewerId: row.reviewerId,
+    action: row.action,
+    resultingRevision: row.resultingRevision,
+    recordedAt: row.recordedAt.toISOString(),
+    reason: row.reason,
+  };
+}
+
+export async function listReviews(
+  db: ApiDatabase,
+  itemId: string,
+  after: string | null,
+): Promise<ReviewPage | undefined> {
+  let position = 0;
+  if (after) {
+    const [anchor] = await db
+      .select({ revision: reviews.resultingRevision })
+      .from(reviews)
+      .where(and(eq(reviews.itemId, itemId), eq(reviews.id, after)));
+    if (!anchor) return;
+    position = anchor.revision;
+  }
+  const rows = await db
+    .select({
+      id: reviews.id,
+      itemId: reviews.itemId,
+      reviewerId: reviews.reviewerId,
+      action: reviews.action,
+      resultingRevision: reviews.resultingRevision,
+      recordedAt: reviews.recordedAt,
+      reason: reviews.reason,
+    })
+    .from(reviews)
+    .where(
+      and(eq(reviews.itemId, itemId), gt(reviews.resultingRevision, position)),
+    )
+    .orderBy(asc(reviews.resultingRevision))
+    .limit(pageSize + 1);
+  const items = rows.slice(0, pageSize).map(reviewView);
+  return {
+    items,
+    nextCursor:
+      rows.length > pageSize ? encodeCursor(items[pageSize - 1]!.id) : null,
+  };
+}
+
+async function checkTaskDetails(
+  tx: Transaction,
+  projectId: string,
+  details: ExtractedItem['details'],
+) {
+  const { description, assigneeId, dueAt, priority } = details;
+  if (
+    (description != null && !nonemptyText(description)) ||
+    (priority != null && !nonemptyText(priority))
+  )
+    return failure(
+      422,
+      'invalid_task_details',
+      'Task description or priority is invalid.',
+    );
+
+  const due = dueAt == null ? null : utcTimestamp(dueAt);
+  if (due === undefined)
+    return failure(
+      422,
+      'invalid_task_deadline',
+      'The task deadline must be a UTC timestamp.',
+    );
+
+  let owner: string | null = null;
+  if (assigneeId != null) {
+    if (!isUuid(assigneeId))
+      return failure(
+        422,
+        'invalid_task_assignee',
+        'The task assignee must be a project member.',
+      );
+    owner = assigneeId.toLowerCase();
+    const [member] = await tx
+      .select({ id: projectMembers.userId })
+      .from(projectMembers)
+      .where(
+        and(
+          eq(projectMembers.projectId, projectId),
+          eq(projectMembers.userId, owner),
+        ),
+      )
+      .for('key share');
+    if (!member)
+      return failure(
+        422,
+        'invalid_task_assignee',
+        'The task assignee must be a project member.',
+      );
+  }
+
+  return {
+    description: description ?? null,
+    priority: priority ?? null,
+    assigneeId: owner,
+    dueAt: due === null ? null : new Date(due),
+  };
+}
+
+async function checkEvidence(tx: Transaction, jobId: string, ids: string[]) {
+  if (!ids.length) return false;
+
+  const sources = await tx
+    .select({
+      id: transcriptSegments.id,
+      participantId: jobInputSessions.participantId,
+      sessionId: transcriptSegments.sessionId,
+    })
+    .from(transcriptSegments)
+    .innerJoin(
+      jobInputSessions,
+      and(
+        eq(jobInputSessions.jobId, transcriptSegments.jobId),
+        eq(jobInputSessions.sessionId, transcriptSegments.sessionId),
+      ),
+    )
+    .where(
+      and(
+        eq(transcriptSegments.jobId, jobId),
+        inArray(transcriptSegments.id, ids),
+      ),
+    );
+  if (sources.length !== ids.length) return false;
+
+  // Consent withdrawal locks the participant before quarantining sessions.
+  // Hold the participant lock through commit, then read the session state.
+  const participantIds = [
+    ...new Set(sources.map((source) => source.participantId)),
+  ];
+  const people = await tx
+    .select({ state: participants.consentState })
+    .from(participants)
+    .where(inArray(participants.id, participantIds))
+    .orderBy(participants.id)
+    .for('share');
+  if (
+    people.length !== participantIds.length ||
+    people.some((person) => person.state !== 'granted')
+  )
+    return false;
+  const sessions = await tx
+    .select({ status: recordingSessions.status })
+    .from(recordingSessions)
+    .where(
+      inArray(
+        recordingSessions.id,
+        sources.map((source) => source.sessionId),
+      ),
+    );
+  return sessions.every((session) => session.status !== 'quarantined');
+}
+
+export function writeReview(
+  db: ApiDatabase,
+  access: ProjectAccess,
+  itemId: string,
+  key: string,
+  input: ReviewWrite,
+) {
+  return runIdempotent<ReviewResult>(
+    db,
+    {
+      actorId: access.userId,
+      operation: 'reviewExtractedItem',
+      resource: itemId,
+      key,
+      digest: digestRequest(input),
+    },
+    async (tx) => {
+      const scope = await findItemScope(tx, itemId);
+      if (!scope || scope.projectId !== access.projectId)
+        return failure(404, itemMissing.code, itemMissing.message);
+      const [current] = await tx
+        .select()
+        .from(extractedItems)
+        .where(eq(extractedItems.id, itemId))
+        .for('update');
+      if (!current) return failure(404, itemMissing.code, itemMissing.message);
+      if (current.revision !== input.expectedRevision)
+        return failure(
+          409,
+          'revision_conflict',
+          'The extracted item revision changed.',
+        );
+      if (current.reviewStatus !== 'pending')
+        return failure(
+          409,
+          'review_already_decided',
+          'The extracted item has already been decided.',
+        );
+      if (current.revision === Number.MAX_SAFE_INTEGER)
+        return failure(
+          409,
+          'revision_limit',
+          'The extracted item cannot take another revision.',
+        );
+      if (input.action === 'approve' && scope.previousJobId)
+        return failure(
+          409,
+          'rerun_publication_pending',
+          'Rerun items require publication reconciliation.',
+        );
+
+      const existing = await tx
+        .select({ id: itemEvidence.segmentId })
+        .from(itemEvidence)
+        .where(eq(itemEvidence.itemId, itemId))
+        .orderBy(itemEvidence.segmentId);
+      const replacement =
+        input.action === 'edit' ? input.evidenceSegmentIds : undefined;
+      const evidenceSegmentIds =
+        replacement?.slice().sort() ?? existing.map((entry) => entry.id);
+      const approves = input.action === 'approve';
+      if (approves && !evidenceSegmentIds.length)
+        return failure(
+          422,
+          'missing_evidence',
+          'Approval requires at least one evidence segment.',
+        );
+      if (
+        (approves || replacement?.length) &&
+        !(await checkEvidence(tx, current.jobId, evidenceSegmentIds))
+      )
+        return failure(
+          422,
+          'invalid_evidence',
+          'Evidence must be authorized transcript segments from this job.',
+        );
+
+      const title = input.action === 'edit' ? input.title : current.title;
+      const details = input.action === 'edit' ? input.details : current.details;
+      const taskDetails =
+        input.action !== 'reject' && current.typeKey === 'task'
+          ? await checkTaskDetails(tx, access.projectId, details)
+          : null;
+      if (taskDetails && 'kind' in taskDetails) return taskDetails;
+      const warnings: ExtractedItem['warnings'] =
+        input.action === 'reject' ? current.warnings : [];
+      if (input.action !== 'reject') {
+        if (!evidenceSegmentIds.length) warnings.push('missing_evidence');
+        if (taskDetails && !taskDetails.assigneeId)
+          warnings.push('unclear_owner');
+      }
+
+      if (replacement) {
+        await tx.delete(itemEvidence).where(eq(itemEvidence.itemId, itemId));
+        if (evidenceSegmentIds.length) {
+          await tx.insert(itemEvidence).values(
+            evidenceSegmentIds.map((segmentId) => ({
+              itemId,
+              segmentId,
+              jobId: current.jobId,
+            })),
+          );
+        }
+      }
+      const reviewStatus =
+        input.action === 'edit'
+          ? 'pending'
+          : approves
+            ? 'approved'
+            : 'rejected';
+      const revision = current.revision + 1;
+      await tx
+        .update(extractedItems)
+        .set({ title, details, warnings, reviewStatus, revision })
+        .where(eq(extractedItems.id, itemId));
+      // Approval and the warning computation above enforce the evidence variants.
+      const item = {
+        id: itemId,
+        meetingId: scope.meetingId,
+        processingJobId: current.jobId,
+        typeKey: current.typeKey,
+        title,
+        details,
+        evidenceSegmentIds,
+        reviewStatus,
+        revision,
+        original: current.original,
+        warnings,
+      } as ExtractedItem;
+
+      const [review] = await tx
+        .insert(reviews)
+        .values({
+          itemId,
+          reviewerId: access.userId,
+          action: input.action,
+          resultingRevision: revision,
+          reason: input.reason ?? null,
+          snapshot: item,
+        })
+        .returning();
+      if (!review) throw new Error('Review insert returned no row.');
+
+      let task: Task | null = null;
+      if (approves && taskDetails) {
+        const [published] = await tx
+          .insert(tasks)
+          .values({
+            ...taskDetails,
+            title,
+            projectId: access.projectId,
+            sourceItemId: itemId,
+            sourceMeetingId: scope.meetingId,
+          })
+          .returning();
+        if (!published) throw new Error('Task insert returned no row.');
+        if (published.assigneeId) {
+          await tx.insert(taskAssignmentNotifications).values({
+            taskId: published.id,
+            recipientId: published.assigneeId,
+          });
+        }
+        task = {
+          ...published,
+          evidenceSegmentIds,
+          dueAt: published.dueAt?.toISOString() ?? null,
+          overdue:
+            published.dueAt !== null && published.dueAt < review.recordedAt,
+        };
+      }
+      return {
+        kind: 'success',
+        status: 201,
+        body: { item, review: reviewView(review), task },
+      };
+    },
+    async (tx) => {
+      const [member] = await tx
+        .select({ role: projectMembers.roleKey })
+        .from(projectMembers)
+        .where(
+          and(
+            eq(projectMembers.projectId, access.projectId),
+            eq(projectMembers.userId, access.userId),
+          ),
+        )
+        .for('share');
+      if (!isProjectRole(member?.role))
+        return failure(404, itemMissing.code, itemMissing.message);
+      if (!hasCapability(member.role, 'reviews.write'))
+        return failure(
+          403,
+          'forbidden',
+          'Your project role does not allow this action.',
+        );
+    },
+  );
+}
