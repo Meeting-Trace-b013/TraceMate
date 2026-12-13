@@ -24,6 +24,8 @@ The page contents are the same components as before. Legacy colors in [the appli
 
 [FE-05](FE-05-PROJECTS-MEMBERS.md) adds Members and owner Settings to this project navigation. Both destinations use the guard below.
 
+[FE-06](FE-06-MEETINGS-CONSENT.md) opens every meeting, not only live ones, in the same Meeting room destination. The guard is unchanged.
+
 ## Recording protection
 
 Leaving the meeting room unmounts the recorder, and the recorder stops capture when it unmounts. Before FE-03, the only exit was **← project name**. The shell adds sidebar items and breadcrumbs, so it now guards every exit:

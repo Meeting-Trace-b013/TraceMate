@@ -1,273 +1,385 @@
 import type {
   ConferenceApp,
-  ConsentNotice,
   Meeting,
-  MeetingParticipant,
+  ProjectRoleKey,
 } from '@tracemate/contracts';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
+import type { MeetingTransitionTarget } from '../../bridge';
 import type { AuthController } from '../auth/auth-controller';
-import { ConsentChoice, JoinOutcome } from '../components/ConsentChoice';
+import { InterruptedRecordings } from '../components/InterruptedRecordings';
 import { ParticipantRecorder } from '../components/RecordingPanel';
 import { UploadStatusPanel } from '../components/UploadStatusPanel';
-import { InterruptedRecordings } from '../components/InterruptedRecordings';
-import { meetingStatusLabels, meetingTimeLabel } from '../meetings/labels';
-import { newRequestId } from '../services/request-id';
-import { PageHeader } from '../ui';
+import { formatDateTime } from '../meetings/labels';
+import { LifecycleDialog } from '../meetings/LifecycleDialog';
+import { canManageMeetings } from '../meetings/meeting-fields';
+import { MeetingState } from '../meetings/MeetingState';
+import { ConsentStep, JoinStep, RecordingStep } from '../meetings/MeetingSteps';
+import {
+  meetingUnavailable,
+  useMeetingRoom,
+  type ConsentDecision,
+} from '../meetings/useMeetingRoom';
+import {
+  Button,
+  ErrorState,
+  Icon,
+  LoadingState,
+  PageHeader,
+  StatusIndicator,
+} from '../ui';
+import '../meetings/meetings.css';
 
-type LoadState =
-  | { status: 'loading' }
-  | { status: 'error'; message: string }
-  | { status: 'ready'; meeting: Meeting; notice: ConsentNotice };
+const titleId = 'join-title';
+/** MeetingStep gives each step heading this id. */
+const consentHeadingId = 'meeting-step-consent';
 
-type Decision = 'granted' | 'declined' | 'withdrawn';
+const transitionDone: Record<MeetingTransitionTarget, string> = {
+  in_progress: 'Meeting started.',
+  ended: 'Meeting ended.',
+};
 
-interface Submission {
-  decision: Decision;
-  conferenceApp: ConferenceApp;
-  noticeVersion: string;
-  requestId: string;
-}
-
+/**
+ * The meeting room for every state. Joining, recording consent and local
+ * recording are separate steps. Owners and leaders start and end the
+ * meeting here.
+ */
 export function JoinPage({
   controller,
   meeting: listed,
+  role = null,
+  onLiveStatus,
+  onBack,
 }: {
   controller: AuthController;
   meeting: Meeting;
+  role?: ProjectRoleKey | null;
+  onLiveStatus?: (meeting: Meeting) => void;
+  onBack?: () => void;
 }) {
-  const [load, setLoad] = useState<LoadState>({ status: 'loading' });
-  const [attempt, setAttempt] = useState(0);
-  const [conferenceApp, setConferenceApp] = useState<ConferenceApp | null>(
-    null,
-  );
-  const [authorizationNotice, setAuthorizationNotice] = useState<string | null>(
-    null,
-  );
-  const consentRevision = useRef(0);
-  const [localConsentBlocked, setLocalConsentBlocked] = useState(false);
-  const [reviewDecision, setReviewDecision] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [participant, setParticipant] = useState<MeetingParticipant | null>(
-    null,
-  );
-  // Retrying the same choice reuses its Idempotency-Key.
-  const lastSubmission = useRef<Submission | null>(null);
+  const room = useMeetingRoom(controller, listed);
+  const { meeting, participant, notice, load } = room;
+  const manage = canManageMeetings(role);
+  const live = meeting.status === 'in_progress';
+  const ready = load.status === 'ready';
 
+  const [app, setApp] = useState<ConferenceApp | null>(null);
+  const [joinError, setJoinError] = useState<string | null>(null);
+  const [consentError, setConsentError] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState<MeetingTransitionTarget | null>(
+    null,
+  );
+  const [dialogError, setDialogError] = useState<string | null>(null);
+  const [message, setMessage] = useState<{
+    tone: 'success' | 'warning';
+    text: string;
+  } | null>(null);
+  const [focusRequest, setFocusRequest] = useState<{
+    id: string;
+    count: number;
+  } | null>(null);
+
+  // The control that completed a step unmounts with it, so focus moves to
+  // where the page continues: the title after a start or end, the consent
+  // step after joining or deciding.
   useEffect(() => {
-    let active = true;
-    void Promise.all([
-      controller.run((bridge) => bridge.getMeeting(listed.id)),
-      controller.run((bridge) => bridge.getConsentNotice(listed.id)),
-      controller.run((bridge) => bridge.getOwnAttendance(listed.id)),
-    ]).then(([meeting, notice, attendance]) => {
-      if (!active) return;
-      if (!meeting.ok) {
-        setLoad({ status: 'error', message: meeting.error.message });
-      } else if (!notice.ok) {
-        setLoad({ status: 'error', message: notice.error.message });
-      } else if (!attendance.ok) {
-        setLoad({ status: 'error', message: attendance.error.message });
-      } else {
-        setParticipant(attendance.value.participant);
-        setLoad({
-          status: 'ready',
-          meeting: { ...meeting.value, status: attendance.value.meetingStatus },
-          notice: notice.value,
-        });
-      }
-    });
-    return () => {
-      active = false;
-    };
-  }, [controller, listed.id, attempt]);
+    if (focusRequest) document.getElementById(focusRequest.id)?.focus();
+  }, [focusRequest]);
 
-  useEffect(() => {
-    let active = true;
-    const unsubscribe = window.traceMate?.onMicrophoneAuthorizationLost(
-      (message) => {
-        const revision = consentRevision.current;
-        setAuthorizationNotice(message);
-        void controller
-          .run((bridge) => bridge.getOwnAttendance(listed.id))
-          .then((result) => {
-            if (!active || revision !== consentRevision.current || !result.ok)
-              return;
-            setParticipant(result.value.participant);
-            const status = result.value.meetingStatus;
-            setLoad((current) =>
-              current.status === 'ready'
-                ? { ...current, meeting: { ...current.meeting, status } }
-                : current,
-            );
-          });
-      },
-    );
-    return () => {
-      active = false;
-      unsubscribe?.();
-    };
-  }, [controller, listed.id]);
+  const moveFocus = (id: string) =>
+    setFocusRequest((current) => ({ id, count: (current?.count ?? 0) + 1 }));
 
-  function reload(): void {
-    setLoad({ status: 'loading' });
-    setAttempt((previous) => previous + 1);
-  }
-
-  async function choose(decision: Decision): Promise<void> {
-    if (load.status !== 'ready' || busy) return;
-    const chosenApp = conferenceApp ?? participant?.conferenceApp;
-    if (!chosenApp) return;
-    const previous = lastSubmission.current;
-    const submission: Submission =
-      previous &&
-      previous.decision === decision &&
-      previous.conferenceApp === chosenApp &&
-      previous.noticeVersion === load.notice.version
-        ? previous
-        : {
-            decision,
-            conferenceApp: chosenApp,
-            noticeVersion: load.notice.version,
-            requestId: newRequestId(),
-          };
-    lastSubmission.current = submission;
-
-    consentRevision.current += 1;
-    if (decision !== 'granted') setLocalConsentBlocked(true);
-    setBusy(true);
-    setError(null);
-    const result = await controller.run((bridge) =>
-      bridge.joinMeeting({ meetingId: listed.id, ...submission }),
-    );
-    consentRevision.current += 1;
-    setBusy(false);
-    if (result.ok) {
-      setParticipant(result.value.participant);
-      setReviewDecision(false);
-      if (decision === 'granted') setLocalConsentBlocked(false);
+  async function join() {
+    setJoinError(null);
+    if (!app) {
+      setJoinError('Choose the app you are using for this meeting.');
       return;
     }
-    setError(result.error.message);
-    if (result.error.code === 'stale_consent_notice') reload();
-    if (result.error.code === 'meeting_not_live') reload();
+    const result = await room.attend(app);
+    if (!result) return;
+    if (result.ok) {
+      moveFocus(consentHeadingId);
+      return;
+    }
+    setJoinError(
+      result.error.code === 'meeting_not_live'
+        ? 'This meeting is no longer live, so you cannot join it.'
+        : result.error.message,
+    );
   }
 
-  const meeting = load.status === 'ready' ? load.meeting : listed;
-  const deciding =
-    load.status === 'ready' &&
-    (!participant ||
-      participant.consentState === 'pending' ||
-      reviewDecision) &&
-    load.meeting.status === 'in_progress';
+  async function decide(decision: ConsentDecision) {
+    setConsentError(null);
+    const result = await room.decide(decision, app);
+    if (!result) return;
+    if (result.ok) {
+      moveFocus(consentHeadingId);
+      return;
+    }
+    setConsentError(
+      result.error.code === 'stale_consent_notice'
+        ? 'The recording notice has changed. Read the new notice, then choose again.'
+        : result.error.code === 'meeting_not_live'
+          ? 'This meeting is no longer live. Your earlier decision is unchanged.'
+          : result.error.message,
+    );
+  }
 
-  const showPanel =
-    load.status !== 'ready' ||
-    error !== null ||
-    load.meeting.status !== 'in_progress' ||
-    deciding;
+  async function confirmTransition(target: MeetingTransitionTarget) {
+    setDialogError(null);
+    const result = await room.transition(target);
+    if (!result) return;
+    if (result.ok) {
+      setConfirming(null);
+      setMessage({ tone: 'success', text: transitionDone[target] });
+      moveFocus(titleId);
+      return;
+    }
+    const { error } = result;
+    if (error.kind === 'conflict') {
+      setConfirming(null);
+      setMessage({
+        tone: 'warning',
+        text: 'This meeting had already changed. TraceMate refreshed it, so check its current state.',
+      });
+      moveFocus(titleId);
+    } else if (meetingUnavailable(error)) {
+      setConfirming(null);
+      setMessage({
+        tone: 'warning',
+        text:
+          error.kind === 'forbidden'
+            ? 'Your project role no longer allows starting or ending meetings.'
+            : error.message,
+      });
+      moveFocus(titleId);
+    } else {
+      // Recoverable: keep the dialog so the same action can be retried.
+      setDialogError(error.message);
+    }
+  }
+
+  function openConfirm(target: MeetingTransitionTarget) {
+    setDialogError(null);
+    setMessage(null);
+    setConfirming(target);
+  }
+
+  const lifecycleAction =
+    manage && ready ? (
+      meeting.status === 'scheduled' ? (
+        <Button
+          key="start"
+          variant="primary"
+          onClick={() => openConfirm('in_progress')}
+        >
+          Start meeting
+        </Button>
+      ) : live ? (
+        <Button key="end" onClick={() => openConfirm('ended')}>
+          End meeting
+        </Button>
+      ) : null
+    ) : null;
 
   return (
     <>
       <PageHeader
-        id="join-title"
+        id={titleId}
         title={meeting.title}
         description={
-          <span className="item-meta">
-            <span className="badge" data-meeting-status={meeting.status}>
-              {meetingStatusLabels[meeting.status]}
-            </span>
-            <span>{meetingTimeLabel(meeting)}</span>
-          </span>
+          // A meeting that is gone has no current state to show.
+          load.status !== 'unavailable' && <MeetingState meeting={meeting} />
+        }
+        actions={
+          <>
+            <Button
+              variant="ghost"
+              icon="refresh"
+              loading={room.refreshing}
+              disabled={load.status === 'loading'}
+              onClick={() => {
+                setMessage(null);
+                void room.refresh();
+              }}
+            >
+              Refresh
+            </Button>
+            {manage && live && ready && onLiveStatus && (
+              <Button
+                onClick={() => onLiveStatus(meeting)}
+                aria-label={`Live status for ${meeting.title}`}
+              >
+                Live status
+              </Button>
+            )}
+            {lifecycleAction}
+          </>
         }
       />
-      {showPanel && (
-        <section className="panel join-panel" aria-label="Recording consent">
-          {load.status === 'loading' && (
-            <p className="detail" role="status">
-              Loading the recording notice…
-            </p>
-          )}
-          {load.status === 'error' && (
-            <div className="form-error" role="alert">
-              <p>{load.message}</p>
-              <button type="button" onClick={reload}>
-                Try again
-              </button>
-            </div>
-          )}
-          {error && (
-            <p className="form-error" role="alert">
-              {error}
-            </p>
-          )}
-          {load.status === 'ready' && load.meeting.status !== 'in_progress' && (
-            <p className="detail">
-              {load.meeting.status === 'scheduled'
-                ? 'This meeting has not started. You can join when it is live.'
-                : 'This meeting has ended.'}
-            </p>
-          )}
-          {deciding && (
-            <ConsentChoice
-              notice={load.notice}
-              conferenceApp={
-                conferenceApp ?? participant?.conferenceApp ?? null
-              }
-              busy={busy}
-              onConferenceAppChange={setConferenceApp}
-              onAgree={() => void choose('granted')}
-              onDecline={() => void choose('declined')}
-            />
-          )}
-        </section>
-      )}
 
-      {authorizationNotice && (
-        <p className="form-error" role="alert">
-          {authorizationNotice}
-        </p>
-      )}
-      {participant && (
-        <JoinOutcome participant={participant}>
-          {participant.consentState === 'granted' && (
-            <button
-              type="button"
-              disabled={busy || load.status !== 'ready'}
-              onClick={() => void choose('withdrawn')}
-            >
-              Withdraw recording consent
-            </button>
+      <div className="meeting-room">
+        {load.status !== 'unavailable' && <MeetingFacts meeting={meeting} />}
+
+        <div className="meeting-live-region" role="status">
+          {message?.tone === 'success' && (
+            <StatusIndicator tone="success">{message.text}</StatusIndicator>
           )}
-          {participant.consentState === 'declined' &&
-            meeting.status === 'in_progress' &&
-            !reviewDecision && (
-              <button type="button" onClick={() => setReviewDecision(true)}>
-                Review recording consent
-              </button>
-            )}
-        </JoinOutcome>
-      )}
-      {participant?.consentState === 'granted' &&
-        meeting.status === 'in_progress' &&
-        !localConsentBlocked && (
-          <ParticipantRecorder participant={participant} />
+        </div>
+        {message?.tone === 'warning' && (
+          <p className="meeting-step-alert" role="alert">
+            <Icon name="alert" />
+            <span>{message.text}</span>
+          </p>
         )}
-      {/* The recorder is gone once the meeting ends. Uploading and closing
-          the recording are not. */}
-      {participant && meeting.status === 'ended' && (
-        <UploadStatusPanel
-          meetingId={participant.meetingId}
-          participantId={participant.id}
-        />
-      )}
-      {participant && (
-        <InterruptedRecordings
-          key={participant.id}
-          meetingId={participant.meetingId}
-          participantId={participant.id}
-        />
-      )}
+        {room.refreshError && (
+          <ErrorState
+            title="Could not refresh this meeting"
+            description={room.refreshError.message}
+            action={
+              <Button onClick={() => void room.refresh()}>Try again</Button>
+            }
+          />
+        )}
+
+        {load.status === 'loading' && <LoadingState title="Loading meeting…" />}
+        {load.status === 'error' && (
+          <ErrorState
+            title="Could not load this meeting"
+            description={load.error.message}
+            action={
+              <Button onClick={() => void room.refresh()}>Try again</Button>
+            }
+          />
+        )}
+        {load.status === 'unavailable' && (
+          <ErrorState
+            title="This meeting is unavailable"
+            description={
+              load.error.kind === 'forbidden'
+                ? 'Your project role no longer allows access to it.'
+                : 'It may have been removed, or you are no longer a member of this project.'
+            }
+            action={
+              onBack && <Button onClick={onBack}>Back to meetings</Button>
+            }
+          />
+        )}
+
+        {ready && meeting.status === 'scheduled' && (
+          <section
+            className="meeting-note"
+            aria-labelledby="meeting-not-started"
+          >
+            <h2 id="meeting-not-started">Not started yet</h2>
+            <p>
+              {manage
+                ? 'Start the meeting when the team is ready. Members can then join and choose whether TraceMate records their microphone.'
+                : 'You can join after an owner or leader starts this meeting. Select Refresh to check again.'}
+            </p>
+          </section>
+        )}
+
+        {ready && meeting.status === 'ended' && !participant && (
+          <section className="meeting-note" aria-labelledby="meeting-ended">
+            <h2 id="meeting-ended">This meeting has ended</h2>
+            <p>You did not join it, so nothing was recorded for you.</p>
+          </section>
+        )}
+
+        {ready && (live || (meeting.status === 'ended' && participant)) && (
+          <ol className="meeting-steps" aria-label="Your participation">
+            <JoinStep
+              meeting={meeting}
+              participant={participant}
+              app={app}
+              busy={room.writing === 'attend'}
+              error={joinError}
+              onAppChange={(next) => {
+                setApp(next);
+                setJoinError(null);
+              }}
+              onJoin={() => void join()}
+            />
+            <ConsentStep
+              meeting={meeting}
+              participant={participant}
+              notice={notice}
+              reviewing={room.reviewing}
+              writing={room.writing}
+              error={consentError}
+              onDecide={(decision) => void decide(decision)}
+              onReview={(reviewing) => {
+                setConsentError(null);
+                room.setReviewing(reviewing);
+                moveFocus(consentHeadingId);
+              }}
+            />
+            <RecordingStep
+              meeting={meeting}
+              participant={participant}
+              blocked={room.localConsentBlocked}
+              authorizationNotice={room.authorizationNotice}
+              recorder={
+                participant &&
+                live && <ParticipantRecorder participant={participant} />
+              }
+              upload={
+                // The recorder is gone once the meeting ends. Uploading and
+                // closing the recording are not.
+                participant &&
+                meeting.status === 'ended' && (
+                  <UploadStatusPanel
+                    meetingId={participant.meetingId}
+                    participantId={participant.id}
+                  />
+                )
+              }
+            />
+          </ol>
+        )}
+
+        {participant && (
+          <InterruptedRecordings
+            key={participant.id}
+            meetingId={participant.meetingId}
+            participantId={participant.id}
+          />
+        )}
+      </div>
+
+      <LifecycleDialog
+        target={confirming}
+        pending={room.transitioning !== null}
+        error={dialogError}
+        onConfirm={(target) => void confirmTransition(target)}
+        onDismiss={() => {
+          if (room.transitioning) return;
+          setConfirming(null);
+          setDialogError(null);
+        }}
+      />
     </>
+  );
+}
+
+function MeetingFacts({ meeting }: { meeting: Meeting }) {
+  const facts: [string, string | null][] = [
+    ['Scheduled', meeting.startsAt],
+    ['Started', meeting.startedAt],
+    ['Ended', meeting.endedAt],
+  ];
+  return (
+    <dl className="meeting-facts">
+      {facts
+        .filter((fact): fact is [string, string] => fact[1] !== null)
+        .map(([label, value]) => (
+          <div key={label}>
+            <dt>{label}</dt>
+            <dd>
+              <time dateTime={value}>{formatDateTime(value)}</time>
+            </dd>
+          </div>
+        ))}
+    </dl>
   );
 }

@@ -1,17 +1,17 @@
 import type { Meeting } from '@tracemate/contracts';
-import { useCallback } from 'react';
+import { useCallback, useState } from 'react';
 import type { ProjectSummary } from '../../bridge';
 import type { AuthController } from '../auth/auth-controller';
 import { canSeeLiveStatus } from '../meetings/live-status-labels';
-import {
-  meetingStatusLabels,
-  meetingTimeLabel,
-  roleLabels,
-} from '../meetings/labels';
+import { roleLabels } from '../meetings/labels';
+import { canManageMeetings, orderMeetings } from '../meetings/meeting-fields';
+import { MeetingState } from '../meetings/MeetingState';
+import { ScheduleMeetingDialog } from '../meetings/ScheduleMeetingDialog';
 import { ProjectListFeedback } from '../projects/ProjectListFeedback';
 import { runProjectRequest } from '../projects/project-requests';
 import { useProjectList } from '../projects/useProjectList';
-import { Button, EmptyState, PageHeader, StatusIndicator } from '../ui';
+import { Button, EmptyState, Icon, PageHeader, StatusIndicator } from '../ui';
+import '../meetings/meetings.css';
 
 const identify = (meeting: Meeting) => meeting.id;
 
@@ -19,16 +19,18 @@ export function MeetingsPage({
   controller,
   summary,
   created,
-  onJoin,
+  onOpen,
   onLiveStatus,
 }: {
   controller: AuthController;
   summary: ProjectSummary;
   created?: boolean;
-  onJoin: (meeting: Meeting) => void;
+  /** Opens the meeting room for a meeting in any state. */
+  onOpen: (meeting: Meeting) => void;
   onLiveStatus?: (meeting: Meeting) => void;
 }) {
   const { project, role } = summary;
+  const manage = canManageMeetings(role);
   const read = useCallback(
     (cursor: string | null) =>
       runProjectRequest(controller, (bridge) =>
@@ -36,7 +38,20 @@ export function MeetingsPage({
       ),
     [controller, project.id],
   );
-  const { page, pending, failure, load } = useProjectList(read, identify);
+  const { page, pending, failure, load, upsert } = useProjectList(
+    read,
+    identify,
+  );
+  const [scheduling, setScheduling] = useState(false);
+  const [openings, setOpenings] = useState(0);
+  const [scheduled, setScheduled] = useState(false);
+  const meetings = page && orderMeetings(page.items);
+
+  function openSchedule() {
+    setOpenings((count) => count + 1);
+    setScheduled(false);
+    setScheduling(true);
+  }
 
   return (
     <>
@@ -47,23 +62,33 @@ export function MeetingsPage({
           role ? `Your role: ${roleLabels[role]}` : 'Your role is unavailable.'
         }
         actions={
-          <Button
-            variant="ghost"
-            icon="refresh"
-            loading={pending === 'refresh'}
-            disabled={pending === 'more'}
-            onClick={() => load('refresh')}
-          >
-            Refresh
-          </Button>
+          <>
+            <Button
+              variant="ghost"
+              icon="refresh"
+              loading={pending === 'refresh'}
+              disabled={pending === 'more'}
+              onClick={() => load('refresh')}
+            >
+              Refresh
+            </Button>
+            {manage && (
+              <Button variant="primary" icon="plus" onClick={openSchedule}>
+                New meeting
+              </Button>
+            )}
+          </>
         }
       />
       <section className="project-section" aria-labelledby="meeting-list-title">
-        {created && (
-          <StatusIndicator tone="success" announce>
-            Project created.
-          </StatusIndicator>
-        )}
+        <div role="status" className="meeting-live-region">
+          {created && !scheduled && (
+            <StatusIndicator tone="success">Project created.</StatusIndicator>
+          )}
+          {scheduled && (
+            <StatusIndicator tone="success">Meeting scheduled.</StatusIndicator>
+          )}
+        </div>
         <h2 id="meeting-list-title" className="project-section-title">
           Meetings
         </h2>
@@ -75,33 +100,40 @@ export function MeetingsPage({
           onLoad={load}
           nextCursor={page?.nextCursor}
         >
-          {page?.items.length === 0 && (
+          {meetings?.length === 0 && !page?.nextCursor && (
             <EmptyState
               title="No meetings yet"
-              description="Project owners and leaders schedule meetings."
+              description={
+                manage
+                  ? 'Schedule the first meeting, then start it when the team is ready.'
+                  : 'Owners and leaders schedule meetings. They appear here when they do.'
+              }
+              action={
+                manage && <Button onClick={openSchedule}>New meeting</Button>
+              }
             />
           )}
-          {!!page?.items.length && (
-            <ul className="project-rows">
-              {page.items.map((meeting) => (
-                <li key={meeting.id} className="project-meeting-row">
-                  <div className="project-identity">
-                    <strong>
-                      <bdi dir="auto">{meeting.title}</bdi>
-                    </strong>
-                    <span className="project-meeting-meta">
-                      <StatusIndicator
-                        tone={
-                          meeting.status === 'in_progress'
-                            ? 'success'
-                            : 'neutral'
-                        }
-                      >
-                        {meetingStatusLabels[meeting.status]}
-                      </StatusIndicator>
-                      <span>{meetingTimeLabel(meeting)}</span>
+          {!!meetings?.length && (
+            <ul className="project-rows meeting-rows">
+              {meetings.map((meeting) => (
+                <li
+                  key={meeting.id}
+                  className="meeting-row"
+                  data-status={meeting.status}
+                >
+                  <button
+                    type="button"
+                    className="meeting-open"
+                    onClick={() => onOpen(meeting)}
+                  >
+                    <span className="meeting-open-text">
+                      <strong className="meeting-title">
+                        <bdi dir="auto">{meeting.title}</bdi>
+                      </strong>
+                      <MeetingState meeting={meeting} />
                     </span>
-                  </div>
+                    <Icon name="chevron-right" />
+                  </button>
                   {meeting.status === 'in_progress' && (
                     <div className="project-row-actions">
                       {onLiveStatus && canSeeLiveStatus(role) && (
@@ -112,7 +144,11 @@ export function MeetingsPage({
                           Live status
                         </Button>
                       )}
-                      <Button variant="primary" onClick={() => onJoin(meeting)}>
+                      <Button
+                        variant="primary"
+                        onClick={() => onOpen(meeting)}
+                        aria-label={`Join ${meeting.title}`}
+                      >
                         Join
                       </Button>
                     </div>
@@ -123,6 +159,20 @@ export function MeetingsPage({
           )}
         </ProjectListFeedback>
       </section>
+      {manage && (
+        <ScheduleMeetingDialog
+          key={openings}
+          open={scheduling}
+          projectId={project.id}
+          controller={controller}
+          onDismiss={() => setScheduling(false)}
+          onScheduled={(meeting) => {
+            upsert(meeting);
+            setScheduled(true);
+            setScheduling(false);
+          }}
+        />
+      )}
     </>
   );
 }

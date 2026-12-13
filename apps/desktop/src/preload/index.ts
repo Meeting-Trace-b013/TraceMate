@@ -7,6 +7,9 @@ import {
   addProjectMemberChannel,
   updateProjectMemberRoleChannel,
   updateProjectSettingsChannel,
+  attendMeetingChannel,
+  createMeetingChannel,
+  transitionMeetingChannel,
   getConsentNoticeChannel,
   getMeetingChannel,
   getOwnAttendanceChannel,
@@ -101,11 +104,17 @@ const bridge: DesktopBridge = {
     ipcRenderer.invoke(updateProjectSettingsChannel, projectId, settings),
   listMeetings: (projectId, cursor) =>
     ipcRenderer.invoke(listMeetingsChannel, projectId, cursor),
+  createMeeting: (projectId, input) =>
+    ipcRenderer.invoke(createMeetingChannel, projectId, input),
+  transitionMeeting: (meetingId, status) =>
+    ipcRenderer.invoke(transitionMeetingChannel, meetingId, status),
   getMeeting: (meetingId) => ipcRenderer.invoke(getMeetingChannel, meetingId),
   getOwnAttendance: (meetingId) =>
     ipcRenderer.invoke(getOwnAttendanceChannel, meetingId),
   getConsentNotice: (meetingId) =>
     ipcRenderer.invoke(getConsentNoticeChannel, meetingId),
+  attendMeeting: (meetingId, conferenceApp) =>
+    ipcRenderer.invoke(attendMeetingChannel, meetingId, conferenceApp),
   joinMeeting: (input) => ipcRenderer.invoke(joinMeetingChannel, input),
   getRecordingPolicy: () => ipcRenderer.invoke(getRecordingPolicyChannel),
   requestRecordingIntent: (sessionId, intent) =>

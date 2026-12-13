@@ -36,14 +36,3 @@ export function formatDateTime(value: string | null): string {
     timeStyle: 'short',
   }).format(new Date(value));
 }
-
-/** The most relevant time for a meeting in its current state. */
-export function meetingTimeLabel(meeting: Meeting): string {
-  if (meeting.status === 'in_progress' && meeting.startedAt) {
-    return `Started ${formatDateTime(meeting.startedAt)}`;
-  }
-  if (meeting.status === 'ended' && meeting.endedAt) {
-    return `Ended ${formatDateTime(meeting.endedAt)}`;
-  }
-  return `Scheduled for ${formatDateTime(meeting.startsAt)}`;
-}

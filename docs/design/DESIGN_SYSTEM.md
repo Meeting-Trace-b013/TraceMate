@@ -4,6 +4,8 @@ FE-02 implements the [semantic tokens](../../apps/desktop/src/renderer/styles/to
 
 [FE-05](FE-05-PROJECTS-MEMBERS.md) applies this system to projects, meetings, the roster and the owner settings form. The vocabulary textarea shares the native field surface, focus ring and error treatment.
 
+[FE-06](FE-06-MEETINGS-CONSENT.md) adds the meeting state line, the scheduling and lifecycle dialogs and the meeting room's numbered steps: Join, Recording consent and Local recording. A step marker is decorative. The ordered list gives the position, each step has its own heading, and `aria-current="step"` marks the next action. Focus moves to the following step's heading when a completing control unmounts. Live regions exist before their message and take no space while empty.
+
 ## Product direction
 
 TraceMate should feel calm before a meeting, explicit during capture, and easy to read during review. Before a meeting, make the next action and its context easy to find. During capture, keep the local microphone state and the reason for any interruption visible. During review, give meeting evidence and its provenance a clear reading order.

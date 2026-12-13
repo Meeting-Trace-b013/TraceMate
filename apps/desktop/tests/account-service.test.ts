@@ -643,6 +643,130 @@ describe('meetings and joining', () => {
     );
   });
 
+  it('schedules a meeting with the submission key and checks the created meeting', async () => {
+    const created = meeting({
+      status: 'scheduled',
+      startedAt: null,
+      startsAt: '2026-12-08T09:30:00.000Z',
+    });
+    const createPath = `POST /api/v1/projects/${projectId}/meetings`;
+    const { accounts, requests } = await signedIn({
+      [createPath]: ok(created, 201),
+    });
+    const input = {
+      title: 'Weekly sync',
+      startsAt: '2026-12-08T09:30:00.000Z',
+      requestId: 'meeting-1',
+    };
+    expect(await accounts.createMeeting(projectId, input)).toEqual({
+      ok: true,
+      value: created,
+    });
+    expect(requests[0]).toMatchObject({
+      method: 'POST',
+      body: { title: 'Weekly sync', startsAt: '2026-12-08T09:30:00.000Z' },
+      idempotencyKey: 'meeting-1',
+      token: secretToken,
+    });
+    expect(requests[0]?.body).not.toHaveProperty('requestId');
+
+    // A meeting from another project, or one that is not scheduled, is not
+    // what was asked for.
+    for (const body of [
+      { ...created, projectId: otherUserId },
+      { ...created, status: 'in_progress' },
+    ]) {
+      const other = await signedIn({ [createPath]: ok(body, 201) });
+      const result = await other.accounts.createMeeting(projectId, input);
+      expect(!result.ok && result.error.kind).toBe('invalid-response');
+    }
+    const denied = await signedIn({ [createPath]: apiError(403, 'forbidden') });
+    const refused = await denied.accounts.createMeeting(projectId, input);
+    expect(!refused.ok && refused.error.kind).toBe('forbidden');
+  });
+
+  it('starts and ends a meeting with PATCH and explains a lifecycle conflict', async () => {
+    const path = `PATCH /api/v1/meetings/${meetingId}`;
+    const { accounts, requests } = await signedIn({
+      [path]: (request) =>
+        ok(
+          (request.body as { status: string }).status === 'ended'
+            ? meeting({ status: 'ended', endedAt: '2026-12-06T12:00:00.000Z' })
+            : meeting(),
+        ),
+    });
+    expect(await accounts.transitionMeeting(meetingId, 'in_progress')).toEqual({
+      ok: true,
+      value: meeting(),
+    });
+    expect(await accounts.transitionMeeting(meetingId, 'ended')).toMatchObject({
+      ok: true,
+      value: { status: 'ended' },
+    });
+    expect(requests.map(({ method, body }) => [method, body])).toEqual([
+      ['PATCH', { status: 'in_progress' }],
+      ['PATCH', { status: 'ended' }],
+    ]);
+
+    const skipped = await signedIn({
+      [path]: apiError(409, 'invalid_meeting_transition'),
+    });
+    const conflict = await skipped.accounts.transitionMeeting(
+      meetingId,
+      'ended',
+    );
+    expect(!conflict.ok && conflict.error).toMatchObject({
+      kind: 'conflict',
+      code: 'invalid_meeting_transition',
+      message:
+        'This meeting has already moved to another state. Refresh to see its current status.',
+    });
+
+    // A response in another state than the one requested is not trusted.
+    const mismatch = await signedIn({ [path]: ok(meeting()) });
+    const wrong = await mismatch.accounts.transitionMeeting(meetingId, 'ended');
+    expect(!wrong.ok && wrong.error.kind).toBe('invalid-response');
+  });
+
+  it('joins without a consent decision and checks the attendance is the caller’s', async () => {
+    const joinPath = `PUT /api/v1/meetings/${meetingId}/participants/me`;
+    const { accounts, requests } = await signedIn({
+      [joinPath]: ok(participant({ conferenceApp: 'teams' }), 201),
+    });
+    expect(await accounts.attendMeeting(meetingId, 'teams')).toEqual({
+      ok: true,
+      value: participant({ conferenceApp: 'teams' }),
+    });
+    expect(requests).toEqual([
+      expect.objectContaining({
+        method: 'PUT',
+        body: { conferenceApp: 'teams' },
+        token: secretToken,
+      }),
+    ]);
+    expect(requests[0]?.idempotencyKey).toBeUndefined();
+
+    const someoneElse = await signedIn({
+      [joinPath]: ok(participant({ userId: otherUserId }), 201),
+    });
+    const foreign = await someoneElse.accounts.attendMeeting(meetingId, 'zoom');
+    expect(!foreign.ok && foreign.error.kind).toBe('invalid-response');
+
+    const ended = await signedIn({
+      [joinPath]: apiError(409, 'meeting_not_live'),
+    });
+    const late = await ended.accounts.attendMeeting(meetingId, 'zoom');
+    expect(!late.ok && late.error).toMatchObject({
+      kind: 'conflict',
+      code: 'meeting_not_live',
+    });
+
+    const signedOut = service({});
+    const none = await signedOut.accounts.attendMeeting(meetingId, 'zoom');
+    expect(!none.ok && none.error.kind).toBe('signed-out');
+    expect(signedOut.requests).toHaveLength(0);
+  });
+
   it('validates the notice and participant responses', async () => {
     const { accounts } = await signedIn({
       [`GET /api/v1/meetings/${meetingId}/consent-notice`]: ok({

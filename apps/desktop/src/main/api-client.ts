@@ -8,7 +8,8 @@ import {
 export interface ApiRequest {
   timeoutMs?: number;
   signal?: AbortSignal;
-  method: 'GET' | 'POST' | 'PUT' | 'DELETE';
+  /** Uppercase: fetch does not normalize PATCH. */
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   /** A path below the API origin, such as `/api/v1/projects`. */
   path: string;
   /** Bearer token. Only main holds it. */

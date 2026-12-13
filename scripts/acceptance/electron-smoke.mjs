@@ -164,6 +164,17 @@ async function smoke(origin, directory) {
       'Other conferencing app',
       `document.querySelector('input[name="conference-app"][value="other"]')`,
     );
+    // Joining is its own step: no recording decision is offered before it.
+    assert.equal(
+      await read('Boolean(document.querySelector("[data-decision]"))'),
+      false,
+      'Joining must come before the recording decision.',
+    );
+    await click('Join meeting');
+    await wait(
+      'joined with consent pending',
+      `Boolean(document.querySelector('[data-consent="pending"]'))`,
+    );
     await click(
       'Decline',
       `document.querySelector('[data-decision="declined"]:enabled')`,

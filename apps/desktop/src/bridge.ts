@@ -6,6 +6,7 @@ import type {
   Meeting,
   MeetingPage,
   MeetingParticipant,
+  MeetingTransition,
   OwnAttendance,
   Project,
   ProjectAiSettings,
@@ -236,9 +237,12 @@ export const updateProjectMemberRoleChannel =
   'tracemate:update-project-member-role';
 export const updateProjectSettingsChannel = 'tracemate:update-project-settings';
 export const listMeetingsChannel = 'tracemate:list-meetings';
+export const createMeetingChannel = 'tracemate:create-meeting';
+export const transitionMeetingChannel = 'tracemate:transition-meeting';
 export const getOwnAttendanceChannel = 'tracemate:get-own-attendance';
 export const getMeetingChannel = 'tracemate:get-meeting';
 export const getConsentNoticeChannel = 'tracemate:get-consent-notice';
+export const attendMeetingChannel = 'tracemate:attend-meeting';
 export const joinMeetingChannel = 'tracemate:join-meeting';
 
 /**
@@ -315,6 +319,18 @@ export interface AddProjectMemberInput {
   requestId: string;
 }
 
+export interface CreateMeetingInput {
+  /** Trimmed and nonblank. The API rejects control characters. */
+  title: string;
+  /** The scheduled start: RFC 3339 UTC with milliseconds. */
+  startsAt: UtcTimestamp;
+  /** Reused for retries of the same submission (Idempotency-Key). */
+  requestId: string;
+}
+
+/** The two lifecycle moves: scheduled to live, and live to ended. */
+export type MeetingTransitionTarget = MeetingTransition['status'];
+
 export interface JoinMeetingInput {
   meetingId: string;
   conferenceApp: ConferenceApp;
@@ -364,9 +380,36 @@ export interface AccountBridge {
     projectId: string,
     cursor: string | null,
   ): Promise<DesktopResult<MeetingPage>>;
+  /** Owners and leaders schedule a meeting (FR-005). */
+  createMeeting(
+    projectId: string,
+    input: CreateMeetingInput,
+  ): Promise<DesktopResult<Meeting>>;
+  /**
+   * Owners and leaders start or end a meeting. Repeating the current target
+   * returns the meeting unchanged. Skipping or reversing a state is a
+   * conflict (`invalid_meeting_transition`).
+   */
+  transitionMeeting(
+    meetingId: string,
+    status: MeetingTransitionTarget,
+  ): Promise<DesktopResult<Meeting>>;
   getMeeting(meetingId: string): Promise<DesktopResult<Meeting>>;
   getOwnAttendance(meetingId: string): Promise<DesktopResult<OwnAttendance>>;
   getConsentNotice(meetingId: string): Promise<DesktopResult<ConsentNotice>>;
+  /**
+   * Joins a live meeting without a recording decision (FR-006). Consent stays
+   * pending and no microphone is requested. A repeat returns the existing
+   * attendance, also after the meeting ends.
+   */
+  attendMeeting(
+    meetingId: string,
+    conferenceApp: ConferenceApp,
+  ): Promise<DesktopResult<MeetingParticipant>>;
+  /**
+   * Records a grant, decline or withdrawal, joining first when the member has
+   * no attendance yet.
+   */
   joinMeeting(
     input: JoinMeetingInput,
   ): Promise<DesktopResult<JoinMeetingResult>>;
