@@ -467,6 +467,24 @@ describe('recording and FLAC intake over HTTP and PostgreSQL', () => {
     expect(await db().select().from(audioChunks)).toHaveLength(2);
   });
 
+  it('keeps an open session usable after the same notice is accepted again', async () => {
+    const { owner, participantId, input, key, session } = await setReady();
+    expect((await upload(session.id, 0, owner.token)).status).toBe(201);
+
+    const again = await decide(participantId, owner.token, 'granted');
+    expect(again.status).toBe(201);
+    expect.soft(again.body.id).toBe(input.consentId);
+
+    expect(
+      await openSession(participantId, owner.token, input, key),
+    ).toMatchObject({ status: 201, body: session });
+    const next = await upload(session.id, 1, owner.token, alternateFlac, {
+      'x-chunk-start-ms': '100',
+    });
+    expect(next.status).toBe(201);
+    expect(await db().select().from(audioChunks)).toHaveLength(2);
+  });
+
   it.each([
     {
       layout: 'contiguous',

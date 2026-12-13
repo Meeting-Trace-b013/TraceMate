@@ -3388,6 +3388,80 @@ Captures of the panel from an earlier run of the same flow: waiting to close at 
 
 **Not run by hand.** A pause or a second local session in one meeting, offline sealing, every refusal of the sealing route, a withdrawal or account switch, the refused recorder start for a sealed session, two laptops and macOS. The automated suites cover the logic, not the platforms. A keyboard, screen reader or 200% zoom pass on the new panel lines was not run.
 
+## Accepting the notice again (Task 3.22)
+
+Accepting the notice version the current grant already covers must keep that grant, so earlier recordings stay complete ([ADR 030](decisions/030-processing-jobs.md#accepting-the-notice-again-task-322)).
+
+**Automated.** The [processing suite](../apps/api/tests/processing.integration.ts) (`accepting the notice again`) covers a repeat accept before and after sealing and during an open session, two first accepts that race, the `Idempotency-Key` rules, a newer notice version, a decline followed by an agreement and a refused agreement after a withdrawal. The [recording suite](../apps/api/tests/recordings.integration.ts) takes the next chunk through the real open and upload routes after a repeat accept; it needs Linux or macOS, like the rest of that suite. The [desktop consent tests](../apps/desktop/tests/upload-consent-reaccept.test.ts) run the real journal and upload queue for the seal check, and the [account service tests](../apps/desktop/tests/account-service.test.ts) check that no second grant is sent. The newer notice version is seeded as an earlier agreement, because the API serves one version.
+
+**Manual check, Windows PowerShell 5.1.** No microphone is used. The API on Windows cannot hold audio, so one synthetic session and chunk receipt are inserted with `psql`. Prerequisites: Docker running, `npm ci` done, ports 5433 and 3322 free or changed below. Open both windows in the repository root. Use a new database each time.
+
+1. In window 1:
+
+   ```powershell
+   $env:POSTGRES_PORT = "5433"
+   npm run infra:up
+   docker exec tracemate-postgres-1 psql -U tracemate -d postgres -c "CREATE DATABASE tracemate_reaccept"
+   $env:DATABASE_URL = "postgresql://tracemate:tracemate_local@127.0.0.1:5433/tracemate_reaccept"
+   $env:JWT_SECRET = "manual-check-only-secret-0123456789abcdef"
+   $env:API_PORT = "3322"
+   npm run build:packages
+   npm run db:migrate
+   npm run dev:api
+   ```
+
+2. In window 2, sign up, start a meeting and accept the notice twice:
+
+   ```powershell
+   $api = "http://127.0.0.1:3322/api/v1"
+   function Invoke-Api($method, $path, $body) {
+     $headers = @{ "Idempotency-Key" = [guid]::NewGuid().ToString() }
+     if ($script:token) { $headers["Authorization"] = "Bearer $script:token" }
+     $request = @{ Method = $method; Uri = "$api$path"; Headers = $headers }
+     if ($body) { $request.ContentType = "application/json"; $request.Body = ConvertTo-Json $body }
+     Invoke-RestMethod @request
+   }
+   function Invoke-Sql($sql) { docker exec tracemate-postgres-1 psql -U tracemate -d tracemate_reaccept -t -A -c $sql }
+
+   $token = $null
+   $account = @{ email = "reaccept@example.test"; password = "Manual check password 1"; displayName = "Manual check" }
+   Invoke-Api POST "/auth/accounts" $account | Out-Null
+   $token = (Invoke-Api POST "/auth/sessions" @{ email = $account.email; password = $account.password }).accessToken
+   $project = Invoke-Api POST "/projects" @{ name = "Reaccept check" }
+   $meeting = Invoke-Api POST "/projects/$($project.id)/meetings" @{ title = "Reaccept"; startsAt = "2026-12-20T17:00:00Z" }
+   Invoke-Api PATCH "/meetings/$($meeting.id)" @{ status = "in_progress" } | Out-Null
+   $me = Invoke-Api PUT "/meetings/$($meeting.id)/participants/me" @{ conferenceApp = "teams" }
+   $agree = @{ decision = "granted"; noticeVersion = "recording-v1" }
+   $first = Invoke-Api POST "/participants/$($me.id)/consents" $agree
+   $second = Invoke-Api POST "/participants/$($me.id)/consents" $agree
+   $first.id -eq $second.id
+   ```
+
+   Expect `True`.
+
+3. In window 2, add a recording under that grant, accept again, seal it, end the meeting and finalize:
+
+   ```powershell
+   $sessionId = [guid]::NewGuid().ToString()
+   Invoke-Sql "INSERT INTO recording_sessions (id, participant_id, consent_id, started_at, clock_uncertainty_ms, mute_mode) VALUES ('$sessionId', '$($me.id)', '$($first.id)', now(), 40, 'default')"
+   Invoke-Sql "INSERT INTO audio_chunks (session_id, sequence, start_offset_ms, duration_ms, byte_length, sha256, storage_key) VALUES ('$sessionId', 0, 0, 1000, 100, repeat('a', 64), gen_random_uuid())"
+   $third = Invoke-Api POST "/participants/$($me.id)/consents" $agree
+   (Invoke-Api PUT "/recording-sessions/$sessionId/finalization" @{ expectedChunkCount = 1; captureGaps = @(); clockSamples = @() }).session.status
+   Invoke-Api PATCH "/meetings/$($meeting.id)" @{ status = "ended" } | Out-Null
+   (Invoke-Api GET "/meetings/$($meeting.id)/recording-coverage").expectedParticipants.uploadStatus
+   (Invoke-Api POST "/meetings/$($meeting.id)/processing-jobs" @{}).inputCoverage
+   Invoke-Sql "SELECT count(*) FROM consent_records WHERE participant_id = '$($me.id)'"
+   ```
+
+   Expect `INSERT 0 1` twice, then `finalized`, `complete`, `complete` and `1`. Without the change, `$first.id -eq $second.id` is `False`, sealing fails with `403` and the count is `3`.
+
+4. Cleanup. Stop the API in window 1 with Ctrl+C, then:
+
+   ```powershell
+   docker exec tracemate-postgres-1 psql -U tracemate -d postgres -c "DROP DATABASE tracemate_reaccept WITH (FORCE)"
+   Remove-Item Env:DATABASE_URL, Env:JWT_SECRET, Env:API_PORT
+   ```
+
 ## Smart Mute platform verification
 
 Use the [ADR 002 coverage matrix](decisions/002-mute-observations.md#required-platform-coverage) as the per-combination tracker. Run Zoom Desktop, Microsoft Teams Desktop and Discord Desktop on Windows and macOS. Run Google Meet, Microsoft Teams Web, Zoom Web and Discord Web on Chrome and Edge on each OS. The four Google Meet cells are **Implemented** since [Task 2.15](#browser-extension-task-215). The other 18 combinations are **Planned**.
