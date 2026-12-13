@@ -28,6 +28,9 @@ import {
   type RecordingSession,
   type RegisterAccount,
   type ServerTime,
+  type ReviewPage,
+  type ReviewResult,
+  type ReviewWrite,
   type SignInRequest,
   type Task,
   type TranscriptSegment,
@@ -371,6 +374,8 @@ describe('v1 design contracts', () => {
       'getLatestProcessingJob',
       'rerunProcessing',
       'sampleServerTime',
+      'listReviews',
+      'reviewExtractedItem',
     ]);
     for (const [path, resource] of Object.entries(api.paths ?? {})) {
       for (const method of ['get', 'post', 'put', 'patch', 'delete'] as const) {
@@ -720,6 +725,42 @@ describe('v1 design contracts', () => {
       validate('ReviewWrite', { action: 'reject', expectedRevision: 1 }),
     ).toBe(true);
     expect(validate('ReviewStatus', 'published')).toBe(false);
+  });
+
+  it('matches review edit, history and result wire shapes', () => {
+    const edit = {
+      action: 'edit',
+      expectedRevision: 1,
+      title: 'Updated title',
+      details: {},
+      reason: 'Verified evidence',
+      evidenceSegmentIds: [id],
+    } satisfies ReviewWrite;
+    const review = {
+      id,
+      extractedItemId: id,
+      reviewerId: id,
+      action: 'edit',
+      resultingRevision: 2,
+      recordedAt: now,
+      reason: edit.reason,
+    } as const;
+    expect(validate('ReviewWrite', edit)).toBe(true);
+    expect(validate('ReviewWrite', { ...edit, action: 'approve' })).toBe(false);
+    expect(validate('ReviewWrite', { ...edit, reason: null })).toBe(false);
+    expect(
+      validate('ReviewPage', {
+        items: [review],
+        nextCursor: null,
+      } satisfies ReviewPage),
+    ).toBe(true);
+    expect(
+      validate('ReviewResult', {
+        item: { ...examples.ExtractedItem, title: edit.title, revision: 2 },
+        review,
+        task: null,
+      } satisfies ReviewResult),
+    ).toBe(true);
   });
 
   it('limits the Finalize body and lists every omission reason', () => {

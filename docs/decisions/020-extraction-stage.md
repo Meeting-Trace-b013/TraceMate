@@ -25,4 +25,6 @@ A predicted item matches a labelled item when both have the same type and share 
 
 Date rules, owner matching and evidence checks are testable without a model, and a new provider needs no change outside the client. The work-week convention and the Africa/Cairo date are provisional and follow the Task 2.20 labels. Same-job evidence lookup in the database and duplicate-task and progress status-change suggestions against existing board tasks belong to pipeline integration (Task 3.11) and the review and task services. The meeting summary (Task 3.16) uses the same model chain, parts and evidence check, and drops topics and next steps without a valid line. Mapping the project summary-language setting to the summary language is part of Task 3.11. Real model quality and quotas are unverified until the evaluation runs on the labelled set.
 
+Task 3.5 supplies review storage and server-side lookup against persisted same-job segment IDs. Task 3.15 owns the extraction persistence handoff, including resolving numbered evidence lines to durable IDs, initializing pending suggestions and coordinating field mappings and warnings. [Review handoff](006-reviewer-permissions.md#task-35-implementation-and-follow-up)
+
 [Extraction worker](../../services/extraction-worker/README.md)

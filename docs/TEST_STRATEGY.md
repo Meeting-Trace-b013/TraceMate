@@ -3121,6 +3121,16 @@ Run every step in one PowerShell 5.1 window opened in the repository root. The C
 
 **Not run by hand.** A participant with a sealed session that misses chunks, the three `participant_omitted` cases, leaving everyone out (`no_recordings_to_process`), the body limits, the races with an upload, a withdrawal or a second Finalize, and the lock-timeout 503. The automated suites cover them.
 
+## Review API (Task 3.5)
+
+Run `npm test -- apps/api/tests/openapi.test.ts apps/api/tests/projects.test.ts` and `npm run test:db -- apps/api/tests/reviews.integration.ts apps/api/tests/database.integration.ts` with `TEST_DATABASE_URL` pointing to disposable PostgreSQL. The [review fixtures](../apps/api/tests/reviews.integration.ts) seed a frozen job, transcript segments, pending items and evidence links. They test role and project isolation, retained and replaced evidence, warning recomputation, revision conflicts, pagination and immutability. Concurrent retries must produce one task and assignment record. An injected assignment failure must roll back the item, history, task and receipt. The database suite covers migration upgrades, reapplication and rollback.
+
+The [December 13 VERIFY record](https://github.com/Meeting-Trace-b013/TraceMate/pull/69#issuecomment-7677305522) recorded 1,805 baseline tests passed with 10 Windows-only tests skipped and 244 database tests passed at `52dd4e2`. macOS package and Electron UI smoke, container startup and outage recovery passed. The combined acceptance runner exited with a failed backup assertion. The Electron UI fixture had already written four audio receipts, so restore verified five matching receipts where the backup smoke expected one. The unchanged backup smoke passed on the same commit with a fresh isolated stack, including encrypted restore, corruption and wrong-key rejection, and API recovery. The PR links verification for the final revision separately.
+
+Task 3.15 acceptance must use committed pipeline outputs to trace proposed items to same-job segments, exercise evidence-free and unresolved-owner cases, and publish a qualifying TASK once after retries. Recheck the field and warning policy when agreed. Rerun reconciliation, the desktop review UI and notification delivery are outside the fixture result.
+
+Under the [temporary local verification policy](development/GIT_WORKFLOW.md#temporary-local-verification-while-hosted-ci-is-unavailable), hosted TraceMate CI is deferred until free capacity returns. The shared review contracts select the platform job. The change is non-visual. Windows package and Electron smoke are deferred until a supported host is available.
+
 ## Desktop manifest sealing (unassigned)
 
 The upload queue seals each participant's API recording session after the meeting ends, and gives `409 outside_recording_manifest` its own non-retryable chunk outcome ([ADR 027](decisions/027-upload-queue.md#manifest-sealing-desktop-manifest-sealing-unassigned)). This work has no task number.
