@@ -1,6 +1,6 @@
 # FE-03 · Application shell and navigation
 
-**Branch** `feature/fe-03-application-shell` from `dev` at `3a0774e`, merged with `dev` at `f56beb9` · 13 December 2026 · Implemented and verified in Electron on macOS. Windows and screen-reader passes are pending.
+**Branch** `feature/fe-03-application-shell` from `dev` at `3a0774e`, merged with `dev` at `f56beb9` and `206c6c6`, merged into `dev` as `b5cb81f` ([#57](https://github.com/Meeting-Trace-b013/TraceMate/pull/57)) · 13 December 2026 · Implemented and verified in Electron on macOS. **Windows verification is outstanding and has not run.** Screen-reader passes are pending.
 
 ## Starting point
 
@@ -115,6 +115,18 @@ A fourth session on 13 December 2026 ran outside the sandbox with Docker, loopba
 
 **Observed, not changed.** The nested panels and the empty band at the top of the Projects and Meetings lists come from page internals, which this slice leaves to later FE slices. The account popover stays open, dimmed, behind the sign-out dialog.
 
+### Merged revision (`9cfb5ca`)
+
+Before the merge, the branch took in `dev` at `206c6c6` (desktop manifest sealing, [#56](https://github.com/Meeting-Trace-b013/TraceMate/pull/56)), which adds the upload status panel to ended meetings in the meeting room. `9cfb5ca` has the same tree as `6a8794e`, where these checks ran on macOS 26.7.3 with Electron 45.6.0. The [PR evidence](https://github.com/Meeting-Trace-b013/TraceMate/pull/57#issuecomment-7663118863) has the details.
+
+- **Acceptance runner:** the baseline, the packaged Electron smoke, the Electron UI and synthetic capture check, `npm run test:db` (229 passed) and the API and worker checks passed. The backup smoke failed for the known ordering reason under [Remaining limitations](#remaining-limitations).
+- **Electron pass:** 29 of 29 scripted checks passed. They repeated steps 1 to 7 below, including session revocation during capture, and added the upload panel inside the shell at all three sizes. On a clean checkout of `9cfb5ca`, the baseline and `npm run test:package -w @tracemate/desktop` passed again.
+
+**Outstanding Windows verification.** The shell decides when capture stops: it blocks navigation during capture and stops recording on a confirmed sign-out. The [temporary local verification policy](../development/GIT_WORKFLOW.md#temporary-local-verification-while-hosted-ci-is-unavailable) treats that as platform-sensitive, so Windows evidence is required. No Windows machine was available, and the pull request merged before that policy was adopted. Nothing on Windows has passed. Run the following on the current `dev` and record the results here:
+
+1. `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\acceptance\run-windows.ps1`
+2. Steps 3 and 7 below. After **Sign out and stop recording**, check the recording as in [Verify the journal and FLAC](../TEST_STRATEGY.md#verify-the-journal-and-flac).
+
 ## Reproduce in Electron
 
 Follow the [visual verification workflow](VISUAL_VERIFICATION.md) with a local API (`npm run infra:up`, `npm run db:migrate`, `npm run dev:api`) and `npm run build && npm run start:desktop`. Use a disposable account, with an owner project **Fieldwork Studio** holding scheduled, live and ended meetings, and a second project named `تجربة البحث الميداني · ` followed by a 77-character unbroken Latin string (100 characters, the API maximum), holding a live meeting whose title has an Arabic prefix and a 97-character unbroken Latin string.
@@ -129,7 +141,7 @@ Follow the [visual verification workflow](VISUAL_VERIFICATION.md) with a local A
 
 ## Remaining limitations
 
-- Windows and screen-reader (VoiceOver, NVDA) passes are outstanding. The macOS Electron evidence does not cover them.
+- Windows verification is outstanding (see [Merged revision](#merged-revision-9cfb5ca)). Screen-reader (VoiceOver, NVDA) passes are also outstanding. The macOS Electron evidence does not cover either.
 - Reduced motion was emulated through DevTools, not set in System Settings.
 - The acceptance runner's backup smoke assumes one audio receipt and fails after the Electron smoke uploads chunks to the same stack. This needs a separate fix.
 - No URL routing or history: Back and Forward shortcuts are not implemented and are not advertised.
