@@ -34,12 +34,16 @@ import {
   retryUploadsChannel,
   networkOnlineChannel,
   uploadStatusChangedChannel,
+  watchLiveStatusChannel,
+  unwatchLiveStatusChannel,
+  liveStatusChangedChannel,
   getBrowserExtensionChannel,
   copyExtensionPairingCodeChannel,
   browserExtensionChangedChannel,
   type DesktopBridge,
 } from '../bridge';
 import type { BrowserExtensionStatus } from '../browser-extension';
+import type { LiveStatusSnapshot } from '../live-status';
 import type { RecorderSnapshot, RecordingChunk } from '../recorder';
 import type { RecordingPolicySnapshot } from '../recording-policy';
 import type { UploadStatus } from '../upload';
@@ -148,6 +152,11 @@ const bridge: DesktopBridge = {
   reportNetworkOnline: () => ipcRenderer.invoke(networkOnlineChannel),
   onUploadStatusChanged: (listener) =>
     subscribe<UploadStatus>(uploadStatusChangedChannel, listener),
+  watchLiveStatus: (meetingId) =>
+    ipcRenderer.invoke(watchLiveStatusChannel, meetingId),
+  unwatchLiveStatus: () => ipcRenderer.invoke(unwatchLiveStatusChannel),
+  onLiveStatusChanged: (listener) =>
+    subscribe<LiveStatusSnapshot>(liveStatusChangedChannel, listener),
   getBrowserExtension: () => ipcRenderer.invoke(getBrowserExtensionChannel),
   copyExtensionPairingCode: () =>
     ipcRenderer.invoke(copyExtensionPairingCodeChannel),

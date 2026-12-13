@@ -2,7 +2,10 @@ import type {
   ConsentWrite,
   MeetingCreate,
   MeetingTransition,
+  MuteMode,
   ParticipantJoin,
+  PauseReason,
+  RecordingHeartbeat,
 } from '@tracemate/contracts';
 
 export function fields(
@@ -73,4 +76,60 @@ export function readConsentWrite(value: unknown): ConsentWrite | undefined {
   ) {
     return { decision, noticeVersion };
   }
+}
+
+const pauseReasons: readonly PauseReason[] = [
+  'mute_detected',
+  'mute_unavailable',
+  'manual',
+  'device_interrupted',
+  'permission_lost',
+];
+
+function isPauseReason(value: unknown): value is PauseReason {
+  return pauseReasons.includes(value as PauseReason);
+}
+
+function isMuteMode(value: unknown): value is MuteMode {
+  return value === 'default' || value === 'strict';
+}
+
+function isCount(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+
+/**
+ * Reads a recorder heartbeat (FR-019). The body has exactly the six contract
+ * fields, so raw mute button text and device details cannot arrive as extras
+ * (the contract keeps them on the laptop). A paused report needs a reason and
+ * any other status must have none, which is stricter than the draft schema.
+ */
+export function readRecordingHeartbeat(
+  value: unknown,
+): RecordingHeartbeat | undefined {
+  const body = fields(value, [
+    'status',
+    'pauseReason',
+    'muteMode',
+    'chunksSaved',
+    'chunksUploaded',
+    'chunksWaiting',
+  ]);
+  if (!body) return;
+  const { status, pauseReason, muteMode } = body;
+  const { chunksSaved, chunksUploaded, chunksWaiting } = body;
+  if (
+    !isMuteMode(muteMode) ||
+    !isCount(chunksSaved) ||
+    !isCount(chunksUploaded) ||
+    !isCount(chunksWaiting)
+  )
+    return;
+  const counts = { muteMode, chunksSaved, chunksUploaded, chunksWaiting };
+  if (status === 'paused')
+    return isPauseReason(pauseReason)
+      ? { status, pauseReason, ...counts }
+      : undefined;
+  if ((status === 'idle' || status === 'recording') && pauseReason === null)
+    return { status, pauseReason, ...counts };
 }

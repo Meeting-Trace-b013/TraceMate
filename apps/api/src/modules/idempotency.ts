@@ -14,10 +14,14 @@ export interface Failure {
   status: 403 | 404 | 409 | 422 | 503;
   code: string;
   message: string;
+  /** Extra response fields, for example the coverage that blocked a request. */
+  extra?: Record<string, unknown>;
 }
+type SuccessStatus = 200 | 201 | 202;
+
 interface Success<T> {
   kind: 'success';
-  status: 200 | 201;
+  status: SuccessStatus;
   body: T;
 }
 export type Outcome<T> = Success<T> | Failure;
@@ -26,8 +30,11 @@ export function failure(
   status: Failure['status'],
   code: string,
   message: string,
+  extra?: Record<string, unknown>,
 ): Failure {
-  return { kind: 'failure', status, code, message };
+  return extra
+    ? { kind: 'failure', status, code, message, extra }
+    : { kind: 'failure', status, code, message };
 }
 
 export function digestRequest(value: unknown): string {
@@ -51,7 +58,7 @@ export interface IdempotencyScope {
 
 export type IdempotentResult<T> =
   | Outcome<T>
-  | { kind: 'replay'; status: 200 | 201; body: T }
+  | { kind: 'replay'; status: SuccessStatus; body: T }
   | { kind: 'key_conflict' };
 
 function replayRetry<T>(
@@ -67,7 +74,7 @@ function replayRetry<T>(
   }
   return {
     kind: 'replay',
-    status: record.responseStatus as 200 | 201,
+    status: record.responseStatus as SuccessStatus,
     body: record.responseBody as T,
   };
 }

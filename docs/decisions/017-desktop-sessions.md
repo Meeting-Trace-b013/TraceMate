@@ -14,6 +14,7 @@ The account API issues a 24-hour bearer JWT ([ADR 012](012-account-sessions.md))
 - **Restore rechecks the server.** On launch main loads the stored session. It discards an expired session without sending it. Otherwise it calls `GET /api/v1/users/me` once. A `401` removes the session, so a reset or revocation takes effect. When the server cannot be reached, the session is kept and the next request decides.
 - **Ending a session.** Any authenticated request that returns `401`, and any expiry noticed before a request, clears the session in main and in the vault. The renderer returns to sign-in with a notice. The renderer also schedules a timer for the expiry time. Sign-out calls `DELETE /api/v1/auth/sessions/current` and then clears local state even when the server is unreachable. The server session then expires at its normal time. Signing in while a remembered session exists revokes the older session first.
 - **Unreadable vaults.** A stored file that cannot be decrypted, parsed or validated is deleted and the member signs in again.
+- **Renderer workspace lifetime (FE-01.1).** A successful sign-in or restore mounts a fresh workspace. Session loss or the start of sign-out removes its navigation, cached views and subscriptions. Account responses and expiry callbacks belong to the session generation that started them. Older results cannot restore the workspace or end a newer session. [Regression evidence](../design/FE-01-AUDIT.md#fe-011--fix-verification)
 
 ## Alternatives
 

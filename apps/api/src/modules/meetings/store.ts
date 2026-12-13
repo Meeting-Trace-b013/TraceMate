@@ -8,14 +8,16 @@ import type {
   MeetingTransition,
   OwnAttendance,
 } from '@tracemate/contracts';
-import { and, asc, eq, gt, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray, sql } from 'drizzle-orm';
 import type { ApiDatabase } from '../../db/connection.js';
 import {
   consentNotices,
   consentRecords,
   meetings,
   participants,
+  recorderPresence,
   recordingSessions,
+  users,
 } from '../../db/schema.js';
 import {
   digestRequest,
@@ -24,6 +26,7 @@ import {
   type Outcome,
 } from '../idempotency.js';
 import { pageSize } from '../projects/inputs.js';
+import { derivePresence, readPresence } from './presence.js';
 
 const noticeVersion = 'recording-v1';
 
@@ -47,15 +50,19 @@ function toMeeting(row: typeof meetings.$inferSelect): Meeting {
 
 function toParticipant(
   row: typeof participants.$inferSelect,
+  displayName: string,
+  presence: typeof recorderPresence.$inferSelect | null,
+  nowMs: number,
 ): MeetingParticipant {
   return {
     id: row.id,
     meetingId: row.meetingId,
     userId: row.userId,
+    displayName,
     joinedAt: row.joinedAt.toISOString(),
     conferenceApp: row.conferenceApp,
     consentState: row.consentState,
-    recorderPresence: null,
+    recorderPresence: derivePresence(presence, nowMs),
   };
 }
 
@@ -97,9 +104,15 @@ export async function getOwnAttendance(
   id: string,
   projectId: string,
   userId: string,
+  nowMs: number,
 ): Promise<OwnAttendance | undefined> {
   const [row] = await database
-    .select({ meetingStatus: meetings.status, participant: participants })
+    .select({
+      meetingStatus: meetings.status,
+      participant: participants,
+      displayName: users.displayName,
+      presence: recorderPresence,
+    })
     .from(meetings)
     .leftJoin(
       participants,
@@ -109,11 +122,19 @@ export async function getOwnAttendance(
         eq(participants.userId, userId),
       ),
     )
+    .leftJoin(users, eq(users.id, participants.userId))
+    .leftJoin(
+      recorderPresence,
+      eq(recorderPresence.participantId, participants.id),
+    )
     .where(meetingScope(id, projectId));
   if (!row) return undefined;
   return {
     meetingStatus: row.meetingStatus,
-    participant: row.participant ? toParticipant(row.participant) : null,
+    participant:
+      row.participant && row.displayName !== null
+        ? toParticipant(row.participant, row.displayName, row.presence, nowMs)
+        : null,
   };
 }
 
@@ -217,6 +238,7 @@ export function joinMeeting(
   projectId: string,
   userId: string,
   conferenceApp: ConferenceApp,
+  nowMs: number,
 ): Promise<Outcome<MeetingParticipant>> {
   return database.transaction(async (tx) => {
     const [meeting] = await tx
@@ -225,6 +247,12 @@ export function joinMeeting(
       .where(meetingScope(meetingId, projectId))
       .for('share');
     if (!meeting) return missingMeeting();
+    const [account] = await tx
+      .select({ displayName: users.displayName })
+      .from(users)
+      .where(eq(users.id, userId));
+    // The authentication hook already found this account.
+    const displayName = account?.displayName ?? '';
 
     const scope = and(
       eq(participants.meetingId, meetingId),
@@ -245,11 +273,24 @@ export function joinMeeting(
         })
         .returning();
       if (created)
-        return { kind: 'success', status: 201, body: toParticipant(created) };
+        return {
+          kind: 'success',
+          status: 201,
+          body: toParticipant(created, displayName, null, nowMs),
+        };
     }
     const [existing] = await tx.select().from(participants).where(scope);
-    if (existing)
-      return { kind: 'success', status: 200, body: toParticipant(existing) };
+    if (existing) {
+      const presence = await readPresence(tx, existing.id, nowMs);
+      return {
+        kind: 'success',
+        status: 200,
+        body: {
+          ...toParticipant(existing, displayName, null, nowMs),
+          recorderPresence: presence,
+        },
+      };
+    }
     return notLive();
   });
 }
@@ -260,10 +301,20 @@ export async function listParticipants(
   projectId: string,
   after: string | null,
   encodeNext: (id: string) => string,
+  nowMs: number,
 ) {
   const rows = await database
-    .select()
+    .select({
+      participant: participants,
+      displayName: users.displayName,
+      presence: recorderPresence,
+    })
     .from(participants)
+    .innerJoin(users, eq(users.id, participants.userId))
+    .leftJoin(
+      recorderPresence,
+      eq(recorderPresence.participantId, participants.id),
+    )
     .where(
       and(
         eq(participants.meetingId, meetingId),
@@ -273,7 +324,11 @@ export async function listParticipants(
     )
     .orderBy(asc(participants.id))
     .limit(pageSize + 1);
-  const items = rows.slice(0, pageSize).map(toParticipant);
+  const items = rows
+    .slice(0, pageSize)
+    .map((row) =>
+      toParticipant(row.participant, row.displayName, row.presence, nowMs),
+    );
   const last = items.at(-1);
   return {
     items,
@@ -372,7 +427,8 @@ export function recordConsent(
           .where(
             and(
               eq(recordingSessions.participantId, participantId),
-              eq(recordingSessions.status, 'open'),
+              // A sealed session is quarantined too (Task 3.2, ADR 030).
+              inArray(recordingSessions.status, ['open', 'finalized']),
             ),
           );
       }

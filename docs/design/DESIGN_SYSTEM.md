@@ -1,6 +1,6 @@
 # TraceMate desktop design system
 
-This is the baseline for future renderer work, pending review in the design-foundation PR. The current app still uses [its existing stylesheet](../../apps/desktop/src/renderer/styles/app.css). Introduce these standards incrementally through the [redesign plan](AUDIT.md#redesign-order).
+FE-02 implements the [semantic tokens](../../apps/desktop/src/renderer/styles/tokens.css), [component styles](../../apps/desktop/src/renderer/styles/primitives.css) and [React primitives](../../apps/desktop/src/renderer/ui/index.ts). FE-03 puts the signed-in pages inside the [application shell](FE-03-SHELL.md) and points every legacy color in [the application stylesheet](../../apps/desktop/src/renderer/styles/app.css) to these tokens. FE-04 rebuilds sign-in, registration and session restore from the primitives ([authentication record](FE-04-AUTHENTICATION.md)). The page contents still use that stylesheet's layout. Adopt the primitives inside the pages one flow at a time through the [redesign plan](AUDIT.md#redesign-order).
 
 ## Product direction
 
@@ -10,7 +10,7 @@ Borrow Linear's disciplined alignment and useful density, Raycast's keyboard erg
 
 ## Semantic tokens
 
-Initial dark palette. Apply custom properties in the renderer when the first vertical slice lands. Map roles to component states in CSS and record new roles here. Keep raw palette values in the token definition. Use text and an optional icon with state color. The existing application supports a dark interface. A light theme requires its own complete token mapping and contrast review.
+The renderer loads the dark semantic palette. Component styles map tokens to interactive states. Use text and, where helpful, an icon alongside state color. A future light theme needs its own complete token mapping and contrast review.
 
 | Token                | Value     | Use                                          |
 | -------------------- | --------- | -------------------------------------------- |
@@ -36,9 +36,11 @@ Initial dark palette. Apply custom properties in the renderer when the first ver
 
 Reference contrast ratios for opaque pairs are 14.59:1 for primary text on panel, 5.69:1 for muted text on raised, 3.14:1 for control border on raised, and 10.24:1 for text on the primary fill. Check the actual composited colors for each component, including overlays and alternate states. Give controls a border or fill with sufficient contrast when their boundary conveys meaning.
 
+Controls use `--control-height` (36 px) and `--control-compact` (32 px). Focus uses `--focus-width` and `--focus-offset` (2 px each). Disabled controls use the inset surface and muted text. `--surface-scrim` and `--shadow-overlay` are reserved for floating UI. State changes use `--motion-fast` (120 ms) and `--motion-ease`. The busy spinner uses `--motion-spin` and remains visible without animation under reduced motion.
+
 ## Type, spacing and density
 
-Use `system-ui, "Segoe UI", sans-serif` with platform fallback for Arabic. The native text feel and glyph coverage are intentional. Verify Arabic and English titles in the same list. Use logical CSS properties, consider `dir="auto"` for user-authored titles and isolate embedded timestamps or Latin identifiers where needed. Set text in `rem`, preserve zoom, and use tabular numerals for timers and aligned time columns.
+Use `system-ui, "Segoe UI", sans-serif` with platform fallback for Arabic. The native text feel and glyph coverage are intentional. Verify Arabic and English titles in the same list. Use logical CSS properties, consider `dir="auto"` for user-authored titles and isolate embedded timestamps or Latin identifiers where needed. When a single line of user-authored text is truncated with an ellipsis, put `dir="auto"` on the truncating element itself and keep the text directly inside it. `dir="auto"` skips text in a nested `<bdi>` or `[dir]` element, so the box would stay LTR and clip the beginning of an Arabic-first title ([FE-03](FE-03-SHELL.md#fourth-session-electron-verification)). Set text in `rem`, preserve zoom, and use tabular numerals for timers and aligned time columns.
 
 | Role                           | Size / line height | Weight  |
 | ------------------------------ | ------------------ | ------- |
@@ -56,7 +58,7 @@ Use 6 px radii on controls, 10 px on grouped surfaces and 12 px on overlays. Pre
 
 | Pattern                | Standard                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Shell and navigation   | Retain native window controls. Keep project scope and the current screen discoverable. Use left-aligned workspace content and a stable place for account actions. Keep sign-in focused on a readable form.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| Shell and navigation   | Retain native window controls. Keep project scope and the current screen discoverable. Use left-aligned workspace content and a stable place for account actions. Keep sign-in focused on one readable form outside the shell ([FE-04](FE-04-AUTHENTICATION.md)). The [FE-03 shell](FE-03-SHELL.md) uses a 240 px sidebar that becomes a top bar with a Navigation disclosure below 720 CSS px. It marks the current item with `aria-current="page"`, shows breadcrumbs above one `PageHeader` per page, and moves focus to the page title on navigation. List only destinations that work. Leaving an active recording needs the guard described in that record.                                                                   |
 | Buttons and links      | Use native buttons for actions and links for navigation to a destination. Choose one normal primary action per task group. Use action verbs. Derive hover, focus, pressed, busy and disabled states from the same component. Give pointer targets a minimum 24 × 24 CSS px or WCAG-compliant spacing. Aim for 32–36 px controls and 40 px decision actions where space permits.                                                                                                                                                                                                                                                                                                                                                     |
 | Forms                  | Use persistent labels and the correct input type and autocomplete. Associate specific help and errors with their fields. Keep values on recoverable failures where safe. Give a local retry or next step and keep form submission predictable with Enter.                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | Lists and empty states | Establish a shared alignment for name, metadata, state and action. Use rows for peers and cards for independent groups. Keep the selected row identifiable. Pair empty copy with the action appropriate to the user's capability or a clear way forward.                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
@@ -65,6 +67,34 @@ Use 6 px radii on controls, 10 px on grouped surfaces and 12 px on overlays. Pre
 | Dialogs and overlays   | Use dialogs for work that needs a local context or confirmation. Give them accessible names, deliberate initial focus and return focus to the trigger. Esc dismisses where safe. Avoid global shortcuts for irreversible or consent actions.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 
 Use purposeful transitions of roughly 100–180 ms for state or layout feedback. Honor `prefers-reduced-motion` and keep state apparent with motion disabled. Show shortcut hints only where the shortcut is implemented. Respect macOS and Windows conventions and preserve editable text shortcuts and IME composition.
+
+## React primitives
+
+| Components                                               | Use                                                                                                                                                                                                                                                                                                                                                               |
+| -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Button`, `IconButton`                                   | Native controls with primary, secondary, ghost and danger variants. Set `type="submit"` for forms. A loading button keeps focus and suppresses activation while exposing busy and disabled states. Set native `disabled` for unavailable controls. Give every `IconButton` a visible-context-appropriate `label`.                                                 |
+| `Input`, `Select`, `Label`, `FormField`, `Checkbox`      | Native form controls. Pass the props supplied by `FormField` to its input or select to associate the label, required flag, help and error. `Checkbox` makes its visible label clickable. Validate values and guard repeated form submissions in the owning form.                                                                                                  |
+| `StatusIndicator`, `Badge`                               | Both show the state in words. Use `announce` on a status that changes and needs to be spoken. A badge labels static content. Reserve the recording tone for verified capture, with a synthetic example in the showcase.                                                                                                                                           |
+| `Dialog`, `Tooltip`                                      | `Dialog` synchronizes React state with the native modal. It focuses the close button by default, accepts an initial-focus ref, and returns focus after dismissal. `Tooltip` provides supplementary text on hover and focus, dismisses with Escape, and supplies `aria-describedby` to the trigger. Keep actions and essential instructions in the page or dialog. |
+| `PageHeader`, `EmptyState`, `ErrorState`, `LoadingState` | Page-level heading and actions, empty guidance, error announcement with separate recovery action, and polite loading feedback. Keep titles and messages specific to the current task. The `PageHeader` heading has `tabIndex=-1`, so the shell can move focus to it.                                                                                              |
+
+The [local icon set](../../apps/desktop/src/renderer/ui/Icon.tsx) uses 24-unit line glyphs with a consistent stroke, sized at 16 px and drawn in `currentColor`. The small set covers the implemented controls without an icon library. FE-03 adds `menu`, `projects`, `calendar`, `user` and `chevron-down` for the shell. FE-04 adds `alert`, `eye` and `eye-off` for sign-in. Icons are decorative to assistive technology. Buttons supply names through text or an accessible label.
+
+## Development showcase
+
+Run the desktop in development with `VITE_TRACEMATE_SHOWCASE=1`:
+
+```sh
+VITE_TRACEMATE_SHOWCASE=1 npm run dev -w @tracemate/desktop
+```
+
+```powershell
+$env:VITE_TRACEMATE_SHOWCASE = '1'
+npm run dev -w @tracemate/desktop
+Remove-Item Env:VITE_TRACEMATE_SHOWCASE
+```
+
+The showcase uses synthetic meeting data and local component state. It needs no account or server connection. The normal dev command opens TraceMate. Vite excludes the showcase module from production builds. [Verification and captures](FE-02-VERIFICATION.md)
 
 ## Accessibility acceptance
 

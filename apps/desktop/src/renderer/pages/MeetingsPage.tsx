@@ -2,11 +2,13 @@ import type { Meeting } from '@tracemate/contracts';
 import { useEffect, useState } from 'react';
 import type { ProjectSummary } from '../../bridge';
 import type { AuthController } from '../auth/auth-controller';
+import { canSeeLiveStatus } from '../meetings/live-status-labels';
 import {
   meetingStatusLabels,
   meetingTimeLabel,
   roleLabels,
 } from '../meetings/labels';
+import { PageHeader } from '../ui';
 
 type ListState =
   | { status: 'loading' }
@@ -16,13 +18,14 @@ type ListState =
 export function MeetingsPage({
   controller,
   summary,
-  onBack,
   onJoin,
+  onLiveStatus,
 }: {
   controller: AuthController;
   summary: ProjectSummary;
-  onBack: () => void;
   onJoin: (meeting: Meeting) => void;
+  /** Owners and leaders only (Task 3.8). */
+  onLiveStatus?: (meeting: Meeting) => void;
 }) {
   const { project, role } = summary;
   const [list, setList] = useState<ListState>({ status: 'loading' });
@@ -73,83 +76,93 @@ export function MeetingsPage({
   }
 
   return (
-    <section className="panel" aria-labelledby="meetings-title">
-      <button type="button" className="link back" onClick={onBack}>
-        ← All projects
-      </button>
-      <div className="panel-heading">
-        <div>
-          <h2 id="meetings-title">{project.name}</h2>
-          <p className="detail">
-            Your role: {role ? roleLabels[role] : 'unavailable'}
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={reload}
-          disabled={list.status === 'loading'}
-        >
-          Refresh
-        </button>
-      </div>
-
-      {list.status === 'loading' && (
-        <p className="detail" role="status">
-          Loading meetings…
-        </p>
-      )}
-      {list.status === 'error' && (
-        <div className="form-error" role="alert">
-          <p>{list.message}</p>
-          <button type="button" onClick={reload}>
-            Try again
+    <>
+      <PageHeader
+        id="meetings-title"
+        title={project.name}
+        description={`Meetings · Your role: ${role ? roleLabels[role] : 'unavailable'}`}
+        actions={
+          <button
+            type="button"
+            onClick={reload}
+            disabled={list.status === 'loading'}
+          >
+            Refresh
           </button>
-        </div>
-      )}
-      {list.status === 'ready' && list.items.length === 0 && (
-        <p className="empty">
-          No meetings yet. Project owners and leaders schedule meetings.
-        </p>
-      )}
-      {list.status === 'ready' && list.items.length > 0 && (
-        <ul className="item-list">
-          {list.items.map((meeting) => (
-            <li key={meeting.id} className="item static">
-              <span className="item-title">{meeting.title}</span>
-              <span className="item-meta">
-                <span className="badge" data-meeting-status={meeting.status}>
-                  {meetingStatusLabels[meeting.status]}
+        }
+      />
+      <section className="panel" aria-labelledby="meetings-title">
+        {list.status === 'loading' && (
+          <p className="detail" role="status">
+            Loading meetings…
+          </p>
+        )}
+        {list.status === 'error' && (
+          <div className="form-error" role="alert">
+            <p>{list.message}</p>
+            <button type="button" onClick={reload}>
+              Try again
+            </button>
+          </div>
+        )}
+        {list.status === 'ready' && list.items.length === 0 && (
+          <p className="empty">
+            No meetings yet. Project owners and leaders schedule meetings.
+          </p>
+        )}
+        {list.status === 'ready' && list.items.length > 0 && (
+          <ul className="item-list">
+            {list.items.map((meeting) => (
+              <li key={meeting.id} className="item static">
+                <span className="item-title">
+                  <bdi dir="auto">{meeting.title}</bdi>
                 </span>
-                <span>{meetingTimeLabel(meeting)}</span>
-              </span>
-              {meeting.status === 'in_progress' ? (
-                <button
-                  type="button"
-                  className="primary"
-                  onClick={() => onJoin(meeting)}
-                >
-                  Join
-                </button>
-              ) : (
-                <span className="detail">
-                  {meeting.status === 'scheduled'
-                    ? 'You can join when it is live.'
-                    : 'This meeting has ended.'}
+                <span className="item-meta">
+                  <span className="badge" data-meeting-status={meeting.status}>
+                    {meetingStatusLabels[meeting.status]}
+                  </span>
+                  <span>{meetingTimeLabel(meeting)}</span>
                 </span>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
-      {list.status === 'ready' && list.nextCursor && (
-        <button
-          type="button"
-          disabled={loadingMore}
-          onClick={() => void loadMore(list.nextCursor ?? '')}
-        >
-          {loadingMore ? 'Loading…' : 'Load more meetings'}
-        </button>
-      )}
-    </section>
+                {meeting.status === 'in_progress' ? (
+                  <span className="item-actions">
+                    <button
+                      type="button"
+                      className="primary"
+                      onClick={() => onJoin(meeting)}
+                    >
+                      Join
+                    </button>
+                    {onLiveStatus && canSeeLiveStatus(role) && (
+                      <button
+                        type="button"
+                        onClick={() => onLiveStatus(meeting)}
+                        aria-label={`Live status for ${meeting.title}`}
+                      >
+                        Live status
+                      </button>
+                    )}
+                  </span>
+                ) : (
+                  <span className="detail">
+                    {meeting.status === 'scheduled'
+                      ? 'You can join when it is live.'
+                      : 'This meeting has ended.'}
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+        {list.status === 'ready' && list.nextCursor && (
+          <button
+            type="button"
+            disabled={loadingMore}
+            onClick={() => void loadMore(list.nextCursor ?? '')}
+          >
+            {loadingMore ? 'Loading…' : 'Load more meetings'}
+          </button>
+        )}
+      </section>
+    </>
   );
 }

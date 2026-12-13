@@ -259,6 +259,7 @@ describe('preload bridge', () => {
       'onMicrophoneAuthorizationLost',
       'onBrowserExtensionChanged',
       'onUploadStatusChanged',
+      'onLiveStatusChanged',
     ]);
     await Promise.all(
       Object.entries(bridge)
@@ -289,6 +290,8 @@ describe('preload bridge', () => {
       bridgeModule.getUploadStatusChannel,
       bridgeModule.retryUploadsChannel,
       bridgeModule.networkOnlineChannel,
+      bridgeModule.watchLiveStatusChannel,
+      bridgeModule.unwatchLiveStatusChannel,
     ]);
     expect([...used].every((channel) => handled.has(channel))).toBe(true);
     expect(used.size).toBe(handled.size);

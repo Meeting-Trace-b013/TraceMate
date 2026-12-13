@@ -1,0 +1,1960 @@
+import { randomBytes, randomUUID } from 'node:crypto';
+import type {
+  AuthSession,
+  ConsentRecord,
+  Meeting,
+  MeetingParticipant,
+  MeetingRecordingCoverage,
+  ProcessingBlocked,
+  ProcessingJob,
+  RecordingFinalize,
+  RecordingStatus,
+} from '@tracemate/contracts';
+import { and, eq } from 'drizzle-orm';
+import { Client } from 'pg';
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+} from 'vitest';
+import { readApiConfig } from '../src/config/environment.js';
+import { applyMigrations } from '../src/db/migrations.js';
+import {
+  audioChunks,
+  jobInputs,
+  jobInputSessions,
+  processingJobs,
+  recordingSessions,
+} from '../src/db/schema.js';
+import { buildServer } from '../src/server.js';
+
+const databaseUrl = process.env.TEST_DATABASE_URL;
+if (!databaseUrl)
+  throw new Error('TEST_DATABASE_URL must point to disposable PostgreSQL.');
+const admin = new Client({ connectionString: databaseUrl });
+const secret = randomBytes(32).toString('base64url');
+const noticeVersion = 'recording-v1';
+
+/** Runs against disposable PostgreSQL. Chunk receipts are seeded directly, so
+ * no audio volume or FFmpeg is needed: Finalize reads rows and never a file. */
+describe(
+  'processing jobs, manifests and Finalize over HTTP and PostgreSQL',
+  { timeout: 120_000 },
+  () => {
+    let databaseName: string;
+    let app: ReturnType<typeof buildServer>;
+    let origin: string;
+    let nextUser = 0;
+
+    const db = () => app.database!;
+    const configFor = (name: string) => {
+      const url = new URL(databaseUrl!);
+      url.pathname = `/${name}`;
+      return readApiConfig({
+        DATABASE_URL: url.href,
+        API_LOG_LEVEL: 'silent',
+        JWT_SECRET: secret,
+      });
+    };
+
+    beforeAll(async () => admin.connect());
+    afterAll(async () => admin.end());
+    beforeEach(async () => {
+      databaseName = `tracemate_processing_${randomUUID().replaceAll('-', '')}`;
+      await admin.query(`CREATE DATABASE "${databaseName}"`);
+      await applyMigrations(configFor(databaseName).database!);
+      app = buildServer(configFor(databaseName));
+      origin = await app.listen({ host: '127.0.0.1', port: 0 });
+    });
+    afterEach(async () => {
+      try {
+        await app?.close();
+      } finally {
+        await admin.query(`DROP DATABASE "${databaseName}" WITH (FORCE)`);
+      }
+    });
+
+    async function request<T>(
+      method: string,
+      path: string,
+      token?: string,
+      body?: unknown,
+      key?: string,
+    ) {
+      const response = await fetch(origin + path, {
+        method,
+        signal: AbortSignal.timeout(15_000),
+        headers: {
+          ...(token ? { authorization: `Bearer ${token}` } : {}),
+          ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
+          ...(key ? { 'idempotency-key': key } : {}),
+        },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+      return {
+        status: response.status,
+        headers: response.headers,
+        body: (await response.json()) as T,
+      };
+    }
+
+    async function account(label: string) {
+      const email = `${label}-${++nextUser}@example.test`;
+      const password = 'Disposable processing test password';
+      await request('POST', '/api/v1/auth/accounts', undefined, {
+        email,
+        password,
+        displayName: label,
+      });
+      const signedIn = await request<AuthSession>(
+        'POST',
+        '/api/v1/auth/sessions',
+        undefined,
+        { email, password },
+      );
+      expect(signedIn.status).toBe(201);
+      return {
+        id: signedIn.body.user.id,
+        email,
+        token: signedIn.body.accessToken,
+      };
+    }
+
+    type Person = Awaited<ReturnType<typeof account>>;
+
+    /** An owner who is the project owner, a leader, a reviewer, a member and a stranger. */
+    async function team() {
+      const [owner, leader, reviewer, member, outsider] = await Promise.all(
+        ['owner', 'leader', 'reviewer', 'member', 'outsider'].map(account),
+      );
+      if (!owner || !leader || !reviewer || !member || !outsider)
+        throw new Error('Test accounts were not created.');
+      const project = await request<{ id: string }>(
+        'POST',
+        '/api/v1/projects',
+        owner.token,
+        { name: 'Processing' },
+        randomUUID(),
+      );
+      for (const [person, roleKey] of [
+        [leader, 'leader'],
+        [reviewer, 'reviewer'],
+        [member, 'member'],
+      ] as const)
+        expect(
+          (
+            await request(
+              'POST',
+              `/api/v1/projects/${project.body.id}/members`,
+              owner.token,
+              { email: person.email, roleKey },
+              randomUUID(),
+            )
+          ).status,
+        ).toBe(201);
+      const scheduled = await request<Meeting>(
+        'POST',
+        `/api/v1/projects/${project.body.id}/meetings`,
+        owner.token,
+        { title: 'Sprint review', startsAt: '2026-12-20T17:00:00.000Z' },
+        randomUUID(),
+      );
+      const meetingId = scheduled.body.id;
+      expect(
+        (
+          await request('PATCH', `/api/v1/meetings/${meetingId}`, owner.token, {
+            status: 'in_progress',
+          })
+        ).status,
+      ).toBe(200);
+      return {
+        owner,
+        leader,
+        reviewer,
+        member,
+        outsider,
+        projectId: project.body.id,
+        meetingId,
+      };
+    }
+
+    const endMeeting = (meetingId: string, token: string) =>
+      request('PATCH', `/api/v1/meetings/${meetingId}`, token, {
+        status: 'ended',
+      });
+
+    async function join(
+      meetingId: string,
+      person: Person,
+      decision: 'granted' | 'declined' | 'withdrawn' | 'pending' = 'granted',
+    ) {
+      const attendance = await request<MeetingParticipant>(
+        'PUT',
+        `/api/v1/meetings/${meetingId}/participants/me`,
+        person.token,
+        { conferenceApp: 'teams' },
+      );
+      expect(attendance.status).toBe(201);
+      let consentId: string | undefined;
+      if (decision !== 'pending') {
+        const granted = await request<ConsentRecord>(
+          'POST',
+          `/api/v1/participants/${attendance.body.id}/consents`,
+          person.token,
+          {
+            decision: decision === 'withdrawn' ? 'granted' : decision,
+            noticeVersion,
+          },
+          randomUUID(),
+        );
+        expect(granted.status).toBe(201);
+        consentId = granted.body.id;
+      }
+      return { participantId: attendance.body.id, consentId };
+    }
+
+    const withdraw = (participantId: string, token: string) =>
+      request<ConsentRecord>(
+        'POST',
+        `/api/v1/participants/${participantId}/consents`,
+        token,
+        { decision: 'withdrawn', noticeVersion },
+        randomUUID(),
+      );
+
+    /** Seeds an open session with receipts 0..chunks-1, as the upload route would. */
+    async function seedSession(
+      participantId: string,
+      consentId: string,
+      chunks: number,
+    ) {
+      const [session] = await db()
+        .insert(recordingSessions)
+        .values({
+          participantId,
+          consentId,
+          startedAt: new Date('2026-12-20T17:00:00.000Z'),
+          clockUncertaintyMs: 40,
+          muteMode: 'default',
+        })
+        .returning();
+      for (let sequence = 0; sequence < chunks; sequence++)
+        await db()
+          .insert(audioChunks)
+          .values({
+            sessionId: session!.id,
+            sequence,
+            startOffsetMs: sequence * 10_000,
+            durationMs: 10_000,
+            byteLength: 1_000 + sequence,
+            sha256: randomBytes(32).toString('hex'),
+            storageKey: randomUUID(),
+          });
+      return session!.id;
+    }
+
+    const manifest = (
+      expectedChunkCount: number,
+      overrides: Partial<RecordingFinalize> = {},
+    ): RecordingFinalize => ({
+      expectedChunkCount,
+      captureGaps: [],
+      clockSamples: [],
+      ...overrides,
+    });
+    const seal = (sessionId: string, token: string, body: RecordingFinalize) =>
+      request<RecordingStatus>(
+        'PUT',
+        `/api/v1/recording-sessions/${sessionId}/finalization`,
+        token,
+        body,
+      );
+
+    /** One participant who consented, recorded `chunks` chunks and sealed. */
+    async function recorded(
+      meetingId: string,
+      person: Person,
+      chunks = 3,
+      options: { seal?: boolean; gaps?: RecordingFinalize['captureGaps'] } = {},
+    ) {
+      const { participantId, consentId } = await join(meetingId, person);
+      const sessionId = await seedSession(participantId, consentId!, chunks);
+      if (options.seal !== false) {
+        const sealed = await seal(
+          sessionId,
+          person.token,
+          manifest(chunks, { captureGaps: options.gaps ?? [] }),
+        );
+        expect(sealed.status).toBe(200);
+      }
+      return { participantId, consentId: consentId!, sessionId };
+    }
+
+    const finalize = (
+      meetingId: string,
+      token: string | undefined,
+      key: string | undefined = randomUUID(),
+      body?: unknown,
+    ) =>
+      request<ProcessingJob & ProcessingBlocked>(
+        'POST',
+        `/api/v1/meetings/${meetingId}/processing-jobs`,
+        token,
+        body,
+        key,
+      );
+    const coverage = (meetingId: string, token: string) =>
+      request<MeetingRecordingCoverage>(
+        'GET',
+        `/api/v1/meetings/${meetingId}/recording-coverage`,
+        token,
+      );
+
+    /** Two complete recordings and an ended meeting: ready for Finalize. */
+    async function ready(chunksA = 3, chunksB = 2) {
+      const t = await team();
+      const a = await recorded(t.meetingId, t.owner, chunksA);
+      const b = await recorded(t.meetingId, t.leader, chunksB);
+      expect((await endMeeting(t.meetingId, t.owner.token)).status).toBe(200);
+      return { ...t, a, b };
+    }
+
+    async function rejectsWith(promise: Promise<unknown>, pattern: RegExp) {
+      const error = (await promise.then(
+        () => undefined,
+        (failure: unknown) => failure,
+      )) as { message?: string; cause?: { message?: string } } | undefined;
+      expect(error, 'expected the statement to be rejected').toBeDefined();
+      expect(`${error?.message} ${error?.cause?.message}`).toMatch(pattern);
+    }
+
+    describe('recording manifests (sealing)', () => {
+      it('seals once, replays an identical manifest and rejects a conflicting one', async () => {
+        const t = await team();
+        const { participantId, consentId } = await join(t.meetingId, t.owner);
+        const sessionId = await seedSession(participantId, consentId!, 3);
+        const body = manifest(3, {
+          captureGaps: [
+            { startOffsetMs: 100, endOffsetMs: 200, kind: 'paused' },
+          ],
+          clockSamples: [
+            {
+              offsetMs: 0,
+              estimatedServerTime: '2026-12-20T17:00:00.000Z',
+              uncertaintyMs: 5,
+            },
+          ],
+        });
+        const first = await seal(sessionId, t.owner.token, body);
+        expect(first.status).toBe(200);
+        expect(first.body.session).toMatchObject({
+          status: 'finalized',
+          expectedChunkCount: 3,
+          captureGaps: body.captureGaps,
+        });
+        expect(first.body.missingSequenceRanges).toEqual([]);
+        expect(await seal(sessionId, t.owner.token, body)).toMatchObject({
+          status: 200,
+          body: first.body,
+        });
+        expect((await seal(sessionId, t.owner.token, manifest(4))).status).toBe(
+          409,
+        );
+        expect(
+          (
+            await seal(
+              sessionId,
+              t.owner.token,
+              manifest(3, {
+                captureGaps: [
+                  { startOffsetMs: 100, endOffsetMs: 300, kind: 'paused' },
+                ],
+              }),
+            )
+          ).status,
+        ).toBe(409);
+      });
+
+      it('reports missing ranges, refuses a count below the receipts and validates the body', async () => {
+        const t = await team();
+        const { participantId, consentId } = await join(t.meetingId, t.owner);
+        const sessionId = await seedSession(participantId, consentId!, 3);
+        await db()
+          .delete(audioChunks)
+          .where(
+            and(
+              eq(audioChunks.sessionId, sessionId),
+              eq(audioChunks.sequence, 1),
+            ),
+          );
+        expect((await seal(sessionId, t.owner.token, manifest(2))).status).toBe(
+          409,
+        );
+        const sealed = await seal(sessionId, t.owner.token, manifest(5));
+        expect(sealed.body.missingSequenceRanges).toEqual([
+          { first: 1, last: 1 },
+          { first: 3, last: 4 },
+        ]);
+        const other = await seedSession(participantId, consentId!, 1);
+        for (const bad of [
+          { expectedChunkCount: -1, captureGaps: [], clockSamples: [] },
+          { expectedChunkCount: 1, captureGaps: [] },
+          { ...manifest(1), extra: true },
+          manifest(1, {
+            captureGaps: [{ startOffsetMs: 5, endOffsetMs: 5, kind: 'paused' }],
+          }),
+        ])
+          expect(
+            (
+              await request(
+                'PUT',
+                `/api/v1/recording-sessions/${other}/finalization`,
+                t.owner.token,
+                bad,
+              )
+            ).status,
+          ).toBe(400);
+        expect(
+          (await seal(randomUUID(), t.owner.token, manifest(1))).status,
+        ).toBe(404);
+      });
+
+      it('is the owner only: another member and an outsider cannot seal', async () => {
+        const t = await team();
+        const { participantId, consentId } = await join(t.meetingId, t.owner);
+        const sessionId = await seedSession(participantId, consentId!, 1);
+        expect(
+          (await seal(sessionId, t.leader.token, manifest(1))).status,
+        ).toBe(404);
+        expect(
+          (await seal(sessionId, t.outsider.token, manifest(1))).status,
+        ).toBe(404);
+        expect(
+          (await seal(sessionId, undefined as never, manifest(1))).status,
+        ).toBe(401);
+      });
+
+      it('reads recording status for the owner and for a leader, not for a member', async () => {
+        const t = await team();
+        const { participantId, consentId } = await join(t.meetingId, t.member);
+        const sessionId = await seedSession(participantId, consentId!, 2);
+        const path = `/api/v1/recording-sessions/${sessionId}`;
+        expect((await request('GET', path, t.member.token)).status).toBe(200);
+        expect((await request('GET', path, t.owner.token)).status).toBe(200);
+        expect((await request('GET', path, t.leader.token)).status).toBe(200);
+        expect((await request('GET', path, t.reviewer.token)).status).toBe(403);
+        expect((await request('GET', path, t.outsider.token)).status).toBe(404);
+      });
+
+      it('quarantines a sealed session on withdrawal and changes nothing else', async () => {
+        const t = await team();
+        const sealedOne = await recorded(t.meetingId, t.owner, 2);
+        const sealedTwo = await recorded(t.meetingId, t.leader, 2);
+        const open = await join(t.meetingId, t.member);
+        const openSession = await seedSession(
+          open.participantId,
+          open.consentId!,
+          1,
+        );
+        const declined = await join(t.meetingId, t.reviewer, 'declined');
+
+        expect(
+          (await withdraw(sealedOne.participantId, t.owner.token)).status,
+        ).toBe(201);
+        const rows = await db().select().from(recordingSessions);
+        const status = (id: string) => rows.find((row) => row.id === id)!;
+        // The fix: a sealed session is quarantined and keeps its sealed count.
+        expect(status(sealedOne.sessionId)).toMatchObject({
+          status: 'quarantined',
+          expectedChunkCount: 2,
+        });
+        // Nothing else changed: other sessions keep their state.
+        expect(status(sealedTwo.sessionId).status).toBe('finalized');
+        expect(status(openSession).status).toBe('open');
+        expect(declined.consentId).toBeDefined();
+        // An open session is still quarantined by its own participant's withdrawal.
+        expect(
+          (await withdraw(open.participantId, t.member.token)).status,
+        ).toBe(201);
+        expect(
+          (await db().select().from(recordingSessions)).find(
+            (row) => row.id === openSession,
+          )?.status,
+        ).toBe('quarantined');
+        // Receipts are never deleted.
+        expect(await db().select().from(audioChunks)).toHaveLength(5);
+        // A quarantined sealed session cannot be sealed again or uploaded to.
+        expect(
+          (await seal(sealedOne.sessionId, t.owner.token, manifest(2))).status,
+        ).toBe(403);
+      });
+    });
+
+    describe('recording coverage', () => {
+      it('is for the owner and leader only', async () => {
+        const t = await team();
+        await recorded(t.meetingId, t.owner);
+        expect((await coverage(t.meetingId, t.owner.token)).status).toBe(200);
+        expect((await coverage(t.meetingId, t.leader.token)).status).toBe(200);
+        expect((await coverage(t.meetingId, t.reviewer.token)).status).toBe(
+          403,
+        );
+        expect((await coverage(t.meetingId, t.member.token)).status).toBe(403);
+        expect((await coverage(t.meetingId, t.outsider.token)).status).toBe(
+          404,
+        );
+        expect((await coverage(randomUUID(), t.owner.token)).status).toBe(404);
+        expect((await coverage('not-a-uuid', t.owner.token)).status).toBe(400);
+        expect(
+          (
+            await request(
+              'GET',
+              `/api/v1/meetings/${t.meetingId}/recording-coverage`,
+            )
+          ).status,
+        ).toBe(401);
+      });
+
+      it('names missing, incomplete and complete participants and gives eligibility only after the end', async () => {
+        const t = await team();
+        const done = await recorded(t.meetingId, t.owner, 2);
+        const unsealed = await recorded(t.meetingId, t.leader, 2, {
+          seal: false,
+        });
+        const none = await join(t.meetingId, t.member);
+
+        const live = await coverage(t.meetingId, t.owner.token);
+        expect(live.body).toMatchObject({
+          meetingStatus: 'in_progress',
+          uploadReady: false,
+          eligibleForFinalization: false,
+        });
+        const byId = new Map(
+          live.body.expectedParticipants.map((entry) => [
+            entry.participantId,
+            entry,
+          ]),
+        );
+        expect(byId.get(done.participantId)?.uploadStatus).toBe('complete');
+        expect(byId.get(unsealed.participantId)).toMatchObject({
+          uploadStatus: 'incomplete',
+          sessions: [{ expectedChunkCount: null, receivedChunkCount: 2 }],
+        });
+        expect(byId.get(none.participantId)).toEqual({
+          participantId: none.participantId,
+          uploadStatus: 'missing',
+          sessions: [],
+        });
+
+        // Seal with a missing chunk: incomplete, with the range.
+        await db()
+          .delete(audioChunks)
+          .where(
+            and(
+              eq(audioChunks.sessionId, unsealed.sessionId),
+              eq(audioChunks.sequence, 1),
+            ),
+          );
+        await seal(unsealed.sessionId, t.leader.token, manifest(2));
+        const partial = await coverage(t.meetingId, t.owner.token);
+        expect(
+          partial.body.expectedParticipants.find(
+            (entry) => entry.participantId === unsealed.participantId,
+          )?.sessions[0],
+        ).toMatchObject({
+          uploadStatus: 'incomplete',
+          expectedChunkCount: 2,
+          receivedChunkCount: 1,
+          missingSequenceRanges: [{ first: 1, last: 1 }],
+        });
+      });
+
+      it('is ready, but not eligible, until the meeting ends, and then eligible', async () => {
+        const t = await team();
+        await recorded(t.meetingId, t.owner, 2);
+        await recorded(t.meetingId, t.leader, 2);
+        expect((await coverage(t.meetingId, t.owner.token)).body).toMatchObject(
+          {
+            uploadReady: true,
+            eligibleForFinalization: false,
+          },
+        );
+        await endMeeting(t.meetingId, t.owner.token);
+        expect((await coverage(t.meetingId, t.owner.token)).body).toMatchObject(
+          {
+            meetingStatus: 'ended',
+            uploadReady: true,
+            eligibleForFinalization: true,
+          },
+        );
+      });
+
+      it('excludes declined, pending and withdrawn participants without revealing why', async () => {
+        const t = await team();
+        const owner = await recorded(t.meetingId, t.owner, 2);
+        const leaver = await recorded(t.meetingId, t.leader, 2);
+        const declined = await join(t.meetingId, t.reviewer, 'declined');
+        const pending = await join(t.meetingId, t.member, 'pending');
+        await withdraw(leaver.participantId, t.leader.token);
+        const result = await coverage(t.meetingId, t.owner.token);
+        const ids = result.body.expectedParticipants.map(
+          ({ participantId }) => participantId,
+        );
+        expect(ids).toEqual([owner.participantId]);
+        const text = JSON.stringify(result.body);
+        for (const hidden of [
+          leaver.participantId,
+          leaver.sessionId,
+          declined.participantId,
+          pending.participantId,
+        ])
+          expect(text).not.toContain(hidden);
+        expect(result.body.uploadReady).toBe(true);
+      });
+
+      it('does not let an interrupted or paused gap keep a sealed session incomplete', async () => {
+        const t = await team();
+        await recorded(t.meetingId, t.owner, 2, {
+          gaps: [
+            { startOffsetMs: 1_000, endOffsetMs: 2_000, kind: 'paused' },
+            { startOffsetMs: 5_000, endOffsetMs: 9_000, kind: 'interrupted' },
+          ],
+        });
+        expect(
+          (await coverage(t.meetingId, t.owner.token)).body.uploadReady,
+        ).toBe(true);
+      });
+
+      it('treats a sealed session with no receipts as incomplete and needs one usable chunk', async () => {
+        const t = await team();
+        const empty = await recorded(t.meetingId, t.owner, 0);
+        const result = await coverage(t.meetingId, t.owner.token);
+        expect(result.body.expectedParticipants[0]).toMatchObject({
+          participantId: empty.participantId,
+          uploadStatus: 'incomplete',
+        });
+        expect(result.body.uploadReady).toBe(false);
+      });
+    });
+
+    describe('Finalize & process', () => {
+      it('allows only the owner and leader, and hides the meeting from outsiders', async () => {
+        const t = await ready();
+        expect((await finalize(t.meetingId, t.reviewer.token)).status).toBe(
+          403,
+        );
+        expect((await finalize(t.meetingId, t.member.token)).status).toBe(403);
+        expect((await finalize(t.meetingId, t.outsider.token)).status).toBe(
+          404,
+        );
+        expect((await finalize(t.meetingId, undefined)).status).toBe(401);
+        expect((await finalize('not-a-uuid', t.owner.token)).status).toBe(400);
+        expect((await finalize(randomUUID(), t.owner.token)).status).toBe(404);
+        expect(await db().select().from(processingJobs)).toHaveLength(0);
+        const leader = await finalize(t.meetingId, t.leader.token);
+        expect(leader.status).toBe(202);
+        expect(leader.headers.get('cache-control')).toBe('no-store');
+      });
+
+      it('requires an idempotency key', async () => {
+        const t = await ready();
+        expect(
+          (await finalize(t.meetingId, t.owner.token, null as never)).status,
+        ).toBe(400);
+        expect(await db().select().from(processingJobs)).toHaveLength(0);
+      });
+
+      it('can be created by the owner, freezes every chunk and returns the public job', async () => {
+        const t = await ready(3, 2);
+        const created = await finalize(t.meetingId, t.owner.token);
+        expect(created.status).toBe(202);
+        expect(created.body).toEqual({
+          id: expect.any(String),
+          meetingId: t.meetingId,
+          status: 'queued',
+          inputCoverage: 'complete',
+          omissions: [],
+          createdAt: expect.any(String),
+          progressPercent: 0,
+          failure: null,
+          previousJobId: null,
+          rerunMode: null,
+          supersededAt: null,
+        });
+        const inputs = await db()
+          .select()
+          .from(jobInputs)
+          .where(eq(jobInputs.jobId, created.body.id));
+        expect(inputs).toHaveLength(5);
+        const sessions = await db()
+          .select()
+          .from(jobInputSessions)
+          .where(eq(jobInputSessions.jobId, created.body.id));
+        expect(sessions.map((row) => row.sessionId).sort()).toEqual(
+          [t.a.sessionId, t.b.sessionId].sort(),
+        );
+        // The snapshot carries what alignment needs.
+        expect(sessions[0]).toMatchObject({
+          clockUncertaintyMs: 40,
+          captureGaps: [],
+          clockSamples: [],
+        });
+        expect(inputs[0]).toMatchObject({
+          durationMs: 10_000,
+          sha256: expect.stringMatching(/^[0-9a-f]{64}$/),
+        });
+      });
+
+      it('replays the same key to the same job, conflicts on a new key and refuses a body', async () => {
+        const t = await ready();
+        const key = randomUUID();
+        const first = await finalize(t.meetingId, t.owner.token, key);
+        const replay = await finalize(t.meetingId, t.owner.token, key);
+        expect(replay).toMatchObject({ status: 202, body: first.body });
+        expect(
+          (await finalize(t.meetingId, t.leader.token)).body,
+        ).toMatchObject({
+          code: 'processing_already_requested',
+        });
+        expect(await db().select().from(processingJobs)).toHaveLength(1);
+        expect(
+          (await finalize(t.meetingId, t.owner.token, key, { partial: true }))
+            .status,
+        ).toBe(400);
+        // An empty object is the same as no body.
+        expect(
+          (await finalize(t.meetingId, t.owner.token, key, {})).body,
+        ).toEqual(first.body);
+      });
+
+      it('collapses concurrent requests to one job', async () => {
+        const t = await ready();
+        const sameKey = randomUUID();
+        const results = await Promise.all([
+          finalize(t.meetingId, t.owner.token, sameKey),
+          finalize(t.meetingId, t.owner.token, sameKey),
+          finalize(t.meetingId, t.leader.token),
+          finalize(t.meetingId, t.leader.token),
+        ]);
+        const accepted = results.filter(({ status }) => status === 202);
+        const refused = results.filter(({ status }) => status === 409);
+        expect(accepted.length + refused.length).toBe(4);
+        expect(await db().select().from(processingJobs)).toHaveLength(1);
+        expect(new Set(accepted.map(({ body }) => body.id)).size).toBe(1);
+        expect(await db().select().from(jobInputs)).toHaveLength(5);
+      });
+
+      it('refuses a meeting that has not ended', async () => {
+        const t = await team();
+        await recorded(t.meetingId, t.owner, 2);
+        const result = await finalize(t.meetingId, t.owner.token);
+        expect(result.status).toBe(409);
+        expect(result.body.code).toBe('meeting_not_ended');
+        expect(await db().select().from(processingJobs)).toHaveLength(0);
+      });
+
+      it('lists who is missing or incomplete in a 409 and then accepts after they finish', async () => {
+        const t = await team();
+        const done = await recorded(t.meetingId, t.owner, 2);
+        const unsealed = await recorded(t.meetingId, t.leader, 2, {
+          seal: false,
+        });
+        const missing = await join(t.meetingId, t.member);
+        await endMeeting(t.meetingId, t.owner.token);
+
+        const key = randomUUID();
+        const blocked = await finalize(t.meetingId, t.owner.token, key);
+        expect(blocked.status).toBe(409);
+        expect(blocked.body.code).toBe('recordings_incomplete');
+        const entries = new Map(
+          blocked.body.coverage.expectedParticipants.map((entry) => [
+            entry.participantId,
+            entry.uploadStatus,
+          ]),
+        );
+        expect(entries.get(done.participantId)).toBe('complete');
+        expect(entries.get(unsealed.participantId)).toBe('incomplete');
+        expect(entries.get(missing.participantId)).toBe('missing');
+        expect(blocked.body.coverage.eligibleForFinalization).toBe(false);
+        expect(await db().select().from(processingJobs)).toHaveLength(0);
+
+        // The failed attempt rolled its key back, so the same key retries.
+        await seal(unsealed.sessionId, t.leader.token, manifest(2));
+        const memberSession = await seedSession(
+          missing.participantId,
+          missing.consentId!,
+          1,
+        );
+        await seal(memberSession, t.member.token, manifest(1));
+        expect((await finalize(t.meetingId, t.owner.token, key)).status).toBe(
+          202,
+        );
+      });
+
+      it('refuses when nobody is expected', async () => {
+        const t = await team();
+        await join(t.meetingId, t.owner, 'declined');
+        await endMeeting(t.meetingId, t.owner.token);
+        const result = await finalize(t.meetingId, t.owner.token);
+        expect(result.status).toBe(409);
+        expect(result.body.coverage.expectedParticipants).toEqual([]);
+      });
+
+      it('excludes a participant who withdrew before Finalize and does not block', async () => {
+        const t = await team();
+        const stays = await recorded(t.meetingId, t.owner, 2);
+        const leaves = await recorded(t.meetingId, t.leader, 4);
+        const declined = await join(t.meetingId, t.member, 'declined');
+        await withdraw(leaves.participantId, t.leader.token);
+        await endMeeting(t.meetingId, t.owner.token);
+
+        const created = await finalize(t.meetingId, t.owner.token);
+        expect(created.status).toBe(202);
+        const sessions = await db()
+          .select()
+          .from(jobInputSessions)
+          .where(eq(jobInputSessions.jobId, created.body.id));
+        expect(sessions.map((row) => row.sessionId)).toEqual([stays.sessionId]);
+        const inputs = await db()
+          .select()
+          .from(jobInputs)
+          .where(eq(jobInputs.jobId, created.body.id));
+        expect(inputs).toHaveLength(2);
+        expect(inputs.every((row) => row.sessionId === stays.sessionId)).toBe(
+          true,
+        );
+        // The response never names the excluded participants.
+        const text = JSON.stringify(created.body);
+        expect(text).not.toContain(leaves.participantId);
+        expect(text).not.toContain(declined.participantId);
+      });
+
+      it('does not reveal a withdrawn participant in a blocked response', async () => {
+        const t = await team();
+        await recorded(t.meetingId, t.owner, 2, { seal: false });
+        const leaves = await recorded(t.meetingId, t.leader, 4);
+        await withdraw(leaves.participantId, t.leader.token);
+        await endMeeting(t.meetingId, t.owner.token);
+        const blocked = await finalize(t.meetingId, t.owner.token);
+        expect(blocked.status).toBe(409);
+        const text = JSON.stringify(blocked.body);
+        expect(text).not.toContain(leaves.participantId);
+        expect(text).not.toContain(leaves.sessionId);
+      });
+
+      it('keeps the job frozen when a withdrawal arrives after the freeze', async () => {
+        const t = await ready(3, 2);
+        const created = await finalize(t.meetingId, t.owner.token);
+        await withdraw(t.b.participantId, t.leader.token);
+        // The frozen snapshot is unchanged and the job keeps running (D5).
+        expect(
+          await db()
+            .select()
+            .from(jobInputs)
+            .where(eq(jobInputs.jobId, created.body.id)),
+        ).toHaveLength(5);
+        const job = await request<ProcessingJob>(
+          'GET',
+          `/api/v1/processing-jobs/${created.body.id}`,
+          t.owner.token,
+        );
+        expect(job.body).toMatchObject({ status: 'queued', failure: null });
+        // The withdrawing participant's session is quarantined for later reads.
+        expect(
+          (await db().select().from(recordingSessions)).find(
+            (row) => row.id === t.b.sessionId,
+          )?.status,
+        ).toBe('quarantined');
+      });
+
+      it('serializes a withdrawal that races with Finalize: the snapshot is all or nothing', async () => {
+        for (let round = 0; round < 3; round++) {
+          const t = await ready(2, 2);
+          const [result] = await Promise.all([
+            finalize(t.meetingId, t.owner.token),
+            withdraw(t.b.participantId, t.leader.token),
+          ]);
+          // Whichever commits first, the owner's own track keeps Finalize valid.
+          expect(result.status).toBe(202);
+          const sessions = (
+            await db()
+              .select()
+              .from(jobInputSessions)
+              .where(eq(jobInputSessions.jobId, result.body.id))
+          ).map((row) => row.sessionId);
+          const inputs = await db()
+            .select()
+            .from(jobInputs)
+            .where(eq(jobInputs.jobId, result.body.id));
+          const withdrawn = sessions.includes(t.b.sessionId);
+          // Withdrawal after the freeze keeps the frozen rows; before it, none.
+          expect(inputs).toHaveLength(withdrawn ? 4 : 2);
+          expect(sessions).toContain(t.a.sessionId);
+        }
+      });
+
+      it('does not change the frozen inputs when a chunk arrives after the freeze', async () => {
+        const t = await ready(2, 2);
+        const created = await finalize(t.meetingId, t.owner.token);
+        await db()
+          .insert(audioChunks)
+          .values({
+            sessionId: t.a.sessionId,
+            sequence: 9,
+            startOffsetMs: 90_000,
+            durationMs: 10_000,
+            byteLength: 10,
+            sha256: randomBytes(32).toString('hex'),
+            storageKey: randomUUID(),
+          });
+        expect(
+          await db()
+            .select()
+            .from(jobInputs)
+            .where(eq(jobInputs.jobId, created.body.id)),
+        ).toHaveLength(4);
+      });
+
+      it('returns a retryable 503 with Retry-After when a lock cannot be taken', async () => {
+        const t = await ready();
+        const url = new URL(databaseUrl!);
+        url.pathname = `/${databaseName}`;
+        const holder = new Client({ connectionString: url.href });
+        await holder.connect();
+        try {
+          // A slow upload holds the meeting row in share mode.
+          await holder.query('BEGIN');
+          await holder.query('SELECT 1 FROM meetings WHERE id = $1 FOR SHARE', [
+            t.meetingId,
+          ]);
+          const started = Date.now();
+          const result = await finalize(t.meetingId, t.owner.token);
+          expect(result.status).toBe(503);
+          expect(result.headers.get('retry-after')).toBe('2');
+          expect(result.body.code).toBe('processing_busy');
+          expect(Date.now() - started).toBeLessThan(8_000);
+        } finally {
+          await holder.query('ROLLBACK');
+          await holder.end();
+        }
+        // No job was left behind and a retry succeeds.
+        expect(await db().select().from(processingJobs)).toHaveLength(0);
+        expect((await finalize(t.meetingId, t.owner.token)).status).toBe(202);
+      });
+    });
+
+    describe('partial finalize (Task 3.4)', () => {
+      type Team = Awaited<ReturnType<typeof team>>;
+
+      const omit = (
+        t: Team,
+        ids: string[],
+        token = t.owner.token,
+        key: string = randomUUID(),
+      ) => finalize(t.meetingId, token, key, { omitParticipantIds: ids });
+
+      const invalidOmission = {
+        error: 'Conflict',
+        code: 'invalid_omission',
+        message:
+          'A named participant cannot be left out. Read the recording coverage again.',
+      };
+
+      /** The job's frozen sessions and the sessions that have frozen chunks. */
+      async function frozen(jobId: string) {
+        const sessions = await db()
+          .select()
+          .from(jobInputSessions)
+          .where(eq(jobInputSessions.jobId, jobId));
+        const chunks = await db()
+          .select()
+          .from(jobInputs)
+          .where(eq(jobInputs.jobId, jobId));
+        return {
+          sessions: sessions.map((row) => row.sessionId).sort(),
+          chunkSessions: chunks.map((row) => row.sessionId).sort(),
+        };
+      }
+
+      /** The job read and the latest read, as a member, show the same coverage. */
+      async function expectReadsToShow(
+        t: Team,
+        jobId: string,
+        inputCoverage: ProcessingJob['inputCoverage'],
+        omissions: ProcessingJob['omissions'],
+      ) {
+        for (const path of [
+          `/api/v1/processing-jobs/${jobId}`,
+          `/api/v1/meetings/${t.meetingId}/processing-jobs/latest`,
+        ]) {
+          const read = await request<ProcessingJob>(
+            'GET',
+            path,
+            t.member.token,
+          );
+          expect(read.status).toBe(200);
+          expect(read.body).toMatchObject({
+            id: jobId,
+            inputCoverage,
+            omissions,
+          });
+        }
+      }
+
+      const bySession = (omissions: ProcessingJob['omissions']) =>
+        [...omissions].sort((a, b) =>
+          String(a.sessionId).localeCompare(String(b.sessionId)),
+        );
+
+      const connect = async () => {
+        const url = new URL(databaseUrl!);
+        url.pathname = `/${databaseName}`;
+        const client = new Client({ connectionString: url.href });
+        await client.connect();
+        return client;
+      };
+
+      /**
+       * Holds a row lock while `run` starts requests. `blocked(n)` returns once
+       * n statements wait for a lock, so the order of the writes is fixed and
+       * not left to timing. The lock is released when `run` returns.
+       */
+      async function holding(
+        statement: string,
+        values: unknown[],
+        run: (
+          blocked: (count: number) => Promise<void>,
+          release: () => Promise<unknown>,
+        ) => Promise<void>,
+      ) {
+        const holder = await connect();
+        const monitor = await connect();
+        try {
+          await holder.query('BEGIN');
+          await holder.query(statement, values);
+          await run(
+            async (count) => {
+              const deadline = Date.now() + 2_500;
+              for (;;) {
+                const { rows } = await monitor.query<{ waiting: number }>(
+                  `SELECT count(*)::int AS waiting FROM pg_stat_activity
+                    WHERE datname = current_database() AND wait_event_type = 'Lock'`,
+                );
+                if (rows[0]!.waiting >= count) return;
+                if (Date.now() > deadline)
+                  throw new Error(
+                    `Fewer than ${count} statements are blocked.`,
+                  );
+                await new Promise((resolve) => setTimeout(resolve, 25));
+              }
+            },
+            () => holder.query('ROLLBACK'),
+          );
+        } finally {
+          await holder.query('ROLLBACK').catch(() => undefined);
+          await holder.end();
+          await monitor.end();
+        }
+      }
+
+      /** Pauses a Finalize after its meeting lock: the next lock is the member row. */
+      const memberRow =
+        'SELECT 1 FROM project_members WHERE project_id = $1 AND user_id = $2 FOR UPDATE';
+      /** Pauses a seal or a withdrawal after its meeting lock. */
+      const participantRow =
+        'SELECT 1 FROM participants WHERE id = $1 FOR SHARE';
+
+      it('leaves a complete meeting as it was with no body, {} or an empty list', async () => {
+        const t = await ready(3, 2);
+        const key = randomUUID();
+        const created = await omit(t, [], t.owner.token, key);
+        expect(created.status).toBe(202);
+        expect(created.body).toMatchObject({
+          inputCoverage: 'complete',
+          omissions: [],
+        });
+        for (const body of [undefined, {}, { omitParticipantIds: [] }]) {
+          const replay = await finalize(t.meetingId, t.owner.token, key, body);
+          expect(replay).toMatchObject({ status: 202, body: created.body });
+        }
+        expect((await frozen(created.body.id)).chunkSessions).toHaveLength(5);
+        await expectReadsToShow(t, created.body.id, 'complete', []);
+      });
+
+      it.each([
+        {
+          name: 'a participant with no session',
+          reason: 'no_audio' as const,
+          prepare: async (t: Team) => ({
+            participantId: (await join(t.meetingId, t.leader)).participantId,
+            sessionId: null,
+          }),
+        },
+        {
+          name: 'a participant with an unsealed session',
+          reason: 'unfinished_session' as const,
+          prepare: (t: Team) =>
+            recorded(t.meetingId, t.leader, 2, { seal: false }),
+        },
+        {
+          name: 'a participant with a sealed session that misses chunks',
+          reason: 'missing_chunks' as const,
+          prepare: async (t: Team) => {
+            const person = await recorded(t.meetingId, t.leader, 2, {
+              seal: false,
+            });
+            expect(
+              (await seal(person.sessionId, t.leader.token, manifest(4)))
+                .status,
+            ).toBe(200);
+            return person;
+          },
+        },
+        {
+          name: 'a participant with a sealed session of zero chunks',
+          reason: 'participant_omitted' as const,
+          prepare: (t: Team) => recorded(t.meetingId, t.leader, 0),
+        },
+        {
+          name: 'a participant whose sealed session has an earlier consent grant',
+          reason: 'participant_omitted' as const,
+          prepare: async (t: Team) => {
+            const person = await recorded(t.meetingId, t.leader, 2);
+            // Accepting the notice again makes a new grant.
+            const again = await request<ConsentRecord>(
+              'POST',
+              `/api/v1/participants/${person.participantId}/consents`,
+              t.leader.token,
+              { decision: 'granted', noticeVersion },
+              randomUUID(),
+            );
+            expect(again.status).toBe(201);
+            return person;
+          },
+        },
+      ])('leaves out $name as $reason', async ({ reason, prepare }) => {
+        const t = await team();
+        const kept = await recorded(t.meetingId, t.owner, 3);
+        const left = await prepare(t);
+        await endMeeting(t.meetingId, t.owner.token);
+        const blocked = await finalize(t.meetingId, t.owner.token);
+        expect(blocked.body.code).toBe('recordings_incomplete');
+
+        const created = await omit(t, [left.participantId]);
+        expect(created.status).toBe(202);
+        const omissions = [
+          {
+            participantId: left.participantId,
+            sessionId: left.sessionId,
+            reason,
+          },
+        ];
+        expect(created.body).toMatchObject({
+          inputCoverage: 'partial',
+          omissions,
+        });
+        expect(await frozen(created.body.id)).toEqual({
+          sessions: [kept.sessionId],
+          chunkSessions: [kept.sessionId, kept.sessionId, kept.sessionId],
+        });
+        await expectReadsToShow(t, created.body.id, 'partial', omissions);
+      });
+
+      it('leaves out every session of a participant, the complete one too', async () => {
+        const t = await team();
+        const kept = await recorded(t.meetingId, t.owner, 2);
+        const left = await recorded(t.meetingId, t.leader, 3);
+        const second = await seedSession(left.participantId, left.consentId, 2);
+        await endMeeting(t.meetingId, t.owner.token);
+
+        const created = await omit(t, [left.participantId]);
+        expect(created.status).toBe(202);
+        expect(bySession(created.body.omissions)).toEqual(
+          bySession([
+            {
+              participantId: left.participantId,
+              sessionId: left.sessionId,
+              reason: 'participant_omitted',
+            },
+            {
+              participantId: left.participantId,
+              sessionId: second,
+              reason: 'unfinished_session',
+            },
+          ]),
+        );
+        expect(await frozen(created.body.id)).toEqual({
+          sessions: [kept.sessionId],
+          chunkSessions: [kept.sessionId, kept.sessionId],
+        });
+      });
+
+      it('leaves out several participants of different kinds at once', async () => {
+        const t = await team();
+        const kept = await recorded(t.meetingId, t.owner, 2);
+        const absent = await join(t.meetingId, t.leader);
+        const unsealed = await recorded(t.meetingId, t.reviewer, 1, {
+          seal: false,
+        });
+        await endMeeting(t.meetingId, t.owner.token);
+
+        const created = await omit(t, [
+          unsealed.participantId.toUpperCase(),
+          absent.participantId,
+        ]);
+        expect(created.status).toBe(202);
+        expect(created.body.omissions).toEqual(
+          [
+            {
+              participantId: absent.participantId,
+              sessionId: null,
+              reason: 'no_audio',
+            },
+            {
+              participantId: unsealed.participantId,
+              sessionId: unsealed.sessionId,
+              reason: 'unfinished_session',
+            },
+          ].sort((a, b) => a.participantId.localeCompare(b.participantId)),
+        );
+        expect((await frozen(created.body.id)).sessions).toEqual([
+          kept.sessionId,
+        ]);
+      });
+
+      it('answers the same for a complete, unknown, foreign, declined, pending or withdrawn participant', async () => {
+        const other = await team();
+        const foreign = await join(other.meetingId, other.leader);
+        const t = await team();
+        const complete = await recorded(t.meetingId, t.owner, 2);
+        const withdrawn = await recorded(t.meetingId, t.leader, 2, {
+          seal: false,
+        });
+        await withdraw(withdrawn.participantId, t.leader.token);
+        const declined = await join(t.meetingId, t.member, 'declined');
+        const pending = await join(t.meetingId, t.reviewer, 'pending');
+        await endMeeting(t.meetingId, t.owner.token);
+
+        for (const id of [
+          complete.participantId,
+          randomUUID(),
+          foreign.participantId,
+          declined.participantId,
+          pending.participantId,
+          withdrawn.participantId,
+        ]) {
+          const refused = await omit(t, [id]);
+          expect(refused.status).toBe(409);
+          expect(refused.body).toEqual(invalidOmission);
+        }
+        expect(await db().select().from(processingJobs)).toHaveLength(0);
+      });
+
+      it('refuses the whole request when one of several names cannot be left out', async () => {
+        const t = await team();
+        const complete = await recorded(t.meetingId, t.owner, 2);
+        const absent = await join(t.meetingId, t.leader);
+        await endMeeting(t.meetingId, t.owner.token);
+        const refused = await omit(t, [
+          absent.participantId,
+          complete.participantId,
+        ]);
+        expect(refused.body).toEqual(invalidOmission);
+        expect(await db().select().from(processingJobs)).toHaveLength(0);
+      });
+
+      it('still blocks, with the coverage, on an incomplete participant who was not named', async () => {
+        const t = await team();
+        const complete = await recorded(t.meetingId, t.owner, 2);
+        const absent = await join(t.meetingId, t.leader);
+        const unsealed = await recorded(t.meetingId, t.member, 2, {
+          seal: false,
+        });
+        await endMeeting(t.meetingId, t.owner.token);
+
+        const blocked = await omit(t, [absent.participantId]);
+        expect(blocked.status).toBe(409);
+        expect(blocked.body.code).toBe('recordings_incomplete');
+        expect(blocked.body.coverage).toEqual(
+          (await coverage(t.meetingId, t.owner.token)).body,
+        );
+        expect(
+          blocked.body.coverage.expectedParticipants
+            .map((entry) => entry.participantId)
+            .sort(),
+        ).toEqual(
+          [
+            complete.participantId,
+            absent.participantId,
+            unsealed.participantId,
+          ].sort(),
+        );
+        expect(await db().select().from(processingJobs)).toHaveLength(0);
+      });
+
+      it('refuses to leave out everyone', async () => {
+        const t = await team();
+        const absent = await join(t.meetingId, t.owner);
+        const unsealed = await recorded(t.meetingId, t.leader, 2, {
+          seal: false,
+        });
+        await endMeeting(t.meetingId, t.owner.token);
+        const refused = await omit(t, [
+          absent.participantId,
+          unsealed.participantId,
+        ]);
+        expect(refused.status).toBe(409);
+        expect(refused.body).toEqual({
+          error: 'Conflict',
+          code: 'no_recordings_to_process',
+          message: 'At least one complete recording is needed for processing.',
+        });
+        expect(await db().select().from(processingJobs)).toHaveLength(0);
+      });
+
+      it('refuses a malformed list with 400 and takes up to 50 IDs', async () => {
+        const t = await ready();
+        const id = t.a.participantId;
+        const many = Array.from({ length: 51 }, () => randomUUID());
+        for (const body of [
+          [],
+          [id],
+          'omit',
+          { omitParticipantIds: id },
+          { omitParticipantIds: null },
+          { omitParticipantIds: ['not-a-uuid'] },
+          { omitParticipantIds: [id, id] },
+          { omitParticipantIds: [id, id.toUpperCase()] },
+          { omitParticipantIds: many },
+          { omitParticipantIds: [id], force: true },
+        ]) {
+          const refused = await finalize(
+            t.meetingId,
+            t.owner.token,
+            randomUUID(),
+            body,
+          );
+          expect(refused.status, JSON.stringify(body)).toBe(400);
+          expect(refused.body.code).toBe('invalid_input');
+        }
+        // 50 IDs fit the body limit and reach the omission check.
+        expect((await omit(t, many.slice(0, 50))).body).toEqual(
+          invalidOmission,
+        );
+        expect(await db().select().from(processingJobs)).toHaveLength(0);
+      });
+
+      it('keeps the permissions: 403 for a member or reviewer, 404 for an outsider', async () => {
+        const t = await team();
+        await recorded(t.meetingId, t.owner, 2);
+        const absent = await join(t.meetingId, t.member);
+        await endMeeting(t.meetingId, t.owner.token);
+        const ids = [absent.participantId];
+        expect((await omit(t, ids, t.member.token)).status).toBe(403);
+        expect((await omit(t, ids, t.reviewer.token)).status).toBe(403);
+        expect((await omit(t, ids, t.outsider.token)).status).toBe(404);
+        expect(await db().select().from(processingJobs)).toHaveLength(0);
+        expect((await omit(t, ids, t.leader.token)).status).toBe(202);
+      });
+
+      it('checks the meeting end and an earlier job before it judges the omissions', async () => {
+        const t = await team();
+        const complete = await recorded(t.meetingId, t.owner, 2);
+        const absent = await join(t.meetingId, t.leader);
+        const choices = [
+          [absent.participantId],
+          [complete.participantId],
+          [randomUUID()],
+        ];
+
+        for (const ids of choices)
+          expect((await omit(t, ids)).body.code).toBe('meeting_not_ended');
+        expect(await db().select().from(processingJobs)).toHaveLength(0);
+
+        await endMeeting(t.meetingId, t.owner.token);
+        expect((await omit(t, [absent.participantId])).status).toBe(202);
+
+        for (const ids of choices)
+          expect((await omit(t, ids)).body.code).toBe(
+            'processing_already_requested',
+          );
+        // The empty path too, although its coverage is still incomplete.
+        expect((await finalize(t.meetingId, t.owner.token)).body.code).toBe(
+          'processing_already_requested',
+        );
+        expect(await db().select().from(processingJobs)).toHaveLength(1);
+      });
+
+      it('checks the sign-in and the project role before it reads the body', async () => {
+        const t = await ready();
+        const send = async (token: string | undefined, body: string) => {
+          const response = await fetch(
+            `${origin}/api/v1/meetings/${t.meetingId}/processing-jobs`,
+            {
+              method: 'POST',
+              signal: AbortSignal.timeout(15_000),
+              headers: {
+                ...(token ? { authorization: `Bearer ${token}` } : {}),
+                'content-type': 'application/json',
+                'idempotency-key': randomUUID(),
+              },
+              body,
+            },
+          );
+          const { code } = (await response.json()) as { code: string };
+          return [response.status, code];
+        };
+
+        // Not JSON, and JSON with a malformed list: the caller is judged first.
+        for (const body of [
+          '{"omitParticipantIds":',
+          '{"omitParticipantIds":["not-a-uuid"]}',
+        ]) {
+          expect((await send(undefined, body))[0]).toBe(401);
+          expect(await send(t.outsider.token, body)).toEqual([
+            404,
+            'meeting_not_found',
+          ]);
+          expect(await send(t.member.token, body)).toEqual([403, 'forbidden']);
+          expect(await send(t.reviewer.token, body)).toEqual([
+            403,
+            'forbidden',
+          ]);
+          expect(await send(t.owner.token, body)).toEqual([
+            400,
+            'invalid_input',
+          ]);
+        }
+        expect(await db().select().from(processingJobs)).toHaveLength(0);
+      });
+
+      it('replays the same choice and conflicts on the same key with another body', async () => {
+        const t = await team();
+        await recorded(t.meetingId, t.owner, 2);
+        const first = await join(t.meetingId, t.leader);
+        const second = await join(t.meetingId, t.member);
+        await endMeeting(t.meetingId, t.owner.token);
+        const ids = [first.participantId, second.participantId];
+        const key = randomUUID();
+        const created = await omit(t, ids, t.owner.token, key);
+        expect(created.status).toBe(202);
+
+        // The order of the list and the case of an ID do not change the choice.
+        for (const same of [
+          ids,
+          [...ids].reverse(),
+          ids.map((id) => id.toUpperCase()),
+        ]) {
+          const replay = await omit(t, same, t.owner.token, key);
+          expect(replay).toMatchObject({ status: 202, body: created.body });
+        }
+        for (const body of [
+          undefined,
+          {},
+          { omitParticipantIds: [first.participantId] },
+          { omitParticipantIds: [...ids, randomUUID()] },
+        ]) {
+          const conflict = await finalize(
+            t.meetingId,
+            t.owner.token,
+            key,
+            body,
+          );
+          expect(conflict.status).toBe(409);
+          expect(conflict.body.code).toBe('idempotency_key_conflict');
+        }
+        expect((await omit(t, ids)).body.code).toBe(
+          'processing_already_requested',
+        );
+        expect(await db().select().from(processingJobs)).toHaveLength(1);
+      });
+
+      it('releases the key of a refused request, so the corrected body can use it', async () => {
+        const t = await team();
+        const complete = await recorded(t.meetingId, t.owner, 2);
+        const absent = await join(t.meetingId, t.leader);
+        await endMeeting(t.meetingId, t.owner.token);
+        const key = randomUUID();
+        expect(
+          (await omit(t, [complete.participantId], t.owner.token, key)).body,
+        ).toEqual(invalidOmission);
+        expect(
+          (await omit(t, [absent.participantId], t.owner.token, key)).status,
+        ).toBe(202);
+      });
+
+      it('does not leave out a participant who finished after the coverage was read', async () => {
+        const t = await team();
+        await recorded(t.meetingId, t.owner, 2);
+        const late = await recorded(t.meetingId, t.leader, 2, { seal: false });
+        await endMeeting(t.meetingId, t.owner.token);
+        const before = await coverage(t.meetingId, t.owner.token);
+        expect(before.body.uploadReady).toBe(false);
+
+        await seal(late.sessionId, t.leader.token, manifest(2));
+        const refused = await omit(t, [late.participantId]);
+        expect(refused.body).toEqual(invalidOmission);
+        expect(await db().select().from(processingJobs)).toHaveLength(0);
+
+        const after = await coverage(t.meetingId, t.owner.token);
+        expect(after.body.eligibleForFinalization).toBe(true);
+        expect((await finalize(t.meetingId, t.owner.token)).body).toMatchObject(
+          { inputCoverage: 'complete', omissions: [] },
+        );
+      });
+
+      it('judges a participant who finishes while Finalize waits for the upload', async () => {
+        const t = await team();
+        await recorded(t.meetingId, t.owner, 2);
+        const late = await recorded(t.meetingId, t.leader, 2, { seal: false });
+        await endMeeting(t.meetingId, t.owner.token);
+        await holding(
+          participantRow,
+          [late.participantId],
+          async (blocked, release) => {
+            // The seal holds the meeting and waits for its participant row.
+            const sealing = seal(late.sessionId, t.leader.token, manifest(2));
+            await blocked(1);
+            const finalizing = omit(t, [late.participantId]);
+            await blocked(2);
+            await release();
+            expect((await sealing).status).toBe(200);
+            const refused = await finalizing;
+            expect(refused.status).toBe(409);
+            expect(refused.body).toEqual(invalidOmission);
+          },
+        );
+        expect(await db().select().from(processingJobs)).toHaveLength(0);
+      });
+
+      it('keeps a participant left out when the upload finishes during the write', async () => {
+        const t = await team();
+        const kept = await recorded(t.meetingId, t.owner, 2);
+        const late = await recorded(t.meetingId, t.leader, 2, { seal: false });
+        await endMeeting(t.meetingId, t.owner.token);
+        let jobId = '';
+        await holding(
+          memberRow,
+          [t.projectId, t.owner.id],
+          async (blocked, release) => {
+            // Finalize holds the meeting row, so the seal has to wait for it.
+            const finalizing = omit(t, [late.participantId]);
+            await blocked(1);
+            const sealing = seal(late.sessionId, t.leader.token, manifest(2));
+            await blocked(2);
+            await release();
+            const created = await finalizing;
+            expect(created.status).toBe(202);
+            jobId = created.body.id;
+            expect((await sealing).status).toBe(200);
+          },
+        );
+        expect(await frozen(jobId)).toEqual({
+          sessions: [kept.sessionId],
+          chunkSessions: [kept.sessionId, kept.sessionId],
+        });
+        await expectReadsToShow(t, jobId, 'partial', [
+          {
+            participantId: late.participantId,
+            sessionId: late.sessionId,
+            reason: 'unfinished_session',
+          },
+        ]);
+      });
+
+      it('excludes a participant whose withdrawal commits before the write', async () => {
+        const t = await team();
+        await recorded(t.meetingId, t.owner, 2);
+        const leaving = await recorded(t.meetingId, t.leader, 2, {
+          seal: false,
+        });
+        await endMeeting(t.meetingId, t.owner.token);
+        await holding(
+          participantRow,
+          [leaving.participantId],
+          async (blocked, release) => {
+            const withdrawing = withdraw(leaving.participantId, t.leader.token);
+            await blocked(1);
+            const finalizing = omit(t, [leaving.participantId]);
+            await blocked(2);
+            await release();
+            expect((await withdrawing).status).toBe(201);
+            expect((await finalizing).body).toEqual(invalidOmission);
+          },
+        );
+        // Read the coverage again: nobody is missing, and nobody is named.
+        const created = await finalize(t.meetingId, t.owner.token);
+        expect(created.body).toMatchObject({
+          inputCoverage: 'complete',
+          omissions: [],
+        });
+      });
+
+      it('lets a withdrawal that arrives during the write wait for the freeze', async () => {
+        const t = await team();
+        const kept = await recorded(t.meetingId, t.owner, 2);
+        const leaving = await recorded(t.meetingId, t.leader, 2, {
+          seal: false,
+        });
+        await endMeeting(t.meetingId, t.owner.token);
+        let jobId = '';
+        await holding(
+          memberRow,
+          [t.projectId, t.owner.id],
+          async (blocked, release) => {
+            const finalizing = omit(t, [leaving.participantId]);
+            await blocked(1);
+            const withdrawing = withdraw(leaving.participantId, t.leader.token);
+            await blocked(2);
+            await release();
+            const created = await finalizing;
+            expect(created.status).toBe(202);
+            jobId = created.body.id;
+            expect((await withdrawing).status).toBe(201);
+          },
+        );
+        expect((await frozen(jobId)).sessions).toEqual([kept.sessionId]);
+        // The stored omission stays after the withdrawal (rule of ADR 030 D9).
+        await expectReadsToShow(t, jobId, 'partial', [
+          {
+            participantId: leaving.participantId,
+            sessionId: leaving.sessionId,
+            reason: 'unfinished_session',
+          },
+        ]);
+      });
+
+      it('never names a participant who withdrew before Finalize', async () => {
+        const t = await team();
+        await recorded(t.meetingId, t.owner, 2);
+        const leaves = await recorded(t.meetingId, t.leader, 2);
+        const absent = await join(t.meetingId, t.member);
+        await withdraw(leaves.participantId, t.leader.token);
+        await endMeeting(t.meetingId, t.owner.token);
+        const created = await omit(t, [absent.participantId]);
+        expect(created.body.omissions).toEqual([
+          {
+            participantId: absent.participantId,
+            sessionId: null,
+            reason: 'no_audio',
+          },
+        ]);
+        const text = JSON.stringify(created.body);
+        expect(text).not.toContain(leaves.participantId);
+        expect(text).not.toContain(leaves.sessionId);
+      });
+
+      it('creates one job when two Finalize requests run at once', async () => {
+        const t = await team();
+        await recorded(t.meetingId, t.owner, 2);
+        const absent = await join(t.meetingId, t.member);
+        await endMeeting(t.meetingId, t.owner.token);
+        await holding(
+          memberRow,
+          [t.projectId, t.owner.id],
+          async (blocked, release) => {
+            const first = omit(t, [absent.participantId]);
+            await blocked(1);
+            const second = omit(t, [absent.participantId], t.leader.token);
+            await blocked(2);
+            await release();
+            expect((await first).status).toBe(202);
+            expect((await second).body.code).toBe(
+              'processing_already_requested',
+            );
+          },
+        );
+        expect(await db().select().from(processingJobs)).toHaveLength(1);
+
+        // The same key sent twice at once returns one job to both.
+        const other = await team();
+        await recorded(other.meetingId, other.owner, 2);
+        const gone = await join(other.meetingId, other.member);
+        await endMeeting(other.meetingId, other.owner.token);
+        const key = randomUUID();
+        const [one, two] = await Promise.all([
+          omit(other, [gone.participantId], other.owner.token, key),
+          omit(other, [gone.participantId], other.owner.token, key),
+        ]);
+        expect([one.status, two.status]).toEqual([202, 202]);
+        expect(two.body).toEqual(one.body);
+        expect(await db().select().from(processingJobs)).toHaveLength(2);
+      });
+    });
+
+    describe('reading jobs', () => {
+      it('lets any project member read, and nobody else', async () => {
+        const t = await ready();
+        const created = await finalize(t.meetingId, t.owner.token);
+        const path = `/api/v1/processing-jobs/${created.body.id}`;
+        for (const person of [t.owner, t.leader, t.reviewer, t.member]) {
+          const read = await request<ProcessingJob>('GET', path, person.token);
+          expect(read.status).toBe(200);
+          expect(read.body).toEqual(created.body);
+          expect(read.headers.get('cache-control')).toBe('no-store');
+        }
+        expect((await request('GET', path, t.outsider.token)).status).toBe(404);
+        expect((await request('GET', path)).status).toBe(401);
+        expect(
+          (
+            await request(
+              'GET',
+              `/api/v1/processing-jobs/${randomUUID()}`,
+              t.owner.token,
+            )
+          ).status,
+        ).toBe(404);
+        expect(
+          (await request('GET', '/api/v1/processing-jobs/nope', t.owner.token))
+            .status,
+        ).toBe(400);
+      });
+
+      it('does not expose a job of another project', async () => {
+        const t = await ready();
+        const created = await finalize(t.meetingId, t.owner.token);
+        const stranger = await account('stranger');
+        await request(
+          'POST',
+          '/api/v1/projects',
+          stranger.token,
+          { name: 'Other' },
+          randomUUID(),
+        );
+        expect(
+          (
+            await request(
+              'GET',
+              `/api/v1/processing-jobs/${created.body.id}`,
+              stranger.token,
+            )
+          ).status,
+        ).toBe(404);
+      });
+
+      it('reports progress, a failure and never the internal withdrawal record', async () => {
+        const t = await ready();
+        const created = await finalize(t.meetingId, t.owner.token);
+        await db()
+          .update(processingJobs)
+          .set({
+            status: 'failed',
+            currentStage: 'extracting',
+            progressPercent: 55,
+            errorStage: 'extracting',
+            errorCode: 'worker_error',
+            errorMessage: 'The extraction stage stopped.',
+            internalWithdrawals: [
+              {
+                participantId: t.b.participantId,
+                at: new Date().toISOString(),
+              },
+            ],
+            leaseOwner: 'worker-1',
+            leaseUntil: new Date(),
+            stageCheckpoints: { transcribing: { done: true } },
+          })
+          .where(eq(processingJobs.id, created.body.id));
+        const read = await request<ProcessingJob>(
+          'GET',
+          `/api/v1/processing-jobs/${created.body.id}`,
+          t.member.token,
+        );
+        expect(read.body).toEqual({
+          id: created.body.id,
+          meetingId: t.meetingId,
+          status: 'failed',
+          inputCoverage: 'complete',
+          omissions: [],
+          createdAt: created.body.createdAt,
+          progressPercent: 55,
+          failure: {
+            stage: 'extracting',
+            code: 'worker_error',
+            message: 'The extraction stage stopped.',
+          },
+          previousJobId: null,
+          rerunMode: null,
+          supersededAt: null,
+        });
+        const text = JSON.stringify(read.body);
+        for (const secret of [
+          t.b.participantId,
+          'internal',
+          'worker-1',
+          'checkpoint',
+          'withdraw',
+        ])
+          expect(text).not.toContain(secret);
+      });
+
+      it('finds the latest job of a meeting for a member and hides it from outsiders', async () => {
+        const t = await ready();
+        const path = `/api/v1/meetings/${t.meetingId}/processing-jobs/latest`;
+        const none = await request<{ code: string }>(
+          'GET',
+          path,
+          t.member.token,
+        );
+        expect(none).toMatchObject({
+          status: 404,
+          body: { code: 'processing_job_not_found' },
+        });
+        const created = await finalize(t.meetingId, t.owner.token);
+        const latest = await request<ProcessingJob>(
+          'GET',
+          path,
+          t.member.token,
+        );
+        expect(latest).toMatchObject({ status: 200, body: created.body });
+        expect((await request('GET', path, t.outsider.token)).status).toBe(404);
+        expect((await request('GET', path)).status).toBe(401);
+        expect(
+          (
+            await request(
+              'GET',
+              `/api/v1/meetings/${randomUUID()}/processing-jobs/latest`,
+              t.member.token,
+            )
+          ).status,
+        ).toBe(404);
+      });
+    });
+
+    describe('database guards', () => {
+      it('keeps frozen inputs immutable and refuses a job without chunks', async () => {
+        const t = await ready(2, 1);
+        const created = await finalize(t.meetingId, t.owner.token);
+        await rejectsWith(
+          db()
+            .update(jobInputs)
+            .set({ durationMs: 1 })
+            .where(eq(jobInputs.jobId, created.body.id)),
+          /immutable/,
+        );
+        await rejectsWith(
+          db().delete(jobInputs).where(eq(jobInputs.jobId, created.body.id)),
+          /immutable/,
+        );
+        await rejectsWith(
+          db()
+            .update(jobInputSessions)
+            .set({ clockUncertaintyMs: 1 })
+            .where(eq(jobInputSessions.jobId, created.body.id)),
+          /immutable/,
+        );
+        await rejectsWith(
+          db()
+            .delete(jobInputSessions)
+            .where(eq(jobInputSessions.jobId, created.body.id)),
+          /immutable/,
+        );
+        // An input cannot be added to an existing job from a later transaction.
+        await rejectsWith(
+          db()
+            .insert(jobInputs)
+            .values({
+              jobId: created.body.id,
+              sessionId: t.a.sessionId,
+              sequence: 0,
+              startOffsetMs: 0,
+              durationMs: 10_000,
+              byteLength: 1,
+              sha256: randomBytes(32).toString('hex'),
+            }),
+          /only be added when the job is created|duplicate key/,
+        );
+        // A job needs at least one frozen chunk.
+        await rejectsWith(
+          db().insert(processingJobs).values({
+            meetingId: t.meetingId,
+            requestedBy: t.owner.id,
+            status: 'failed',
+            currentStage: 'preparing',
+            errorStage: 'preparing',
+            errorCode: 'worker_error',
+            errorMessage: 'Stopped.',
+          }),
+          /at least one frozen chunk/,
+        );
+      });
+
+      it('rejects a job input from another meeting and a changed job identity', async () => {
+        const t = await ready(1, 1);
+        const created = await finalize(t.meetingId, t.owner.token);
+        await rejectsWith(
+          db()
+            .update(processingJobs)
+            .set({ meetingId: randomUUID() })
+            .where(eq(processingJobs.id, created.body.id)),
+          /keeps its meeting|foreign key/,
+        );
+        await rejectsWith(
+          db()
+            .update(processingJobs)
+            .set({ requestedBy: t.leader.id })
+            .where(eq(processingJobs.id, created.body.id)),
+          /keeps its meeting/,
+        );
+      });
+
+      it('allows one active job per meeting and bounds states and errors', async () => {
+        const t = await ready(1, 1);
+        const created = await finalize(t.meetingId, t.owner.token);
+        const set = (values: Partial<typeof processingJobs.$inferInsert>) =>
+          db()
+            .update(processingJobs)
+            .set(values)
+            .where(eq(processingJobs.id, created.body.id));
+        await rejectsWith(set({ status: 'paused' as never }), /status_valid/);
+        await rejectsWith(set({ status: 'failed' }), /error_valid/);
+        await rejectsWith(
+          set({
+            status: 'failed',
+            currentStage: 'preparing',
+            errorStage: 'preparing',
+            errorCode: 'Not Snake Case',
+            errorMessage: 'x',
+          }),
+          /error_valid/,
+        );
+        await rejectsWith(
+          set({
+            status: 'failed',
+            currentStage: 'preparing',
+            errorStage: 'preparing',
+            errorCode: 'worker_error',
+            errorMessage: 'x'.repeat(501),
+          }),
+          /error_valid/,
+        );
+        await rejectsWith(
+          set({ status: 'extracting' }),
+          /stage_matches_status/,
+        );
+        await rejectsWith(set({ progressPercent: 101 }), /progress_range/);
+        await rejectsWith(set({ leaseOwner: 'worker' }), /lease_pair/);
+        await rejectsWith(set({ attemptCount: -1 }), /attempts_range/);
+        await rejectsWith(
+          set({ stageCheckpoints: { big: 'x'.repeat(1_100_000) } }),
+          /checkpoints_size/,
+        );
+        // A terminal job leaves room for a new active one (reruns, Part 2).
+        await set({
+          status: 'succeeded',
+          currentStage: 'validating',
+          progressPercent: 100,
+        });
+        expect(
+          (await db().select().from(processingJobs)).map(
+            ({ status }) => status,
+          ),
+        ).toEqual(['succeeded']);
+      });
+    });
+  },
+);

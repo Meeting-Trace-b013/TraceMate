@@ -24,6 +24,7 @@ import {
   recordingChunkSavedChannel,
   requestMicrophoneAccessChannel,
   uploadStatusChangedChannel,
+  liveStatusChangedChannel,
 } from '../bridge';
 import {
   createAccountHandlers,
@@ -61,6 +62,10 @@ import {
   createPermissionRequestHandler,
   isTrustedIpcSender,
 } from './permissions';
+import {
+  createPresenceReporter,
+  type PresenceLogEvent,
+} from './presence/presence-reporter';
 import { readChunkDurationMs } from './recorder/config';
 import {
   authorizationCheckIntervalMs,
@@ -78,6 +83,11 @@ import {
 } from './recorder/recorder-service';
 import { createRecordingStore } from './recorder/recording-store';
 import { createUploadHandlers } from './upload/upload-ipc';
+import { createLiveStatusHandlers } from './live-status/live-status-ipc';
+import {
+  createLiveStatusPoller,
+  type LiveStatusLogEvent,
+} from './live-status/live-status-poller';
 import { createUploadManager } from './upload/upload-manager';
 import {
   canEncryptSessions,
@@ -171,6 +181,25 @@ async function writePrivateFile(path: string, data: string): Promise<void> {
   await rename(temporary, path);
 }
 
+/** Presence logs carry fixed codes only: no token, report body or device text. */
+function logPresence(event: PresenceLogEvent): void {
+  if (event.event === 'sent') {
+    if (process.env.TRACEMATE_RECORDING_DIAGNOSTICS === '1')
+      console.info('[presence]', JSON.stringify(event));
+  } else {
+    console.warn('[presence]', JSON.stringify(event));
+  }
+}
+
+/** Live status logs carry outcome classes and status codes only. */
+function logLiveStatus(event: LiveStatusLogEvent): void {
+  if (event.event === 'failed') {
+    console.warn('[live-status]', JSON.stringify(event));
+  } else if (process.env.TRACEMATE_RECORDING_DIAGNOSTICS === '1') {
+    console.info('[live-status]', JSON.stringify(event));
+  }
+}
+
 /** Link diagnostics carry fixed codes only, never the token or a report. */
 function logExtensionLink(event: ExtensionLinkLogEvent): void {
   if (event.event === 'failed') {
@@ -238,6 +267,7 @@ async function launch(): Promise<void> {
     apiOrigin?.origin ?? null,
     (message) => {
       broadcast(microphoneAuthorizationLostChannel, message);
+      presence.stop();
       void recorder.stop('authorization-lost');
     },
     undefined,
@@ -377,11 +407,12 @@ async function launch(): Promise<void> {
     fallbackMuteMode: muteMode === 'strict' ? 'strict' : 'default',
     onStatus: (status) => broadcast(uploadStatusChangedChannel, status),
     log: (event) => {
-      // IDs, sequence numbers, status classes and reason codes only.
+      // IDs, sequence numbers, counts, status classes and reason codes only.
       if (
         event.event === 'uploaded' ||
         event.event === 'replayed' ||
-        event.event === 'session_opened'
+        event.event === 'session_opened' ||
+        event.event === 'sealed'
       ) {
         if (process.env.TRACEMATE_UPLOAD_DIAGNOSTICS === '1')
           console.info('[upload]', JSON.stringify(event));
@@ -397,6 +428,32 @@ async function launch(): Promise<void> {
       // Reason code only. A dead queue must not be silent.
       console.warn('[upload]', JSON.stringify({ event: 'start_failed' }));
     });
+
+  // Recorder presence for the leader (Task 3.3, ADR 028). It reads the
+  // recorder and the queue and never calls either. It reports only while a
+  // verified microphone lease exists, so every place that ends the lease
+  // below also ends it.
+  const presence = createPresenceReporter({
+    transport: apiTransport,
+    account: () => signedInAccounts.getUploadAccount(),
+    recorder,
+    uploads,
+    muteMode: muteMode === 'strict' ? 'strict' : 'default',
+    log: logPresence,
+  });
+  const releaseMicrophone = () => {
+    presence.stop();
+    authorization.clear();
+  };
+
+  // The leader live status panel (Task 3.8, ADR 029). It reads the
+  // participant list while the view is open and never touches the recorder.
+  const liveStatus = createLiveStatusPoller({
+    transport: apiTransport,
+    account: () => signedInAccounts.getUploadAccount(),
+    publish: (snapshot) => broadcast(liveStatusChangedChannel, snapshot),
+    log: logLiveStatus,
+  });
 
   function canOpenMicrophone() {
     const { status } = recorder.snapshot();
@@ -442,27 +499,36 @@ async function launch(): Promise<void> {
     {
       [enableMicrophoneChannel]: async (meetingId, participantId) => {
         const input = scope(meetingId, participantId);
-        return input
-          ? authorization.enable(input)
-          : {
-              ok: false,
-              error: {
-                kind: 'invalid-input',
-                message: 'The request is invalid.',
-              },
-            };
+        if (!input)
+          return {
+            ok: false,
+            error: {
+              kind: 'invalid-input',
+              message: 'The request is invalid.',
+            },
+          };
+        const result = await authorization.enable(input);
+        const identity = result.ok
+          ? authorization.currentIdentity(input.participantId)
+          : null;
+        if (identity) presence.start(identity);
+        return result;
       },
       [disableMicrophoneChannel]: async (meetingId, participantId) => {
         const input = scope(meetingId, participantId);
-        if (input && authorization.disable(input)) await recorder.stop('user');
+        if (input && authorization.disable(input)) {
+          presence.stop({ final: true });
+          await recorder.stop('user');
+        }
       },
       ...createAccountHandlers({
         ...signedInAccounts,
         async signIn(input) {
           // Uploads stop before the old session is revoked, and the queue is
           // rebuilt for whoever is signed in afterwards.
+          liveStatus.unwatch();
           uploads.suspend();
-          authorization.clear();
+          releaseMicrophone();
           await recorder.stop('signed-out');
           recorder.forgetLastSession();
           try {
@@ -472,7 +538,9 @@ async function launch(): Promise<void> {
           }
         },
         async register(input) {
+          liveStatus.unwatch();
           uploads.suspend();
+          presence.stop();
           try {
             return await signedInAccounts.register(input);
           } finally {
@@ -533,8 +601,9 @@ async function launch(): Promise<void> {
           return result;
         },
         async signOut() {
+          liveStatus.unwatch();
           uploads.suspend();
-          authorization.clear();
+          releaseMicrophone();
           broadcast(
             microphoneAuthorizationLostChannel,
             'You signed out. The microphone was turned off.',
@@ -569,7 +638,23 @@ async function launch(): Promise<void> {
   );
 
   recorder.subscribe((snapshot) => {
-    if (snapshot.status === 'stopping') authorization.clear();
+    if (snapshot.status === 'stopping') {
+      // A Stop the participant chose, or a device or storage failure on this
+      // laptop, ends with one last idle report. A sign-out, quit or lost
+      // authorization sends nothing more.
+      presence.stop({
+        final:
+          snapshot.stopReason !== null &&
+          snapshot.stopReason !== 'signed-out' &&
+          snapshot.stopReason !== 'window-closed' &&
+          snapshot.stopReason !== 'app-quit' &&
+          snapshot.stopReason !== 'authorization-lost',
+      });
+      authorization.clear();
+    }
+    // The journal has closed the session, so its manifest may now be due.
+    if (snapshot.status === 'idle' && snapshot.session)
+      uploads.notifyRecordingStopped(snapshot.session.sessionId);
     broadcast(recorderStateChangedChannel, snapshot);
   });
   recorder.onChunkSaved((chunk) => {
@@ -580,6 +665,11 @@ async function launch(): Promise<void> {
   registerTrustedHandlers(
     ipcMain,
     createUploadHandlers(uploads),
+    assertTrustedSender,
+  );
+  registerTrustedHandlers(
+    ipcMain,
+    createLiveStatusHandlers(liveStatus),
     assertTrustedSender,
   );
   registerTrustedHandlers(
@@ -607,6 +697,8 @@ async function launch(): Promise<void> {
     event.preventDefault();
     if (quitting) return;
     quitting = true;
+    liveStatus.unwatch();
+    presence.dispose();
     authorization.clear();
     void recorder
       .stop('app-quit')
@@ -621,7 +713,11 @@ async function launch(): Promise<void> {
       });
   });
 
-  await openWindow(recorder, authorization.clear);
+  // A closed, crashed or navigated window also ends the live status view.
+  await openWindow(recorder, () => {
+    liveStatus.unwatch();
+    releaseMicrophone();
+  });
   app.on('second-instance', () => {
     const [window] = BrowserWindow.getAllWindows();
     if (window?.isMinimized()) window.restore();
@@ -629,7 +725,7 @@ async function launch(): Promise<void> {
   });
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
-      void openWindow(recorder, authorization.clear).catch(reportLaunchError);
+      void openWindow(recorder, releaseMicrophone).catch(reportLaunchError);
     }
   });
 }

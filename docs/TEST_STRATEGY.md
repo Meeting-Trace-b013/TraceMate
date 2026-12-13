@@ -1,6 +1,6 @@
 # Test strategy
 
-The current automated suites cover the desktop health client, the desktop microphone picker, level meter, timer and permission policy, the desktop recorder core, the Fastify API and the design contracts. CI also starts the Compose PostgreSQL and Redis services, queries PostgreSQL, and runs the connection and migration integration tests on disposable databases. The recording, worker, review and two-laptop scenarios below become acceptance tests as those components land.
+The current automated suites cover the desktop health client, the desktop microphone picker, level meter, timer and permission policy, the desktop recorder core, the Fastify API and the design contracts. CI also starts the Compose PostgreSQL and Redis services, queries PostgreSQL, and runs the connection and migration integration tests on disposable databases. The recording and job-state tests exist. The speech and extraction worker, review and two-laptop scenarios below become acceptance tests as those components land.
 
 The account integration cases run against disposable PostgreSQL in the existing Linux job. They cover migration upgrades, registration under concurrency, credential and token rejection, restart persistence, sign-out and administrator reset. The normal OS matrix runs API and contract tests plus JWT signing-key tests. The project integration cases use the same disposable PostgreSQL. They cover each role against every project route, outsider 404s, escalation attempts, concurrent additions and role changes, settings validation, database ownership rules and the upgrade from the Task 2.2 schema. Unit tests cover the capability table and input validation. Later routes need their own authorization coverage. [PostgreSQL suite](../apps/api/tests/database.integration.ts), [projects suite](../apps/api/tests/projects.integration.ts), [projects unit tests](../apps/api/tests/projects.test.ts) and [key tests](../apps/api/tests/signing-key.test.ts)
 
@@ -23,6 +23,8 @@ GitHub Actions runs once for each pull request commit to `dev` or `main` and onc
 
 Pull requests to `main`, CI changes, any path the classifier does not recognise and any failure to compute the diff run every job. The manual [**CI full cross-platform**](../.github/workflows/ci-full.yml) workflow runs every job on every platform for milestones, releases and platform-sensitive work. The **TraceMate CI** aggregate fails unless Linux verification and job selection succeed and every selected job succeeds. A job may be skipped only when it was not selected. The aggregate also checks that release pull requests to `main` come from this repository's `dev`, and the small [Release source](../.github/workflows/release-source.yml) workflow repeats that check when a pull request is retargeted. Jobs have timeouts, and npm and pip downloads are cached. [Workflow](../.github/workflows/ci.yml)
 
+**Temporary policy.** The free GitHub Actions minutes are used up. The [temporary local verification policy](development/GIT_WORKFLOW.md#temporary-local-verification-while-hosted-ci-is-unavailable) turns the table above into local checks on the latest PR commit. The baseline is always required. PostgreSQL, deployment and worker checks follow the selection. Platform-sensitive desktop changes need Windows and macOS. Renderer-only desktop changes need Electron checks on one platform, with the other deferred. The workflows are unchanged.
+
 The classifier, the aggregate rules and the workflow structure have Vitest coverage in [`scripts/ci`](../scripts/ci/). To preview the selection locally, run `git diff --name-only origin/dev...HEAD | node scripts/ci/changed-areas.mjs`.
 
 Keep deterministic JavaScript and TypeScript tests in their workspace with names such as `*.test.ts`, `*.spec.ts` or `*.test.tsx`. The root `npm test` uses Vitest's workspace-wide default discovery. Verify a new test with `npm exec -- vitest list --filesOnly` and run the root suite before pushing. If a new component needs a different runner or a service-dependent suite, introduce a reproducible test command and wire it into an appropriate GitHub Actions job in the same PR. [Vitest discovery defaults](https://vitest.dev/config/include)
@@ -35,26 +37,26 @@ The [checklist sync tests](../scripts/checklist/sync.test.mjs) exercise merged P
 
 Use small committed synthetic fixtures and deterministic fakes for time, devices, credentials, external meeting APIs and model responses. Prefer assertions on observable outputs and failures. Keep live meetings, physical microphones, provider credentials and GPU inference for dedicated manual or integration runs outside the routine PR suite.
 
-| Area                              | Routine PR coverage                                                                                                                                                                                                           | Additional verification when applicable                                                                                           |
-| --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| Electron and React                | Exercise main/preload boundaries and renderer state with injected IPC, media and network fakes. Build the main, preload and renderer on Linux for every change, and on Windows and macOS when desktop or shared code changes. | Use a synthetic device for a real Electron end-to-end run. Record platform-specific UI and device checks when hardware is needed. |
-| Node.js API and wire contracts    | Use Fastify injection and contract assertions for the request, response, errors and access boundaries.                                                                                                                        | Start the API and controlled dependencies for end-to-end workflows.                                                               |
-| PostgreSQL and Redis              | Run the Linux Compose job and `npm run test:db` for PostgreSQL migrations, constraints, concurrent runs and rollback on disposable databases. Add Redis job assertions when consumers land.                                   | Exercise migration from supported previous schemas and document recovery or rollback where applicable.                            |
-| Meeting and participant recording | Use simulated meeting state, consent, mute signals and microphone frames. The accepted capture architecture records on participant desktops.                                                                                  | Follow the two-laptop protocol. Verify each supported conferencing platform and OS independently.                                 |
-| Audio and speech processing       | Test chunk ordering, decoding, timing and failure behavior using tiny synthetic audio. Test speech-to-text and diarization or source attribution with fixed segments and a deterministic worker adapter.                      | Evaluate real speech quality, timing and overlap against consented, labeled fixtures.                                             |
-| AI extraction and project chat    | Use fixed model responses for six extraction types, evidence checks, review, authorized retrieval and abstention.                                                                                                             | Run model evaluation with a declared dataset, model version and matching rules.                                                   |
+| Area                              | Routine PR coverage                                                                                                                                                                                                                                                                                              | Additional verification when applicable                                                                                           |
+| --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| Electron and React                | Exercise main/preload boundaries and renderer state with injected IPC, media and network fakes. Build the main, preload and renderer on Linux for every change, and on Windows and macOS when desktop or shared code changes.                                                                                    | Use a synthetic device for a real Electron end-to-end run. Record platform-specific UI and device checks when hardware is needed. |
+| Node.js API and wire contracts    | Use Fastify injection and contract assertions for the request, response, errors and access boundaries.                                                                                                                                                                                                           | Start the API and controlled dependencies for end-to-end workflows.                                                               |
+| PostgreSQL and Redis              | Run the Linux Compose job and `npm run test:db` for PostgreSQL migrations, constraints, concurrent runs and rollback on disposable databases. Job queue assertions run against PostgreSQL (leases, `SKIP LOCKED` claims) because PostgreSQL is the only job queue ([ADR 030](decisions/030-processing-jobs.md)). | Exercise migration from supported previous schemas and document recovery or rollback where applicable.                            |
+| Meeting and participant recording | Use simulated meeting state, consent, mute signals and microphone frames. The accepted capture architecture records on participant desktops.                                                                                                                                                                     | Follow the two-laptop protocol. Verify each supported conferencing platform and OS independently.                                 |
+| Audio and speech processing       | Test chunk ordering, decoding, timing and failure behavior using tiny synthetic audio. Test speech-to-text and diarization or source attribution with fixed segments and a deterministic worker adapter.                                                                                                         | Evaluate real speech quality, timing and overlap against consented, labeled fixtures.                                             |
+| AI extraction and project chat    | Use fixed model responses for six extraction types, evidence checks, review, authorized retrieval and abstention.                                                                                                                                                                                                | Run model evaluation with a declared dataset, model version and matching rules.                                                   |
 
 Add a separate integration or manually dispatched workflow when a component has real service, hardware or model requirements beyond the baseline. Document the trigger, dependencies, test data and expected outputs. If full automation is impractical, record the setup, steps, expected result, tested revision, actual result and unverified cases in the PR or a linked run sheet.
 
 ## Automated coverage
 
-| Level                         | Setup                                                                                                                                                                                                                     | Observable pass condition                                                                                                                                                                                   |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Unit                          | Fake media source, monotonic clock and mute adapter. Drive pending → grant → pause → resume → withdraw, stale observations and device loss.                                                                               | Frames enter the spool only while eligible. Pause/withdraw discards the boundary buffer. Reopening after a crash requires deliberate action. Measured offsets preserve gaps across pauses.                  |
-| API contracts                 | Validate OpenAPI locally and resolve all references. Exercise the live health contract. As routes land, validate real requests/responses, status codes, revision conflicts and repeat requests against the specification. | Public routes are explicit. Private resource reads and writes require actor and project scope. A participant cannot consent or upload for somebody else. Pending/rejected items cannot appear on the board. |
-| Integration                   | Disposable PostgreSQL, Redis and a private test audio store. Simulate an interrupted binary write, database commit failure, Redis outage, worker crash and duplicate delivery.                                            | Acknowledgments correspond to durable bytes and metadata. Job state survives a queue outage, a stale worker cannot publish, and identical retries create one row/result. Clean up orphaned objects.         |
-| Desktop end-to-end            | Start the actual Electron shell and Fastify. Use a synthetic input device, two test accounts and bounded worker fixtures for deterministic assertions.                                                                    | Join without consent, then grant, record, end, upload, process, review and open the board and dashboard. Compare task counts and evidence links before and after edit, approval and rejection.              |
-| Hardware and model evaluation | Run the two-laptop protocol below with actual microphones, workers and the proposed demo deployment. Keep expected transcript and extraction labels hidden from inference.                                                | Both speakers’ tracks are accounted for. Measure alignment, attribution and model quality by language and overlap. Record failures and cleanup results.                                                     |
+| Level                         | Setup                                                                                                                                                                                                                           | Observable pass condition                                                                                                                                                                                   |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Unit                          | Fake media source, monotonic clock and mute adapter. Drive pending → grant → pause → resume → withdraw, stale observations and device loss.                                                                                     | Frames enter the spool only while eligible. Pause/withdraw discards the boundary buffer. Reopening after a crash requires deliberate action. Measured offsets preserve gaps across pauses.                  |
+| API contracts                 | Validate OpenAPI locally and resolve all references. Exercise the live health contract. As routes land, validate real requests/responses, status codes, revision conflicts and repeat requests against the specification.       | Public routes are explicit. Private resource reads and writes require actor and project scope. A participant cannot consent or upload for somebody else. Pending/rejected items cannot appear on the board. |
+| Integration                   | Disposable PostgreSQL and a private test audio store (Redis only where a readiness check needs it, because no job uses it). Simulate an interrupted binary write, database commit failure, worker crash and duplicate delivery. | Acknowledgments correspond to durable bytes and metadata. Job state survives an API restart, a stale worker cannot publish, and identical retries create one row/result. Clean up orphaned objects.         |
+| Desktop end-to-end            | Start the actual Electron shell and Fastify. Use a synthetic input device, two test accounts and bounded worker fixtures for deterministic assertions.                                                                          | Join without consent, then grant, record, end, upload, process, review and open the board and dashboard. Compare task counts and evidence links before and after edit, approval and rejection.              |
+| Hardware and model evaluation | Run the two-laptop protocol below with actual microphones, workers and the proposed demo deployment. Keep expected transcript and extraction labels hidden from inference.                                                      | Both speakers’ tracks are accounted for. Measure alignment, attribution and model quality by language and overlap. Record failures and cleanup results.                                                     |
 
 ## Failure and privacy cases
 
@@ -76,11 +78,27 @@ Add a separate integration or manually dispatched workflow when a component has 
 
 For visible renderer changes, compare before and after screenshots from the running Electron app and record the viewport, state and keyboard results in the PR. Use the [visual verification workflow](design/VISUAL_VERIFICATION.md) and the [desktop audit baseline](design/AUDIT.md). Visual evidence supplements behavior and platform checks.
 
+### FE-01.1 regression checks
+
+The root Vitest suite mounts the real desktop app with fake IPC and exercises revocation followed by sign-in to a second account, explicit sign-out with live status open, and late replies from a closed session. Component tests check that both consent choices use equivalent, keyboard-operable controls. The [Electron acceptance smoke](../scripts/acceptance/electron-smoke.mjs) asserts that the long project name fits emulated 360 px and 180 px content viewports. For native Electron verification, compare the two decisions at the default window and follow the keyboard order through notice, app choice and the decisions. Open a project from a list containing a valid 97-character unbroken name at the 360 × 440 window minimum and repeat at 200% zoom. The document must fit the viewport width. [Results and scope](design/FE-01-AUDIT.md#fe-011--fix-verification)
+
+### FE-02 design foundations
+
+The root suite checks button activation and loading semantics, form labels and field errors, accessible status messages, modal focus return, tooltip dismissal, showcase interactions and semantic token contrast. Review the development showcase in the native Electron window at minimum, default and large sizes. Repeat at 200% zoom and with reduced motion. Check named controls, focus order, dialogs and pressing Escape, and edit a title that mixes Arabic and English. [Commands and recorded results](design/FE-02-VERIFICATION.md)
+
+### FE-03 application shell
+
+[Shell regressions](../apps/desktop/tests/workspace-shell.test.tsx) mount the real app with fake IPC and a stand-in recorder phase. They cover sidebar and breadcrumb navigation, `aria-current`, focus on the page title, role-based Live status, long Arabic and English names, the connection status and Check again, compact navigation and Escape, the navigation guard while recording or paused, confirmed sign-out during capture, and the direction of truncated Arabic-first breadcrumbs. Disabling the guard makes the two capture tests fail. Run the Electron steps in the [shell record](design/FE-03-SHELL.md#reproduce-in-electron) at 360 × 440, 900 × 640 and 1280 × 820, at 200% zoom and with reduced motion, then run the Electron recording smoke. On 13 December 2026, macOS 26.7.3 passed the steps in a scripted Electron session (22 of 22 checks) and in the acceptance runner's Electron capture check. The macOS pass was repeated on the merged revision (29 of 29). Windows has not run and is [outstanding](design/FE-03-SHELL.md#merged-revision-9cfb5ca), and screen-reader passes remain open. [Recorded results](design/FE-03-SHELL.md#fourth-session-electron-verification)
+
+### FE-04 authentication
+
+[Sign-in regressions](../apps/desktop/tests/sign-in-page.test.tsx) mount the real app with a fake bridge. They cover labels and autocomplete, the reachability footer and **Check again**, first-error focus, clearing an edited error, the password toggle and its reset on submit, the Caps Lock hint, a busy submit that keeps focus and sends one request, invalid credentials (email kept, password cleared and focused), an unreachable server, a throwing bridge, an existing email in registration, and session restore to the workspace or the form. Run the Electron steps in the [authentication record](design/FE-04-AUTHENTICATION.md#reproduce-in-electron) at 900 × 640 and 360 × 440, at 200% zoom and with reduced motion. On 13 December 2026, macOS 26.7.3 passed a scripted Electron session with 13 of 13 checks, compared against the same script on the previous build. The tier is renderer visual: Windows is [deferred](design/FE-04-AUTHENTICATION.md#deferred-verification), and screen-reader passes remain open.
+
 ## Desktop sign-in and join manual check
 
 Routine CI exercises the desktop account service, IPC checks and screens with a scripted API. Run this check against a real local API before reporting the Electron flow as verified. Record the OS version, TraceMate revision and date. Prerequisites: `npm run infra:up`, `npm run db:migrate` and a graphical desktop session.
 
-1. Run `npm run dev`. The sign-in screen appears and the connection panel shows **Backend connected**.
+1. Run `npm run dev`. The sign-in screen appears and its footer shows **Server reachable**.
 2. Select **Create an account**. Submit an empty form, then a password shorter than 12 characters, then mismatched passwords. Each field explains the problem and nothing is sent. Register with valid details. The project list appears with your name in the header.
 3. The project list is empty and says so. Create a project. It appears with the **Owner** role.
 4. Select **Sign out**, then sign in with a wrong password. The form reads **The email or password is incorrect.** Sign in with the right password.
@@ -773,6 +791,2499 @@ The script was a one-off local run and is not part of the repository. The manual
 8. Stop the stack: `npm run deploy:quick -- down`.
 
 Record the Windows version, microphone, app commit and each result. **Not run in this task:** the [Electron visual verification](design/VISUAL_VERIFICATION.md) of the upload status block (before and after screenshots at 900 × 640 and 360 × 440, a keyboard-only pass and 200% zoom), because it needs an interactive signed-in session with a live meeting, consent and a running microphone that could not be driven from the command line here. The block is covered by 31 component tests (labels, live regions, logical CSS and right-to-left rendering) and is still to be reviewed on screen. Also not run: steps 2 to 8 through the packaged app on a physical microphone (the same behavior is covered by the real-API run above and the automated checks), macOS, a screen reader and hosted CI. These steps are the Windows part of the [two-laptop protocol](development/TWO_LAPTOP_ACCEPTANCE.md) for Task 3.18.
+
+## Recorder presence (Task 3.3)
+
+[ADR 028](decisions/028-recorder-presence.md) records the design. Status: **implemented. Verified by automated tests, by PowerShell steps against a real API and by the desktop table in step 6, all on one Windows laptop. Not verified** with a real recorder in the leader panel (Task 3.8 ran it only against synthetic heartbeats), the connection-loss check, two laptops, macOS or hosted CI.
+
+### Automated checks
+
+| File                                                                                     | Tests | Covers                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| ---------------------------------------------------------------------------------------- | ----- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [presence.integration.ts](../apps/api/tests/presence.integration.ts) (`npm run test:db`) | 13    | Live HTTP on disposable PostgreSQL: the report is stored and the owner and leader see it, idle and each of the five pause reasons, 19 malformed bodies (including a paused report without a reason, extra fields such as button text and a client time, wrong types), 415 and 413, replay and eight parallel reports, an older report ignored, No signal at 20 s with a fake clock (19.999 s and exactly 20 s live, 20.001 s silent, recovery on the next report), 401, outsider 404, not joined 404, pending, declined and withdrawn 403, meeting ended or never started, a member and a reviewer cannot list, a member reads only their own, no change to consent, session and chunk rows, the table checks, and a restart. |
+| [presence-reporter.test.ts](../apps/desktop/tests/presence-reporter.test.ts)             | 37    | Fake timers: first report at once, then every 5 s from the previous start, immediate send on a status or reason change, none for count-only changes, the six-field request, every pause reason including `authorization_unavailable` sent as `permission_lost`, one request in flight and one follow-up, nothing queued across eight failed intervals for seven failure kinds, 401, 403, 404 and 409 handling, Stop with one last idle report, sign-out and account change, no token in logs.                                                                                                                                                                                                                                 |
+| [presence-recorder.test.ts](../apps/desktop/tests/presence-recorder.test.ts)             | 6     | The real recorder and journal with the report failing (no network, timeout, 503, exception, never answering): the recorder stays `recording`, saves all 12 chunks in order and with the same hashes as a run with a working report.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| [openapi.test.ts](../apps/api/tests/openapi.test.ts)                                     | +1    | A heartbeat with button text, a device label or a client time fails the schema. The operation is marked implemented.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+
+Three existing tests changed with the intentional new migration and capability: the five migration-count assertions in `database.integration.ts` and one in `projects.integration.ts` moved from 6 to 7, and the capability matrix test in `projects.test.ts` gained `presence.reportOwn`. No assertion was weakened.
+
+### Local verification instead of CI
+
+Run on Windows 11 with Node 24, PostgreSQL 17 in Docker on host port 5433. `npm run lint`, `npm run typecheck`, `npm run format:check`, `npm test` (75 files, 1,312 passed, 3 skipped) and `npm run build` passed. `npm run test:db`: `database`, `projects`, `meetings` and `presence` passed (84 tests). `recordings.integration.ts` (19 tests) **was not run**: its audio storage needs Linux file ownership and FFmpeg and fails on Windows with "Audio storage requires a private directory" before reaching any presence code, so it can only run in a Linux container. Two runs of the existing `meetings` test "enforces all meeting roles" timed out at its default 5 s while another job used the CPU, and it passed alone and in the clean rerun.
+
+### Manual Windows steps
+
+Written for Windows PowerShell 5.1, and the API steps (2 to 5) ran as written on 2026-12-11 against an API on a scratch database. The maintainer ran the desktop table in step 6 on one Windows laptop on 2026-12-11 and reported that every row matched. The author did not run it, and the microphone model was not recorded. The connection-loss check in step 6 was not reported. Open each new PowerShell window in the repository root.
+
+1. **Setup.** Use a separate database so cleanup is one command. In window 1:
+
+   ```powershell
+   $env:POSTGRES_PORT = "5433"
+   $env:TEST_DATABASE_URL = "postgresql://tracemate:tracemate_local@127.0.0.1:5433/tracemate"
+   npm run infra:up
+   docker exec tracemate-postgres-1 psql -U tracemate -d postgres -c "CREATE DATABASE tracemate_presence"
+   $env:DATABASE_URL = "postgresql://tracemate:tracemate_local@127.0.0.1:5433/tracemate_presence"
+   npm run db:migrate
+   docker exec tracemate-postgres-1 psql -U tracemate -d tracemate_presence -c "\d recorder_presence"
+   npm run dev:api
+   ```
+
+   **Expect:** `npm run db:migrate` prints `PostgreSQL migrations are up to date.`, the `\d` command lists the columns `participant_id`, `status`, `pause_reason`, `mute_mode`, `chunks_saved`, `chunks_uploaded`, `chunks_waiting` and `last_heartbeat_at` with five check constraints, and the API keeps running. The API serves `http://127.0.0.1:3000`. Leave window 1 open. The API has no audio storage on Windows, which presence does not need.
+
+2. **Accounts, project, meeting and consent.** In window 2, define the helpers once, then create the data. `Call` prints the HTTP status and body of an error instead of stopping.
+
+   ```powershell
+   $Api = "http://127.0.0.1:3000"
+   function Call($Method, $Path, $Token, $Body, $Key) {
+     $headers = @{}
+     if ($Token) { $headers["Authorization"] = "Bearer $Token" }
+     if ($Key) { $headers["Idempotency-Key"] = $Key }
+     $request = @{ Method = $Method; Uri = "$Api$Path"; Headers = $headers }
+     if ($null -ne $Body) {
+       if ($Body -is [string]) { $request.Body = $Body } else { $request.Body = ($Body | ConvertTo-Json -Compress) }
+       $request.ContentType = "application/json"
+     }
+     try { Invoke-RestMethod @request }
+     catch {
+       $status = [int]$_.Exception.Response.StatusCode
+       Write-Host "HTTP $status $($_.ErrorDetails.Message)" -ForegroundColor Yellow
+     }
+   }
+   function NewKey { [guid]::NewGuid().ToString() }
+   function Show {
+     (Call GET "/api/v1/meetings/$M/participants" $LT).items | ForEach-Object {
+       [pscustomobject]@{
+         participant = $_.id.Substring(0, 8); consent = $_.consentState
+         presence = $_.recorderPresence.status; pauseReason = $_.recorderPresence.pauseReason
+         muteMode = $_.recorderPresence.muteMode; saved = $_.recorderPresence.chunksSaved
+         uploaded = $_.recorderPresence.chunksUploaded; waiting = $_.recorderPresence.chunksWaiting
+         lastHeartbeatAt = $_.recorderPresence.lastHeartbeatAt
+       }
+     } | Format-Table -AutoSize
+   }
+   ```
+
+   ```powershell
+   $stamp = Get-Date -Format "HHmmss"
+   $pw = "Disposable presence password"
+   foreach ($n in "leader", "member", "other", "outsider") {
+     Call POST "/api/v1/auth/accounts" $null @{ email = "$n$stamp@example.test"; password = $pw; displayName = $n } | Out-Null
+   }
+   $LT = (Call POST "/api/v1/auth/sessions" $null @{ email = "leader$stamp@example.test"; password = $pw }).accessToken
+   $MT = (Call POST "/api/v1/auth/sessions" $null @{ email = "member$stamp@example.test"; password = $pw }).accessToken
+   $OT = (Call POST "/api/v1/auth/sessions" $null @{ email = "other$stamp@example.test"; password = $pw }).accessToken
+   $XT = (Call POST "/api/v1/auth/sessions" $null @{ email = "outsider$stamp@example.test"; password = $pw }).accessToken
+   $P = (Call POST "/api/v1/projects" $LT @{ name = "Presence check" } (NewKey)).id
+   foreach ($n in "member", "other") {
+     Call POST "/api/v1/projects/$P/members" $LT @{ email = "$n$stamp@example.test"; roleKey = "member" } (NewKey) | Out-Null
+   }
+   $M = (Call POST "/api/v1/projects/$P/meetings" $LT @{ title = "Presence meeting"; startsAt = [DateTime]::UtcNow.ToString("o") } (NewKey)).id
+   Call PATCH "/api/v1/meetings/$M" $LT @{ status = "in_progress" } | Format-List status
+   $notice = (Call GET "/api/v1/meetings/$M/consent-notice" $MT).version
+   $memberPart = Call PUT "/api/v1/meetings/$M/participants/me" $MT @{ conferenceApp = "zoom" }
+   $otherPart = Call PUT "/api/v1/meetings/$M/participants/me" $OT @{ conferenceApp = "zoom" }
+   Call POST "/api/v1/participants/$($memberPart.id)/consents" $MT @{ decision = "granted"; noticeVersion = $notice } (NewKey) | Format-List decision
+   $Beat = "/api/v1/meetings/$M/participants/me/recording-presence"
+   ```
+
+   **Expect:** `status : in_progress` and `decision : granted`. The leader (the project owner) and the member have a token, `other` has joined without consent (pending), and `outsider` is not in the project.
+
+3. **Send heartbeats and read them as the leader.**
+
+   ```powershell
+   Show
+   Call PUT $Beat $MT @{ status = "recording"; pauseReason = $null; muteMode = "default"; chunksSaved = 6; chunksUploaded = 4; chunksWaiting = 2 } | Format-List
+   Show
+   foreach ($reason in "mute_detected", "mute_unavailable", "manual", "device_interrupted", "permission_lost") {
+     Call PUT $Beat $MT @{ status = "paused"; pauseReason = $reason; muteMode = "default"; chunksSaved = 7; chunksUploaded = 5; chunksWaiting = 2 } | Format-List status, pauseReason
+     Show
+   }
+   Call PUT $Beat $MT @{ status = "idle"; pauseReason = $null; muteMode = "strict"; chunksSaved = 7; chunksUploaded = 7; chunksWaiting = 0 } | Format-List status, muteMode
+   ```
+
+   **Expect:** the first `Show` lists two participants with an empty `presence` (never reported). After the recording report the reply shows `status : recording`, `pauseReason` empty, the three counts and a `lastHeartbeatAt` close to now, and `Show` lists `recording` for the member and nothing for `other`. Each paused call replies with the same reason you sent, and `Show` after it lists `paused` and that reason. The idle call replies `status : idle`, `muteMode : strict`.
+
+   Malformed reports:
+
+   ```powershell
+   Call PUT $Beat $MT @{ status = "paused"; pauseReason = $null; muteMode = "default"; chunksSaved = 1; chunksUploaded = 1; chunksWaiting = 0 }
+   Call PUT $Beat $MT @{ status = "recording"; pauseReason = $null; muteMode = "default"; chunksSaved = 1; chunksUploaded = 1; chunksWaiting = 0; buttonText = "Unmute" }
+   Call PUT $Beat $MT '{"status":'
+   ```
+
+   **Expect:** each prints `HTTP 400` with `"code":"invalid_input"`, and `Show` is unchanged.
+
+4. **No signal after 20 seconds.**
+
+   ```powershell
+   Call PUT $Beat $MT @{ status = "recording"; pauseReason = $null; muteMode = "default"; chunksSaved = 8; chunksUploaded = 8; chunksWaiting = 0 } | Out-Null
+   Show
+   Start-Sleep -Seconds 21
+   Show
+   Call PUT $Beat $MT @{ status = "recording"; pauseReason = $null; muteMode = "default"; chunksSaved = 9; chunksUploaded = 9; chunksWaiting = 0 } | Out-Null
+   Show
+   ```
+
+   **Expect:** the first `Show` lists `recording` (8, 8, 0). After 21 seconds the member's presence is `no_signal`, with empty `pauseReason`, the same counts (8, 8, 0) and the old `lastHeartbeatAt`. After the new report it is `recording` (9, 9, 0) with a new time.
+
+5. **Negative cases.**
+
+   ```powershell
+   $idle = @{ status = "idle"; pauseReason = $null; muteMode = "default"; chunksSaved = 0; chunksUploaded = 0; chunksWaiting = 0 }
+   Call PUT $Beat $OT $idle
+   Call PUT $Beat $LT $idle
+   Call PUT $Beat $XT $idle
+   Call PUT $Beat $null $idle
+   Call PUT $Beat $MT (@{ participantId = $otherPart.id } + $idle)
+   Call GET "/api/v1/meetings/$M/participants" $MT
+   Call GET "/api/v1/meetings/$M/participants" $XT
+   (Call GET "/api/v1/meetings/$M/participants/me" $MT).participant.recorderPresence | Format-List status
+   (Call GET "/api/v1/meetings/$M/participants/me" $OT).participant | Format-List consentState, recorderPresence
+   Call PATCH "/api/v1/meetings/$M" $LT @{ status = "ended" } | Format-List status
+   Call PUT $Beat $MT $idle
+   ```
+
+   **Expect**, in order: `HTTP 403 ... recording_consent_required` (`other` has not granted consent), `HTTP 404 ... participant_not_found` (the leader never joined), `HTTP 404 ... meeting_not_found` (the outsider), `HTTP 401` (no token), `HTTP 400 ... invalid_input` (a member cannot name another participant, and the route has no such field), `HTTP 403 ... forbidden` (a member cannot list the others), `HTTP 404 ... meeting_not_found` (the outsider cannot list), `status : recording` (a member reads their own presence), `consentState : pending` with empty `recorderPresence` (`other` reads only their own), `status : ended`, and `HTTP 409 ... meeting_not_live`.
+
+6. **Desktop.** This step watches from PowerShell. The leader panel from Task 3.8 can replace the watcher ([Leader live status panel](#leader-live-status-panel-task-38)). In window 2, create a fresh meeting that nobody has joined, and start the watcher:
+
+   ```powershell
+   $M = (Call POST "/api/v1/projects/$P/meetings" $LT @{ title = "Desktop presence"; startsAt = [DateTime]::UtcNow.ToString("o") } (NewKey)).id
+   Call PATCH "/api/v1/meetings/$M" $LT @{ status = "in_progress" } | Format-List status
+   "member email: member$stamp@example.test   password: $pw"
+   while ($true) { Clear-Host; Get-Date -Format T; Show; Start-Sleep -Seconds 2 }
+   ```
+
+   In window 3, build and start the member's desktop with its own profile. Start `other` the same way in window 4 with `$env:TRACEMATE_EXTENSION_PORT = "47616"` and a new profile when you want two participants. These commands follow the [two-laptop setup](development/TWO_LAPTOP_ACCEPTANCE.md).
+
+   ```powershell
+   $env:POSTGRES_PORT = "5433"
+   npm run build -w @tracemate/desktop
+   $profile = Join-Path $env:TEMP ("TraceMate-Presence-" + [guid]::NewGuid())
+   Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
+   $env:TRACEMATE_API_URL = "http://127.0.0.1:3000"
+   $env:TRACEMATE_RECORDER_CHUNK_MS = "5000"
+   $env:TRACEMATE_RECORDER_MUTE_MODE = "default"
+   $env:TRACEMATE_RECORDING_DIAGNOSTICS = "1"
+   Start-Process .\node_modules\electron\dist\electron.exe -NoNewWindow -ArgumentList '.\apps\desktop', ('"--user-data-dir={0}"' -f $profile)
+   ```
+
+   In the app, sign in with the member email and password printed above, open **Presence check**, select **Join** on **Desktop presence**, choose an app, select **Agree and join**, select **Enable microphone**, choose your microphone and select **Start recording**. Watch window 2 after each action:
+
+   | Action in the desktop                                                      | Expect in the watcher (within about 5 s, usually at once)                                        |
+   | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+   | Enable microphone                                                          | `idle`, `muteMode` default, counts 0                                                             |
+   | Start recording and speak                                                  | `recording`, `saved` rises every 5 s. `waiting` rises too because this API has no audio storage  |
+   | Pause                                                                      | **Paused · By participant** (Task 3.9; Task 3.8 showed Paused alone)                             |
+   | Resume                                                                     | `recording`, no reason                                                                           |
+   | In window 5: `& $control console mute` (see below), with recording running | `paused`, `pauseReason` mute_detected, within about a second                                     |
+   | `& $control console unmute`                                                | `recording` again once the app resumes                                                           |
+   | Stop recording                                                             | `idle` at once, then `no_signal` about 20 s later (reporting stops on Stop, so this is expected) |
+
+   The mute helper for window 5 compiles from the repository:
+
+   ```powershell
+   $control = Join-Path $env:TEMP "windows-input-mute.exe"
+   & "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe" -nologo "-out:$control" apps\desktop\tests\native\windows-input-mute.cs
+   ```
+
+   You can also mute the microphone in **Settings → System → Sound → Input** or the classic **Recording** device properties. Unmute before continuing. Window 3 prints the app's log. `[presence]` lines appear for failures, and for each successful report because `TRACEMATE_RECORDING_DIAGNOSTICS=1` is set. They show no token, device name or button text.
+
+   **Connection loss.** Wi-Fi does not affect an API on the same laptop (`127.0.0.1`), so stop the API (Ctrl+C in window 1) for 30 seconds while recording, then start it again with `npm run dev:api`. With the API on a leader's laptop, disable Wi-Fi on the member's laptop for 30 seconds instead. **Expect, and this is existing behavior from [ADR 024](decisions/024-recording-lifecycle.md), not from presence:** the app shows Reconnecting and then stops recording with the message that consent could not be verified, because recording authorization is rechecked every second and cannot be renewed for longer than about 2.5 seconds. Chunks saved so far stay in the folder (**Open folder**), and nothing new is saved. The watcher shows `no_signal` once the last report is 20 seconds old. After the API or Wi-Fi returns, select **Enable microphone** and **Start recording** again and the watcher shows `idle` then `recording`. The automated recorder test, not this step, shows that a failing report alone never stops recording.
+
+7. **Cleanup.** Stop the API (Ctrl+C in window 1) and the watcher (Ctrl+C in window 2), close the desktop windows, then remove the test database and profile.
+
+   ```powershell
+   docker exec tracemate-postgres-1 psql -U tracemate -d postgres -c "DROP DATABASE tracemate_presence WITH (FORCE)"
+   Remove-Item -Recurse -Force $profile
+   ```
+
+   Nothing else changed. `npm run infra:down` stops PostgreSQL and Redis if you want them off.
+
+Record the Windows version, microphone, commit and each result. **Not run or not reported:** the connection-loss check in step 6, the same steps on macOS, two laptops, a screen reader and hosted CI. The [Electron visual verification](design/VISUAL_VERIFICATION.md) does not apply, because no renderer screen changed.
+
+## Leader live status panel (Task 3.8)
+
+[ADR 029](decisions/029-leader-live-status.md) records the design. Status: **implemented. Checked by automated tests and by one run of the built app on one Windows laptop against synthetic heartbeats. Not verified** with a second real recorder, two laptops, macOS, a screen reader or hosted CI.
+
+### Automated checks
+
+| File                                                                                                                                       | Tests         | Covers                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| ------------------------------------------------------------------------------------------------------------------------------------------ | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| [live-status-poller.test.ts](../apps/desktop/tests/live-status-poller.test.ts)                                                             | 24            | Fake timers: loading at once, then rows and a read every 5 s from the previous start, one request in flight, a slow cycle delays the next, 3 s timeout aborts the request, stale on network, timeout, 429, 500, 503 and an unreadable body with one log line per class and recovery, stop on 401 (ends the sign-in), 403, 404, 409, an ended meeting, sign-out and unwatch, 123 participants over three pages, a failed later page keeps the old rows, a repeating cursor, the server status passed through, no token or user ID in snapshots or logs. |
+| [live-status-model.test.ts](../apps/desktop/tests/live-status-model.test.ts)                                                               | 37            | Row mapping for recording, idle, No signal with last known counts, paused with each of the five reasons (kept in the model), null presence as Not reported yet, all four consent states, sorting, summary counts and the heartbeat-based waiting total, role gating, report age that never contradicts the server, and the strict participant validator.                                                                                                                                                                                               |
+| [live-status-panel.test.tsx](../apps/desktop/tests/live-status-panel.test.tsx)                                                             | 27            | Every column, Paused without its reason for each of the five reasons, summary above the table, the No signal tooltip and legend, a 24-row table in a labelled focusable region with one live region, stale with the last update time, each stopped state, the 403 role message, the Live status button for owner and leader only, watch and unwatch, the sign-out path, logical CSS.                                                                                                                                                                   |
+| [live-status-ipc.test.ts](../apps/desktop/tests/live-status-ipc.test.ts)                                                                   | 5             | Watch takes exactly one meeting UUID, unwatch takes none, an untrusted sender, a subframe and a null frame are refused before the poller runs, rows reach trusted windows only, the preload passes the snapshot without the IPC event.                                                                                                                                                                                                                                                                                                                 |
+| [upload-status-panel.test.tsx](../apps/desktop/tests/upload-status-panel.test.tsx)                                                         | +13           | Every reason code has what happened and a next step with no numbers, next steps for offline, signed out, withdrawn, timing, session conflict, missing consent reference and missing files, a stall, All uploaded, the last upload and next try times outside the live regions, None yet, and the renderer-visible fields.                                                                                                                                                                                                                              |
+| [upload-journal.test.ts](../apps/desktop/tests/upload-journal.test.ts)                                                                     | +1            | `lastUploadedAt` is the latest receipt time.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| [meetings](../apps/api/tests/meetings.integration.ts) and [presence](../apps/api/tests/presence.integration.ts) suites (`npm run test:db`) | +4 assertions | The participant list, the join response and own attendance carry the account display name, across both pages of a 51-participant list.                                                                                                                                                                                                                                                                                                                                                                                                                 |
+
+Changed assertions, all for intentional behavior: `displayName` was added to three participant fixtures, `lastUploadedAt` and the two live status channels were added to the exact-field and channel allow-lists, an idle queue with every chunk uploaded now shows All uploaded instead of nothing, and the not-uploaded count now shows at zero. No assertion was weakened.
+
+### Local verification instead of CI
+
+Run on 2026-12-11 on Windows 11 Home (build 10.0.26200.9974) with Node 24. `npm run lint`, `npm run format:check`, `npm run typecheck`, `npm test` (79 files, 1,419 passed, 3 skipped) and `npm run build` passed. In the first full run the existing FFmpeg FLAC test in `packages/shared` timed out at 5.2 s while the machine was busy. It passed alone and in the clean full rerun. `npm run test:db` against the local PostgreSQL 17 container: `database`, `projects`, `meetings` and `presence` passed (84 tests). `recordings.integration.ts` (19 tests) failed at setup with "Audio storage requires a private directory", the Windows limitation recorded under [Recorder presence](#recorder-presence-task-33), so it was not exercised. A second `npm run test:db`, started straight after the full test and build run, timed out in 24 tests across all five files (5 s test and 10 s hook limits, no assertion failures). The four suites passed again on their own (84 tests). Hosted CI did not run.
+
+### Manual Windows steps
+
+Written for Windows PowerShell 5.1. They reuse the [recorder presence](#recorder-presence-task-33) setup. The `leader` account there is the project owner, which may open the panel. Open each new PowerShell window in the repository root.
+
+1. **Setup.** Run steps 1 and 2 of [Recorder presence](#recorder-presence-task-33) (API, accounts, project, live meeting, member grant). Then run the first block of its step 6 in window 2 to create **Desktop presence**, but skip the `while` watcher: the panel replaces it.
+2. **Leader app.** In window 3, start a desktop with its own profile and sign in with `leader$stamp@example.test` and `$pw`:
+
+   ```powershell
+   npm run build -w @tracemate/desktop
+   $leaderProfile = Join-Path $env:TEMP ("TraceMate-Leader-" + [guid]::NewGuid())
+   Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
+   $env:TRACEMATE_API_URL = "http://127.0.0.1:3000"
+   $env:TRACEMATE_EXTENSION_PORT = "47617"
+   Start-Process .\node_modules\electron\dist\electron.exe -NoNewWindow -ArgumentList '.\apps\desktop', ('"--user-data-dir={0}"' -f $leaderProfile)
+   ```
+
+   Open **Presence check**. **Expect:** **Desktop presence** shows **Join** and **Live status**. Select **Live status**. **Expect:** "Nobody has joined this meeting yet" until someone joins.
+
+3. **Member app.** Start the member's desktop in window 4 exactly as in step 6 of [Recorder presence](#recorder-presence-task-33), join **Desktop presence** and grant consent. To show a joined participant who has not recorded, join `other` from window 2 with `Call PUT "/api/v1/meetings/$M/participants/me" $OT @{ conferenceApp = "teams" }`. With no second app, step 3 and step 4 of Recorder presence send the same reports from PowerShell.
+
+4. **Watch the panel** at 1280 × 720 or larger after each action in the member app:
+
+   | Action                                                                             | Expect in the leader's Live status (within about 5 s)                                                                                                                        |
+   | ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+   | Member joined and granted, nothing enabled; `other` joined                         | `member` and `other`: **Not reported yet**, counts —, Last report Never. Consent Granted and Pending                                                                         |
+   | Enable microphone                                                                  | `member`: **Idle**, mute mode Default, 0 / 0 / 0                                                                                                                             |
+   | Start recording and speak                                                          | **Recording**, saved rises every 5 s. Waiting rises too, because the Windows API has no audio storage                                                                        |
+   | Pause                                                                              | **Paused**, no reason text (Task 3.9)                                                                                                                                        |
+   | Resume                                                                             | **Recording**                                                                                                                                                                |
+   | System mute (`& $control console mute`, see Recorder presence step 6), then unmute | **Paused · Muted** (Task 3.9), then **Recording**                                                                                                                            |
+   | Stop recording                                                                     | **Idle** at once, then **No signal** about 20 s later with the counts marked (last known), and the tooltip "No report in 20 s"                                               |
+   | Start again, then close the member app                                             | **No signal** about 20 s after closing                                                                                                                                       |
+   | Stop the API for 30 s (Ctrl+C in window 1), then `npm run dev:api`                 | The panel keeps the rows and says "Cannot reach the server. Showing what was known at …" with **Last updated … (stale)**, then **Updated …** within 5 s of the API returning |
+   | `Call PATCH "/api/v1/meetings/$M" $LT @{ status = "ended" }`                       | "This meeting has ended. Live status has stopped updating." and no further participant reads in the API log                                                                  |
+
+   The summary line counts each state and shows **Waiting uploads across reporting laptops** with "From the latest heartbeats, not a final count".
+
+5. **Member cannot see it.** Start a new live meeting from window 2 (the first block of Recorder presence step 6 again). In the leader app, select **Sign out** and sign in as `member$stamp@example.test`. **Expect:** the live meeting shows **Join** and no **Live status**.
+6. **Upload counts moving.** Uploaded counts rise only against an API with audio storage, which the Windows dev API does not have. Run steps 3 and 4 against the [leader-hosted deployment](development/DEPLOYMENT.md) or the [two-laptop setup](development/TWO_LAPTOP_ACCEPTANCE.md). **Expect:** uploaded rises with saved. Disabling Wi-Fi on the member laptop makes waiting rise (and the member's own panel show **Offline** with a next step), and the counts drain after it returns. The member's upload panel shows **All uploaded** once waiting is 0.
+7. **Cleanup.** Step 7 of [Recorder presence](#recorder-presence-task-33), and also `Remove-Item -Recurse -Force $leaderProfile`.
+
+### What ran on 2026-12-11
+
+On one Windows 11 Home laptop (build 10.0.26200.9974), the author ran the built app (`npm run build`) against the branch API on port 3100 and the local PostgreSQL container. A Node script, kept outside the repository, did the work of steps 1 to 3 through the same API routes: an owner, a leader, a member and 23 synthetic participants (one with an Arabic name), every consent state, and heartbeats every 5 seconds with recording, paused (manual and mute detected) and idle. Two participants stopped reporting to reach No signal, and five never reported. The leader app was driven through a local DevTools port. Results:
+
+| Check                                                               | Result                                                                                                                                                                         |
+| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Leader sees **Live status** on the live meeting                     | Pass (one button)                                                                                                                                                              |
+| 23 rows with names, consent, app, mute mode, counts and last report | Pass. Recording, Paused, Idle, No signal "(last known)", Not reported yet "Never". The summary read 6 recording, 6 paused, 4 idle, 2 no signal, 5 not reported yet, waiting 54 |
+| Paused shows no reason                                              | Pass                                                                                                                                                                           |
+| 1280 × 720 (emulated content viewport)                              | All seven columns fit with no sideways scroll                                                                                                                                  |
+| Default 900 × 640 window (887 × 578 content at 125 % scale)         | The last column scrolls inside the table region, which takes keyboard focus with a visible ring                                                                                |
+| API stopped                                                         | Pass: rows kept, "Cannot reach the server. Showing what was known at …", "(stale)". One `[live-status]` log line, `network`, no token                                          |
+| API restarted                                                       | Pass: Updated within one cycle                                                                                                                                                 |
+| Meeting ended by the owner                                          | Pass: ended message. The API log shows one meeting read after the end and no further participant reads                                                                         |
+| Member on a live meeting                                            | Pass: Join, no Live status                                                                                                                                                     |
+
+**Not run:** a second app instance recording with a real microphone, system mute and Stop from a real recorder, closing a real member app, upload counts moving and going offline (step 6, needs audio storage), the member's richer upload panel in the running app (covered by automated tests only), 200 % zoom, a screen reader, two laptops, macOS and hosted CI.
+
+### Pause reasons (Task 3.9)
+
+[ADR 029](decisions/029-leader-live-status.md#pause-reason-task-39) records the labels. Status: **implemented. Checked by automated tests and by one Windows run with a real recorder. Not verified** for a microphone unplug, two laptops, macOS, a real screen reader or hosted CI.
+
+**Automated.** [live-status-model.test.ts](../apps/desktop/tests/live-status-model.test.ts) (37 to 52) covers the label, summary word and hint for every `PauseReason`, that the words cover exactly the contract values, that "Muted" names no app or device, the `permission_lost` wording for `authorization_unavailable`, the Other reason fallback, a stale reason dropped from recording, idle and No signal rows, an unknown code mapped to `other`, the ordered breakdown without empty reasons, a validator that accepts a well-formed unknown code and still rejects a malformed one. [live-status-panel.test.tsx](../apps/desktop/tests/live-status-panel.test.tsx) (27 to 37) renders "Paused · <reason>" with its hint for each reason and never the code, no reason next to Recording, Idle or No signal even when one is present, `RecorderStatus` ignoring a reason for every other status, Paused alone with no reason, an unknown code as Other reason and the summary "3 paused (2 muted, 1 by participant)". Replaced: the Task 3.8 test that each reason is **not** rendered, because Task 3.9 renders it; the validator test that rejected the unknown code `nap` now rejects a malformed code, because a newer API must not turn the panel stale.
+
+**Local checks.** On 2026-12-11 on the same laptop with Node 24, `npm run lint`, `npm run format:check`, `npm run typecheck`, `npm test` (79 files, 1,444 passed, 3 skipped) and `npm run build` passed. `npm run test:db` was not run: no API, database, contract or shared package code changed. Hosted CI did not run.
+
+**Manual steps.** Use steps 1 to 4 of the panel section above with a real member app on the same laptop. For Strict, start the member app with `$env:TRACEMATE_RECORDER_MUTE_MODE = "strict"` and select the named microphone, not **System default**.
+
+| Action in the member app                                  | Expect in the leader's panel                                                                         |
+| --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| Pause, then Resume                                        | **Paused · By participant**, then **Recording** with no reason                                       |
+| Windows input mute on the default microphone, then unmute | **Paused · Muted**, then **Recording**                                                               |
+| Strict, named microphone, Start recording                 | **Paused · Mute status unknown**                                                                     |
+| Unplug a USB or headset microphone while recording        | **Idle**, then **No signal** (today's desktop ends the session; it never sends `device_interrupted`) |
+| Pause, then close the member app                          | **Paused · By participant**, then **No signal** with no reason about 20 s later                      |
+| Stop recording while paused in Strict                     | **Idle** with no reason                                                                              |
+
+**What ran on 2026-12-11.** Windows 11 Home, build 10.0.26200.9974, built app against the branch API on port 3100 and the local PostgreSQL container. The member app recorded from the laptop's built-in Microphone Array (Realtek(R) Audio) and was driven through its DevTools port. Windows input mute was set and cleared on the default capture device through the Core Audio endpoint API and restored to unmuted afterwards. The leader app showed the panel. Recorded audio stayed in a throwaway profile that was deleted after the run.
+
+| Check                                                                                             | Result                                                                                                                                                                               |
+| ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Pause                                                                                             | Pass: **Paused · By participant** within one poll; summary "3 by participant"                                                                                                        |
+| Resume                                                                                            | Pass: **Recording**, no reason                                                                                                                                                       |
+| Windows input mute                                                                                | Pass: member "Smart Mute detected a muted microphone."; leader **Paused · Muted**                                                                                                    |
+| Unmute                                                                                            | Pass: automatic resume; leader **Recording**, no reason                                                                                                                              |
+| Pause, then the member app killed                                                                 | Pass: **Paused · By participant** until the last report aged, then **No signal**, "(last known)", no reason                                                                          |
+| Strict with the named microphone                                                                  | Pass: member notice "Windows microphone cannot be read. Select System default…"; leader **Paused · Mute status unknown**, Mute mode Strict                                           |
+| Stop while paused                                                                                 | Pass: **Idle**, no reason                                                                                                                                                            |
+| Every reason at once, 24 rows, 1280 × 720 (emulated)                                              | Pass with synthetic heartbeats for the other 23 rows: all five labels, the long permission label wraps in two lines, no sideways scroll, legend lists only the reasons shown         |
+| Unplug a microphone                                                                               | **Not run**: the laptop has only a built-in microphone array. From the code, a lost device ends the session, so expect Idle then No signal                                           |
+| Windows "Let desktop apps access your microphone" set to off while recording, restored after 12 s | **No effect**: recording continued and the server saw no change. Windows appears to apply it only to new streams. Not a substitute for an unplug                                     |
+| One consent check reset (ECONNRESET) by a local proxy, five times                                 | Server stored **paused · permission_lost** for 100 to 200 ms on 2 of 5 (read every 100 ms), member "Reconnecting", then Recording. The leader's 5 s poll never landed in that window |
+| Consent check left unanswered by the proxy                                                        | Member **Recording interrupted** within about 3 s ("authorization check expired"); leader **Recording**, then **No signal**, never a reason                                          |
+| 200 % zoom of a 1280 × 720 window (640 × 360 CSS at scale 2)                                      | Pass: no page-level sideways scroll; reasons wrap in the cell (the longest on five lines); the other columns scroll inside the focusable table region                                |
+| Accessibility tree (Chrome DevTools Protocol, not a screen reader)                                | Pass: each paused cell exposes its visible text, for example "Paused · Muted", and the hint as its description; legend terms are named "Paused · Muted" and so on                    |
+
+The proxy steps forward the member app through a local Node proxy, kept outside the repository, on port 3101. **Finding:** from today's desktop, `permission_lost` lasts only while one consent check is retried (well under a second), and a longer outage stops recording, so a leader will rarely see **Paused · Recording permission lost or can’t be verified**; they see No signal instead. The label is still correct when it does appear.
+
+**Not run:** a microphone unplug and `device_interrupted` from a real recorder (shown only from synthetic heartbeats), `permission_lost` on the leader's panel from a real recorder (only on the server), a real screen reader, the two-laptop run, macOS and hosted CI. Uploaded stayed 0 because the Windows dev API has no audio storage, which Task 3.9 does not touch.
+
+## Processing jobs and Finalize (Task 3.2)
+
+[ADR 030](decisions/030-processing-jobs.md) records the design. Status: **part 1 implemented. Verified by automated tests and by the PowerShell steps below on one Windows laptop.** Not verified: any worker (none exists yet), a desktop that seals a manifest (the desktop did not call the sealing route then; see [Desktop manifest sealing](#desktop-manifest-sealing-unassigned)), two laptops, macOS and hosted CI. Part 2 (worker API, leases, reruns) is covered by [its own section](#private-worker-api-leases-and-reruns-task-32-part-2). Part 3 (the checked audio read) is covered by [its own section](#checked-audio-read-task-32-part-3).
+
+### Automated checks
+
+| File                                                                                                            | Tests | Covers                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| --------------------------------------------------------------------------------------------------------------- | ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [processing.integration.ts](../apps/api/tests/processing.integration.ts) (`test:db`)                            | 32    | Live HTTP on disposable PostgreSQL with seeded sessions and receipts: sealing (replay, conflict, count below the receipts, owner only, quarantine on withdrawal with nothing else changed), coverage (roles, missing, incomplete, complete, eligibility only after the end, declined, pending and withdrawn excluded and not named, gaps do not block, empty sealed session), Finalize (role matrix, key required, frozen snapshot and public shape, replay, new key 409, body refused, concurrent requests, not ended, 409 lists, nobody expected, withdrawn before excluded, withdrawal after freeze, a withdrawal racing the freeze, chunk after freeze, lock timeout 503 with Retry-After), job reads (member, outsider, other project, progress, failure, no internal field, latest), database guards (immutability, no job without a chunk, identity, one active job, bounded states and errors). |
+| [processing.test.ts](../apps/api/tests/processing.test.ts)                                                      | 21    | Missing sequence ranges, the sealing body validation (ordered gaps of both kinds, clock samples), the capability roles, retryable lock errors and that the public job never carries internal fields.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| [database.integration.ts](../apps/api/tests/database.integration.ts) (`test:db`)                                | +1    | Upgrade from the 0006 schema: an existing account is unchanged, the three new tables exist and the widened status check allows `finalized`. The migration count assertions moved from 7 to 8.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| [openapi.test.ts](../apps/api/tests/openapi.test.ts) and [projects.test.ts](../apps/api/tests/projects.test.ts) | 0     | The six operations are marked implemented, and the capability matrix gained the three new capabilities.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+
+Three existing tests changed with intentional behavior, and no assertion was weakened. The migration counts in `projects.integration.ts` moved from 7 to 8. The test "adopts a populated pre-binding Task 2.5 volume" in `recordings.integration.ts` inserted its legacy session with the current Drizzle table, which now also lists the manifest columns that exist only after migration 0007. It now inserts that row with SQL that names only the columns present at schema 0005, so it still tests the same upgrade. The capability matrix test gained the three capabilities.
+
+### Local verification instead of CI
+
+`npm run test:db` runs one file at a time since Task 3.2 part 1 (`fileParallelism: false` in `vitest.database.config.ts`). With the six files in parallel in the Linux container at default timeouts, three tests of the suites exceeded their 5-second timeouts on the verification laptop, with a different set on each run, including existing tests. Sequentially, at default timeouts, all 136 tests passed in three runs (two with the CLI flag, one with the committed config): 248 s, 233 s and 250 s. The slowest files were `processing` (about 75 to 79 s), `recordings` (45 to 50 s) and `projects` (35 to 40 s). Clean `origin/dev` (5 files, 103 tests) passed in 147 s and 138 s the same way. Total time is longer than a parallel run would be, in return for stable default timeouts.
+
+Run on Windows 11 with Node 24 and PostgreSQL 17 in Docker on host port 5433. `npm run lint`, `npm run format:check`, `npm run typecheck` and `npm run build` passed. `npm test` passed (80 files, 1,465 tests passed, 3 skipped). On Windows, `database`, `projects`, `presence` and `processing` passed natively, and `meetings` passed with a 60-second timeout. At the default 5-second timeout its test "enforces all meeting roles" times out on this laptop, as an earlier task already recorded. `recordings.integration.ts` cannot start on Windows (its audio storage needs POSIX file ownership and FFmpeg). The full `test:db` ran in a Linux container (the API image with Node 24 and FFmpeg, `npm ci` inside, PostgreSQL on the host) as described above. Hosted CI has not run.
+
+### Manual Windows steps
+
+Written for PowerShell. Steps 1 to 8 ran as written on 2026-12-11 on one Windows laptop with Docker Desktop. They use a throwaway API container built from this branch, because the audio storage the seed script needs cannot run natively on Windows. Open the PowerShell window in the repository root. The Compose PostgreSQL from `npm run infra:up` (container `tracemate-postgres-1`, host port 5433) must be running.
+
+1. **Build and start a throwaway API.** It uses its own database and a memory-backed audio folder, so cleanup removes nothing else.
+
+   ```powershell
+   npm run build:packages
+   docker build -f apps/api/Dockerfile -t tracemate-api:pr1-check .
+   docker exec tracemate-postgres-1 psql -U tracemate -d postgres -c "CREATE DATABASE tracemate_pr1_check"
+   $secret = [guid]::NewGuid().ToString("N") + [guid]::NewGuid().ToString("N")
+   docker run -d --rm --name tm-pr1-api -p 127.0.0.1:3300:3000 --tmpfs "/var/lib/tracemate/audio:uid=1000,gid=1000,mode=700" -e NODE_ENV=production -e API_HOST=0.0.0.0 -e API_PORT=3000 -e "DATABASE_URL=postgresql://tracemate:tracemate_local@host.docker.internal:5433/tracemate_pr1_check" -e API_AUDIO_STORAGE_DIRECTORY=/var/lib/tracemate/audio -e "JWT_SECRET=$secret" tracemate-api:pr1-check sh -c "node dist/db/migrate-cli.js && node dist/index.js"
+   Start-Sleep -Seconds 8
+   Invoke-RestMethod http://127.0.0.1:3300/api/v1/health
+   docker exec tracemate-postgres-1 psql -U tracemate -d tracemate_pr1_check -c "select count(*) as migrations from drizzle.__drizzle_migrations" -c "\dt"
+   ```
+
+   **Expect:** health shows `status : ok`, the migration count is 8, and the table list includes `processing_jobs`, `job_inputs` and `job_input_sessions`.
+
+2. **Helpers and seed.** The seed script creates two disposable accounts, a project, one ended meeting and one 600 ms synthetic tone per participant, uploads three chunks for each and seals both manifests. It prints tokens for those accounts only.
+
+   ```powershell
+   $Api = "http://127.0.0.1:3300"
+   function Call($Method, $Path, $Token, $Body, $Key) {
+     $headers = @{}
+     if ($Token) { $headers["Authorization"] = "Bearer $Token" }
+     if ($Key) { $headers["Idempotency-Key"] = $Key }
+     $request = @{ Method = $Method; Uri = "$Api$Path"; Headers = $headers }
+     if ($null -ne $Body) {
+       if ($Body -is [string]) { $request.Body = $Body } else { $request.Body = ($Body | ConvertTo-Json -Compress -Depth 8) }
+       $request.ContentType = "application/json"
+     }
+     try { Invoke-RestMethod @request }
+     catch {
+       $status = [int]$_.Exception.Response.StatusCode
+       Write-Host "HTTP $status $($_.ErrorDetails.Message)" -ForegroundColor Yellow
+     }
+   }
+   function NewKey { [guid]::NewGuid().ToString() }
+   $seed = node scripts/dev/seed-meeting.mjs --api $Api | ConvertFrom-Json
+   $M = $seed.meetingId; $LT = $seed.leaderToken; $MT = $seed.memberToken
+   ```
+
+   **Expect:** no error, and `$seed.sealed` is `both participants`.
+
+3. **Coverage.**
+
+   ```powershell
+   $cov = Call GET "/api/v1/meetings/$M/recording-coverage" $LT
+   $cov | ConvertTo-Json -Depth 8
+   ```
+
+   **Expect:** two expected participants, each `complete` with `receivedChunkCount` 3 and `expectedChunkCount` 3, `uploadReady` true, `meetingStatus` `ended` and `eligibleForFinalization` true.
+
+4. **A member cannot finalize, and a key is required.**
+
+   ```powershell
+   Call POST "/api/v1/meetings/$M/processing-jobs" $MT "{}" (NewKey)
+   Call GET "/api/v1/meetings/$M/recording-coverage" $MT
+   Call POST "/api/v1/meetings/$M/processing-jobs" $LT "{}" $null
+   ```
+
+   **Expect:** HTTP 403 `forbidden` twice, then HTTP 400 `invalid_input` about the Idempotency-Key header.
+
+5. **Finalize, replay and a second request.**
+
+   ```powershell
+   $key = NewKey
+   $job = Call POST "/api/v1/meetings/$M/processing-jobs" $LT "{}" $key
+   $job | ConvertTo-Json -Depth 8
+   $again = Call POST "/api/v1/meetings/$M/processing-jobs" $LT "{}" $key
+   "same job on replay: $($again.id -eq $job.id)"
+   Call POST "/api/v1/meetings/$M/processing-jobs" $LT "{}" (NewKey)
+   ```
+
+   **Expect:** a job with `status` `queued`, `inputCoverage` `complete`, `omissions` empty, `progressPercent` 0 and `failure` null, and no participant, lease or checkpoint field. The replay prints `same job on replay: True`. The second key prints HTTP 409 `processing_already_requested`.
+
+6. **Read the job.**
+
+   ```powershell
+   (Call GET "/api/v1/processing-jobs/$($job.id)" $MT).status
+   (Call GET "/api/v1/meetings/$M/processing-jobs/latest" $MT).id -eq $job.id
+   ```
+
+   **Expect:** `queued`, then `True`. A meeting with no job returns HTTP 404 `processing_job_not_found`.
+
+7. **Withdraw after the freeze.** The member's audio is quarantined and the frozen job is unchanged.
+
+   ```powershell
+   $memberPart = (Call GET "/api/v1/meetings/$M/participants" $LT).items | Where-Object { $_.displayName -eq "seed-member" }
+   $notice = (Call GET "/api/v1/meetings/$M/consent-notice" $MT).version
+   Call POST "/api/v1/participants/$($memberPart.id)/consents" $MT @{ decision = "withdrawn"; noticeVersion = $notice } (NewKey) | Select-Object decision
+   $sid = ($cov.expectedParticipants | Where-Object { $_.participantId -eq $memberPart.id }).sessions[0].sessionId
+   (Call GET "/api/v1/recording-sessions/$sid" $MT).session.status
+   (Call GET "/api/v1/processing-jobs/$($job.id)" $LT) | ConvertTo-Json -Depth 8
+   ```
+
+   **Expect:** `decision` `withdrawn`, the session status `quarantined`, and the job still `queued` with `inputCoverage` `complete`.
+
+8. **A meeting that is not ready.** Seed a second meeting whose second manifest stays unsealed.
+
+   ```powershell
+   $seed2 = node scripts/dev/seed-meeting.mjs --api $Api --leave-unsealed | ConvertFrom-Json
+   $cov2 = Call GET "/api/v1/meetings/$($seed2.meetingId)/recording-coverage" $seed2.leaderToken
+   "uploadReady: $($cov2.uploadReady)  eligible: $($cov2.eligibleForFinalization)"
+   Call POST "/api/v1/meetings/$($seed2.meetingId)/processing-jobs" $seed2.leaderToken "{}" (NewKey)
+   ```
+
+   **Expect:** `uploadReady: False  eligible: False`, then HTTP 409 `recordings_incomplete` with a `coverage` list in which one participant is `incomplete` with `expectedChunkCount` null and the other is `complete`.
+
+9. **Clean up.** This stops only the container this guide started, drops only its database and removes only its image. The disposable accounts live in that database.
+
+   ```powershell
+   docker stop tm-pr1-api
+   docker exec tracemate-postgres-1 psql -U tracemate -d postgres -c "DROP DATABASE tracemate_pr1_check WITH (FORCE)"
+   docker rmi tracemate-api:pr1-check
+   ```
+
+   **Expect:** the container stops (it removes itself), the database is dropped and the image is removed. Nothing else changed.
+
+**Limits.** The lock-timeout 503 and the freeze race are covered by the automated suite, not by these steps. The steps use synthetic tones, not a microphone, and a worker does not exist yet, so the job stays `queued`.
+
+## Private worker API, leases and reruns (Task 3.2 part 2)
+
+[ADR 030](decisions/030-processing-jobs.md) and the [worker API contract](api/WORKER_API.md) record the design. Status: **part 2 implemented and verified against a development fake worker only.** Automated tests and the PowerShell steps below ran on one Windows laptop. Not verified: any real speech or extraction worker (none exists, so no transcription, extraction or summary ran), a worker in another container or on another host, two laptops, macOS and hosted CI (the Actions minutes limit has ended). The lease, attempt, progress-weight and checkpoint-size numbers and the rerun rules are proposals awaiting team approval. Part 3 (the checked audio read) is covered by [its own section](#checked-audio-read-task-32-part-3).
+
+### Automated checks
+
+| File                                                                                                                                                                        | Tests | Covers                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [processing-state.test.ts](../apps/api/tests/processing-state.test.ts)                                                                                                      | 18    | The pure state machine with a fake clock: stage order, progress weights (5, 45, 10, 25, 10, 5) and the cap of 99 until success, progress never decreasing, lease expiry requeueing with the next attempt, `max_attempts_exceeded` on the last attempt, every illegal transition, the stages a rerun carries for each mode, and the lease and heartbeat arithmetic.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| [worker-config.test.ts](../apps/api/tests/worker-config.test.ts)                                                                                                            | 14    | The listener settings: no token, a token under 32 characters or no database leaves the listener off with a named reason that never contains the token, the port and lease and attempt ranges, and a worker port equal to the public port.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| [worker-api.integration.ts](../apps/api/tests/worker-api.integration.ts) (`test:db`)                                                                                        | 45    | Live HTTP on disposable PostgreSQL with two real listeners and a fake clock. Authentication (missing, wrong and malformed token, a user's session token on the worker port, the worker token on the public port, no worker route on the public port and no public route on the worker port, no listener without a token). Claims and leases (exactly one of two concurrent claims wins, a repeated claim by the same worker ID, heartbeat, expiry requeueing with a new fencing token, a stale token refused even when the same name claims again, a late worker refused before any sweep, expiry found by a claim, `max_attempts_exceeded`, two sweeps at once, resume after an API restart). Stages, checkpoints and completion (a whole job with rising progress, repeated calls answered without harm, progress never decreasing, order and input checks, the 128 KiB checkpoint limit and the 1 MiB column limit, a worker-reported failure recorded once and never retried). Withdrawal during and after a job (recorded in the internal column only, also for a failed job). All three rerun modes with the fake worker script, the refusals (`rerun_requires_failed_job`, `rerun_requires_transcript`, `job_superseded`, `processing_active`, `rerun_blocked_by_withdrawal`), copying of the frozen inputs, one rerun per job, racing reruns, replay with the same key, the capability table, Finalize unable to start a rerun, a worker that dies and the next worker resuming, and attempts running out. Shutdown frees the audio lock after both listeners close (Linux only). |
+| [database.integration.ts](../apps/api/tests/database.integration.ts) (`test:db`)                                                                                            | +1    | Upgrade from the 0007 schema: an existing job is kept and the new columns take their defaults, and the lineage and superseded checks and the identity trigger hold. The migration count assertions moved from 8 to 9.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| [deploy.test.mjs](../scripts/deploy/deploy.test.mjs)                                                                                                                        | +7    | The generated worker token: 43 URL-safe characters that differ every time, blank in the template so `init` fills it in, added to an older file with nothing else changed, never replaced when set, every value kept when the script runs again on an existing file (including the database password and the tunnel settings), and a weak token reported while an absent or strong one is accepted.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| [openapi.test.ts](../apps/api/tests/openapi.test.ts), [projects.test.ts](../apps/api/tests/projects.test.ts) and [processing.test.ts](../apps/api/tests/processing.test.ts) | 0     | The rerun operation is marked implemented, the capability matrix gained `processing.rerun` for owner and leader, and the public job gained three nullable fields and still hides the lease epoch.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+
+Existing tests changed with intentional behavior, and no assertion was weakened. The key lists and exact job bodies in `processing.test.ts`, `openapi.test.ts` and `processing.integration.ts` gained `previousJobId`, `rerunMode` and `supersededAt`. The migration counts in `database.integration.ts` and `projects.integration.ts` moved from 8 to 9. The capability matrix gained `processing.rerun`.
+
+A mutation check showed that the fencing and lease tests can fail: with the fencing-token comparison and the live-lease check removed from the worker store, two tests failed, and the file was restored afterwards.
+
+### Local verification instead of CI
+
+Hosted CI did not run. `scripts/dev/` is not listed in `scripts/ci/changed-areas.mjs`, so a change there selects every CI job once Actions is available again.
+
+`npm run test:db` runs one file at a time in the Linux container (the API image with Node 24 and FFmpeg, `npm ci` inside, PostgreSQL 17 on host port 5433), at default timeouts. Three runs are on record:
+
+- **First run (code before the fixes below):** 177 of 182 passed, 5 failed. Three failures were defects in my tests: the two exact job bodies in `processing.integration.ts` lacked the three new nullable fields, and the shutdown test used the suite database, which holds seeded chunk receipts without files, so a new audio volume was refused with `ENOENT`. Both defects were fixed in the tests (the product behavior was right). The other two failures were timeouts at 5 seconds (`meetings` "enforces all meeting roles", `recordings` "checks the server cutoff", which also timed out its cleanup hook). They did not repeat in the next two runs.
+- **Second run (final code):** 181 of 182 passed. The one failure was a `pg` connection timeout in `presence.integration.ts` ("reports idle and each pause reason"), a file this task does not touch. That file then passed 13 of 13 twice on its own.
+- **Third run (final code):** all 182 passed in 272 s (7 files: `worker-api` 45, `projects` 49, `processing` 32, `recordings` 19, `meetings` 8, `presence` 13, `database` 16).
+
+The timeouts and the connection timeout are load on a single laptop running Docker, not a result of this change, but they are not proven to be unrelated, so a green hosted run is still needed.
+
+Run on Windows 11 with Node 24 and PostgreSQL 17 in Docker on host port 5433. On the final code, `npm run lint`, `npm run format:check`, `npm run typecheck` and `npm run build` passed, and `npm test` passed (82 files, 1,504 tests passed, 3 skipped). On Windows, `worker-api.integration.ts` ran natively (43 passed, 1 skipped: the shutdown test needs the POSIX audio directory) and `database.integration.ts` passed (16 tests). Everything else in `test:db`, including the shutdown test, ran only in the Linux container.
+
+### Manual Windows steps
+
+Written for Windows PowerShell 5.1 and run as written on 2026-12-11 with PowerShell 5.1.26100 on one Windows laptop with Docker Desktop (steps 1 to 12; step 12 also ran as the cleanup). They use a throwaway API container built from this branch, because the audio storage the seed script needs cannot run natively on Windows, and a lease of 15 seconds and 2 attempts so that expiry takes seconds instead of minutes. Open the PowerShell window in the repository root. The Compose PostgreSQL from `npm run infra:up` (container `tracemate-postgres-1`, host port 5433) must be running. Run all steps in one window: the token lives in that window's environment.
+
+1. **Build and start a throwaway API with the worker listener.** It uses its own database and a memory-backed audio folder, so cleanup removes nothing else. The worker port is published on loopback only for this check; a real deployment never publishes it.
+
+   ```powershell
+   npm run build:packages
+   docker build -f apps/api/Dockerfile -t tracemate-api:pr2-check .
+   docker exec tracemate-postgres-1 psql -U tracemate -d postgres -c "CREATE DATABASE tracemate_pr2_check"
+   $secret = [guid]::NewGuid().ToString("N") + [guid]::NewGuid().ToString("N")
+   $env:WORKER_API_TOKEN = [guid]::NewGuid().ToString("N") + [guid]::NewGuid().ToString("N")
+   docker run -d --rm --name tm-pr2-api -p 127.0.0.1:3300:3000 -p 127.0.0.1:3301:3001 --tmpfs "/var/lib/tracemate/audio:uid=1000,gid=1000,mode=700" -e NODE_ENV=production -e API_HOST=0.0.0.0 -e API_PORT=3000 -e "DATABASE_URL=postgresql://tracemate:tracemate_local@host.docker.internal:5433/tracemate_pr2_check" -e API_AUDIO_STORAGE_DIRECTORY=/var/lib/tracemate/audio -e "JWT_SECRET=$secret" -e "WORKER_API_TOKEN=$($env:WORKER_API_TOKEN)" -e WORKER_API_HOST=0.0.0.0 -e WORKER_API_PORT=3001 -e WORKER_API_LEASE_SECONDS=15 -e WORKER_API_MAX_ATTEMPTS=2 tracemate-api:pr2-check sh -c "node dist/db/migrate-cli.js && node dist/index.js"
+   Start-Sleep -Seconds 8
+   (Invoke-RestMethod http://127.0.0.1:3300/api/v1/health).status
+   docker logs tm-pr2-api 2>&1 | Select-String "Worker API listening"
+   ```
+
+   **Expect:** `ok`, and a log line `Worker API listening on a private port`. Without a token of at least 32 characters the API starts without that line and says why, without printing the token. If the database was used by an earlier container, drop and create it again: it remembers the audio volume of that container.
+
+2. **Helpers and a seeded meeting.** The seed script is the one from [part 1](#manual-windows-steps). `Watch` polls a job until it reaches one of the given statuses and prints each change. `RunWorker` starts the fake worker and keeps its call log. `Stages` lists the stages the worker started.
+
+   ```powershell
+   $Api = "http://127.0.0.1:3300"; $Worker = "http://127.0.0.1:3301"
+   function Call($Method, $Path, $Token, $Body, $Key) {
+     $headers = @{}
+     if ($Token) { $headers["Authorization"] = "Bearer $Token" }
+     if ($Key) { $headers["Idempotency-Key"] = $Key }
+     $request = @{ Method = $Method; Uri = "$Api$Path"; Headers = $headers; UseBasicParsing = $true }
+     if ($null -ne $Body) {
+       if ($Body -is [string]) { $request.Body = $Body } else { $request.Body = ($Body | ConvertTo-Json -Compress -Depth 8) }
+       $request.ContentType = "application/json"
+     }
+     try { Invoke-RestMethod @request }
+     catch { Write-Host "HTTP $([int]$_.Exception.Response.StatusCode) $($_.ErrorDetails.Message)" -ForegroundColor Yellow }
+   }
+   function WorkerCall($Method, $Path, $Headers, $Body) {
+     $request = @{ Method = $Method; Uri = "$Worker/internal/v1/processing$Path"; Headers = $Headers; UseBasicParsing = $true }
+     if ($null -ne $Body) { $request.Body = ($Body | ConvertTo-Json -Compress); $request.ContentType = "application/json" }
+     try { Invoke-RestMethod @request }
+     catch { Write-Host "HTTP $([int]$_.Exception.Response.StatusCode) $($_.ErrorDetails.Message)" -ForegroundColor Yellow }
+   }
+   function NewKey { [guid]::NewGuid().ToString() }
+   function Watch($JobId, $Token, $Until, $Seconds) {
+     $last = ""; $end = (Get-Date).AddSeconds($Seconds)
+     while ((Get-Date) -lt $end) {
+       $j = Call GET "/api/v1/processing-jobs/$JobId" $Token
+       $line = "{0,-14} {1,3}%" -f $j.status, $j.progressPercent
+       if ($line -ne $last) { Write-Host $line; $last = $line }
+       if ($Until -contains $j.status) { return $j }
+       Start-Sleep -Milliseconds 400
+     }
+     Write-Host "timed out waiting for $($Until -join '/')" -ForegroundColor Red
+   }
+   function RunWorker($Options) {
+     $out = Join-Path $env:TEMP ("tm-fw-" + [guid]::NewGuid().ToString("N") + ".log")
+     $calls = $out + ".calls"
+     $arguments = @("scripts/dev/fake-worker.mjs", "--url", $Worker, "--stage-delay-ms", "600", "--steps", "2", "--call-log", $calls) + $Options
+     $p = Start-Process node -ArgumentList $arguments -NoNewWindow -PassThru -RedirectStandardOutput $out
+     $null = $p.Handle
+     [pscustomobject]@{ Process = $p; Log = $out; Calls = $calls }
+   }
+   function Stages($Run) {
+     (Get-Content $Run.Calls | ConvertFrom-Json | Where-Object { $_.route -like "*/start" } | ForEach-Object { $_.stage }) -join " "
+   }
+   function NewMeeting { node scripts/dev/seed-meeting.mjs --api $Api | ConvertFrom-Json }
+   function Finalize($S) { Call POST "/api/v1/meetings/$($S.meetingId)/processing-jobs" $S.leaderToken "{}" (NewKey) }
+
+   $A = NewMeeting
+   $jobA = Finalize $A
+   "seeded: $($A.sealed); job: $($jobA.status) $($jobA.progressPercent)%"
+   ```
+
+   **Expect:** `seeded: both participants; job: queued 0%`. The fake worker takes the token from `$env:WORKER_API_TOKEN` and never prints it.
+
+3. **The worker routes are not on the public port, and the worker port needs the token.**
+
+   ```powershell
+   $claimBody = '{"workerId":"probe"}'
+   try { Invoke-WebRequest -Method Post -Uri "$Api/internal/v1/processing/claims" -Headers @{ Authorization = "Bearer $($env:WORKER_API_TOKEN)" } -ContentType "application/json" -Body $claimBody -UseBasicParsing | Out-Null } catch { "public port, worker token: HTTP $([int]$_.Exception.Response.StatusCode)" }
+   try { Invoke-WebRequest -Method Get -Uri "$Api/api/v1/projects" -Headers @{ Authorization = "Bearer $($env:WORKER_API_TOKEN)" } -UseBasicParsing | Out-Null } catch { "worker token on a public route: HTTP $([int]$_.Exception.Response.StatusCode)" }
+   try { Invoke-WebRequest -Method Post -Uri "$Worker/internal/v1/processing/claims" -ContentType "application/json" -Body $claimBody -UseBasicParsing | Out-Null } catch { "worker port, no token: HTTP $([int]$_.Exception.Response.StatusCode)" }
+   try { Invoke-WebRequest -Method Post -Uri "$Worker/internal/v1/processing/claims" -Headers @{ Authorization = "Bearer wrong-token-value-wrong-token-value-1234" } -ContentType "application/json" -Body $claimBody -UseBasicParsing | Out-Null } catch { "worker port, wrong token: HTTP $([int]$_.Exception.Response.StatusCode)" }
+   try { Invoke-WebRequest -Method Post -Uri "$Worker/internal/v1/processing/claims" -Headers @{ Authorization = "Bearer $($A.leaderToken)" } -ContentType "application/json" -Body $claimBody -UseBasicParsing | Out-Null } catch { "worker port, a user's session token: HTTP $([int]$_.Exception.Response.StatusCode)" }
+   try { Invoke-WebRequest -Method Get -Uri "$Worker/api/v1/health" -UseBasicParsing | Out-Null } catch { "worker port, a public route: HTTP $([int]$_.Exception.Response.StatusCode)" }
+   ```
+
+   **Expect:** HTTP 404 for the worker route on the public port, HTTP 401 for the worker token on a public route, and HTTP 401 on the worker port for no token, a wrong token, a user's session token and a public route (the token check comes first, so an unknown path also answers 401).
+
+4. **Run the fake worker and watch the job.** The job reaches every stage in order with rising progress.
+
+   ```powershell
+   $run = RunWorker @("--wait-seconds", "10")
+   $null = Watch $jobA.id $A.leaderToken @("succeeded", "failed") 60
+   $run.Process.WaitForExit()
+   "worker exit code: $($run.Process.ExitCode); stages started: $(Stages $run)"
+   ```
+
+   **Expect:** `queued 0%`, then `preparing`, `transcribing`, `synchronizing`, `extracting`, `summarizing` and `validating` with progress rising to 97, then `succeeded 100%`. Worker exit code 0 and all six stages started. A job a worker has claimed but not yet started a stage on still reads `queued` in the public API.
+
+5. **Rerun a finished job.** Resume needs a failed job. `analysis_only` runs only the analysis stages. The old job is marked replaced, and only the newest job can be rerun.
+
+   ```powershell
+   Call POST "/api/v1/processing-jobs/$($jobA.id)/reruns" $A.leaderToken @{ mode = "resume_from_checkpoint" } (NewKey)
+   $r2 = Call POST "/api/v1/processing-jobs/$($jobA.id)/reruns" $A.leaderToken @{ mode = "analysis_only" } (NewKey)
+   "analysis_only rerun: $($r2.status) previous=$($r2.previousJobId -eq $jobA.id) mode=$($r2.rerunMode)"
+   $run = RunWorker @("--wait-seconds", "10")
+   $null = Watch $r2.id $A.leaderToken @("succeeded", "failed") 60
+   $run.Process.WaitForExit()
+   "stages started: $(Stages $run)"
+   "old job replaced: $((Call GET "/api/v1/processing-jobs/$($jobA.id)" $A.leaderToken).supersededAt -ne $null)"
+   Call POST "/api/v1/processing-jobs/$($jobA.id)/reruns" $A.leaderToken @{ mode = "from_start" } (NewKey)
+   ```
+
+   **Expect:** HTTP 409 `rerun_requires_failed_job`, then `analysis_only rerun: queued previous=True mode=analysis_only`. The watch starts at `queued 60%` and the worker starts only `extracting summarizing validating`. The old job shows as replaced (`True`), and a rerun of it is HTTP 409 `job_superseded`.
+
+6. **Fail at transcribing, then each rerun mode.** A failure a worker reports is final: nothing retries it.
+
+   ```powershell
+   $B = NewMeeting; $jobB = Finalize $B
+   $run = RunWorker @("--fail-at", "transcribing", "--fail-code", "demo_failure", "--wait-seconds", "10")
+   $failed = Watch $jobB.id $B.leaderToken @("succeeded", "failed") 60
+   $run.Process.WaitForExit()
+   "failure: $($failed.failure.stage) $($failed.failure.code); stages started: $(Stages $run)"
+   Call POST "/api/v1/processing-jobs/$($jobB.id)/reruns" $B.leaderToken @{ mode = "analysis_only" } (NewKey)
+   $rB = Call POST "/api/v1/processing-jobs/$($jobB.id)/reruns" $B.leaderToken @{ mode = "resume_from_checkpoint" } (NewKey)
+   $run = RunWorker @("--wait-seconds", "10")
+   $null = Watch $rB.id $B.leaderToken @("succeeded", "failed") 60
+   $run.Process.WaitForExit()
+   "resume stages started: $(Stages $run)"
+
+   $C = NewMeeting; $jobC = Finalize $C
+   $run = RunWorker @("--fail-at", "extracting", "--wait-seconds", "10")
+   $null = Watch $jobC.id $C.leaderToken @("succeeded", "failed") 60
+   $run.Process.WaitForExit()
+   $rC = Call POST "/api/v1/processing-jobs/$($jobC.id)/reruns" $C.leaderToken @{ mode = "analysis_only" } (NewKey)
+   $run = RunWorker @("--wait-seconds", "10")
+   $null = Watch $rC.id $C.leaderToken @("succeeded", "failed") 60
+   $run.Process.WaitForExit()
+   "analysis stages started: $(Stages $run)"
+
+   $D = NewMeeting; $jobD = Finalize $D
+   $run = RunWorker @("--fail-at", "transcribing", "--wait-seconds", "10")
+   $null = Watch $jobD.id $D.leaderToken @("succeeded", "failed") 60
+   $run.Process.WaitForExit()
+   $rD = Call POST "/api/v1/processing-jobs/$($jobD.id)/reruns" $D.leaderToken @{ mode = "from_start" } (NewKey)
+   $run = RunWorker @("--wait-seconds", "10")
+   $null = Watch $rD.id $D.leaderToken @("succeeded", "failed") 60
+   $run.Process.WaitForExit()
+   "from_start stages started: $(Stages $run)"
+   ```
+
+   **Expect:** the first job ends `failed` at 27% with `failure: transcribing demo_failure` after `preparing transcribing`. `analysis_only` on it is HTTP 409 `rerun_requires_transcript`. The resume job starts at `queued 5%` and starts `transcribing synchronizing extracting summarizing validating`, so it skips `preparing`. After a failure at `extracting` (72%), `analysis_only` is accepted at 60% and starts `extracting summarizing validating`. `from_start` after the failure at `transcribing` starts all six stages. Each rerun ends `succeeded 100%`.
+
+7. **A withdrawal blocks `from_start` but not resume.** Starting over would feed the withdrawn participant's audio to the worker again, so it is refused.
+
+   ```powershell
+   $E = NewMeeting; $jobE = Finalize $E
+   $run = RunWorker @("--fail-at", "transcribing", "--wait-seconds", "10")
+   $null = Watch $jobE.id $E.leaderToken @("succeeded", "failed") 60
+   $run.Process.WaitForExit()
+   $part = (Call GET "/api/v1/meetings/$($E.meetingId)/participants" $E.leaderToken).items | Where-Object { $_.displayName -eq "seed-member" }
+   $notice = (Call GET "/api/v1/meetings/$($E.meetingId)/consent-notice" $E.memberToken).version
+   (Call POST "/api/v1/participants/$($part.id)/consents" $E.memberToken @{ decision = "withdrawn"; noticeVersion = $notice } (NewKey)).decision
+   Call POST "/api/v1/processing-jobs/$($jobE.id)/reruns" $E.leaderToken @{ mode = "from_start" } (NewKey)
+   $rE = Call POST "/api/v1/processing-jobs/$($jobE.id)/reruns" $E.leaderToken @{ mode = "resume_from_checkpoint" } (NewKey)
+   "resume after the withdrawal: $($rE.status)"
+   $run = RunWorker @("--wait-seconds", "10")
+   $null = Watch $rE.id $E.leaderToken @("succeeded", "failed") 60
+   $run.Process.WaitForExit()
+   ```
+
+   **Expect:** `withdrawn`, then HTTP 409 `rerun_blocked_by_withdrawal` for `from_start`, then `resume after the withdrawal: queued` and a job that finishes `succeeded`. The last run clears the queue for the next steps, which claim the oldest queued job.
+
+8. **Kill a worker mid-stage and watch the lease expire.** `--die-at` ends the process without a failure report or another heartbeat, which is what a crash looks like to the API.
+
+   ```powershell
+   $F = NewMeeting; $jobF = Finalize $F
+   $run = RunWorker @("--die-at", "transcribing", "--wait-seconds", "10")
+   $run.Process.WaitForExit()
+   "first worker exit code: $($run.Process.ExitCode)"
+   $stamp = Get-Date
+   $null = Watch $jobF.id $F.leaderToken @("queued") 90
+   "back in the queue after $([int]((Get-Date) - $stamp).TotalSeconds) s"
+   $run = RunWorker @("--wait-seconds", "10")
+   $null = Watch $jobF.id $F.leaderToken @("succeeded", "failed") 60
+   $run.Process.WaitForExit()
+   Get-Content $run.Log | Select-Object -First 1
+   "second worker stages started: $(Stages $run)"
+   ```
+
+   **Expect:** exit code 137 and a job that stays at `transcribing 27%` until the 15-second lease ends and the sweep (every 15 seconds) finds it, then `queued 27%` (progress is kept). The run printed 20 s here; expect 15 to 30 s. The second worker prints `Claimed a job (attempt 2). Next stage: transcribing.`, starts `transcribing synchronizing extracting summarizing validating` and the job ends `succeeded`. The attempt number is visible only in the worker's own claim, not in the public job.
+
+9. **Run out of attempts.** With two attempts allowed, a second death fails the job for good.
+
+   ```powershell
+   $G = NewMeeting; $jobG = Finalize $G
+   $run = RunWorker @("--die-at", "preparing", "--wait-seconds", "10")
+   $run.Process.WaitForExit()
+   $null = Watch $jobG.id $G.leaderToken @("queued") 90
+   $run = RunWorker @("--die-at", "preparing", "--wait-seconds", "10")
+   $run.Process.WaitForExit()
+   $g = Watch $jobG.id $G.leaderToken @("failed") 90
+   "final: $($g.status) $($g.failure.code)"
+   ```
+
+   **Expect:** `final: failed max_attempts_exceeded`.
+
+10. **Raw worker calls and a late write.** Claim by hand, then send wrong, foreign and late credentials.
+
+    ```powershell
+    $H = NewMeeting; $jobH = Finalize $H
+    $auth = @{ Authorization = "Bearer $($env:WORKER_API_TOKEN)" }
+    $claim = WorkerCall POST "/claims" $auth @{ workerId = "by-hand" }
+    "claimed: attempt $($claim.attempt) fencing $($claim.fencingToken)"
+    $mine = @{ Authorization = $auth.Authorization; "X-Worker-Id" = "by-hand"; "X-Fencing-Token" = [string]$claim.fencingToken }
+    $wrong = @{ Authorization = $auth.Authorization; "X-Worker-Id" = "by-hand"; "X-Fencing-Token" = "999" }
+    $other = @{ Authorization = $auth.Authorization; "X-Worker-Id" = "someone-else"; "X-Fencing-Token" = [string]$claim.fencingToken }
+    WorkerCall POST "/jobs/$($claim.jobId)/heartbeat" $wrong @{}
+    WorkerCall POST "/jobs/$($claim.jobId)/heartbeat" $other @{}
+    (WorkerCall POST "/jobs/$($claim.jobId)/heartbeat" $mine @{}).status
+    Start-Sleep -Seconds 20
+    "after the lease ended:"
+    WorkerCall POST "/jobs/$($claim.jobId)/heartbeat" $mine @{}
+    ```
+
+    **Expect:** `claimed: attempt 1 fencing 1`, HTTP 409 `lease_lost` for the wrong fencing token and for the other worker name, `queued` for the right credentials (the lease is extended), and HTTP 409 `lease_lost` for the right credentials once the 15-second lease has ended with no heartbeat in between, even though no sweep has necessarily run.
+
+11. **The logs hold no token.**
+
+    ```powershell
+    $logs = docker logs tm-pr2-api 2>&1 | Out-String
+    "token in API logs: $($logs.Contains($env:WORKER_API_TOKEN))"
+    ```
+
+    **Expect:** `token in API logs: False`.
+
+12. **Clean up.** This stops only the container this guide started, drops only its database, removes only its image and the worker logs it wrote in the temp folder, and clears the token from this window. The disposable accounts live in that database.
+
+    ```powershell
+    docker stop tm-pr2-api
+    docker exec tracemate-postgres-1 psql -U tracemate -d postgres -c "DROP DATABASE tracemate_pr2_check WITH (FORCE)"
+    docker rmi tracemate-api:pr2-check
+    Remove-Item "$env:TEMP\tm-fw-*"
+    Remove-Item Env:WORKER_API_TOKEN
+    ```
+
+    **Expect:** the container stops (it removes itself), the database is dropped, the image is removed and the temp logs are gone. Nothing else changed.
+
+**Limits.** These steps cannot reproduce by hand: two workers claiming the same job at the same instant, two sweeps at once, the lock-timeout 503, a restart of the API in the middle of a job, the checkpoint size limits, the exact fencing and expiry edge cases (the automated suite moves a fake clock instead of waiting) and the shutdown order of the two listeners and the audio lock. The automated suite covers them. The steps use synthetic tones, a fake worker that does no speech or language work, a 15-second lease and 2 attempts instead of the defaults of 60 seconds and 3, and one API process, so they say nothing about the speed or accuracy of a real worker, about a worker on another host, or about the real defaults.
+
+## Checked audio read (Task 3.2 part 3)
+
+[ADR 030](decisions/030-processing-jobs.md#implemented-in-part-3) and the [worker API contract](api/WORKER_API.md#reading-audio) record the design. Status: **part 3 implemented and verified against disposable PostgreSQL, a real audio volume in a Linux container and a development fake worker (a PowerShell script playing the worker).** Not verified: any real speech or extraction worker (none exists, so nothing has deleted a scratch directory after a job), a worker in another container or on another host, two laptops, macOS and hosted CI (the Actions minutes limit has ended). The read-slot default, the 503 policy and the scratch-directory rule are proposals awaiting team approval.
+
+### Automated checks
+
+| File                                                                         | Tests | Covers                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| ---------------------------------------------------------------------------- | ----- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [worker-audio.integration.ts](../apps/api/tests/worker-audio.integration.ts) | 20    | Live HTTP against the worker listener with real uploads through the public routes and a real audio volume: no token, wrong token and a user's token (401), missing lease headers (400), a stranger, a stale fencing token, an ended lease and a new holder (409 `lease_lost`), a finished job (409), a chunk outside the job, another job's chunk and an unknown session (the same 404 body), path-like input, no listing, no HEAD, ranges and queries ignored, no route on the public port; bytes, digest and headers; a read does not extend the lease; `Cache-Control: no-store` on the bytes and on every refusal; a withdrawn participant (409 `consent_withdrawn`, no bytes read, the job keeps running, the note is internal only); a quarantined session; a withdrawal that commits between the verify and the second check; a read that waits for a withdrawal's lock; a participant lock held past `lock_timeout` (503 `processing_unavailable` with `Retry-After: 2` after about 5 s, job and lease untouched, the next read served) and a statement timeout (the same answer, shaped by the hook because a real 10 s statement cannot be reached, with the read slot freed); the residual window (a withdrawal after the second check still lets that one chunk through and the next read is refused); a changed byte, a short file and a missing file (503, receipt and file kept, other participants unaffected, 200 again once the bytes are restored); the read limit (a third read is 429 with `Retry-After`, an upload still succeeds through its own slot, slots are released) and the admission counter on its own. |
+| [worker-config.test.ts](../apps/api/tests/worker-config.test.ts)             | 17    | The listener settings, now including `WORKER_API_READ_SLOTS`: the default of 4, a custom value, and a value of 0, 33 or text refused. (The 14 tests of the part 2 table plus three.)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+
+`worker-audio.integration.ts` is listed in `vitest.database.config.ts` and skipped on Windows, because the audio storage needs a POSIX directory and the uploads need FFmpeg. It runs in the Linux container with the rest of `npm run test:db`.
+
+### Mutation check
+
+Each change below was applied to a throwaway copy of the code in the container, never to the repository, and the suite was run against it.
+
+| Change                                                 | Result                                                                          |
+| ------------------------------------------------------ | ------------------------------------------------------------------------------- |
+| Remove the second consent check before the first byte  | 1 test failed (the read that a withdrawal overtakes).                           |
+| Make the consent and quarantine condition always false | 5 tests failed (withdrawn, quarantined, overtaken, lock wait, residual window). |
+| Make the lease condition always false                  | 2 tests failed (missing lease headers, stale fencing token).                    |
+| Remove the SHA-256 comparison in the storage read      | 1 test failed (the changed byte).                                               |
+| Remove the `Retry-After` handling of the error handler | 2 tests failed (the lock timeout and the statement timeout).                    |
+| Remove only the statement-timeout mapping              | 1 test failed (the statement timeout).                                          |
+
+### Local verification instead of CI
+
+Hosted CI did not run. `scripts/dev/` is not listed in `scripts/ci/changed-areas.mjs`, so a change there selects every CI job once Actions is available again.
+
+`npm run test:db` runs one file at a time in the Linux container (the API image with Node 24 and FFmpeg, `npm ci` inside, PostgreSQL 17 on host port 5433), at default timeouts. Four full runs are on record. Runs 1 to 3 are on the code before the review fixes (17 tests in `worker-audio`); run 4 is on the final code (one earlier run also exited with success, but its log was lost, so it is not counted):
+
+- **Run 1:** all 199 passed in 304 s (`worker-api` 45, `projects` 49, `processing` 32, `recordings` 19, `worker-audio` 17, `meetings` 8, `presence` 13, `database` 16), which is the 182 of part 2 plus the 17 new tests.
+- **Run 2 (failed):** 198 of 199 passed in 363 s. The failure was `meetings.integration.ts` "enforces all meeting roles, project isolation and participant ownership", a test timeout at the default 5 s (and the hook after it timed out at 10 s). The file is not part of this change. Run alone three times on this branch it passed in 5.0 to 5.4 s, and on the `origin/dev` baseline three times in 4.9 to 5.2 s, so the test sits at the edge of its timeout on this laptop (it creates many accounts with bcrypt at cost 12) and a slower run fails it. It is not proven that the branch adds no time to it, only that the baseline measures the same. I did not change the test or its timeout.
+- **Run 3:** all 199 passed in 324 s.
+- **Run 4 (final code, 20 tests in `worker-audio`):** all 202 passed in 343 s. A first attempt on this code ran no tests, because `npm ci` failed inside the container (the cause was not kept; the same command succeeded on the retry), so it is not counted.
+
+A green hosted run is still needed. The suite of this part alone passed 17 of 17 (20 of 20 after the review fixes, once a wrong job-state assertion in my own new lock-timeout test was corrected) after one defect in my own test (the lock-wait test connected its second client to the wrong database) was fixed.
+
+Run on Windows 11 with Node 24 and PostgreSQL 17 in Docker on host port 5433. On the final code, `npm run lint`, `npm run format:check`, `npm run typecheck` and `npm run build` passed, and `npm test` passed (82 files, 1,507 tests passed, 3 skipped). On Windows, `worker-audio.integration.ts` is skipped (it needs the POSIX audio directory and FFmpeg), so the 17 tests ran only in the Linux container.
+
+### Manual Windows steps
+
+Written for Windows PowerShell 5.1 and run as written on 2026-12-12 with PowerShell 5.1.26100 on one Windows laptop with Docker Desktop and FFmpeg 9.1 from WinGet (the decode in step 4 is skipped when `ffmpeg` is not installed). They use a throwaway API container built from this branch, because the audio storage cannot run natively on Windows, a memory-backed audio folder, a lease of 120 seconds and two read slots. The worker port is published on loopback for this check only; a real deployment never publishes it. Each run needs its own database, because an audio volume is bound to the database that first used it.
+
+1. **Build and start a throwaway API with the worker listener.**
+
+   ```powershell
+   npm run build:packages
+   docker build -f apps/api/Dockerfile -t tracemate-api:pr3-check .
+   docker exec tracemate-postgres-1 psql -U tracemate -d postgres -c "CREATE DATABASE tracemate_pr3_check"
+   $secret = [guid]::NewGuid().ToString("N") + [guid]::NewGuid().ToString("N")
+   $env:WORKER_API_TOKEN = [guid]::NewGuid().ToString("N") + [guid]::NewGuid().ToString("N")
+   docker run -d --rm --name tm-pr3-api -p 127.0.0.1:3300:3000 -p 127.0.0.1:3301:3001 --tmpfs "/var/lib/tracemate/audio:uid=1000,gid=1000,mode=700" -e NODE_ENV=production -e API_HOST=0.0.0.0 -e API_PORT=3000 -e "DATABASE_URL=postgresql://tracemate:tracemate_local@host.docker.internal:5433/tracemate_pr3_check" -e API_AUDIO_STORAGE_DIRECTORY=/var/lib/tracemate/audio -e "JWT_SECRET=$secret" -e "WORKER_API_TOKEN=$($env:WORKER_API_TOKEN)" -e WORKER_API_HOST=0.0.0.0 -e WORKER_API_PORT=3001 -e WORKER_API_LEASE_SECONDS=120 -e WORKER_API_READ_SLOTS=2 tracemate-api:pr3-check sh -c "node dist/db/migrate-cli.js && node dist/index.js"
+   Start-Sleep -Seconds 8
+   (Invoke-RestMethod http://127.0.0.1:3300/api/v1/health).status
+   ```
+
+   **Expect:** `ok`.
+
+2. **Define the helpers, seed a meeting and finalize it.** The seed script uploads real synthetic tones through the intake route for two participants.
+
+   ```powershell
+   $Api = "http://127.0.0.1:3300"; $Worker = "http://127.0.0.1:3301"
+   $Scratch = Join-Path $env:TEMP ("tm-audio-" + [guid]::NewGuid().ToString("N"))
+   New-Item -ItemType Directory -Path $Scratch | Out-Null
+   function Call($Method, $Path, $Token, $Body, $Key) {
+     $headers = @{}
+     if ($Token) { $headers["Authorization"] = "Bearer $Token" }
+     if ($Key) { $headers["Idempotency-Key"] = $Key }
+     $request = @{ Method = $Method; Uri = "$Api$Path"; Headers = $headers; UseBasicParsing = $true }
+     if ($null -ne $Body) {
+       if ($Body -is [string]) { $request.Body = $Body } else { $request.Body = ($Body | ConvertTo-Json -Compress -Depth 8) }
+       $request.ContentType = "application/json"
+     }
+     try { Invoke-RestMethod @request }
+     catch { Write-Host "HTTP $([int]$_.Exception.Response.StatusCode) $($_.ErrorDetails.Message)" -ForegroundColor Yellow }
+   }
+   function WorkerCall($Method, $Path, $Headers, $Body) {
+     $request = @{ Method = $Method; Uri = "$Worker/internal/v1/processing$Path"; Headers = $Headers; UseBasicParsing = $true }
+     if ($null -ne $Body) { $request.Body = ($Body | ConvertTo-Json -Compress); $request.ContentType = "application/json" }
+     try { Invoke-RestMethod @request }
+     catch { Write-Host "HTTP $([int]$_.Exception.Response.StatusCode) $($_.ErrorDetails.Message)" -ForegroundColor Yellow }
+   }
+   function ReadChunk($JobId, $SessionId, $Sequence, $Headers, $OutFile) {
+     try { Invoke-WebRequest -Uri "$Worker/internal/v1/processing/jobs/$JobId/audio/$SessionId/$Sequence" -Headers $Headers -OutFile $OutFile -PassThru -UseBasicParsing }
+     catch { Write-Host "HTTP $([int]$_.Exception.Response.StatusCode) $($_.ErrorDetails.Message)" -ForegroundColor Yellow }
+   }
+   function NewKey { [guid]::NewGuid().ToString() }
+   $seed = node scripts/dev/seed-meeting.mjs --api $Api | ConvertFrom-Json
+   $M = $seed.meetingId; $LT = $seed.leaderToken; $MT = $seed.memberToken
+   $job = Call POST "/api/v1/meetings/$M/processing-jobs" $LT "{}" (NewKey)
+   "job: $($job.status)"
+   ```
+
+   **Expect:** `job: queued`.
+
+3. **Claim the job by hand and read the manifest.**
+
+   ```powershell
+   $auth = @{ Authorization = "Bearer $($env:WORKER_API_TOKEN)" }
+   $claim = WorkerCall POST "/claims" $auth @{ workerId = "by-hand" }
+   $mine = @{ Authorization = $auth.Authorization; "X-Worker-Id" = "by-hand"; "X-Fencing-Token" = [string]$claim.fencingToken }
+   $manifest = WorkerCall GET "/jobs/$($job.id)/manifest" $mine
+   "manifest: $($manifest.sessions.Count) sessions, $($manifest.chunks.Count) chunks"
+   $first = $manifest.chunks[0]
+   ```
+
+   **Expect:** `manifest: 2 sessions, 6 chunks`.
+
+4. **Read a chunk, save it, compare the digest and decode it.**
+
+   ```powershell
+   $file = Join-Path $Scratch "chunk0.flac"
+   $r = ReadChunk $job.id $first.sessionId $first.sequence $mine $file
+   "status: $($r.StatusCode)"
+   "content-type: $($r.Headers['Content-Type']); length: $($r.Headers['Content-Length']); cache-control: $($r.Headers['Cache-Control'])"
+   "duration: $($r.Headers['X-Chunk-Duration-Ms']) ms; start offset: $($r.Headers['X-Chunk-Start-Offset-Ms']) ms"
+   $hash = (Get-FileHash -Algorithm SHA256 -Path $file).Hash.ToLower()
+   "file sha256 equals the receipt in the manifest: $($hash -eq $first.sha256)"
+   "header sha256 equals the receipt: $($r.Headers['X-Chunk-Sha256'] -eq $first.sha256)"
+   "file size equals byteLength: $((Get-Item $file).Length -eq $first.byteLength)"
+   if (Get-Command ffmpeg -ErrorAction SilentlyContinue) { ffmpeg -v error -i $file -f null -; "ffmpeg decode exit code: $LASTEXITCODE" } else { "ffmpeg is not installed: decode skipped" }
+   ```
+
+   **Expect:** status 200, `audio/flac`, `no-store`, a duration of 200 ms and an offset of 0, three `True` lines and `ffmpeg decode exit code: 0`. The run recorded a length of 1955 bytes.
+
+5. **Refusals.** Each probe needs the refusal named below and no bytes.
+
+   ```powershell
+   function Probe($Label, $Uri, $Headers) {
+     try { $x = Invoke-WebRequest -Uri $Uri -Headers $Headers -UseBasicParsing; "${Label}: HTTP $([int]$x.StatusCode)" }
+     catch { "${Label}: HTTP $([int]$_.Exception.Response.StatusCode) $($_.ErrorDetails.Message)" }
+   }
+   $base = "$Worker/internal/v1/processing/jobs/$($job.id)/audio"
+   $path0 = "$base/$($first.sessionId)/$($first.sequence)"
+   Probe "no token" $path0 @{ "X-Worker-Id" = "by-hand"; "X-Fencing-Token" = [string]$claim.fencingToken }
+   Probe "wrong token" $path0 @{ Authorization = "Bearer wrong-token-value-wrong-token-value-1234"; "X-Worker-Id" = "by-hand"; "X-Fencing-Token" = [string]$claim.fencingToken }
+   Probe "a user's session token" $path0 @{ Authorization = "Bearer $LT"; "X-Worker-Id" = "by-hand"; "X-Fencing-Token" = [string]$claim.fencingToken }
+   Probe "no lease headers" $path0 $auth
+   Probe "wrong fencing token" $path0 @{ Authorization = $auth.Authorization; "X-Worker-Id" = "by-hand"; "X-Fencing-Token" = "999" }
+   Probe "another worker name" $path0 @{ Authorization = $auth.Authorization; "X-Worker-Id" = "someone-else"; "X-Fencing-Token" = [string]$claim.fencingToken }
+   Probe "a sequence outside the job" "$base/$($first.sessionId)/99" $mine
+   Probe "an unknown session" "$base/$([guid]::NewGuid())/0" $mine
+   Probe "a path instead of a session" "$base/..%2F..%2Fetc%2Fpasswd/0" $mine
+   Probe "a path instead of a sequence" "$base/$($first.sessionId)/..%2F1" $mine
+   Probe "no listing" $base $mine
+   Probe "the public port" "$Api/internal/v1/processing/jobs/$($job.id)/audio/$($first.sessionId)/0" $mine
+   ```
+
+   **Expect:** 401 `worker_unauthorized` for the first three, 400 for no lease headers, 409 `lease_lost` for the wrong fencing token and for the other worker name, 404 `audio_chunk_not_found` for the sequence outside the job and the unknown session, 400 `invalid_input` for both path-like values, 404 `not_found` for the listing and the public port.
+
+6. **A withdrawal during a running job.** The member withdraws while the job runs. The member's chunk is refused, the leader's chunk still reads and the job finishes.
+
+   ```powershell
+   $parts = (Call GET "/api/v1/meetings/$M/participants" $LT).items
+   $memberPart = $parts | Where-Object { $_.displayName -eq "seed-member" }
+   $leaderPart = $parts | Where-Object { $_.displayName -eq "seed-leader" }
+   $memberSession = ($manifest.sessions | Where-Object { $_.participantId -eq $memberPart.id }).sessionId
+   $leaderSession = ($manifest.sessions | Where-Object { $_.participantId -eq $leaderPart.id }).sessionId
+   $memberChunk = $manifest.chunks | Where-Object { $_.sessionId -eq $memberSession } | Select-Object -First 1
+   $leaderChunk = $manifest.chunks | Where-Object { $_.sessionId -eq $leaderSession } | Select-Object -First 1
+   (WorkerCall POST "/jobs/$($job.id)/stages/preparing/start" $mine @{}).status
+   "before the withdrawal, the member's chunk: HTTP $((ReadChunk $job.id $memberChunk.sessionId $memberChunk.sequence $mine (Join-Path $Scratch 'member-before.flac')).StatusCode)"
+   $notice = (Call GET "/api/v1/meetings/$M/consent-notice" $MT).version
+   (Call POST "/api/v1/participants/$($memberPart.id)/consents" $MT @{ decision = "withdrawn"; noticeVersion = $notice } (NewKey)).decision
+   $afterFile = Join-Path $Scratch "member-after.flac"
+   $null = ReadChunk $job.id $memberChunk.sessionId $memberChunk.sequence $mine $afterFile
+   "member file written after the refusal: $(Test-Path $afterFile)"
+   "the leader's chunk: HTTP $((ReadChunk $job.id $leaderChunk.sessionId $leaderChunk.sequence $mine (Join-Path $Scratch 'leader-after.flac')).StatusCode)"
+   $running = Call GET "/api/v1/processing-jobs/$($job.id)" $LT
+   "job after the refusal: $($running.status); failure is null: $($null -eq $running.failure)"
+   "the public job names the participant: $(($running | ConvertTo-Json -Depth 8).Contains($memberPart.id))"
+   foreach ($stage in "preparing", "transcribing", "synchronizing", "extracting", "summarizing", "validating") {
+     if ($stage -ne "preparing") { $null = WorkerCall POST "/jobs/$($job.id)/stages/$stage/start" $mine @{} }
+     $null = WorkerCall POST "/jobs/$($job.id)/stages/$stage/complete" $mine @{}
+   }
+   $null = WorkerCall POST "/jobs/$($job.id)/complete" $mine @{}
+   $done = Call GET "/api/v1/processing-jobs/$($job.id)" $LT
+   "job at the end: $($done.status) $($done.progressPercent)%"
+   $null = ReadChunk $job.id $leaderChunk.sessionId $leaderChunk.sequence $mine (Join-Path $Scratch 'leader-ended.flac')
+   ```
+
+   **Expect:** the member's chunk reads with 200 before the withdrawal, the withdrawal answers `withdrawn`, the member's chunk then answers 409 `consent_withdrawn` and no file is written (`False`), the leader's chunk answers 200, the job is `preparing` with a null failure, the public job does not name the participant (`False`), the job ends `succeeded 100%` and a read after that answers 409 `job_finished`.
+
+7. **A damaged and a missing file.** This uses a second meeting, so the first job's files stay intact. The commands change a file only inside the throwaway container.
+
+   ```powershell
+   $seed2 = node scripts/dev/seed-meeting.mjs --api $Api | ConvertFrom-Json
+   $job2 = Call POST "/api/v1/meetings/$($seed2.meetingId)/processing-jobs" $seed2.leaderToken "{}" (NewKey)
+   $claim2 = WorkerCall POST "/claims" $auth @{ workerId = "by-hand-2" }
+   $two = @{ Authorization = $auth.Authorization; "X-Worker-Id" = "by-hand-2"; "X-Fencing-Token" = [string]$claim2.fencingToken }
+   $man2 = WorkerCall GET "/jobs/$($job2.id)/manifest" $two
+   $c0 = $man2.chunks[0]; $c1 = $man2.chunks[1]
+   $namespace = (docker exec tracemate-postgres-1 psql -U tracemate -d tracemate_pr3_check -t -A -c "select namespace from audio_storage_identity").Trim()
+   $key0 = (docker exec tracemate-postgres-1 psql -U tracemate -d tracemate_pr3_check -t -A -c "select storage_key from audio_chunks where session_id = '$($c0.sessionId)' and sequence = $($c0.sequence)").Trim()
+   $key1 = (docker exec tracemate-postgres-1 psql -U tracemate -d tracemate_pr3_check -t -A -c "select storage_key from audio_chunks where session_id = '$($c1.sessionId)' and sequence = $($c1.sequence)").Trim()
+   $f0 = "/var/lib/tracemate/audio/$namespace/$key0.flac"; $f1 = "/var/lib/tracemate/audio/$namespace/$key1.flac"
+   docker exec tm-pr3-api sh -c "cp -p $f0 /tmp/keep0.flac && printf 'X' | dd of=$f0 bs=1 seek=40 conv=notrunc 2>/dev/null"
+   "damaged chunk (same length, one byte changed):"
+   $null = ReadChunk $job2.id $c0.sessionId $c0.sequence $two (Join-Path $Scratch "damaged.flac")
+   "file written after the refusal: $(Test-Path (Join-Path $Scratch 'damaged.flac'))"
+   docker exec tm-pr3-api sh -c "rm $f1"
+   "missing chunk:"
+   $null = ReadChunk $job2.id $c1.sessionId $c1.sequence $two (Join-Path $Scratch "missing.flac")
+   "receipts kept for that session: $(docker exec tracemate-postgres-1 psql -U tracemate -d tracemate_pr3_check -t -A -c "select count(*) from audio_chunks where session_id = '$($c0.sessionId)'")"
+   "the file of the damaged chunk is still there: $((docker exec tm-pr3-api sh -c "test -f $f0 && echo yes").Trim())"
+   docker exec tm-pr3-api sh -c "cp -p /tmp/keep0.flac $f0"
+   "after restoring the bytes: HTTP $((ReadChunk $job2.id $c0.sessionId $c0.sequence $two (Join-Path $Scratch 'restored.flac')).StatusCode)"
+   ```
+
+   **Expect:** HTTP 503 `audio_chunk_unavailable` for the damaged and for the missing chunk, no file written (`False`), `receipts kept for that session: 3`, `yes`, and HTTP 200 once the bytes are back.
+
+8. **The logs hold no secret and no audio detail.**
+
+   ```powershell
+   $logs = docker logs tm-pr3-api 2>&1 | Out-String
+   $reads = ($logs -split "`n") | Where-Object { $_ -like '*"msg":"Audio read."*' }
+   "audio read log lines: $($reads.Count)"
+   $reads | Select-Object -First 2
+   "log holds the worker token: $($logs.Contains($env:WORKER_API_TOKEN))"
+   "log holds the chunk digest: $($logs.Contains($first.sha256))"
+   "log holds a storage key: $($logs.Contains($key0))"
+   "log holds the worker name: $($logs.Contains('by-hand'))"
+   ```
+
+   **Expect:** one line per read, each with only the job ID, session ID, sequence and outcome, and `False` four times. The run counted 12 lines.
+
+9. **Clean up.** This stops only the container this guide started, drops only its database, removes only its image and scratch folder, and clears the token from this window.
+
+   ```powershell
+   docker stop tm-pr3-api
+   docker exec tracemate-postgres-1 psql -U tracemate -d postgres -c "DROP DATABASE tracemate_pr3_check WITH (FORCE)"
+   docker rmi tracemate-api:pr3-check
+   Remove-Item -Recurse -Force $Scratch
+   Remove-Item Env:WORKER_API_TOKEN
+   ```
+
+   **Expect:** the container stops (it removes itself), the database is dropped, the image is removed and the scratch folder is gone.
+
+**Limits.** These steps cannot reproduce by hand: the 429 read limit, a withdrawal racing a read, a read waiting for a withdrawal's lock, or the residual window (the automated suite holds those moments with test hooks). They use synthetic tones, not a microphone, and a hand-driven script instead of a worker, so they do not show that a real worker keeps its audio only in a private scratch directory and deletes it when the job ends. The log check is manual only. Quarantined audio stays on disk (ADR 018) and no job can read it, which the automated suite covers.
+
+## End-to-end walkthrough (Task 3.2, parts 1 to 3)
+
+One walkthrough chains the manual steps of the three parts in the order a person would run them against one throwaway API: set up, seed, coverage, Finalize, the worker's authentication refusals, a fake worker that succeeds, a failure and each resume mode, a worker killed mid-stage, attempts used up, a withdrawal and the reruns it blocks, the checked audio read and its refusals, a withdrawal during a running job, a damaged and a missing file, the log check and the cleanup. The per-part steps above stay as the detailed record of each part.
+
+Status: **all 19 steps ran on 2026-12-12** on the code of commit `a21f2c0` (the commit after it only adds this section) on one Windows 11 laptop with PowerShell 5.1.26100.10248, Docker Desktop and FFmpeg 9.1 from WinGet, starting from no database, container or image of its own and ending with none. The commands below are the ones that ran, saved as one script and run once with its output captured, so each output block is the real output of that run. It was not pasted step by step, so the pacing of a person between steps is untested (see the lease note below), and it was run by the author of the change, not by a second person.
+
+Read the outputs as follows. Every ID, time, process ID and the generated worker name differs on each run. The lines a progress watch prints between stage changes depend on the polling and can differ by a line or two. The checks that matter are the status codes, the error codes, the stage order and the `True` and `False` lines. The lease is 15 seconds, so steps 14 to 16 (the audio read after a hand claim) must follow each other quickly: paste them together, or repeat from step 14 if a later step answers `lease_lost`.
+
+**Not run by hand.** The read limit (`429`, which needs two reads held open at once), a withdrawal racing a read, a read waiting for a withdrawal's lock, the window after the last consent check, the lock-timeout 503 of Finalize, two workers claiming one job at the same instant, two sweeps at once, an API restart in the middle of a job, the checkpoint size limits and the shutdown order of the two listeners. The automated suites cover them (see the sections above). Also not covered: any real speech or extraction worker (the fake worker does no speech or language work), a worker on another host, a microphone (the audio is synthetic tones), two laptops, macOS and hosted CI.
+
+1. **Build and start one throwaway API with the worker listener.** It uses its own database, a memory-backed audio folder, a lease of 15 seconds, 2 attempts and 2 read slots, so cleanup removes nothing else and expiry takes seconds. The worker port is published on loopback for this walkthrough only; a real deployment never publishes it. Run every step in one PowerShell 5.1 window opened in the repository root, because the token lives in that window. The Compose PostgreSQL from `npm run infra:up` (container `tracemate-postgres-1`, host port 5433) must be running.
+
+   ```powershell
+   npm run build:packages | Out-Null
+   docker build -q -f apps/api/Dockerfile -t tracemate-api:e2e-check . | Out-Null
+   docker exec tracemate-postgres-1 psql -U tracemate -d postgres -c "CREATE DATABASE tracemate_e2e_check"
+   $secret = [guid]::NewGuid().ToString("N") + [guid]::NewGuid().ToString("N")
+   $env:WORKER_API_TOKEN = [guid]::NewGuid().ToString("N") + [guid]::NewGuid().ToString("N")
+   docker run -d --rm --name tm-e2e-api -p 127.0.0.1:3300:3000 -p 127.0.0.1:3301:3001 --tmpfs "/var/lib/tracemate/audio:uid=1000,gid=1000,mode=700" -e NODE_ENV=production -e API_HOST=0.0.0.0 -e API_PORT=3000 -e "DATABASE_URL=postgresql://tracemate:tracemate_local@host.docker.internal:5433/tracemate_e2e_check" -e API_AUDIO_STORAGE_DIRECTORY=/var/lib/tracemate/audio -e "JWT_SECRET=$secret" -e "WORKER_API_TOKEN=$($env:WORKER_API_TOKEN)" -e WORKER_API_HOST=0.0.0.0 -e WORKER_API_PORT=3001 -e WORKER_API_LEASE_SECONDS=15 -e WORKER_API_MAX_ATTEMPTS=2 -e WORKER_API_READ_SLOTS=2 tracemate-api:e2e-check sh -c "node dist/db/migrate-cli.js && node dist/index.js" | Out-Null
+   Start-Sleep -Seconds 8
+   "health: $((Invoke-RestMethod http://127.0.0.1:3300/api/v1/health).status)"
+   docker logs tm-e2e-api 2>&1 | Select-String "Worker API listening" | ForEach-Object { $_.Line }
+   "migrations: $(docker exec tracemate-postgres-1 psql -U tracemate -d tracemate_e2e_check -t -A -c 'select count(*) from drizzle.__drizzle_migrations')"
+   "job tables: $(docker exec tracemate-postgres-1 psql -U tracemate -d tracemate_e2e_check -t -A -c "select string_agg(table_name, ',' order by table_name) from information_schema.tables where table_name in ('processing_jobs','job_inputs','job_input_sessions')")"
+   ```
+
+   Output of the run:
+
+   ```text
+   CREATE DATABASE
+   health: ok
+   {"level":30,"time":1797029780878,"pid":19,"hostname":"fb4bb8765296","host":"0.0.0.0","port":3001,"msg":"Worker API listening on a private port"}
+   migrations: 9
+   job tables: job_input_sessions,job_inputs,processing_jobs
+   ```
+
+   **Expect:** `CREATE DATABASE`, `health: ok`, the log line `Worker API listening on a private port`, `migrations: 9` (0000 to 0008) and the three job tables. The log line carries a time, a process ID and a host name that differ on every run. Without a worker token of at least 32 characters the API starts without that line and says why, without printing the token. If the database was used by an earlier container, drop it and create it again: it remembers the audio volume of that container.
+
+2. **Define the helpers.** `Call` talks to the public API and `WorkerCall` to the worker listener; both print `HTTP <status> <body>` for an error answer and return nothing. `Watch` polls a job until it reaches one of the given statuses and prints each change. `RunWorker` starts the development fake worker and keeps its call log, and `Stages` lists the stages that worker started. `ReadChunk` saves one chunk to a file, and `Probe` prints the status and body of one read. `NewMeeting` seeds a meeting with two disposable accounts and three synthetic 200 ms tone chunks each, both manifests sealed, and `Finalize` freezes it into a job.
+
+   ```powershell
+   $Api = "http://127.0.0.1:3300"; $Worker = "http://127.0.0.1:3301"
+   $Scratch = Join-Path $env:TEMP ("tm-e2e-" + [guid]::NewGuid().ToString("N"))
+   New-Item -ItemType Directory -Path $Scratch | Out-Null
+   function Call($Method, $Path, $Token, $Body, $Key) {
+     $headers = @{}
+     if ($Token) { $headers["Authorization"] = "Bearer $Token" }
+     if ($Key) { $headers["Idempotency-Key"] = $Key }
+     $request = @{ Method = $Method; Uri = "$Api$Path"; Headers = $headers; UseBasicParsing = $true }
+     if ($null -ne $Body) {
+       if ($Body -is [string]) { $request.Body = $Body } else { $request.Body = ($Body | ConvertTo-Json -Compress -Depth 8) }
+       $request.ContentType = "application/json"
+     }
+     try { Invoke-RestMethod @request }
+     catch { Write-Host "HTTP $([int]$_.Exception.Response.StatusCode) $($_.ErrorDetails.Message)" -ForegroundColor Yellow }
+   }
+   function WorkerCall($Method, $Path, $Headers, $Body) {
+     $request = @{ Method = $Method; Uri = "$Worker/internal/v1/processing$Path"; Headers = $Headers; UseBasicParsing = $true }
+     if ($null -ne $Body) { $request.Body = ($Body | ConvertTo-Json -Compress); $request.ContentType = "application/json" }
+     try { Invoke-RestMethod @request }
+     catch { Write-Host "HTTP $([int]$_.Exception.Response.StatusCode) $($_.ErrorDetails.Message)" -ForegroundColor Yellow }
+   }
+   function NewKey { [guid]::NewGuid().ToString() }
+   function Watch($JobId, $Token, $Until, $Seconds) {
+     $last = ""; $end = (Get-Date).AddSeconds($Seconds)
+     while ((Get-Date) -lt $end) {
+       $j = Call GET "/api/v1/processing-jobs/$JobId" $Token
+       $line = "{0,-14} {1,3}%" -f $j.status, $j.progressPercent
+       if ($line -ne $last) { Write-Host $line; $last = $line }
+       if ($Until -contains $j.status) { return $j }
+       Start-Sleep -Milliseconds 400
+     }
+     Write-Host "timed out waiting for $($Until -join '/')" -ForegroundColor Red
+   }
+   function RunWorker($Options) {
+     $out = Join-Path $env:TEMP ("tm-fw-" + [guid]::NewGuid().ToString("N") + ".log")
+     $calls = $out + ".calls"
+     $arguments = @("scripts/dev/fake-worker.mjs", "--url", $Worker, "--stage-delay-ms", "600", "--steps", "2", "--call-log", $calls) + $Options
+     $p = Start-Process node -ArgumentList $arguments -NoNewWindow -PassThru -RedirectStandardOutput $out
+     $null = $p.Handle
+     [pscustomobject]@{ Process = $p; Log = $out; Calls = $calls }
+   }
+   function Stages($Run) {
+     (Get-Content $Run.Calls | ConvertFrom-Json | Where-Object { $_.route -like "*/start" } | ForEach-Object { $_.stage }) -join " "
+   }
+   function NewMeeting { node scripts/dev/seed-meeting.mjs --api $Api | ConvertFrom-Json }
+   function Finalize($S) { Call POST "/api/v1/meetings/$($S.meetingId)/processing-jobs" $S.leaderToken "{}" (NewKey) }
+   function ReadChunk($JobId, $SessionId, $Sequence, $Headers, $OutFile) {
+     try { Invoke-WebRequest -Uri "$Worker/internal/v1/processing/jobs/$JobId/audio/$SessionId/$Sequence" -Headers $Headers -OutFile $OutFile -PassThru -UseBasicParsing }
+     catch { Write-Host "HTTP $([int]$_.Exception.Response.StatusCode) $($_.ErrorDetails.Message)" -ForegroundColor Yellow }
+   }
+   function Probe($Label, $Uri, $Headers) {
+     try { $x = Invoke-WebRequest -Uri $Uri -Headers $Headers -UseBasicParsing; "${Label}: HTTP $([int]$x.StatusCode)" }
+     catch { "${Label}: HTTP $([int]$_.Exception.Response.StatusCode) $($_.ErrorDetails.Message)" }
+   }
+   "helpers defined; scratch folder created: $(Test-Path $Scratch)"
+   ```
+
+   Output of the run:
+
+   ```text
+   helpers defined; scratch folder created: True
+   ```
+
+   **Expect:** `helpers defined; scratch folder created: True`.
+
+3. **Seed a meeting and read its coverage.** The seed script creates two disposable accounts (a leader and a member), a project and one ended meeting, uploads three chunks for each participant through the real intake route and seals both manifests. It prints tokens for those accounts only.
+
+   ```powershell
+   $A = NewMeeting
+   "seeded: $($A.sealed)"
+   $cov = Call GET "/api/v1/meetings/$($A.meetingId)/recording-coverage" $A.leaderToken
+   "meeting $($cov.meetingStatus); uploadReady $($cov.uploadReady); eligible $($cov.eligibleForFinalization)"
+   foreach ($p in $cov.expectedParticipants) { "participant $($p.uploadStatus): $($p.sessions.Count) session, received $($p.sessions[0].receivedChunkCount) of $($p.sessions[0].expectedChunkCount)" }
+   ```
+
+   Output of the run:
+
+   ```text
+   seeded: both participants
+   meeting ended; uploadReady True; eligible True
+   participant complete: 1 session, received 3 of 3
+   participant complete: 1 session, received 3 of 3
+   ```
+
+   **Expect:** `seeded: both participants`, a meeting that is `ended`, `uploadReady True` and `eligible True`, and two participants that are `complete` with 1 session and `received 3 of 3`.
+
+4. **A meeting that is not ready cannot be finalized.** A second meeting leaves one manifest unsealed.
+
+   ```powershell
+   $N = node scripts/dev/seed-meeting.mjs --api $Api --leave-unsealed | ConvertFrom-Json
+   $covN = Call GET "/api/v1/meetings/$($N.meetingId)/recording-coverage" $N.leaderToken
+   "uploadReady: $($covN.uploadReady)  eligible: $($covN.eligibleForFinalization)"
+   Call POST "/api/v1/meetings/$($N.meetingId)/processing-jobs" $N.leaderToken "{}" (NewKey)
+   ```
+
+   Output of the run:
+
+   ```text
+   uploadReady: False  eligible: False
+   HTTP 409 {"error":"Conflict","message":"Every expected recording must be complete before processing.","code":"recordings_incomplete","coverage":{"meetingId":"d5e47631-cb38-4cda-945b-ac2881f3597b","meetingStatus":"ended","expectedParticipants":[{"participantId":"4d6fd6e4-b6f3-463d-932d-16c100577fcd","uploadStatus":"complete","sessions":[{"sessionId":"e418bec6-9a5a-4ca3-b058-71b30ae9df47","receivedChunkCount":3,"uploadStatus":"complete","expectedChunkCount":3,"missingSequenceRanges":[]}]},{"participantId":"6cafe598-c7c9-4f1d-9e00-91543706f27f","uploadStatus":"incomplete","sessions":[{"sessionId":"c4b76b83-0146-4427-9cb3-f8c0e49ecd73","receivedChunkCount":3,"uploadStatus":"incomplete","expectedChunkCount":null,"missingSequenceRanges":[]}]}],"uploadReady":false,"eligibleForFinalization":false}}
+   ```
+
+   **Expect:** `uploadReady: False  eligible: False`, then HTTP 409 `recordings_incomplete` with a `coverage` object in which one participant is `complete` and the other is `incomplete` with `expectedChunkCount` null. The IDs differ on every run.
+
+5. **Finalize, replay and the guards around it.** A member cannot read coverage or finalize, the request needs an Idempotency-Key, the same key returns the same job, and a second key for the same meeting is refused.
+
+   ```powershell
+   Call POST "/api/v1/meetings/$($A.meetingId)/processing-jobs" $A.memberToken "{}" (NewKey)
+   Call GET "/api/v1/meetings/$($A.meetingId)/recording-coverage" $A.memberToken
+   Call POST "/api/v1/meetings/$($A.meetingId)/processing-jobs" $A.leaderToken "{}" $null
+   $key = NewKey
+   $jobA = Call POST "/api/v1/meetings/$($A.meetingId)/processing-jobs" $A.leaderToken "{}" $key
+   "job: $($jobA.status) $($jobA.progressPercent)%; coverage $($jobA.inputCoverage); omissions $($jobA.omissions.Count); failure null: $($null -eq $jobA.failure)"
+   $again = Call POST "/api/v1/meetings/$($A.meetingId)/processing-jobs" $A.leaderToken "{}" $key
+   "same job on replay: $($again.id -eq $jobA.id)"
+   Call POST "/api/v1/meetings/$($A.meetingId)/processing-jobs" $A.leaderToken "{}" (NewKey)
+   "a member reads the job: $((Call GET "/api/v1/processing-jobs/$($jobA.id)" $A.memberToken).status)"
+   "latest job of the meeting is the same: $((Call GET "/api/v1/meetings/$($A.meetingId)/processing-jobs/latest" $A.memberToken).id -eq $jobA.id)"
+   ```
+
+   Output of the run:
+
+   ```text
+   HTTP 403 {"error":"Forbidden","message":"Your project role does not allow this action.","code":"forbidden"}
+   HTTP 403 {"error":"Forbidden","message":"Your project role does not allow this action.","code":"forbidden"}
+   HTTP 400 {"error":"Bad Request","message":"An Idempotency-Key header of 1 to 128 printable characters is required.","code":"invalid_input"}
+   job: queued 0%; coverage complete; omissions 0; failure null: True
+   same job on replay: True
+   HTTP 409 {"error":"Conflict","message":"Processing was already requested for this meeting.","code":"processing_already_requested"}
+   a member reads the job: queued
+   latest job of the meeting is the same: True
+   ```
+
+   **Expect:** HTTP 403 `forbidden` twice (a member cannot finalize or read coverage), HTTP 400 `invalid_input` about the Idempotency-Key, a job that is `queued 0%` with `coverage complete`, no omissions and a null failure, `same job on replay: True`, HTTP 409 `processing_already_requested` for a second key, and `queued` and `True` for the member's reads.
+
+6. **The worker routes are closed to everyone without the worker token.** The worker routes do not exist on the public port, the worker token does nothing there, and the worker port answers 401 before it looks at anything else.
+
+   ```powershell
+   $claimBody = '{"workerId":"probe"}'
+   try { Invoke-WebRequest -Method Post -Uri "$Api/internal/v1/processing/claims" -Headers @{ Authorization = "Bearer $($env:WORKER_API_TOKEN)" } -ContentType "application/json" -Body $claimBody -UseBasicParsing | Out-Null } catch { "public port, worker token: HTTP $([int]$_.Exception.Response.StatusCode)" }
+   try { Invoke-WebRequest -Method Get -Uri "$Api/api/v1/projects" -Headers @{ Authorization = "Bearer $($env:WORKER_API_TOKEN)" } -UseBasicParsing | Out-Null } catch { "worker token on a public route: HTTP $([int]$_.Exception.Response.StatusCode)" }
+   try { Invoke-WebRequest -Method Post -Uri "$Worker/internal/v1/processing/claims" -ContentType "application/json" -Body $claimBody -UseBasicParsing | Out-Null } catch { "worker port, no token: HTTP $([int]$_.Exception.Response.StatusCode)" }
+   try { Invoke-WebRequest -Method Post -Uri "$Worker/internal/v1/processing/claims" -Headers @{ Authorization = "Bearer wrong-token-value-wrong-token-value-1234" } -ContentType "application/json" -Body $claimBody -UseBasicParsing | Out-Null } catch { "worker port, wrong token: HTTP $([int]$_.Exception.Response.StatusCode)" }
+   try { Invoke-WebRequest -Method Post -Uri "$Worker/internal/v1/processing/claims" -Headers @{ Authorization = "Bearer $($A.leaderToken)" } -ContentType "application/json" -Body $claimBody -UseBasicParsing | Out-Null } catch { "worker port, a user's session token: HTTP $([int]$_.Exception.Response.StatusCode)" }
+   try { Invoke-WebRequest -Method Get -Uri "$Worker/api/v1/health" -UseBasicParsing | Out-Null } catch { "worker port, a public route: HTTP $([int]$_.Exception.Response.StatusCode)" }
+   ```
+
+   Output of the run:
+
+   ```text
+   public port, worker token: HTTP 404
+   worker token on a public route: HTTP 401
+   worker port, no token: HTTP 401
+   worker port, wrong token: HTTP 401
+   worker port, a user's session token: HTTP 401
+   worker port, a public route: HTTP 401
+   ```
+
+   **Expect:** HTTP 404 for the worker route on the public port, HTTP 401 for the worker token on a public route, and HTTP 401 on the worker port for no token, a wrong token, a user's session token and a public route (the token check comes first, so an unknown path also answers 401).
+
+7. **The fake worker runs the job to the end.** The development fake worker claims the queued job, runs the six stages and completes it. The job reaches every stage in order with rising progress.
+
+   ```powershell
+   $run = RunWorker @("--wait-seconds", "10")
+   $null = Watch $jobA.id $A.leaderToken @("succeeded", "failed") 60
+   $run.Process.WaitForExit()
+   "worker exit code: $($run.Process.ExitCode); stages started: $(Stages $run)"
+   ```
+
+   Output of the run:
+
+   ```text
+   queued           0%
+   preparing        0%
+   preparing        2%
+   transcribing     5%
+   transcribing    27%
+   synchronizing   50%
+   synchronizing   55%
+   extracting      60%
+   extracting      72%
+   summarizing     85%
+   summarizing     90%
+   validating      95%
+   validating      97%
+   succeeded      100%
+   worker exit code: 0; stages started: preparing transcribing synchronizing extracting summarizing validating
+   ```
+
+   **Expect:** `queued 0%`, then each stage in order (`preparing`, `transcribing`, `synchronizing`, `extracting`, `summarizing`, `validating`) with rising progress up to 97, then `succeeded 100%`, worker exit code 0 and all six stages started. The lines between the stage changes depend on the polling and can differ by a line or two.
+
+8. **Rerun a finished job.** Resume needs a failed job. `analysis_only` runs only the analysis stages. The old job is marked replaced, and only the newest job can be rerun.
+
+   ```powershell
+   Call POST "/api/v1/processing-jobs/$($jobA.id)/reruns" $A.leaderToken @{ mode = "resume_from_checkpoint" } (NewKey)
+   $r2 = Call POST "/api/v1/processing-jobs/$($jobA.id)/reruns" $A.leaderToken @{ mode = "analysis_only" } (NewKey)
+   "analysis_only rerun: $($r2.status) previous=$($r2.previousJobId -eq $jobA.id) mode=$($r2.rerunMode)"
+   $run = RunWorker @("--wait-seconds", "10")
+   $null = Watch $r2.id $A.leaderToken @("succeeded", "failed") 60
+   $run.Process.WaitForExit()
+   "stages started: $(Stages $run)"
+   "old job replaced: $((Call GET "/api/v1/processing-jobs/$($jobA.id)" $A.leaderToken).supersededAt -ne $null)"
+   Call POST "/api/v1/processing-jobs/$($jobA.id)/reruns" $A.leaderToken @{ mode = "from_start" } (NewKey)
+   ```
+
+   Output of the run:
+
+   ```text
+   HTTP 409 {"error":"Conflict","message":"Only a failed job can resume from a checkpoint.","code":"rerun_requires_failed_job"}
+   analysis_only rerun: queued previous=True mode=analysis_only
+   queued          60%
+   extracting      60%
+   extracting      72%
+   extracting      85%
+   summarizing     85%
+   summarizing     90%
+   summarizing     95%
+   validating      95%
+   validating      97%
+   succeeded      100%
+   stages started: extracting summarizing validating
+   old job replaced: True
+   HTTP 409 {"error":"Conflict","message":"A later job already replaced this one. Rerun the latest job.","code":"job_superseded"}
+   ```
+
+   **Expect:** HTTP 409 `rerun_requires_failed_job` for a resume of a finished job, then `analysis_only rerun: queued previous=True mode=analysis_only`. The watch starts at `queued 60%` and the worker starts only `extracting summarizing validating`. The old job shows as replaced (`True`) and a rerun of it is HTTP 409 `job_superseded`.
+
+9. **A failure, then each rerun mode.** A failure a worker reports is final: nothing retries it. Meeting B fails at transcribing and is resumed, meeting C fails at extracting and is rerun with `analysis_only`, and meeting D fails at transcribing and is rerun with `from_start`.
+
+   ```powershell
+   $B = NewMeeting; $jobB = Finalize $B
+   $run = RunWorker @("--fail-at", "transcribing", "--fail-code", "demo_failure", "--wait-seconds", "10")
+   $failed = Watch $jobB.id $B.leaderToken @("succeeded", "failed") 60
+   $run.Process.WaitForExit()
+   "failure: $($failed.failure.stage) $($failed.failure.code); stages started: $(Stages $run)"
+   Call POST "/api/v1/processing-jobs/$($jobB.id)/reruns" $B.leaderToken @{ mode = "analysis_only" } (NewKey)
+   $rB = Call POST "/api/v1/processing-jobs/$($jobB.id)/reruns" $B.leaderToken @{ mode = "resume_from_checkpoint" } (NewKey)
+   $run = RunWorker @("--wait-seconds", "10")
+   $null = Watch $rB.id $B.leaderToken @("succeeded", "failed") 60
+   $run.Process.WaitForExit()
+   "resume stages started: $(Stages $run)"
+
+   $C = NewMeeting; $jobC = Finalize $C
+   $run = RunWorker @("--fail-at", "extracting", "--wait-seconds", "10")
+   $null = Watch $jobC.id $C.leaderToken @("succeeded", "failed") 60
+   $run.Process.WaitForExit()
+   $rC = Call POST "/api/v1/processing-jobs/$($jobC.id)/reruns" $C.leaderToken @{ mode = "analysis_only" } (NewKey)
+   $run = RunWorker @("--wait-seconds", "10")
+   $null = Watch $rC.id $C.leaderToken @("succeeded", "failed") 60
+   $run.Process.WaitForExit()
+   "analysis stages started: $(Stages $run)"
+
+   $D = NewMeeting; $jobD = Finalize $D
+   $run = RunWorker @("--fail-at", "transcribing", "--wait-seconds", "10")
+   $null = Watch $jobD.id $D.leaderToken @("succeeded", "failed") 60
+   $run.Process.WaitForExit()
+   $rD = Call POST "/api/v1/processing-jobs/$($jobD.id)/reruns" $D.leaderToken @{ mode = "from_start" } (NewKey)
+   $run = RunWorker @("--wait-seconds", "10")
+   $null = Watch $rD.id $D.leaderToken @("succeeded", "failed") 60
+   $run.Process.WaitForExit()
+   "from_start stages started: $(Stages $run)"
+   ```
+
+   Output of the run:
+
+   ```text
+   queued           0%
+   preparing        0%
+   preparing        2%
+   transcribing     5%
+   failed          27%
+   failure: transcribing demo_failure; stages started: preparing transcribing
+   HTTP 409 {"error":"Conflict","message":"Analysis only needs a job whose transcript is complete.","code":"rerun_requires_transcript"}
+   queued           5%
+   transcribing     5%
+   transcribing    27%
+   synchronizing   50%
+   synchronizing   55%
+   extracting      60%
+   extracting      72%
+   extracting      85%
+   summarizing     85%
+   summarizing     90%
+   validating      95%
+   validating      97%
+   succeeded      100%
+   resume stages started: transcribing synchronizing extracting summarizing validating
+   queued           0%
+   preparing        0%
+   preparing        2%
+   transcribing     5%
+   transcribing    27%
+   transcribing    50%
+   synchronizing   50%
+   synchronizing   55%
+   extracting      60%
+   failed          72%
+   queued          60%
+   extracting      60%
+   extracting      72%
+   summarizing     85%
+   summarizing     90%
+   summarizing     95%
+   validating      95%
+   validating      97%
+   validating      99%
+   succeeded      100%
+   analysis stages started: extracting summarizing validating
+   queued           0%
+   preparing        0%
+   preparing        2%
+   transcribing     5%
+   failed          27%
+   queued           0%
+   preparing        0%
+   preparing        2%
+   transcribing     5%
+   transcribing    27%
+   synchronizing   50%
+   synchronizing   55%
+   synchronizing   60%
+   extracting      60%
+   extracting      72%
+   summarizing     85%
+   summarizing     90%
+   validating      95%
+   validating      97%
+   validating      99%
+   succeeded      100%
+   from_start stages started: preparing transcribing synchronizing extracting summarizing validating
+   ```
+
+   **Expect:** The first job ends `failed 27%` with `failure: transcribing demo_failure` after `preparing transcribing`, and `analysis_only` on it is HTTP 409 `rerun_requires_transcript`. The resume job starts at `queued 5%`, skips `preparing` and ends `succeeded 100%`. After a failure at `extracting` (72%), `analysis_only` is accepted at `queued 60%` and starts `extracting summarizing validating`. `from_start` after a failure at `transcribing` starts all six stages. Every rerun ends `succeeded 100%`.
+
+10. **Kill a worker mid-stage and watch the lease expire.** `--die-at` ends the process without a failure report or another heartbeat, which is what a crash looks like to the API. This step waits for the 15-second lease and the sweep.
+
+```powershell
+$F = NewMeeting; $jobF = Finalize $F
+$run = RunWorker @("--die-at", "transcribing", "--wait-seconds", "10")
+$run.Process.WaitForExit()
+"first worker exit code: $($run.Process.ExitCode)"
+$stamp = Get-Date
+$null = Watch $jobF.id $F.leaderToken @("queued") 90
+"back in the queue after $([int]((Get-Date) - $stamp).TotalSeconds) s"
+$run = RunWorker @("--wait-seconds", "10")
+$null = Watch $jobF.id $F.leaderToken @("succeeded", "failed") 60
+$run.Process.WaitForExit()
+Get-Content $run.Log | Select-Object -First 1
+"second worker stages started: $(Stages $run)"
+```
+
+Output of the run:
+
+```text
+first worker exit code: 137
+transcribing    27%
+queued          27%
+back in the queue after 24 s
+queued          27%
+transcribing    27%
+synchronizing   50%
+synchronizing   55%
+extracting      60%
+extracting      72%
+extracting      85%
+summarizing     85%
+summarizing     90%
+validating      95%
+validating      97%
+succeeded      100%
+[fake-worker fake-3bf1a2e3] Claimed a job (attempt 2). Next stage: transcribing.
+second worker stages started: transcribing synchronizing extracting summarizing validating
+```
+
+**Expect:** Exit code 137, a job that stays at `transcribing 27%` until the 15-second lease ends and the sweep (every 15 seconds) finds it, then `queued 27%` (progress is kept). It took 24 s here; expect 15 to 30 s. The second worker prints `Claimed a job (attempt 2). Next stage: transcribing.` after its own generated name, starts `transcribing synchronizing extracting summarizing validating` and the job ends `succeeded 100%`.
+
+11. **Run out of attempts.** With two attempts allowed, a second death fails the job for good.
+
+```powershell
+$Gm = NewMeeting; $jobG = Finalize $Gm
+$run = RunWorker @("--die-at", "preparing", "--wait-seconds", "10")
+$run.Process.WaitForExit()
+$null = Watch $jobG.id $Gm.leaderToken @("queued") 90
+$run = RunWorker @("--die-at", "preparing", "--wait-seconds", "10")
+$run.Process.WaitForExit()
+$gone = Watch $jobG.id $Gm.leaderToken @("failed") 90
+"final: $($gone.status) $($gone.failure.code)"
+```
+
+Output of the run:
+
+```text
+preparing        2%
+queued           2%
+preparing        2%
+failed           2%
+final: failed max_attempts_exceeded
+```
+
+**Expect:** `final: failed max_attempts_exceeded`, after the job returned to `queued 2%` once.
+
+12. **Raw worker calls and a late write.** Claim by hand, then send wrong, foreign and late credentials. Afterwards a fake worker finishes the job so that the queue is empty for the audio steps.
+
+```powershell
+$H = NewMeeting; $jobH = Finalize $H
+$auth = @{ Authorization = "Bearer $($env:WORKER_API_TOKEN)" }
+$claim = WorkerCall POST "/claims" $auth @{ workerId = "by-hand" }
+"claimed: attempt $($claim.attempt) fencing $($claim.fencingToken)"
+$mine = @{ Authorization = $auth.Authorization; "X-Worker-Id" = "by-hand"; "X-Fencing-Token" = [string]$claim.fencingToken }
+$wrong = @{ Authorization = $auth.Authorization; "X-Worker-Id" = "by-hand"; "X-Fencing-Token" = "999" }
+$other = @{ Authorization = $auth.Authorization; "X-Worker-Id" = "someone-else"; "X-Fencing-Token" = [string]$claim.fencingToken }
+WorkerCall POST "/jobs/$($claim.jobId)/heartbeat" $wrong @{}
+WorkerCall POST "/jobs/$($claim.jobId)/heartbeat" $other @{}
+"right credentials: $((WorkerCall POST "/jobs/$($claim.jobId)/heartbeat" $mine @{}).status)"
+Start-Sleep -Seconds 20
+"after the lease ended:"
+WorkerCall POST "/jobs/$($claim.jobId)/heartbeat" $mine @{}
+$run = RunWorker @("--wait-seconds", "40")
+$done = Watch $jobH.id $H.leaderToken @("succeeded", "failed") 90
+$run.Process.WaitForExit()
+"queue cleared: $($done.status)"
+```
+
+Output of the run:
+
+```text
+claimed: attempt 1 fencing 1
+HTTP 409 {"error":"Conflict","message":"This worker no longer holds the job. Stop work on it and claim again.","code":"lease_lost"}
+HTTP 409 {"error":"Conflict","message":"This worker no longer holds the job. Stop work on it and claim again.","code":"lease_lost"}
+right credentials: queued
+after the lease ended:
+HTTP 409 {"error":"Conflict","message":"This worker no longer holds the job. Stop work on it and claim again.","code":"lease_lost"}
+queued           0%
+preparing        0%
+preparing        2%
+transcribing     5%
+transcribing    27%
+transcribing    50%
+synchronizing   50%
+synchronizing   55%
+extracting      60%
+extracting      72%
+summarizing     85%
+summarizing     90%
+validating      95%
+validating      97%
+succeeded      100%
+queue cleared: succeeded
+```
+
+**Expect:** `claimed: attempt 1 fencing 1`, HTTP 409 `lease_lost` for the wrong fencing token and for the other worker name, `right credentials: queued` (the lease is extended), and HTTP 409 `lease_lost` for the right credentials once the 15-second lease has ended with no heartbeat in between. The fake worker then claims and finishes the job: `queue cleared: succeeded`.
+
+13. **A withdrawal after the freeze blocks `from_start` but not resume.** Meeting E fails at transcribing and then the member withdraws consent. The member's audio is quarantined, the frozen job is unchanged, starting over would feed the withdrawn participant's audio to the worker again so it is refused, and resuming is allowed.
+
+```powershell
+$E = NewMeeting; $jobE = Finalize $E
+$covE = Call GET "/api/v1/meetings/$($E.meetingId)/recording-coverage" $E.leaderToken
+$run = RunWorker @("--fail-at", "transcribing", "--wait-seconds", "10")
+$null = Watch $jobE.id $E.leaderToken @("succeeded", "failed") 60
+$run.Process.WaitForExit()
+$part = (Call GET "/api/v1/meetings/$($E.meetingId)/participants" $E.leaderToken).items | Where-Object { $_.displayName -eq "seed-member" }
+$sidE = ($covE.expectedParticipants | Where-Object { $_.participantId -eq $part.id }).sessions[0].sessionId
+$notice = (Call GET "/api/v1/meetings/$($E.meetingId)/consent-notice" $E.memberToken).version
+"decision: $((Call POST "/api/v1/participants/$($part.id)/consents" $E.memberToken @{ decision = "withdrawn"; noticeVersion = $notice } (NewKey)).decision)"
+"member's session: $((Call GET "/api/v1/recording-sessions/$sidE" $E.memberToken).session.status)"
+$frozen = Call GET "/api/v1/processing-jobs/$($jobE.id)" $E.leaderToken
+"frozen job: $($frozen.status), coverage $($frozen.inputCoverage), omissions $($frozen.omissions.Count)"
+Call POST "/api/v1/processing-jobs/$($jobE.id)/reruns" $E.leaderToken @{ mode = "from_start" } (NewKey)
+$rE = Call POST "/api/v1/processing-jobs/$($jobE.id)/reruns" $E.leaderToken @{ mode = "resume_from_checkpoint" } (NewKey)
+"resume after the withdrawal: $($rE.status)"
+$run = RunWorker @("--wait-seconds", "10")
+$last = Watch $rE.id $E.leaderToken @("succeeded", "failed") 60
+$run.Process.WaitForExit()
+"resumed job: $($last.status)"
+```
+
+Output of the run:
+
+```text
+queued           0%
+preparing        0%
+preparing        2%
+transcribing     5%
+failed          27%
+decision: withdrawn
+member's session: quarantined
+frozen job: failed, coverage complete, omissions 0
+HTTP 409 {"error":"Conflict","message":"A participant withdrew consent after the recordings were frozen. Resume from a checkpoint or rerun the analysis instead.","code":"rerun_blocked_by_withdrawal"}
+resume after the withdrawal: queued
+queued           5%
+transcribing     5%
+transcribing    27%
+synchronizing   50%
+synchronizing   55%
+extracting      60%
+extracting      72%
+extracting      85%
+summarizing     85%
+summarizing     90%
+validating      95%
+validating      97%
+succeeded      100%
+resumed job: succeeded
+```
+
+**Expect:** `decision: withdrawn`, `member's session: quarantined`, the frozen job unchanged (`failed, coverage complete, omissions 0`), HTTP 409 `rerun_blocked_by_withdrawal` for `from_start`, `resume after the withdrawal: queued` and a resumed job that ends `succeeded`.
+
+14. **Claim a job by hand and read one chunk of its audio.** The checked audio read sends one frozen chunk after it checks the worker token, the lease, the frozen inputs, the participant's consent and the stored digest. The claim lease lasts 15 seconds, so run this step and the next two straight after each other (paste them together), or repeat from this step with a new meeting. The saved file must hash to the receipt in the manifest, and FFmpeg decodes it when it is installed.
+
+```powershell
+$I = NewMeeting; $jobI = Finalize $I
+$auth = @{ Authorization = "Bearer $($env:WORKER_API_TOKEN)" }
+$claim = WorkerCall POST "/claims" $auth @{ workerId = "by-hand" }
+$mine = @{ Authorization = $auth.Authorization; "X-Worker-Id" = "by-hand"; "X-Fencing-Token" = [string]$claim.fencingToken }
+$manifest = WorkerCall GET "/jobs/$($jobI.id)/manifest" $mine
+"claimed the new job: $($claim.jobId -eq $jobI.id); manifest: $($manifest.sessions.Count) sessions, $($manifest.chunks.Count) chunks"
+$first = $manifest.chunks[0]
+$file = Join-Path $Scratch "chunk0.flac"
+$r = ReadChunk $jobI.id $first.sessionId $first.sequence $mine $file
+"status: $($r.StatusCode)"
+"content-type: $($r.Headers['Content-Type']); length: $($r.Headers['Content-Length']); cache-control: $($r.Headers['Cache-Control'])"
+"duration: $($r.Headers['X-Chunk-Duration-Ms']) ms; start offset: $($r.Headers['X-Chunk-Start-Offset-Ms']) ms"
+$hash = (Get-FileHash -Algorithm SHA256 -Path $file).Hash.ToLower()
+"file sha256 equals the receipt in the manifest: $($hash -eq $first.sha256)"
+"header sha256 equals the receipt: $($r.Headers['X-Chunk-Sha256'] -eq $first.sha256)"
+"file size equals byteLength: $((Get-Item $file).Length -eq $first.byteLength)"
+if (Get-Command ffmpeg -ErrorAction SilentlyContinue) { ffmpeg -v error -i $file -f null - ; "ffmpeg decode exit code: $LASTEXITCODE" } else { "ffmpeg is not installed: decode skipped" }
+```
+
+Output of the run:
+
+```text
+claimed the new job: True; manifest: 2 sessions, 6 chunks
+status: 200
+content-type: audio/flac; length: 1955; cache-control: no-store
+duration: 200 ms; start offset: 0 ms
+file sha256 equals the receipt in the manifest: True
+header sha256 equals the receipt: True
+file size equals byteLength: True
+ffmpeg decode exit code: 0
+```
+
+**Expect:** `claimed the new job: True; manifest: 2 sessions, 6 chunks`, status 200, `audio/flac`, `no-store`, a duration of 200 ms and an offset of 0, three `True` lines and `ffmpeg decode exit code: 0` (or `ffmpeg is not installed: decode skipped`). The length of 1955 bytes belongs to this synthetic tone and may differ between versions of the seed script.
+
+15. **What the audio read refuses.** Each probe must be refused with the answer named below and no bytes.
+
+```powershell
+"heartbeat keeps the lease: $((WorkerCall POST "/jobs/$($jobI.id)/heartbeat" $mine @{}).status)"
+$base = "$Worker/internal/v1/processing/jobs/$($jobI.id)/audio"
+$path0 = "$base/$($first.sessionId)/$($first.sequence)"
+Probe "no token" $path0 @{ "X-Worker-Id" = "by-hand"; "X-Fencing-Token" = [string]$claim.fencingToken }
+Probe "wrong token" $path0 @{ Authorization = "Bearer wrong-token-value-wrong-token-value-1234"; "X-Worker-Id" = "by-hand"; "X-Fencing-Token" = [string]$claim.fencingToken }
+Probe "a user's session token" $path0 @{ Authorization = "Bearer $($I.leaderToken)"; "X-Worker-Id" = "by-hand"; "X-Fencing-Token" = [string]$claim.fencingToken }
+Probe "no lease headers" $path0 $auth
+Probe "wrong fencing token" $path0 @{ Authorization = $auth.Authorization; "X-Worker-Id" = "by-hand"; "X-Fencing-Token" = "999" }
+Probe "another worker name" $path0 @{ Authorization = $auth.Authorization; "X-Worker-Id" = "someone-else"; "X-Fencing-Token" = [string]$claim.fencingToken }
+Probe "a sequence outside the job" "$base/$($first.sessionId)/99" $mine
+Probe "an unknown session" "$base/$([guid]::NewGuid())/0" $mine
+Probe "a path instead of a session" "$base/..%2F..%2Fetc%2Fpasswd/0" $mine
+Probe "a path instead of a sequence" "$base/$($first.sessionId)/..%2F1" $mine
+Probe "no listing" $base $mine
+Probe "the public port" "$Api/internal/v1/processing/jobs/$($jobI.id)/audio/$($first.sessionId)/0" $mine
+```
+
+Output of the run:
+
+```text
+heartbeat keeps the lease: queued
+no token: HTTP 401 {"error":"Unauthorized","message":"A valid worker token is required.","code":"worker_unauthorized"}
+wrong token: HTTP 401 {"error":"Unauthorized","message":"A valid worker token is required.","code":"worker_unauthorized"}
+a user's session token: HTTP 401 {"error":"Unauthorized","message":"A valid worker token is required.","code":"worker_unauthorized"}
+no lease headers: HTTP 400 {"error":"Bad Request","message":"Send a job ID, an X-Worker-Id header and an X-Fencing-Token header.","code":"invalid_input"}
+wrong fencing token: HTTP 409 {"error":"Conflict","message":"This worker no longer holds the job. Stop work on it and claim again.","code":"lease_lost"}
+another worker name: HTTP 409 {"error":"Conflict","message":"This worker no longer holds the job. Stop work on it and claim again.","code":"lease_lost"}
+a sequence outside the job: HTTP 404 {"error":"Not Found","message":"Audio chunk not found.","code":"audio_chunk_not_found"}
+an unknown session: HTTP 404 {"error":"Not Found","message":"Audio chunk not found.","code":"audio_chunk_not_found"}
+a path instead of a session: HTTP 400 {"error":"Bad Request","message":"Send a session ID and a chunk sequence number.","code":"invalid_input"}
+a path instead of a sequence: HTTP 400 {"error":"Bad Request","message":"Send a session ID and a chunk sequence number.","code":"invalid_input"}
+no listing: HTTP 404 {"error":"Not Found","message":"Route not found.","code":"not_found"}
+the public port: HTTP 404 {"error":"Not Found","message":"Route not found."}
+```
+
+**Expect:** `heartbeat keeps the lease: queued`, HTTP 401 `worker_unauthorized` for no token, a wrong token and a user's session token, HTTP 400 `invalid_input` without lease headers, HTTP 409 `lease_lost` for the wrong fencing token and for the other worker name, HTTP 404 `audio_chunk_not_found` for the sequence outside the job and for the unknown session, HTTP 400 `invalid_input` for both path-like values, HTTP 404 `not_found` for the listing, and HTTP 404 on the public port.
+
+16. **A withdrawal during a running job.** The member withdraws while the job runs. The member's chunk is refused, the leader's chunk still reads, the job is not failed and it finishes.
+
+```powershell
+$parts = (Call GET "/api/v1/meetings/$($I.meetingId)/participants" $I.leaderToken).items
+$memberPart = $parts | Where-Object { $_.displayName -eq "seed-member" }
+$leaderPart = $parts | Where-Object { $_.displayName -eq "seed-leader" }
+$memberSession = ($manifest.sessions | Where-Object { $_.participantId -eq $memberPart.id }).sessionId
+$leaderSession = ($manifest.sessions | Where-Object { $_.participantId -eq $leaderPart.id }).sessionId
+$memberChunk = $manifest.chunks | Where-Object { $_.sessionId -eq $memberSession } | Select-Object -First 1
+$leaderChunk = $manifest.chunks | Where-Object { $_.sessionId -eq $leaderSession } | Select-Object -First 1
+"preparing started: $((WorkerCall POST "/jobs/$($jobI.id)/stages/preparing/start" $mine @{}).status)"
+"before the withdrawal, the member's chunk: HTTP $((ReadChunk $jobI.id $memberChunk.sessionId $memberChunk.sequence $mine (Join-Path $Scratch 'member-before.flac')).StatusCode)"
+$notice = (Call GET "/api/v1/meetings/$($I.meetingId)/consent-notice" $I.memberToken).version
+"decision: $((Call POST "/api/v1/participants/$($memberPart.id)/consents" $I.memberToken @{ decision = "withdrawn"; noticeVersion = $notice } (NewKey)).decision)"
+$afterFile = Join-Path $Scratch "member-after.flac"
+$null = ReadChunk $jobI.id $memberChunk.sessionId $memberChunk.sequence $mine $afterFile
+"member file written after the refusal: $(Test-Path $afterFile)"
+"the leader's chunk: HTTP $((ReadChunk $jobI.id $leaderChunk.sessionId $leaderChunk.sequence $mine (Join-Path $Scratch 'leader-after.flac')).StatusCode)"
+$running = Call GET "/api/v1/processing-jobs/$($jobI.id)" $I.leaderToken
+"job after the refusal: $($running.status); failure is null: $($null -eq $running.failure)"
+"the public job names the participant: $(($running | ConvertTo-Json -Depth 8).Contains($memberPart.id))"
+foreach ($stage in "preparing", "transcribing", "synchronizing", "extracting", "summarizing", "validating") {
+  if ($stage -ne "preparing") { $null = WorkerCall POST "/jobs/$($jobI.id)/stages/$stage/start" $mine @{} }
+  $null = WorkerCall POST "/jobs/$($jobI.id)/stages/$stage/complete" $mine @{}
+}
+$null = WorkerCall POST "/jobs/$($jobI.id)/complete" $mine @{}
+$ended = Call GET "/api/v1/processing-jobs/$($jobI.id)" $I.leaderToken
+"job at the end: $($ended.status) $($ended.progressPercent)%"
+"after the job ended, the leader's chunk:"
+$null = ReadChunk $jobI.id $leaderChunk.sessionId $leaderChunk.sequence $mine (Join-Path $Scratch 'leader-ended.flac')
+```
+
+Output of the run:
+
+```text
+preparing started: preparing
+before the withdrawal, the member's chunk: HTTP 200
+decision: withdrawn
+HTTP 409 {"error":"Conflict","message":"This audio can no longer be read. Skip it and carry on with the job.","code":"consent_withdrawn"}
+member file written after the refusal: False
+the leader's chunk: HTTP 200
+job after the refusal: preparing; failure is null: True
+the public job names the participant: False
+job at the end: succeeded 100%
+after the job ended, the leader's chunk:
+HTTP 409 {"error":"Conflict","message":"The processing job has already finished.","code":"job_finished"}
+```
+
+**Expect:** The member's chunk reads with 200 before the withdrawal and the decision is `withdrawn`. The member's chunk then answers HTTP 409 `consent_withdrawn` and no file is written (`False`), the leader's chunk answers 200, the job is still `preparing` with a null failure, the public job does not name the participant (`False`), the job ends `succeeded 100%` and a read after that answers HTTP 409 `job_finished`.
+
+17. **A damaged and a missing file.** This uses a second meeting, so the first job's files stay intact. The commands change a file only inside the throwaway container. A damaged or missing file answers 503 and the receipt is kept.
+
+```powershell
+$J = NewMeeting; $jobJ = Finalize $J
+$claim2 = WorkerCall POST "/claims" $auth @{ workerId = "by-hand-2" }
+$two = @{ Authorization = $auth.Authorization; "X-Worker-Id" = "by-hand-2"; "X-Fencing-Token" = [string]$claim2.fencingToken }
+$man2 = WorkerCall GET "/jobs/$($jobJ.id)/manifest" $two
+$c0 = $man2.chunks[0]; $c1 = $man2.chunks[1]
+$namespace = (docker exec tracemate-postgres-1 psql -U tracemate -d tracemate_e2e_check -t -A -c "select namespace from audio_storage_identity").Trim()
+$key0 = (docker exec tracemate-postgres-1 psql -U tracemate -d tracemate_e2e_check -t -A -c "select storage_key from audio_chunks where session_id = '$($c0.sessionId)' and sequence = $($c0.sequence)").Trim()
+$key1 = (docker exec tracemate-postgres-1 psql -U tracemate -d tracemate_e2e_check -t -A -c "select storage_key from audio_chunks where session_id = '$($c1.sessionId)' and sequence = $($c1.sequence)").Trim()
+$f0 = "/var/lib/tracemate/audio/$namespace/$key0.flac"; $f1 = "/var/lib/tracemate/audio/$namespace/$key1.flac"
+docker exec tm-e2e-api sh -c "cp -p $f0 /tmp/keep0.flac && printf 'X' | dd of=$f0 bs=1 seek=40 conv=notrunc 2>/dev/null"
+"damaged chunk (same length, one byte changed):"
+$null = ReadChunk $jobJ.id $c0.sessionId $c0.sequence $two (Join-Path $Scratch "damaged.flac")
+"file written after the refusal: $(Test-Path (Join-Path $Scratch 'damaged.flac'))"
+docker exec tm-e2e-api sh -c "rm $f1"
+"missing chunk:"
+$null = ReadChunk $jobJ.id $c1.sessionId $c1.sequence $two (Join-Path $Scratch "missing.flac")
+"receipts kept for that session: $(docker exec tracemate-postgres-1 psql -U tracemate -d tracemate_e2e_check -t -A -c "select count(*) from audio_chunks where session_id = '$($c0.sessionId)'")"
+"the file of the damaged chunk is still there: $((docker exec tm-e2e-api sh -c "test -f $f0 && echo yes").Trim())"
+docker exec tm-e2e-api sh -c "cp -p /tmp/keep0.flac $f0"
+"after restoring the bytes: HTTP $((ReadChunk $jobJ.id $c0.sessionId $c0.sequence $two (Join-Path $Scratch 'restored.flac')).StatusCode)"
+```
+
+Output of the run:
+
+```text
+damaged chunk (same length, one byte changed):
+HTTP 503 {"error":"Service Unavailable","message":"The stored audio could not be verified. The recording is kept.","code":"audio_chunk_unavailable"}
+file written after the refusal: False
+missing chunk:
+HTTP 503 {"error":"Service Unavailable","message":"The stored audio could not be verified. The recording is kept.","code":"audio_chunk_unavailable"}
+receipts kept for that session: 3
+the file of the damaged chunk is still there: yes
+after restoring the bytes: HTTP 200
+```
+
+**Expect:** HTTP 503 `audio_chunk_unavailable` for the damaged and for the missing chunk, no file written (`False`), `receipts kept for that session: 3`, `yes`, and HTTP 200 once the bytes are back.
+
+18. **The logs hold no secret and no audio detail.** The API logs one line per audio read with the job ID, session ID, sequence and outcome only.
+
+```powershell
+$logs = docker logs tm-e2e-api 2>&1 | Out-String
+$reads = ($logs -split "`n") | Where-Object { $_ -like '*"msg":"Audio read."*' }
+"audio read log lines: $($reads.Count)"
+$reads | Select-Object -First 1 | ForEach-Object { "fields of one line: " + (($_ | ConvertFrom-Json).PSObject.Properties.Name -join ",") }
+"log holds the worker token: $($logs.Contains($env:WORKER_API_TOKEN))"
+"log holds a chunk digest: $($logs.Contains($first.sha256))"
+"log holds a storage key: $($logs.Contains($key0))"
+"log holds the worker name: $($logs.Contains('by-hand'))"
+```
+
+Output of the run:
+
+```text
+audio read log lines: 12
+fields of one line: level,time,pid,hostname,listener,reqId,jobId,sessionId,sequence,outcome,msg
+log holds the worker token: False
+log holds a chunk digest: False
+log holds a storage key: False
+log holds the worker name: False
+```
+
+**Expect:** One line per audio read that reached the route (12 here), each carrying the Fastify fields `level`, `time`, `pid`, `hostname`, `listener`, `reqId` and `msg` and, from the route, only `jobId`, `sessionId`, `sequence` and `outcome`, and `False` four times.
+
+19. **Clean up.** This stops only the container this walkthrough started, drops only its database, removes only its image, the worker logs and the scratch folder it wrote in the temp folder, and clears the token from this window. The disposable accounts live in that database.
+
+```powershell
+docker stop tm-e2e-api
+docker exec tracemate-postgres-1 psql -U tracemate -d postgres -c "DROP DATABASE tracemate_e2e_check WITH (FORCE)"
+docker rmi tracemate-api:e2e-check | Select-Object -First 1
+Remove-Item -Recurse -Force $Scratch
+Remove-Item "$env:TEMP\tm-fw-*"
+Remove-Item Env:WORKER_API_TOKEN
+"leftovers: containers $(@(docker ps -a --format '{{.Names}}' | Where-Object { $_ -like 'tm-e2e*' }).Count), scratch folder $(Test-Path $Scratch), worker logs $(@(Get-ChildItem $env:TEMP -Filter 'tm-fw-*').Count)"
+```
+
+Output of the run:
+
+```text
+tm-e2e-api
+DROP DATABASE
+Untagged: tracemate-api:e2e-check
+leftovers: containers 0, scratch folder False, worker logs 0
+```
+
+**Expect:** The container stops (it removes itself), the database is dropped, the image is untagged and `leftovers: containers 0, scratch folder False, worker logs 0`.
+
+## Partial finalize (Task 3.4)
+
+[ADR 030](decisions/030-processing-jobs.md#partial-finalize-task-34) records the design. Status: **implemented and verified by automated tests and by the PowerShell steps below on one Windows laptop.** Not verified: any real speech or extraction worker (the fake worker does no speech or language work), a desktop screen (none exists and the desktop does not call Finalize), two laptops, macOS and hosted CI (the Actions minutes limit has ended). The `participant_omitted` reason and the other details marked proposed in the ADR await team approval.
+
+### Automated checks
+
+| File                                                                                            | New tests | Covers                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| ----------------------------------------------------------------------------------------------- | --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [omissions.test.ts](../apps/api/tests/omissions.test.ts)                                        | 14        | The body rules (no body, `{}`, empty list, 50 and 51 IDs, duplicates in any case, malformed shapes), every omission reason including the three `participant_omitted` cases, and the order of the refusals.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| [processing.integration.ts](../apps/api/tests/processing.integration.ts) (`test:db`)            | 25        | Live HTTP on disposable PostgreSQL: a complete meeting unchanged; each reason; all sessions of a participant left out; one identical `invalid_omission` for a complete, unknown, foreign, declined, pending or withdrawn ID; partly named and fully named meetings; malformed bodies; permissions; replay, another body and a released key; a participant finishing between the coverage read and the write; a seal and a withdrawal on both sides of the write; a withdrawn participant never named; two concurrent Finalize requests; the job and latest reads; the meeting end and an earlier job answered before the omissions; the sign-in and role judged before the body is read, invalid JSON included. |
+| [worker-api.integration.ts](../apps/api/tests/worker-api.integration.ts) (`test:db`)            | 1         | The worker manifest lists only the included session, and the three rerun modes keep the coverage, the omissions and the same inputs, also after the left-out participant withdraws.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| [worker-audio.integration.ts](../apps/api/tests/worker-audio.integration.ts) (`test:db`, Linux) | 1         | With real uploads, every chunk of a left-out participant is `404 audio_chunk_not_found`, their sealed session included, while the other participant's bytes are served.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| [openapi.test.ts](../apps/api/tests/openapi.test.ts)                                            | 1         | The request schema and the list of omission reasons.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+
+One existing assertion changed with intentional behavior: the OpenAPI test required Finalize to have no request body, and now requires an optional one. No other existing test changed.
+
+The race tests do not depend on timing. A second database client holds one row lock, the test waits until `pg_stat_activity` shows the requests blocked, and only then releases it. To pause Finalize after it has the meeting row, the client locks the caller's membership row. To pause a seal or a withdrawal there, it locks the participant row.
+
+### Local verification instead of CI
+
+Run on 2026-12-12 on Windows 11 with Node 24 and PostgreSQL 17 in Docker on host port 5433.
+
+The results below are for the branch after `dev` was merged into it (with the FE-02 desktop design work). `npm run build:packages`, `npm run typecheck`, `npm run lint`, `npm run format:check` and `npm run build` passed. `npm test` passed (86 files, 1,552 tests passed, 3 skipped), and the OpenAPI test alone passed 39 of 39.
+
+`npm run test:db` ran one file at a time in a Linux container (the API image with Node 24 and FFmpeg, `npm ci` inside, PostgreSQL on the host), at default timeouts: all 229 tests passed in 411 s (`processing` 57, `projects` 49, `worker-api` 46, `worker-audio` 21, `recordings` 19, `database` 16, `presence` 13, `meetings` 8). That is the 202 of Task 3.2 plus 27 new database tests. Before the merge, one full run passed 229 of 229, and two full runs before the review changes (the restored `eligibleForFinalization` check on the empty-list path and two more tests) passed 227 of 227. The Python tests did not run, because no worker code changed. Hosted CI has not run.
+
+### Manual Windows steps
+
+Written for Windows PowerShell 5.1 and run on 2026-12-12 with PowerShell 5.1.26100.10248 and Docker Desktop. The commands below ran as one saved script with a marker line before each step, so each output block is real output, and the pacing of a person between steps is untested. The first run had a mistake in step 9 of the script itself (it read `id` instead of `participant.id` from the own-attendance read); it was corrected and the whole walkthrough ran again from a clean start, which is the run shown. It was run by the author of the change, not by a second person. IDs differ on every run. The walkthrough ran once more on 2026-12-13, on the merged branch, with the commands taken from this section. Every step matched its **Expect** text. The outputs of steps 1 to 3, 5, 6, 9, 11 and 12 were identical and step 4 differed only in IDs. The outputs of steps 7, 8 and 10 differed only in which progress values the polling caught and in the order of two participant lines, so those three blocks now show this later run.
+
+Run every step in one PowerShell 5.1 window opened in the repository root. The Compose PostgreSQL from `npm run infra:up` (container `tracemate-postgres-1`, host port 5433) must be running, and ports 3300 and 3301 must be free.
+
+1. **Build and start a throwaway API with the worker listener.** It uses its own database, a memory-backed audio folder and a lease of 15 seconds. The worker port is published on loopback for this check only; a real deployment never publishes it. If the database exists from an earlier attempt, drop it first, because it remembers the audio volume of that container.
+
+   ```powershell
+   npm run build:packages | Out-Null
+   docker build -q -f apps/api/Dockerfile -t tracemate-api:pr34-check . | Out-Null
+   docker exec tracemate-postgres-1 psql -U tracemate -d postgres -c "CREATE DATABASE tracemate_pr34_check"
+   $secret = [guid]::NewGuid().ToString("N") + [guid]::NewGuid().ToString("N")
+   $env:WORKER_API_TOKEN = [guid]::NewGuid().ToString("N") + [guid]::NewGuid().ToString("N")
+   docker run -d --rm --name tm-pr34-api -p 127.0.0.1:3300:3000 -p 127.0.0.1:3301:3001 --tmpfs "/var/lib/tracemate/audio:uid=1000,gid=1000,mode=700" -e NODE_ENV=production -e API_HOST=0.0.0.0 -e API_PORT=3000 -e "DATABASE_URL=postgresql://tracemate:tracemate_local@host.docker.internal:5433/tracemate_pr34_check" -e API_AUDIO_STORAGE_DIRECTORY=/var/lib/tracemate/audio -e "JWT_SECRET=$secret" -e "WORKER_API_TOKEN=$($env:WORKER_API_TOKEN)" -e WORKER_API_HOST=0.0.0.0 -e WORKER_API_PORT=3001 -e WORKER_API_LEASE_SECONDS=15 tracemate-api:pr34-check sh -c "node dist/db/migrate-cli.js && node dist/index.js" | Out-Null
+   Start-Sleep -Seconds 8
+   "health: $((Invoke-RestMethod http://127.0.0.1:3300/api/v1/health).status)"
+   "migrations: $(docker exec tracemate-postgres-1 psql -U tracemate -d tracemate_pr34_check -t -A -c 'select count(*) from drizzle.__drizzle_migrations')"
+   ```
+
+   Output of the run:
+
+   ```text
+   CREATE DATABASE
+   health: ok
+   migrations: 9
+   ```
+
+   **Expect:** `CREATE DATABASE`, `health: ok` and `migrations: 9`. Task 3.4 adds no migration.
+
+2. **Define the helpers.** `Call` talks to the public API and prints `HTTP <status> <body>` for an error answer. `Omit` writes the request body, `Finalize` sends it, and `ShowCoverage` and `ShowJob` print the parts that matter. `RunWorker` starts the development fake worker, `Watch` prints each status change and `Probe` reads one chunk as the worker.
+
+   ```powershell
+   $Api = "http://127.0.0.1:3300"; $Worker = "http://127.0.0.1:3301"
+   $Scratch = Join-Path $env:TEMP ("tm-pr34-" + [guid]::NewGuid().ToString("N"))
+   New-Item -ItemType Directory -Path $Scratch | Out-Null
+   function Call($Method, $Path, $Token, $Body, $Key) {
+     $headers = @{}
+     if ($Token) { $headers["Authorization"] = "Bearer $Token" }
+     if ($Key) { $headers["Idempotency-Key"] = $Key }
+     $request = @{ Method = $Method; Uri = "$Api$Path"; Headers = $headers; UseBasicParsing = $true }
+     if ($null -ne $Body) {
+       if ($Body -is [string]) { $request.Body = $Body } else { $request.Body = ($Body | ConvertTo-Json -Compress -Depth 8) }
+       $request.ContentType = "application/json"
+     }
+     try { Invoke-RestMethod @request }
+     catch { Write-Host "HTTP $([int]$_.Exception.Response.StatusCode) $($_.ErrorDetails.Message)" -ForegroundColor Yellow }
+   }
+   function NewKey { [guid]::NewGuid().ToString() }
+   function Omit($Ids) { '{"omitParticipantIds":[' + (($Ids | ForEach-Object { '"' + $_ + '"' }) -join ",") + ']}' }
+   function Finalize($S, $Body, $Token, $Key) {
+     if (-not $Token) { $Token = $S.leaderToken }
+     if (-not $Key) { $Key = NewKey }
+     Call POST "/api/v1/meetings/$($S.meetingId)/processing-jobs" $Token $Body $Key
+   }
+   function Coverage($S) { Call GET "/api/v1/meetings/$($S.meetingId)/recording-coverage" $S.leaderToken }
+   function ShowCoverage($C) {
+     "eligible for complete finalize: $($C.eligibleForFinalization)"
+     foreach ($p in $C.expectedParticipants) { "participant $($p.uploadStatus): $(@($p.sessions).Count) session(s)" }
+   }
+   function ShowJob($J) {
+     "job: $($J.status) $($J.progressPercent)%; coverage $($J.inputCoverage); omissions $(@($J.omissions).Count)"
+     foreach ($o in $J.omissions) { "  omitted: reason $($o.reason); session is null: $($null -eq $o.sessionId)" }
+   }
+   function Watch($JobId, $Token, $Seconds) {
+     $last = ""; $end = (Get-Date).AddSeconds($Seconds)
+     while ((Get-Date) -lt $end) {
+       $j = Call GET "/api/v1/processing-jobs/$JobId" $Token
+       $line = "{0,-14} {1,3}%" -f $j.status, $j.progressPercent
+       if ($line -ne $last) { Write-Host $line; $last = $line }
+       if (@("succeeded", "failed") -contains $j.status) { return $j }
+       Start-Sleep -Milliseconds 400
+     }
+     Write-Host "timed out" -ForegroundColor Red
+   }
+   function RunWorker($Options) {
+     $out = Join-Path $Scratch ([guid]::NewGuid().ToString("N") + ".log")
+     $calls = $out + ".calls"
+     $arguments = @("scripts/dev/fake-worker.mjs", "--url", $Worker, "--stage-delay-ms", "300", "--steps", "1", "--wait-seconds", "10", "--call-log", $calls) + $Options
+     $p = Start-Process node -ArgumentList $arguments -NoNewWindow -PassThru -RedirectStandardOutput $out
+     $null = $p.Handle
+     [pscustomobject]@{ Process = $p; Log = $out; Calls = $calls }
+   }
+   function Stages($Run) {
+     (Get-Content $Run.Calls | ConvertFrom-Json | Where-Object { $_.route -like "*/start" } | ForEach-Object { $_.stage }) -join " "
+   }
+   function Probe($Label, $JobId, $SessionId, $Sequence, $Headers) {
+     try { $x = Invoke-WebRequest -Uri "$Worker/internal/v1/processing/jobs/$JobId/audio/$SessionId/$Sequence" -Headers $Headers -UseBasicParsing; "${Label}: HTTP $([int]$x.StatusCode), $($x.RawContentLength) bytes" }
+     catch { "${Label}: HTTP $([int]$_.Exception.Response.StatusCode) $($_.ErrorDetails.Message)" }
+   }
+   "helpers defined: $(Test-Path $Scratch)"
+   ```
+
+   Output of the run:
+
+   ```text
+   helpers defined: True
+   ```
+
+   **Expect:** `helpers defined: True`.
+
+3. **Seed a meeting in which one recording is uploaded and never sealed.** The leader's recording is complete. The member uploaded three chunks and did not seal the manifest.
+
+   ```powershell
+   $A = node scripts/dev/seed-meeting.mjs --api $Api --leave-unsealed | ConvertFrom-Json
+   $covA = Coverage $A
+   ShowCoverage $covA
+   $done = $covA.expectedParticipants | Where-Object { $_.uploadStatus -eq "complete" }
+   $late = $covA.expectedParticipants | Where-Object { $_.uploadStatus -eq "incomplete" }
+   $lateSession = $late.sessions[0].sessionId
+   "the incomplete participant uploaded $($late.sessions[0].receivedChunkCount) chunks and never sealed"
+   ```
+
+   Output of the run:
+
+   ```text
+   eligible for complete finalize: False
+   participant incomplete: 1 session(s)
+   participant complete: 1 session(s)
+   the incomplete participant uploaded 3 chunks and never sealed
+   ```
+
+   **Expect:** `eligible for complete finalize: False`, one `incomplete` and one `complete` participant, and 3 uploaded chunks. The two participant lines can come in either order, because they are sorted by random IDs.
+
+4. **Refusals before any job exists.** Finalize without names blocks as before. A complete participant and an unknown ID get the same answer. A duplicate is malformed and a member has no right.
+
+   ```powershell
+   "--- no names"
+   Finalize $A "{}" | Out-Null
+   "--- a complete participant"
+   Finalize $A (Omit @($done.participantId))
+   "--- an ID nobody has"
+   Finalize $A (Omit @([guid]::NewGuid().ToString()))
+   "--- the same ID twice"
+   Finalize $A (Omit @($late.participantId, $late.participantId))
+   "--- a member asks"
+   Finalize $A (Omit @($late.participantId)) $A.memberToken
+   "--- jobs created so far"
+   Call GET "/api/v1/meetings/$($A.meetingId)/processing-jobs/latest" $A.leaderToken
+   ```
+
+   Output of the run:
+
+   ```text
+   --- no names
+   HTTP 409 {"error":"Conflict","message":"Every expected recording must be complete before processing.","code":"recordings_incomplete","coverage":{"meetingId":"7555d076-a497-4bc1-ae1c-41641469ce47","meetingStatus":"ended","expectedParticipants":[{"participantId":"13d6c56d-a81f-446c-b483-92775a95466a","uploadStatus":"incomplete","sessions":[{"sessionId":"3dde82c5-0def-4b75-b043-1db064f56b9d","receivedChunkCount":3,"uploadStatus":"incomplete","expectedChunkCount":null,"missingSequenceRanges":[]}]},{"participantId":"a5148879-c502-4249-beef-9134a95687d5","uploadStatus":"complete","sessions":[{"sessionId":"e1bf6ebc-e200-4085-8581-bc76c77e16a5","receivedChunkCount":3,"uploadStatus":"complete","expectedChunkCount":3,"missingSequenceRanges":[]}]}],"uploadReady":false,"eligibleForFinalization":false}}
+   --- a complete participant
+   HTTP 409 {"error":"Conflict","message":"A named participant cannot be left out. Read the recording coverage again.","code":"invalid_omission"}
+   --- an ID nobody has
+   HTTP 409 {"error":"Conflict","message":"A named participant cannot be left out. Read the recording coverage again.","code":"invalid_omission"}
+   --- the same ID twice
+   HTTP 400 {"error":"Bad Request","message":"Send no body, {} or {\"omitParticipantIds\": [...]} with up to 50 distinct participant IDs.","code":"invalid_input"}
+   --- a member asks
+   HTTP 403 {"error":"Forbidden","message":"Your project role does not allow this action.","code":"forbidden"}
+   --- jobs created so far
+   HTTP 404 {"error":"Not Found","message":"Processing job not found.","code":"processing_job_not_found"}
+   ```
+
+   **Expect:** HTTP 409 `recordings_incomplete` with the coverage, two identical HTTP 409 `invalid_omission` answers, HTTP 400 `invalid_input`, HTTP 403 `forbidden`, and HTTP 404 `processing_job_not_found` because nothing was created.
+
+5. **Finalize and leave the member out.** This also replays the key, reuses it with another body and reads the job as a member.
+
+   ```powershell
+   $key = NewKey
+   $job = Finalize $A (Omit @($late.participantId)) $null $key
+   ShowJob $job
+   "names the incomplete participant and their session: $($job.omissions[0].participantId -eq $late.participantId -and $job.omissions[0].sessionId -eq $lateSession)"
+   "same job on replay: $((Finalize $A (Omit @($late.participantId)) $null $key).id -eq $job.id)"
+   "--- the same key, another body"
+   Finalize $A "{}" $null $key
+   "--- another key"
+   Finalize $A (Omit @($late.participantId))
+   "--- a member reads the job"
+   ShowJob (Call GET "/api/v1/processing-jobs/$($job.id)" $A.memberToken)
+   "latest is the same job: $((Call GET "/api/v1/meetings/$($A.meetingId)/processing-jobs/latest" $A.memberToken).id -eq $job.id)"
+   ```
+
+   Output of the run:
+
+   ```text
+   job: queued 0%; coverage partial; omissions 1
+     omitted: reason unfinished_session; session is null: False
+   names the incomplete participant and their session: True
+   same job on replay: True
+   --- the same key, another body
+   HTTP 409 {"error":"Conflict","message":"The Idempotency-Key was already used with a different request.","code":"idempotency_key_conflict"}
+   --- another key
+   HTTP 409 {"error":"Conflict","message":"Processing was already requested for this meeting.","code":"processing_already_requested"}
+   --- a member reads the job
+   job: queued 0%; coverage partial; omissions 1
+     omitted: reason unfinished_session; session is null: False
+   latest is the same job: True
+   ```
+
+   **Expect:** A `queued` job with `coverage partial` and one `unfinished_session` omission, two `True` lines, HTTP 409 `idempotency_key_conflict`, HTTP 409 `processing_already_requested`, and the same job read by the member.
+
+6. **A worker cannot read the left-out audio.** Claim the job by hand and read it. **Paste this step as one block**: the lease is 15 seconds.
+
+   ```powershell
+   $auth = @{ Authorization = "Bearer $($env:WORKER_API_TOKEN)" }
+   $claim = Invoke-RestMethod -Method Post -Uri "$Worker/internal/v1/processing/claims" -Headers $auth -ContentType "application/json" -Body '{"workerId":"by-hand"}' -UseBasicParsing
+   $mine = @{ Authorization = $auth.Authorization; "X-Worker-Id" = "by-hand"; "X-Fencing-Token" = [string]$claim.fencingToken }
+   $manifest = Invoke-RestMethod -Uri "$Worker/internal/v1/processing/jobs/$($job.id)/manifest" -Headers $mine -UseBasicParsing
+   "claimed this job: $($claim.jobId -eq $job.id)"
+   "manifest: coverage $($manifest.inputCoverage); $(@($manifest.sessions).Count) session; $(@($manifest.chunks).Count) chunks"
+   "left-out session in the manifest: $(@($manifest.sessions.sessionId) -contains $lateSession)"
+   Probe "included chunk" $job.id $manifest.sessions[0].sessionId 0 $mine
+   Probe "left-out chunk 0" $job.id $lateSession 0 $mine
+   Probe "left-out chunk 2" $job.id $lateSession 2 $mine
+   "left-out receipts in the database: $(docker exec tracemate-postgres-1 psql -U tracemate -d tracemate_pr34_check -t -A -c "select count(*) from audio_chunks where session_id = '$lateSession'")"
+   ```
+
+   Output of the run:
+
+   ```text
+   claimed this job: True
+   manifest: coverage partial; 1 session; 3 chunks
+   left-out session in the manifest: False
+   included chunk: HTTP 200, 1955 bytes
+   left-out chunk 0: HTTP 404 {"error":"Not Found","message":"Audio chunk not found.","code":"audio_chunk_not_found"}
+   left-out chunk 2: HTTP 404 {"error":"Not Found","message":"Audio chunk not found.","code":"audio_chunk_not_found"}
+   left-out receipts in the database: 3
+   ```
+
+   **Expect:** A manifest with `coverage partial`, 1 session and 3 chunks, without the left-out session. The included chunk is served. Both reads of the left-out chunks are HTTP 404 `audio_chunk_not_found`, although their 3 receipts are still in the database.
+
+7. **The fake worker runs the partial job to success.** It uses the worker ID of the hand claim, so it takes the same claim. If the lease has ended it claims the job again.
+
+   ```powershell
+   $run = RunWorker @("--worker-id", "by-hand")
+   $null = Watch $job.id $A.leaderToken 60
+   $run.Process.WaitForExit()
+   "worker exit code: $($run.Process.ExitCode); stages started: $(Stages $run)"
+   Get-Content $run.Log | Where-Object { $_ -like "*chunk entries*" } | ForEach-Object { $_ -replace '^\[[^\]]*\] ', '' }
+   ShowJob (Call GET "/api/v1/processing-jobs/$($job.id)" $A.leaderToken)
+   ```
+
+   Output of the run:
+
+   ```text
+   queued           0%
+   preparing        0%
+   transcribing     5%
+   synchronizing   50%
+   extracting      60%
+   summarizing     85%
+   validating      95%
+   succeeded      100%
+   worker exit code: 0; stages started: preparing transcribing synchronizing extracting summarizing validating
+   Read 3 chunk entries in 1 sessions and 0 checkpoints.
+   job: succeeded 100%; coverage partial; omissions 1
+     omitted: reason unfinished_session; session is null: False
+   ```
+
+   **Expect:** The status passes through the stages to `succeeded 100%` (which lines appear depends on the polling), exit code 0, all six stages, 3 chunk entries in 1 session, and the job still `partial`.
+
+8. **A late upload stays out, in all three rerun modes.** The member seals the manifest after the job exists. Then `analysis_only` reruns the analysis, `from_start` is made to fail at transcribing, and `resume_from_checkpoint` finishes it.
+
+   ```powershell
+   $seal = '{"expectedChunkCount":3,"captureGaps":[],"clockSamples":[]}'
+   "late seal: $((Call PUT "/api/v1/recording-sessions/$lateSession/finalization" $A.memberToken $seal).session.status)"
+   ShowCoverage (Coverage $A)
+   "--- analysis_only"
+   $r1 = Call POST "/api/v1/processing-jobs/$($job.id)/reruns" $A.leaderToken @{ mode = "analysis_only" } (NewKey)
+   $run = RunWorker @()
+   $null = Watch $r1.id $A.leaderToken 60
+   $run.Process.WaitForExit()
+   ShowJob (Call GET "/api/v1/processing-jobs/$($r1.id)" $A.leaderToken)
+   "--- from_start, failing at transcribing"
+   $r2 = Call POST "/api/v1/processing-jobs/$($r1.id)/reruns" $A.leaderToken @{ mode = "from_start" } (NewKey)
+   $run = RunWorker @("--fail-at", "transcribing")
+   $null = Watch $r2.id $A.leaderToken 60
+   $run.Process.WaitForExit()
+   Get-Content $run.Log | Where-Object { $_ -like "*chunk entries*" } | ForEach-Object { $_ -replace '^\[[^\]]*\] ', '' }
+   "--- resume_from_checkpoint"
+   $r3 = Call POST "/api/v1/processing-jobs/$($r2.id)/reruns" $A.leaderToken @{ mode = "resume_from_checkpoint" } (NewKey)
+   $run = RunWorker @()
+   $null = Watch $r3.id $A.leaderToken 60
+   $run.Process.WaitForExit()
+   ShowJob (Call GET "/api/v1/processing-jobs/$($r3.id)" $A.leaderToken)
+   "omissions unchanged: $(($r3.omissions | ConvertTo-Json -Compress) -eq ($job.omissions | ConvertTo-Json -Compress))"
+   ```
+
+   Output of the run:
+
+   ```text
+   late seal: finalized
+   eligible for complete finalize: False
+   participant complete: 1 session(s)
+   participant complete: 1 session(s)
+   --- analysis_only
+   queued          60%
+   extracting      60%
+   summarizing     85%
+   validating      95%
+   succeeded      100%
+   job: succeeded 100%; coverage partial; omissions 1
+     omitted: reason unfinished_session; session is null: False
+   --- from_start, failing at transcribing
+   queued           0%
+   preparing        0%
+   transcribing     5%
+   failed          50%
+   Read 3 chunk entries in 1 sessions and 0 checkpoints.
+   --- resume_from_checkpoint
+   queued           5%
+   transcribing     5%
+   synchronizing   50%
+   extracting      60%
+   summarizing     85%
+   validating      95%
+   succeeded      100%
+   job: succeeded 100%; coverage partial; omissions 1
+     omitted: reason unfinished_session; session is null: False
+   omissions unchanged: True
+   ```
+
+   **Expect:** `late seal: finalized` and two `complete` participants, still `eligible for complete finalize: False`. Every rerun stays `partial` with the same omission, the worker reads 3 chunk entries in 1 session, and `omissions unchanged: True`.
+
+9. **The left-out participant withdraws afterwards.** Their audio is quarantined and the stored omission stays.
+
+   ```powershell
+   $partId = (Call GET "/api/v1/meetings/$($A.meetingId)/participants/me" $A.memberToken).participant.id
+   "the left-out participant is the member: $($partId -eq $late.participantId)"
+   $notice = (Call GET "/api/v1/meetings/$($A.meetingId)/consent-notice" $A.memberToken).version
+   "decision: $((Call POST "/api/v1/participants/$partId/consents" $A.memberToken @{ decision = "withdrawn"; noticeVersion = $notice } (NewKey)).decision)"
+   "session: $((Call GET "/api/v1/recording-sessions/$lateSession" $A.memberToken).session.status)"
+   ShowJob (Call GET "/api/v1/processing-jobs/$($r3.id)" $A.leaderToken)
+   ```
+
+   Output of the run:
+
+   ```text
+   the left-out participant is the member: True
+   decision: withdrawn
+   session: quarantined
+   job: succeeded 100%; coverage partial; omissions 1
+     omitted: reason unfinished_session; session is null: False
+   ```
+
+   **Expect:** `the left-out participant is the member: True`, `decision: withdrawn`, `session: quarantined`, and the job unchanged.
+
+10. **A participant with no recording at all.** `--leave-missing` seeds a member who consents and records nothing.
+
+    ```powershell
+    $B = node scripts/dev/seed-meeting.mjs --api $Api --leave-missing | ConvertFrom-Json
+    $covB = Coverage $B
+    ShowCoverage $covB
+    $gone = $covB.expectedParticipants | Where-Object { $_.uploadStatus -eq "missing" }
+    $jobB = Finalize $B (Omit @($gone.participantId))
+    ShowJob $jobB
+    $run = RunWorker @()
+    $null = Watch $jobB.id $B.leaderToken 60
+    $run.Process.WaitForExit()
+    ShowJob (Call GET "/api/v1/processing-jobs/$($jobB.id)" $B.memberToken)
+    ```
+
+    Output of the run:
+
+    ```text
+    eligible for complete finalize: False
+    participant missing: 0 session(s)
+    participant complete: 1 session(s)
+    job: queued 0%; coverage partial; omissions 1
+      omitted: reason no_audio; session is null: True
+    queued           0%
+    preparing        0%
+    transcribing     5%
+    synchronizing   50%
+    extracting      60%
+    summarizing     85%
+    validating      95%
+    succeeded      100%
+    job: succeeded 100%; coverage partial; omissions 1
+      omitted: reason no_audio; session is null: True
+    ```
+
+    **Expect:** A `missing` participant with 0 sessions, a partial job whose omission is `no_audio` with a null session, and `succeeded 100%` from the fake worker.
+
+11. **A withdrawal before Finalize is not an omission.** The member of a third meeting withdraws first.
+
+    ```powershell
+    $C = node scripts/dev/seed-meeting.mjs --api $Api --leave-unsealed | ConvertFrom-Json
+    $covC = Coverage $C
+    $gone = $covC.expectedParticipants | Where-Object { $_.uploadStatus -eq "incomplete" }
+    $notice = (Call GET "/api/v1/meetings/$($C.meetingId)/consent-notice" $C.memberToken).version
+    "decision: $((Call POST "/api/v1/participants/$($gone.participantId)/consents" $C.memberToken @{ decision = "withdrawn"; noticeVersion = $notice } (NewKey)).decision)"
+    "--- naming the withdrawn participant"
+    Finalize $C (Omit @($gone.participantId))
+    "--- no names"
+    ShowJob (Finalize $C "{}")
+    ```
+
+    Output of the run:
+
+    ```text
+    decision: withdrawn
+    --- naming the withdrawn participant
+    HTTP 409 {"error":"Conflict","message":"A named participant cannot be left out. Read the recording coverage again.","code":"invalid_omission"}
+    --- no names
+    job: queued 0%; coverage complete; omissions 0
+    ```
+
+    **Expect:** Naming them is HTTP 409 `invalid_omission`, the same answer as in step 4. Without names the job is `coverage complete` with 0 omissions.
+
+12. **Clean up.** This stops only the container this guide started, drops only its database, removes only its image and scratch folder and clears the worker token. The Compose PostgreSQL keeps running.
+
+    ```powershell
+    docker stop tm-pr34-api
+    docker exec tracemate-postgres-1 psql -U tracemate -d postgres -c "DROP DATABASE tracemate_pr34_check WITH (FORCE)"
+    docker rmi tracemate-api:pr34-check | Out-Null
+    "image left: $(@(docker images -q tracemate-api:pr34-check).Count)"
+    Remove-Item -Recurse -Force $Scratch
+    $env:WORKER_API_TOKEN = $null
+    "scratch folder left: $(Test-Path $Scratch)"
+    ```
+
+    Output of the run:
+
+    ```text
+    tm-pr34-api
+    DROP DATABASE
+    image left: 0
+    scratch folder left: False
+    ```
+
+    **Expect:** The container name, `DROP DATABASE`, `image left: 0` and `scratch folder left: False`.
+
+**Not run by hand.** A participant with a sealed session that misses chunks, the three `participant_omitted` cases, leaving everyone out (`no_recordings_to_process`), the body limits, the races with an upload, a withdrawal or a second Finalize, and the lock-timeout 503. The automated suites cover them.
+
+## Desktop manifest sealing (unassigned)
+
+The upload queue seals each participant's API recording session after the meeting ends, and gives `409 outside_recording_manifest` its own non-retryable chunk outcome ([ADR 027](decisions/027-upload-queue.md#manifest-sealing-desktop-manifest-sealing-unassigned)). This work has no task number.
+
+### Automated checks
+
+| Suite                                                              | What it shows                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Manifest builder](../apps/desktop/tests/upload-manifest.test.ts)  | The count includes failed chunks. Gaps sit on the API session's timeline across two local sessions, with `paused` or `interrupted` as ADR 027 states. No leading gap, no invented end after a crash, empty clock samples, the same input gives the same bytes and a hole in the API sequences is refused.                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| [Sealing in the queue](../apps/desktop/tests/upload-seal.test.ts)  | Fake API and a real journal. Seals only after the meeting ended with nothing open or staged; waits while it runs and while offline; seals after Stop, after a crash-recovered Interrupted session, after a restart and after a reconnect; a replay after a crash between the server commit and the journal update; every response class; a refused manifest is never resent, and with chunks still queued they keep uploading unless the refusal is a 403 or 404; `outside_recording_manifest` keeps the audio and later chunks go on; nothing for a withdrawn or declined participant, without an API session or signed out; account switch and origin scope; no new chunk onto a sealed session and no recorder start for it. |
+| [Journal](../apps/desktop/tests/upload-journal.test.ts)            | The v5 to v6 upgrade keeps every row, the new table is `STRICT`, one manifest per API session, the constraints and a body computed once.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| [Retry policy](../apps/desktop/tests/upload-retry-policy.test.ts)  | The new chunk outcome and the response table of the sealing route.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| [Status panel](../apps/desktop/tests/upload-status-panel.test.tsx) | Waiting, closed and could-not-close states, the two new reason codes and the states that say nothing.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+
+One assertion order changed in the existing [upload manager tests](../apps/desktop/tests/upload-manager.test.ts): the "rechecks consent after it goes stale" case now withdraws consent before the second recording is saved, because the sealing recheck also wakes the queue. What it asserts is unchanged.
+
+### Real-API run
+
+Run on 2026-12-13 on Windows 11 against the production API image in a container with a memory-backed audio folder, on a disposable database of the local PostgreSQL 17. A one-off test, not committed, drove the real recorder, journal, upload queue and transport over live HTTP. The audio was synthetic and no window or microphone was used. Three cases, 14 checks, passed in five runs in a row.
+
+- **Live meeting, then ended.** Three chunks uploaded. After three seconds nothing was sealed, the state was `waiting` and coverage was `incomplete`. After the end it was sealed, coverage `complete`, `eligibleForFinalization` true, 3 of 3 chunks. Replaying the identical manifest answered 200, a different one 409 `recording_manifest_conflict`, and Finalize 202.
+- **Crash.** The app went away while a second local session was recording. Before the restart coverage was `incomplete`. After it, coverage was `complete`, the count was 4, the gaps were one `paused` gap from 2,000 to about 3,800 ms between the two sessions, and Finalize answered 202.
+- **Two participants, one never seals.** Coverage showed the owner `complete` and the member `incomplete`, so it was not eligible. Finalize without names answered 409 `recordings_incomplete`, and naming the member answered 202 with `partial` coverage and one `unfinished_session` omission.
+
+After the change that lets queued chunks keep uploading when a manifest is refused, the same test passed six more times, the last with its 14 check lines read. It refuses no manifest while chunks are queued, so that path rests on the automated suites.
+
+An earlier attempt failed because the script started recording within milliseconds of consent. The recorder dates its first sample slightly earlier, and the API refuses audio from before the consent record (`timing_rejected`). That is existing Task 3.6 behaviour and a case for clock alignment (Task 3.7). The script now waits one second after joining.
+
+### Local verification
+
+Run on 2026-12-13 on Windows 11 with Node 24 and PostgreSQL 17 in Docker on host port 5433. `npm run build:packages`, `npm run typecheck`, `npm run lint`, `npm run format:check` and `npm run build` passed. `npm test` passed (88 files, 1,654 tests passed, 3 skipped), of which the desktop tests are 66 files with 1,272 passed and 2 skipped. `npm run test:db` ran one file at a time in a Linux container (the API image with Node 24 and FFmpeg, `npm ci` inside, PostgreSQL on the host): 8 files, all 229 tests passed in 386 s. That run was made before the refusal change, which touched only desktop code and documents, so it was not repeated. `npm run test:package -w @tracemate/desktop`, whose check now expects schema v6, passed on Windows x64. The Python tests did not run, because no worker code changed. Hosted CI did not run. macOS was not run.
+
+### Manual Windows steps
+
+Written for Windows PowerShell 5.1 and run on 2026-12-13. The output blocks come from one run of these commands as a saved script. In that run a script clicked through the app over Electron's DevTools port instead of a person, and the microphone was the laptop's real one. It was run by the author of the change, not by a second person, so the pacing of a person between steps is untested. IDs, the email and times differ on every run. In an earlier run the app window did not close within 15 seconds of one close request, for a reason not found, so steps 6 and 8 end the process if that happens, after printing `False`.
+
+Run every block in one PowerShell 5.1 window opened in the repository root. You need `npm install`, Docker Desktop, the Compose PostgreSQL from `npm run infra:up` (container `tracemate-postgres-1`, host port 5433), a microphone that Windows lets desktop apps use and a free port 3310. If `node_modules\electron\dist\electron.exe` is missing, run `npx install-electron` once. Close any TraceMate window first.
+
+1. **Build, and start a throwaway API with its own database.** The Windows development API has no audio storage, so this container has a memory-backed audio folder. If the database exists from an earlier attempt, drop it first (step 8), because it remembers the audio volume of that container.
+
+   ```powershell
+   npm run build | Out-Null
+   docker build -q -f apps/api/Dockerfile -t tracemate-api:seal-check . | Out-Null
+   docker exec tracemate-postgres-1 psql -U tracemate -d postgres -c "CREATE DATABASE tracemate_seal_check"
+   $secret = [guid]::NewGuid().ToString("N") + [guid]::NewGuid().ToString("N")
+   docker run -d --rm --name tm-seal-api -p 127.0.0.1:3310:3000 --tmpfs "/var/lib/tracemate/audio:uid=1000,gid=1000,mode=700" -e NODE_ENV=production -e API_HOST=0.0.0.0 -e API_PORT=3000 -e "DATABASE_URL=postgresql://tracemate:tracemate_local@host.docker.internal:5433/tracemate_seal_check" -e API_AUDIO_STORAGE_DIRECTORY=/var/lib/tracemate/audio -e "JWT_SECRET=$secret" tracemate-api:seal-check sh -c "node dist/db/migrate-cli.js && node dist/index.js" | Out-Null
+   Start-Sleep -Seconds 8
+   "health: $((Invoke-RestMethod http://127.0.0.1:3310/api/v1/health).status)"
+   ```
+
+   ```text
+   CREATE DATABASE
+   health: ok
+   ```
+
+   **Expect:** `CREATE DATABASE` and `health: ok`.
+
+2. **Define the helpers and make a throwaway account.** `ShowJournal` reads the app's local journal, `StartApp` starts the built desktop app against the throwaway API with 2-second chunks, and `ShowSealLog` prints the sealing lines of the app's log.
+
+   ```powershell
+   $Api = "http://127.0.0.1:3310"
+   $Scratch = Join-Path $env:TEMP ("tm-seal-" + [guid]::NewGuid().ToString("N"))
+   $Data = Join-Path $Scratch "app-data"
+   New-Item -ItemType Directory -Path $Data | Out-Null
+   function NewKey { [guid]::NewGuid().ToString() }
+   function Call($Method, $Path, $Token, $Body) {
+     $headers = @{ "Idempotency-Key" = (NewKey) }
+     if ($Token) { $headers["Authorization"] = "Bearer $Token" }
+     $request = @{ Method = $Method; Uri = "$Api$Path"; Headers = $headers; UseBasicParsing = $true }
+     if ($null -ne $Body) {
+       $request.Body = ($Body | ConvertTo-Json -Compress -Depth 8)
+       $request.ContentType = "application/json"
+     }
+     try { Invoke-RestMethod @request }
+     catch { Write-Host "HTTP $([int]$_.Exception.Response.StatusCode) $($_.ErrorDetails.Message)" -ForegroundColor Yellow }
+   }
+   $Email = "seal-$([guid]::NewGuid().ToString('N'))@example.test"
+   $Password = [guid]::NewGuid().ToString("N")
+   $null = Call POST "/api/v1/auth/accounts" $null @{ email = $Email; password = $Password; displayName = "Seal Check" }
+   $Token = (Call POST "/api/v1/auth/sessions" $null @{ email = $Email; password = $Password }).accessToken
+   function NewMeeting($Name) {
+     $project = Call POST "/api/v1/projects" $Token @{ name = "Project $Name" }
+     $meeting = Call POST "/api/v1/projects/$($project.id)/meetings" $Token @{ title = "Meeting $Name"; startsAt = (Get-Date).ToUniversalTime().ToString("o") }
+     $null = Call PATCH "/api/v1/meetings/$($meeting.id)" $Token @{ status = "in_progress" }
+     [pscustomobject]@{ Id = $meeting.id; Project = "Project $Name"; Title = "Meeting $Name" }
+   }
+   function EndMeeting($M) { "meeting: $((Call PATCH "/api/v1/meetings/$($M.Id)" $Token @{ status = 'ended' }).status)" }
+   function ShowCoverage($M) {
+     $c = Call GET "/api/v1/meetings/$($M.Id)/recording-coverage" $Token
+     "meeting $($c.meetingStatus); eligible for Finalize: $($c.eligibleForFinalization)"
+     foreach ($p in $c.expectedParticipants) {
+       "participant $($p.uploadStatus)"
+       foreach ($s in $p.sessions) { "  session: received $($s.receivedChunkCount) of expected $(if ($null -eq $s.expectedChunkCount) { 'not sealed' } else { $s.expectedChunkCount })" }
+     }
+   }
+   function Finalize($M) {
+     try {
+       $r = Invoke-WebRequest -Method POST -Uri "$Api/api/v1/meetings/$($M.Id)/processing-jobs" -Headers @{ Authorization = "Bearer $Token"; "Idempotency-Key" = (NewKey) } -Body "{}" -ContentType "application/json" -UseBasicParsing
+       $j = $r.Content | ConvertFrom-Json
+       "Finalize: HTTP $($r.StatusCode); job $($j.status); coverage $($j.inputCoverage)"
+     } catch { "Finalize: HTTP $([int]$_.Exception.Response.StatusCode) $($_.ErrorDetails.Message)" }
+   }
+   function ShowJournal {
+     node -e "const {DatabaseSync}=require('node:sqlite');const db=new DatabaseSync(process.argv[1],{readOnly:true,timeout:2000});const rows=db.prepare('SELECT body, sealed_at FROM upload_manifests ORDER BY created_at').all();console.log('manifests in the journal: '+rows.length);for(const r of rows)console.log('  '+(r.sealed_at?'sealed  ':'pending ')+r.body)" (Join-Path $Data "recordings\v1\journal.sqlite")
+   }
+   $Run = 0
+   function StartApp {
+     $env:TRACEMATE_API_URL = $Api
+     $env:TRACEMATE_RECORDER_CHUNK_MS = "2000"
+     $env:TRACEMATE_UPLOAD_DIAGNOSTICS = "1"
+     $script:Run += 1
+     $script:App = Start-Process -FilePath ".\node_modules\electron\dist\electron.exe" -ArgumentList @("apps\desktop", "--user-data-dir=$Data") -PassThru -RedirectStandardOutput (Join-Path $Scratch "app$($script:Run).out.log") -RedirectStandardError (Join-Path $Scratch "app$($script:Run).err.log")
+     "app started"
+   }
+   function ShowSealLog {
+     $lines = @(Get-Content (Join-Path $Scratch "app*.log") | Where-Object { $_ -match '"event":"seal' })
+     "seal log lines: $($lines.Count)"
+     $lines | ForEach-Object { "  " + ($_ -replace '"apiSessionId":"[0-9a-f-]+"', '"apiSessionId":"<id>"') }
+   }
+   "signed-up account ready: $($Token.Length -gt 20)"
+   ```
+
+   ```text
+   signed-up account ready: True
+   ```
+
+   **Expect:** `signed-up account ready: True`.
+
+3. **Record a short meeting.** Start the app and print the throwaway sign-in.
+
+   ```powershell
+   $A = NewMeeting "A"
+   StartApp
+   "email:    $Email"
+   "password: $Password"
+   ```
+
+   In the app: sign in with that email and password, open **Project A**, choose **Join** on **Meeting A**, pick **Teams**, choose **Agree and join**, then **Enable microphone**, then **Start recording**. Speak for about 10 seconds and choose **Stop recording**. Wait for **All uploaded** in the Upload panel.
+
+   **Expect:** **Saved** and **Uploaded** show the same number (5 in the run shown) and **Not uploaded** is 0. Below them: **Waiting to close**, "TraceMate closes this recording after the meeting ends, so it can be processed."
+
+4. **While the meeting is still running, nothing is sealed.** The wait is longer than the queue's 60-second recheck. Leave the app open.
+
+   ```powershell
+   Start-Sleep -Seconds 90
+   ShowCoverage $A
+   ShowJournal
+   ShowSealLog
+   ```
+
+   ```text
+   meeting in_progress; eligible for Finalize: False
+   participant incomplete
+     session: received 5 of expected not sealed
+   manifests in the journal: 0
+   seal log lines: 0
+   ```
+
+   **Expect:** `not sealed`, no manifest and no seal line. The panel still says **Waiting to close**.
+
+5. **End the meeting; the seal appears.** The queue notices within its 60-second recheck.
+
+   ```powershell
+   EndMeeting $A
+   Start-Sleep -Seconds 70
+   ShowCoverage $A
+   ShowJournal
+   ShowSealLog
+   Finalize $A
+   ```
+
+   ```text
+   meeting: ended
+   meeting ended; eligible for Finalize: True
+   participant complete
+     session: received 5 of expected 5
+   manifests in the journal: 1
+     sealed  {"expectedChunkCount":5,"captureGaps":[],"clockSamples":[]}
+   seal log lines: 1
+     [upload] {"event":"sealed","apiSessionId":"<id>","expectedChunkCount":5,"gapCount":0,"httpStatus":200}
+   Finalize: HTTP 202; job queued; coverage complete
+   ```
+
+   **Expect:** participant `complete`, eligible `True`, one `sealed` manifest and Finalize `202`. The panel says **Recording closed**. Your chunk count depends on how long you spoke.
+
+6. **Crash while recording.** Close the app, make a second meeting and start the app again.
+
+   ```powershell
+   "close requested: $($App.CloseMainWindow())"
+   "closed within 15 s: $($App.WaitForExit(15000))"
+   if (-not $App.HasExited) { taskkill /PID $App.Id /T /F | Out-Null; $App.WaitForExit(15000) | Out-Null }
+   $B = NewMeeting "B"
+   StartApp
+   ```
+
+   In the app (you stay signed in): open **Project B**, **Join** **Meeting B**, pick **Teams**, **Agree and join**, **Enable microphone**, **Start recording** and speak for about 10 seconds. **Do not stop.** Kill the app from PowerShell while it records:
+
+   ```powershell
+   taskkill /PID $App.Id /T /F | Out-Null
+   $App.WaitForExit(15000) | Out-Null
+   "app killed while recording: $($App.HasExited)"
+   EndMeeting $B
+   ShowCoverage $B
+   ```
+
+   ```text
+   close requested: True
+   closed within 15 s: True
+   app started
+   app killed while recording: True
+   meeting: ended
+   meeting ended; eligible for Finalize: False
+   participant incomplete
+     session: received 5 of expected not sealed
+   ```
+
+   **Expect:** the meeting has ended and the session is still `not sealed`, because the app is gone.
+
+7. **Restart; recovery, upload and seal happen on their own.** Do not click anything.
+
+   ```powershell
+   StartApp
+   Start-Sleep -Seconds 20
+   ShowCoverage $B
+   ShowJournal
+   Finalize $B
+   ```
+
+   ```text
+   app started
+   meeting ended; eligible for Finalize: True
+   participant complete
+     session: received 5 of expected 5
+   manifests in the journal: 2
+     sealed  {"expectedChunkCount":5,"captureGaps":[],"clockSamples":[]}
+     sealed  {"expectedChunkCount":5,"captureGaps":[],"clockSamples":[]}
+   Finalize: HTTP 202; job queued; coverage complete
+   ```
+
+   **Expect:** participant `complete`, two sealed manifests and Finalize `202`. The crash adds no trailing gap, because no end was measured. Audio that was only in memory when the app was killed is not in the count.
+
+8. **Clean up.** This stops only the app and the container this guide started, drops only its database and removes only its image and scratch folder, including the recordings. The Compose PostgreSQL keeps running.
+
+   ```powershell
+   "close requested: $($App.CloseMainWindow())"
+   "closed within 15 s: $($App.WaitForExit(15000))"
+   if (-not $App.HasExited) { taskkill /PID $App.Id /T /F | Out-Null; $App.WaitForExit(15000) | Out-Null }
+   docker stop tm-seal-api
+   docker exec tracemate-postgres-1 psql -U tracemate -d postgres -c "DROP DATABASE tracemate_seal_check WITH (FORCE)"
+   docker rmi tracemate-api:seal-check | Out-Null
+   "image left: $(@(docker images -q tracemate-api:seal-check).Count)"
+   Remove-Item -Recurse -Force $Scratch
+   $env:TRACEMATE_API_URL = $null; $env:TRACEMATE_RECORDER_CHUNK_MS = $null; $env:TRACEMATE_UPLOAD_DIAGNOSTICS = $null
+   "scratch folder left: $(Test-Path $Scratch)"
+   ```
+
+   ```text
+   close requested: True
+   closed within 15 s: True
+   tm-seal-api
+   DROP DATABASE
+   image left: 0
+   scratch folder left: False
+   ```
+
+   **Expect:** as shown.
+
+Captures of the panel from an earlier run of the same flow: waiting to close at [900×640](design/manifest-sealing/waiting-900x640.png) and [360×440](design/manifest-sealing/waiting-360x440.png), and [closed](design/manifest-sealing/closed-900x640.png). The sizes were set through DevTools emulation, not by resizing the native window. No capture of the panel before this change was taken.
+
+**Not run by hand.** A pause or a second local session in one meeting, offline sealing, every refusal of the sealing route, a withdrawal or account switch, the refused recorder start for a sealed session, two laptops and macOS. The automated suites cover the logic, not the platforms. A keyboard, screen reader or 200% zoom pass on the new panel lines was not run.
 
 ## Smart Mute platform verification
 

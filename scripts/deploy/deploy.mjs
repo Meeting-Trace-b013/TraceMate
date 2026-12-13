@@ -57,6 +57,16 @@ export function validateDeployEnv(values, { stable = false } = {}) {
       'POSTGRES_PASSWORD must be at least 16 characters of letters, digits, "_" or "-".',
     );
   }
+  // An absent token only leaves the private worker API off. A set but weak one
+  // would silently do the same, so it is reported here.
+  if (
+    values.WORKER_API_TOKEN &&
+    !/^[A-Za-z0-9_-]{32,}$/.test(values.WORKER_API_TOKEN)
+  ) {
+    problems.push(
+      'WORKER_API_TOKEN must be at least 32 characters of letters, digits, "_" or "-". Delete the line and run npm run deploy:up to generate one.',
+    );
+  }
   if (stable) {
     if (!values.TUNNEL_TOKEN)
       problems.push('TUNNEL_TOKEN is required for the stable tunnel.');
@@ -77,6 +87,35 @@ export function validateDeployEnv(values, { stable = false } = {}) {
     }
   }
   return problems;
+}
+
+/** A worker token: 32 random bytes as 43 URL-safe characters. */
+export function generateWorkerToken() {
+  return randomBytes(32).toString('base64url');
+}
+
+/**
+ * Adds WORKER_API_TOKEN only when the text has none (a missing line or an
+ * empty value). A token that is already set, and every other line, stay exactly
+ * as they are, so rerunning the script never rotates a secret.
+ */
+export function ensureWorkerToken(text, generate = generateWorkerToken) {
+  const line = /^WORKER_API_TOKEN=(.*)$/m;
+  const found = line.exec(text);
+  if (found && found[1].trim() !== '') return { text, generated: false };
+  const entry = `WORKER_API_TOKEN=${generate()}`;
+  if (found) return { text: text.replace(line, () => entry), generated: true };
+  const separator = text === '' || text.endsWith('\n') ? '' : '\n';
+  return { text: `${text}${separator}${entry}\n`, generated: true };
+}
+
+/** Adds a worker token to an existing env file if it lacks one. Never prints it. */
+export function ensureWorkerTokenInFile(file) {
+  if (!existsSync(file)) return;
+  const { text, generated } = ensureWorkerToken(readFileSync(file, 'utf8'));
+  if (!generated) return;
+  writeFileSync(file, text);
+  console.log(`Generated WORKER_API_TOKEN in ${file.split(/[\\/]/).at(-1)}.`);
 }
 
 export function buildEnvFile(template, password) {
@@ -255,13 +294,15 @@ async function quick(action) {
       if (!existsSync(quickEnvFile)) {
         writeFileSync(
           quickEnvFile,
-          `POSTGRES_PASSWORD=${randomBytes(24).toString('base64url')}\nAPI_PORT=${quickPort}\n`,
+          `POSTGRES_PASSWORD=${randomBytes(24).toString('base64url')}\nWORKER_API_TOKEN=${generateWorkerToken()}\nAPI_PORT=${quickPort}\n`,
           {
             flag: 'wx',
             mode: 0o600,
           },
         );
       }
+      // A file from an earlier release gets a token. Nothing else in it changes.
+      ensureWorkerTokenInFile(quickEnvFile);
       const origin = requireQuickConfig();
       quickCompose(['up', '-d', '--build', '--wait', 'api']);
       await checkHealth(origin);
@@ -349,15 +390,21 @@ const commands = {
     const template = readFileSync(envTemplate, 'utf8');
     writeFileSync(
       envFile,
-      buildEnvFile(template, randomBytes(24).toString('base64url')),
+      ensureWorkerToken(
+        buildEnvFile(template, randomBytes(24).toString('base64url')),
+      ).text,
       {
         mode: 0o600,
         flag: 'wx',
       },
     );
-    console.log('Created infra/.env.server with a random database password.');
+    console.log(
+      'Created infra/.env.server with a random database password and worker token.',
+    );
   },
   async up() {
+    // A file from an earlier release gets a token. Nothing else in it changes.
+    ensureWorkerTokenInFile(envFile);
     requireValid();
     retireLegacyQuick();
     compose(['--profile', 'server', 'up', '-d', '--build']);
@@ -451,6 +498,7 @@ const commands = {
         state.owner.password,
         state.ownerToken,
         readConfig().POSTGRES_PASSWORD,
+        readConfig().WORKER_API_TOKEN,
       ];
       if (countLeaks(logs, secrets) > 0) {
         throw new Error('FAILED: a secret appeared in the service logs.');

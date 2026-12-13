@@ -1,0 +1,284 @@
+import { eq } from 'drizzle-orm';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import type { ApiDatabase } from '../../db/connection.js';
+import { meetings, processingJobs } from '../../db/schema.js';
+import { meetingMissing } from '../meetings/store.js';
+import {
+  authorizeProject,
+  isUuid,
+  sendError,
+} from '../projects/authorization.js';
+import type { Capability } from '../projects/capabilities.js';
+import { requireKey, sendIdempotent } from '../projects/http.js';
+import { readFinalizeRequest } from './omissions.js';
+import { isRerunMode, requestRerun } from './rerun.js';
+import {
+  getCoverage,
+  getJob,
+  getLatestJob,
+  isRetryableLockError,
+  jobMissing,
+  requestProcessing,
+} from './store.js';
+
+function unavailable(reply: FastifyReply) {
+  return sendError(
+    reply,
+    503,
+    'processing_unavailable',
+    'Processing is unavailable.',
+  );
+}
+
+export function registerProcessing(
+  app: FastifyInstance,
+  database: ApiDatabase | null,
+) {
+  /**
+   * Resolves the resource's project, then applies the capability table. An
+   * unknown resource and an outsider get the same 404.
+   */
+  function scoped(
+    resource: 'jobId' | 'meetingId',
+    capability: Capability,
+    missing: { code: string; message: string },
+  ) {
+    return async (request: FastifyRequest, reply: FastifyReply) => {
+      reply.header('cache-control', 'no-store');
+      const id = (request.params as Record<string, unknown>)[resource];
+      if (!isUuid(id))
+        return sendError(
+          reply,
+          400,
+          'invalid_input',
+          'The resource ID is invalid.',
+        );
+      if (!database) return unavailable(reply);
+      let projectId: string | undefined;
+      try {
+        const [row] =
+          resource === 'meetingId'
+            ? await database
+                .select({ projectId: meetings.projectId })
+                .from(meetings)
+                .where(eq(meetings.id, id.toLowerCase()))
+            : await database
+                .select({ projectId: meetings.projectId })
+                .from(processingJobs)
+                .innerJoin(meetings, eq(meetings.id, processingJobs.meetingId))
+                .where(eq(processingJobs.id, id.toLowerCase()));
+        projectId = row?.projectId;
+      } catch {
+        request.log.error('Could not resolve a processing resource.');
+        return unavailable(reply);
+      }
+      if (!projectId)
+        return sendError(reply, 404, missing.code, missing.message);
+      return authorizeProject(
+        database,
+        request,
+        reply,
+        projectId,
+        capability,
+        missing,
+      );
+    };
+  }
+
+  void app.register((routes, _options, done) => {
+    // An empty body with a JSON content type is the same as no body.
+    routes.addContentTypeParser(
+      'application/json',
+      { parseAs: 'string', bodyLimit: 1024 },
+      (_request, body, next) => {
+        if (body === '') return next(null, undefined);
+        try {
+          next(null, JSON.parse(body as string));
+        } catch {
+          const error = new Error('Invalid JSON.') as Error & {
+            statusCode: number;
+          };
+          error.statusCode = 400;
+          next(error, undefined);
+        }
+      },
+    );
+    routes.setErrorHandler(
+      (error: Error & { statusCode?: number }, request, reply) => {
+        if (
+          error.statusCode &&
+          error.statusCode >= 400 &&
+          error.statusCode < 500
+        )
+          return sendError(
+            reply,
+            error.statusCode,
+            'invalid_input',
+            'The processing request is invalid.',
+          );
+        request.log.error('Processing request failed.');
+        return unavailable(reply);
+      },
+    );
+
+    routes.get<{ Params: { meetingId: string } }>(
+      '/api/v1/meetings/:meetingId/recording-coverage',
+      {
+        onRequest: [
+          app.authenticate,
+          scoped('meetingId', 'recordings.readCoverage', meetingMissing),
+        ],
+      },
+      async (request, reply) => {
+        if (!database || !request.projectAccess) return unavailable(reply);
+        const coverage = await getCoverage(
+          database,
+          request.params.meetingId.toLowerCase(),
+          request.projectAccess.projectId,
+        );
+        if (!coverage)
+          return sendError(
+            reply,
+            404,
+            meetingMissing.code,
+            meetingMissing.message,
+          );
+        return coverage;
+      },
+    );
+
+    routes.post<{ Params: { meetingId: string } }>(
+      '/api/v1/meetings/:meetingId/processing-jobs',
+      {
+        // Room for 50 participant IDs, also when a client indents its JSON.
+        bodyLimit: 4096,
+        onRequest: [
+          app.authenticate,
+          scoped('meetingId', 'processing.request', meetingMissing),
+        ],
+      },
+      async (request, reply) => {
+        if (!database || !request.projectAccess) return unavailable(reply);
+        const key = requireKey(request, reply);
+        if (!key) return;
+        const omitted = readFinalizeRequest(request.body);
+        if (!omitted)
+          return sendError(
+            reply,
+            400,
+            'invalid_input',
+            'Send no body, {} or {"omitParticipantIds": [...]} with up to 50 distinct participant IDs.',
+          );
+        try {
+          return sendIdempotent(
+            reply,
+            await requestProcessing(
+              database,
+              request.params.meetingId.toLowerCase(),
+              request.projectAccess,
+              key,
+              omitted,
+            ),
+          );
+        } catch (error) {
+          if (!isRetryableLockError(error)) throw error;
+          reply.header('retry-after', '2');
+          return sendError(
+            reply,
+            503,
+            'processing_busy',
+            'An upload or consent change is in progress. Retry shortly.',
+          );
+        }
+      },
+    );
+
+    routes.post<{ Params: { jobId: string } }>(
+      '/api/v1/processing-jobs/:jobId/reruns',
+      {
+        bodyLimit: 1024,
+        onRequest: [
+          app.authenticate,
+          scoped('jobId', 'processing.rerun', jobMissing),
+        ],
+      },
+      async (request, reply) => {
+        if (!database || !request.projectAccess) return unavailable(reply);
+        const key = requireKey(request, reply);
+        if (!key) return;
+        const body = request.body;
+        const mode =
+          typeof body === 'object' && body !== null && !Array.isArray(body)
+            ? (body as Record<string, unknown>)
+            : undefined;
+        if (!mode || Object.keys(mode).length !== 1 || !isRerunMode(mode.mode))
+          return sendError(
+            reply,
+            400,
+            'invalid_input',
+            'Send {"mode": "resume_from_checkpoint" | "from_start" | "analysis_only"}.',
+          );
+        try {
+          return sendIdempotent(
+            reply,
+            await requestRerun(
+              database,
+              request.params.jobId.toLowerCase(),
+              request.projectAccess,
+              mode.mode,
+              key,
+              new Date(),
+            ),
+          );
+        } catch (error) {
+          if (!isRetryableLockError(error)) throw error;
+          reply.header('retry-after', '2');
+          return sendError(
+            reply,
+            503,
+            'processing_busy',
+            'An upload or consent change is in progress. Retry shortly.',
+          );
+        }
+      },
+    );
+
+    routes.get<{ Params: { meetingId: string } }>(
+      '/api/v1/meetings/:meetingId/processing-jobs/latest',
+      {
+        onRequest: [
+          app.authenticate,
+          scoped('meetingId', 'processing.read', jobMissing),
+        ],
+      },
+      async (request, reply) => {
+        if (!database) return unavailable(reply);
+        const job = await getLatestJob(
+          database,
+          request.params.meetingId.toLowerCase(),
+        );
+        if (!job)
+          return sendError(reply, 404, jobMissing.code, jobMissing.message);
+        return job;
+      },
+    );
+
+    routes.get<{ Params: { jobId: string } }>(
+      '/api/v1/processing-jobs/:jobId',
+      {
+        onRequest: [
+          app.authenticate,
+          scoped('jobId', 'processing.read', jobMissing),
+        ],
+      },
+      async (request, reply) => {
+        if (!database) return unavailable(reply);
+        const job = await getJob(database, request.params.jobId.toLowerCase());
+        if (!job)
+          return sendError(reply, 404, jobMissing.code, jobMissing.message);
+        return job;
+      },
+    );
+    done();
+  });
+}

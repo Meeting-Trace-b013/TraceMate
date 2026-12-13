@@ -9,7 +9,7 @@ import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { createStack, loadStack, repo, requireHealth } from './stack.mjs';
 
-export async function seedMeeting(origin) {
+export async function seedMeeting(origin, { projectName } = {}) {
   const suffix = randomBytes(5).toString('hex');
   const accounts = ['mac', 'windows'].map((device) => ({
     device,
@@ -59,7 +59,7 @@ export async function seedMeeting(origin) {
   const auth = { token: owner.accessToken };
   const project = await request('POST', '/projects', 201, {
     ...auth,
-    body: { name: `Two-laptop acceptance ${suffix}` },
+    body: { name: projectName ?? `Two-laptop acceptance ${suffix}` },
   });
   await request('GET', `/projects/${project.id}`, 404, {
     token: member.accessToken,

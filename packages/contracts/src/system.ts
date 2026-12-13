@@ -129,6 +129,8 @@ export interface MeetingParticipant {
   id: EntityId;
   meetingId: EntityId;
   userId: EntityId;
+  /** The account's display name (Task 3.8, ADR 029). */
+  displayName: string;
   joinedAt: UtcTimestamp;
   consentState: 'pending' | ConsentRecord['decision'];
   conferenceApp: ConferenceApp | null;
@@ -214,6 +216,20 @@ export interface AudioChunkMetadata {
   receivedAt: UtcTimestamp;
 }
 
+/** One time sample anchored to the monotonic start of a recording (ADR 010). */
+export interface RecordingClockSample {
+  offsetMs: number;
+  estimatedServerTime: UtcTimestamp;
+  uncertaintyMs: number;
+}
+
+/** The manifest a participant seals when capture ends (ADR 005). */
+export interface RecordingFinalize {
+  expectedChunkCount: number;
+  captureGaps: CaptureGap[];
+  clockSamples: RecordingClockSample[];
+}
+
 export interface RecordingStatus {
   session: RecordingSession;
   missingSequenceRanges: SequenceRange[];
@@ -288,23 +304,61 @@ export type ProcessingStage =
   | 'summarizing'
   | 'validating';
 
+export type ProcessingRerunMode =
+  'resume_from_checkpoint' | 'from_start' | 'analysis_only';
+
+/** The body of the rerun request (Task 3.2, ADR 030). */
+export interface ProcessingRerun {
+  mode: ProcessingRerunMode;
+}
+
+/**
+ * The optional body of Finalize & process (Task 3.4, ADR 030 D9). No body, `{}`
+ * and an empty list all ask for complete coverage.
+ */
+export interface ProcessingRequest {
+  /**
+   * The participants to leave out, up to 50 without duplicates. Each must be
+   * expected and missing or incomplete at the moment of the write.
+   */
+  omitParticipantIds?: EntityId[];
+}
+
+/**
+ * Why a recording session was left out of a job. `participant_omitted` marks a
+ * session of a left-out participant that has no fault of its own (Task 3.4,
+ * proposed). A client must treat a reason it does not know as "left out".
+ * `interrupted_capture` is reserved and never written.
+ */
+export type ProcessingOmissionReason =
+  | 'no_audio'
+  | 'missing_chunks'
+  | 'unfinished_session'
+  | 'participant_omitted'
+  | 'interrupted_capture';
+
+export interface ProcessingOmission {
+  participantId: EntityId;
+  /** Null only for a participant who has no recording session. */
+  sessionId: EntityId | null;
+  reason: ProcessingOmissionReason;
+}
+
 export interface ProcessingJob {
   id: EntityId;
   meetingId: EntityId;
   status: 'queued' | ProcessingStage | 'succeeded' | 'failed' | 'cancelled';
   inputCoverage: 'complete' | 'partial';
-  omissions: {
-    participantId: EntityId;
-    sessionId: EntityId | null;
-    reason:
-      | 'no_audio'
-      | 'missing_chunks'
-      | 'unfinished_session'
-      | 'interrupted_capture';
-  }[];
+  omissions: ProcessingOmission[];
   createdAt: UtcTimestamp;
   progressPercent: number | null;
   failure: { stage: ProcessingStage; code: string; message: string } | null;
+  /** The job this one replaced, or null for the job Finalize created. */
+  previousJobId: EntityId | null;
+  /** How this job reuses the earlier one, or null for the first job. */
+  rerunMode: ProcessingRerunMode | null;
+  /** When a rerun replaced this job, or null while it is the latest. */
+  supersededAt: UtcTimestamp | null;
 }
 
 export interface TranscriptSegment {
@@ -398,4 +452,13 @@ export interface APIError {
   error: string;
   message: string;
   code: string;
+}
+
+/**
+ * The 409 body of a processing request that coverage blocks. It lists the
+ * expected participants who are missing or incomplete, in the coverage shape.
+ */
+export interface ProcessingBlocked extends APIError {
+  code: 'recordings_incomplete';
+  coverage: MeetingRecordingCoverage;
 }

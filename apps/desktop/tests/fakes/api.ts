@@ -70,6 +70,7 @@ export function participant(
     id: participantId,
     meetingId,
     userId,
+    displayName: 'Mona Adel',
     joinedAt: '2026-12-06T11:05:00.000Z',
     consentState: 'pending',
     conferenceApp: 'zoom',

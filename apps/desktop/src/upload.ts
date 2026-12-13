@@ -30,7 +30,10 @@ export type UploadReason =
   | 'chunk_conflict'
   | 'rejected'
   | 'file_missing'
-  | 'file_corrupt';
+  | 'file_corrupt'
+  // The server has the final list of this recording (ADR 027 proposal 4).
+  | 'outside_recording_manifest'
+  | 'manifest_conflict';
 
 /** Reasons that clear on their own: the queue is only waiting. */
 export const temporaryUploadReasons: readonly UploadReason[] = [
@@ -55,6 +58,14 @@ export type UploadPhase =
   | 'blocked'
   | 'failed';
 
+/**
+ * Whether the server has this participant's sealed manifest (chunk count and
+ * capture gaps). `waiting` means recording has stopped and the manifest is not
+ * on the server yet: the meeting has not ended, or the request has not got
+ * through. `none` covers nothing to seal and a recording still in progress.
+ */
+export type UploadSealState = 'none' | 'waiting' | 'sealed' | 'blocked';
+
 /** The queue for one meeting and participant of the signed-in account. */
 export interface UploadStatus {
   meetingId: string;
@@ -73,6 +84,14 @@ export interface UploadStatus {
   reason: UploadReason | null;
   /** Milliseconds until the next automatic attempt, when one is scheduled. */
   retryInMs: number | null;
+  /**
+   * When this computer last stored a server receipt (ISO 8601), or null if
+   * nothing has uploaded yet (Task 3.8). A time only, never a response.
+   */
+  lastUploadedAt: string | null;
+  seal: UploadSealState;
+  /** Why sealing is blocked. Null unless `seal` is `blocked`. */
+  sealReason: UploadReason | null;
 }
 
 export interface UploadScopeInput {
@@ -91,5 +110,8 @@ export function idleUploadStatus(scope: UploadScopeInput): UploadStatus {
     stalled: false,
     reason: null,
     retryInMs: null,
+    lastUploadedAt: null,
+    seal: 'none',
+    sealReason: null,
   };
 }

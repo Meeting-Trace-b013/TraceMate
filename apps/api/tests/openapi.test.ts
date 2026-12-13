@@ -16,6 +16,7 @@ import {
   type MemberAddByEmail,
   type MemberUpsert,
   type ProcessingJob,
+  type ProcessingRequest,
   type Project,
   type ProjectAiSettings,
   type ProjectCreate,
@@ -168,6 +169,7 @@ const examples = {
     id,
     meetingId: id,
     userId: id,
+    displayName: 'Mona Adel',
     joinedAt: now,
     consentState: 'pending',
     conferenceApp: 'google_meet',
@@ -205,7 +207,15 @@ const examples = {
     createdAt: now,
     progressPercent: null,
     failure: null,
+    previousJobId: null,
+    rerunMode: null,
+    supersededAt: null,
   } satisfies ProcessingJob,
+  ProcessingOmission: {
+    participantId: id,
+    sessionId: null,
+    reason: 'no_audio',
+  } satisfies ProcessingJob['omissions'][number],
   TranscriptSegment: {
     id,
     meetingId: id,
@@ -329,6 +339,14 @@ describe('v1 design contracts', () => {
       'recordConsent',
       'openRecordingSession',
       'uploadAudioChunk',
+      'reportRecordingPresence',
+      'finalizeRecordingSession',
+      'getRecordingStatus',
+      'getMeetingRecordingCoverage',
+      'requestProcessing',
+      'getProcessingJob',
+      'getLatestProcessingJob',
+      'rerunProcessing',
     ]);
     for (const [path, resource] of Object.entries(api.paths ?? {})) {
       for (const method of ['get', 'post', 'put', 'patch', 'delete'] as const) {
@@ -569,6 +587,35 @@ describe('v1 design contracts', () => {
     ).toBe(false);
   });
 
+  it('keeps raw mute text and device details out of a heartbeat (Task 3.3)', () => {
+    const recording = {
+      ...pausedHeartbeat,
+      status: 'recording',
+      pauseReason: null,
+    };
+    expect(validate('RecordingHeartbeat', recording)).toBe(true);
+    for (const extra of [
+      { buttonText: 'Unmute (Ctrl+D)' },
+      { deviceLabel: 'Realtek Microphone' },
+      { lastHeartbeatAt: now },
+    ])
+      expect(validate('RecordingHeartbeat', { ...recording, ...extra })).toBe(
+        false,
+      );
+    for (const status of ['idle', 'recording', 'paused'] as const) {
+      expect(validate('RecorderPresence', { ...pausedPresence, status })).toBe(
+        true,
+      );
+    }
+    expect(
+      validate('RecorderPresence', {
+        ...pausedPresence,
+        status: 'no_signal',
+        pauseReason: null,
+      }),
+    ).toBe(true);
+  });
+
   it('requires a missing-evidence warning on pending candidates without references', () => {
     const candidate = {
       ...examples.ExtractedItem,
@@ -651,7 +698,44 @@ describe('v1 design contracts', () => {
     expect(validate('ReviewStatus', 'published')).toBe(false);
   });
 
-  it('defines the approved vocabulary and the complete-input processing request', () => {
+  it('limits the Finalize body and lists every omission reason', () => {
+    for (const body of [
+      {},
+      { omitParticipantIds: [] },
+      { omitParticipantIds: [id] },
+    ] satisfies ProcessingRequest[])
+      expect(validate('ProcessingRequest', body)).toBe(true);
+    for (const body of [
+      { omitParticipantIds: [id, id] },
+      { omitParticipantIds: ['not-a-uuid'] },
+      { omitParticipantIds: null },
+      { omitParticipantIds: [id], force: true },
+    ])
+      expect(validate('ProcessingRequest', body)).toBe(false);
+    for (const reason of [
+      'no_audio',
+      'missing_chunks',
+      'unfinished_session',
+      'participant_omitted',
+      'interrupted_capture',
+    ] satisfies ProcessingJob['omissions'][number]['reason'][])
+      expect(
+        validate('ProcessingOmission', {
+          participantId: id,
+          sessionId: id,
+          reason,
+        }),
+      ).toBe(true);
+    expect(
+      validate('ProcessingOmission', {
+        participantId: id,
+        sessionId: null,
+        reason: 'other',
+      }),
+    ).toBe(false);
+  });
+
+  it('defines the approved vocabulary and the optional Finalize body', () => {
     expect(schemas.ProjectRoleKey).toMatchObject({
       enum: ['owner', 'leader', 'reviewer', 'member'],
     });
@@ -676,7 +760,7 @@ describe('v1 design contracts', () => {
     });
     expect(
       api.paths?.['/meetings/{meetingId}/processing-jobs']?.post,
-    ).not.toHaveProperty('requestBody');
+    ).toHaveProperty('requestBody.required', false);
   });
 
   it('requires evidence for grounded chat and a writable field for task edits', () => {

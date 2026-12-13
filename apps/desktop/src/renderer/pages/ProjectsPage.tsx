@@ -4,6 +4,7 @@ import type { AuthController } from '../auth/auth-controller';
 import { validateProjectName } from '../auth/validation';
 import { formatDateTime, roleLabels } from '../meetings/labels';
 import { newRequestId } from '../services/request-id';
+import { PageHeader } from '../ui';
 
 type ListState =
   | { status: 'loading' }
@@ -105,9 +106,11 @@ export function ProjectsPage({
 
   return (
     <>
-      <section className="panel" aria-labelledby="projects-title">
-        <div className="panel-heading">
-          <h2 id="projects-title">Your projects</h2>
+      <PageHeader
+        id="projects-title"
+        title="Projects"
+        description="Open a project to see its meetings."
+        actions={
           <button
             type="button"
             onClick={reload}
@@ -115,7 +118,9 @@ export function ProjectsPage({
           >
             Refresh
           </button>
-        </div>
+        }
+      />
+      <section className="panel" aria-labelledby="projects-title">
         {list.status === 'loading' && (
           <p className="detail" role="status">
             Loading projects…
@@ -144,7 +149,9 @@ export function ProjectsPage({
                   className="item"
                   onClick={() => onOpen({ project, role })}
                 >
-                  <span className="item-title">{project.name}</span>
+                  <span className="item-title">
+                    <bdi dir="auto">{project.name}</bdi>
+                  </span>
                   <span className="item-meta">
                     <span className="badge" data-role={role ?? 'unknown'}>
                       {role ? roleLabels[role] : 'Role unavailable'}

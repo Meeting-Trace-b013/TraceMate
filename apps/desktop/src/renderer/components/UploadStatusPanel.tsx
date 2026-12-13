@@ -1,59 +1,183 @@
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   temporaryUploadReasons,
   type UploadReason,
   type UploadStatus,
 } from '../../upload';
 import { useUploadStatus } from '../hooks/useUploadStatus';
+import { StatusIndicator } from '../ui';
 
-/** Plain-language reasons with the next step. The app has no localization
- * layer yet, so the copy is English only (ADR 027, ADR 021). */
-const reasonText: Record<UploadReason, string> = {
-  offline:
-    'The connection is down. Audio is saved on this computer and uploads when it returns.',
-  server_unavailable:
-    'The server is not responding. TraceMate will try again shortly.',
-  server_busy: 'The server is busy. TraceMate will try again shortly.',
-  signed_out: 'Sign in again to continue uploading. Saved audio is kept.',
-  consent_change_pending:
-    'Uploads are paused until your consent choice reaches the server.',
-  consent_not_current:
-    'Uploads are paused because recording consent is not current for this meeting.',
-  consent_withdrawn:
-    'You withdrew consent, so this audio will not be uploaded. It stays on this computer.',
-  consent_reference_missing:
-    'TraceMate has no record of your consent for this recording. Ask your project leader. The audio is kept.',
-  not_permitted:
-    'Your project role does not allow this upload. Ask your project leader. The audio is kept.',
-  window_closed:
-    'The upload window for this meeting has closed. The audio stays on this computer.',
-  meeting_not_live:
-    'The meeting ended before this recording was registered, so it cannot upload. The audio is kept.',
-  session_conflict:
-    'The server already has an open recording for you in this meeting. Ask your project leader. The audio is kept.',
-  session_unknown:
-    'The server no longer knows this recording. Ask your project leader. The audio is kept.',
-  timing_rejected:
-    'The server rejected the recording time. Check this computer’s clock. The audio is kept.',
-  invalid_audio:
-    'The server rejected some audio. Ask your project leader. The audio is kept.',
-  chunk_conflict:
-    'The server holds different audio for part of this recording. The audio is kept.',
-  rejected:
-    'The server rejected part of this recording. Ask your project leader. The audio is kept.',
-  file_missing:
-    'Some saved audio files are missing from this computer, so they cannot upload.',
-  file_corrupt:
-    'Some saved audio files failed their integrity check and were not uploaded. They are kept.',
-};
+/**
+ * Plain-language reasons, each with what happened and the next step (ADR 027,
+ * Task 3.8). The app has no localization layer yet, so the copy is English
+ * only (ADR 021). No step contains a number, so the live region never speaks
+ * a count or a time.
+ */
+export const reasonCopy: Record<UploadReason, { text: string; next: string }> =
+  {
+    offline: {
+      text: 'The connection is down. Audio is saved on this computer and uploads when it returns.',
+      next: 'Check your network connection. Uploads resume on their own.',
+    },
+    server_unavailable: {
+      text: 'The server is not responding. TraceMate will try again shortly.',
+      next: 'Nothing to do unless this lasts. If it does, tell your project leader.',
+    },
+    server_busy: {
+      text: 'The server is busy. TraceMate will try again shortly.',
+      next: 'Nothing to do. TraceMate waits and tries again.',
+    },
+    signed_out: {
+      text: 'Sign in again to continue uploading. Saved audio is kept.',
+      next: 'Sign in with the same account. Uploads continue after that.',
+    },
+    consent_change_pending: {
+      text: 'Uploads are paused until your consent choice reaches the server.',
+      next: 'Stay connected. Uploads continue once the server has your choice.',
+    },
+    consent_not_current: {
+      text: 'Uploads are paused because recording consent is not current for this meeting.',
+      next: 'Go back to the meeting and check your consent choice, then choose Retry now.',
+    },
+    consent_withdrawn: {
+      text: 'You withdrew consent, so this audio will not be uploaded. It stays on this computer.',
+      next: 'Nothing to do. Your choice is respected.',
+    },
+    consent_reference_missing: {
+      text: 'TraceMate has no record of your consent for this recording. The audio is kept.',
+      next: 'Ask your project leader. Do not delete the recordings folder.',
+    },
+    not_permitted: {
+      text: 'Your project role does not allow this upload. The audio is kept.',
+      next: 'Ask your project owner to check your role.',
+    },
+    window_closed: {
+      text: 'The upload window for this meeting has closed. The audio stays on this computer.',
+      next: 'Tell your project leader that this recording did not arrive.',
+    },
+    meeting_not_live: {
+      text: 'The meeting ended before this recording was registered, so it cannot upload. The audio is kept.',
+      next: 'Tell your project leader that this recording did not arrive.',
+    },
+    session_conflict: {
+      text: 'The server already has an open recording for you in this meeting. The audio is kept.',
+      next: 'Ask your project leader. Do not delete the recordings folder.',
+    },
+    session_unknown: {
+      text: 'The server no longer knows this recording. The audio is kept.',
+      next: 'Ask your project leader. Do not delete the recordings folder.',
+    },
+    timing_rejected: {
+      text: 'The server rejected the recording time. The audio is kept.',
+      next: 'Set this computer’s clock to update automatically, then tell your project leader.',
+    },
+    invalid_audio: {
+      text: 'The server rejected some audio. The audio is kept.',
+      next: 'Tell your project leader. The rest of the recording keeps uploading.',
+    },
+    chunk_conflict: {
+      text: 'The server holds different audio for part of this recording. The audio is kept.',
+      next: 'Tell your project leader. The rest of the recording keeps uploading.',
+    },
+    rejected: {
+      text: 'The server rejected part of this recording. The audio is kept.',
+      next: 'Tell your project leader. The rest of the recording keeps uploading.',
+    },
+    file_missing: {
+      text: 'Some saved audio files are missing from this computer, so they cannot upload.',
+      next: 'Do not move or delete files in the recordings folder. Tell your project leader.',
+    },
+    file_corrupt: {
+      text: 'Some saved audio files failed their integrity check and were not uploaded. They are kept.',
+      next: 'Do not edit files in the recordings folder. Tell your project leader.',
+    },
+    outside_recording_manifest: {
+      text: 'Some audio was saved after this recording was closed, so the server cannot accept it. It stays on this computer.',
+      next: 'Tell your project leader. The rest of the recording keeps uploading.',
+    },
+    manifest_conflict: {
+      text: 'The server already has a different final list for this recording. The audio is kept.',
+      next: 'Tell your project leader. Do not delete the recordings folder.',
+    },
+  };
+
+export interface SealMessage {
+  label: string;
+  tone: 'neutral' | 'success' | 'danger';
+  text: string;
+  next: string | null;
+  urgent: boolean;
+}
+
+/** Why the queue itself is stopped, so "it closes later" would be untrue. */
+const sealHeldBy: readonly UploadReason[] = [
+  'signed_out',
+  'consent_change_pending',
+  'consent_not_current',
+  'consent_withdrawn',
+  'consent_reference_missing',
+];
+
+/**
+ * Closing a recording: the server needs the final list of it before the
+ * meeting can be processed. Null when there is nothing to say.
+ */
+export function sealMessage(status: UploadStatus): SealMessage | null {
+  switch (status.seal) {
+    case 'none':
+      return null;
+    case 'waiting':
+      if (status.reason && sealHeldBy.includes(status.reason)) return null;
+      return {
+        label: 'Waiting to close',
+        tone: 'neutral',
+        text: 'TraceMate closes this recording after the meeting ends, so it can be processed.',
+        next: 'Stay signed in. If you quit, open TraceMate again after the meeting while online.',
+        urgent: false,
+      };
+    case 'sealed':
+      return {
+        label: 'Recording closed',
+        tone: 'success',
+        text: 'The server has the final list of this recording.',
+        next: null,
+        urgent: false,
+      };
+    case 'blocked': {
+      const reason = status.sealReason;
+      return {
+        label: 'Could not close',
+        tone: 'danger',
+        text:
+          reason === null || reason === 'rejected'
+            ? 'The server refused to close this recording. The audio is kept.'
+            : reasonCopy[reason].text,
+        next: 'Tell your project leader.',
+        urgent: true,
+      };
+    }
+  }
+}
 
 export interface UploadMessage {
   /** Short state word shown first, so meaning never depends on colour. */
   label: string;
   text: string;
+  /** What the participant can do now, in plain words. */
+  next: string | null;
   /** Needs the participant's attention, as opposed to waiting it out. */
   urgent: boolean;
   canRetry: boolean;
+}
+
+/** Everything saved for this meeting on this computer has a server receipt. */
+export function isFullyUploaded(status: UploadStatus): boolean {
+  return (
+    status.saved > 0 &&
+    status.uploaded === status.saved &&
+    status.waiting === 0 &&
+    status.failed === 0
+  );
 }
 
 /**
@@ -65,11 +189,20 @@ export function uploadMessage(status: UploadStatus): UploadMessage | null {
   const temporary = reason !== null && temporaryUploadReasons.includes(reason);
   switch (status.phase) {
     case 'idle':
-      return null;
+      return isFullyUploaded(status)
+        ? {
+            label: 'All uploaded',
+            text: 'Everything recorded on this computer for this meeting is uploaded.',
+            next: null,
+            urgent: false,
+            canRetry: false,
+          }
+        : null;
     case 'uploading':
       return {
         label: 'Uploading',
         text: 'Sending saved audio to the server.',
+        next: null,
         urgent: false,
         canRetry: false,
       };
@@ -77,47 +210,78 @@ export function uploadMessage(status: UploadStatus): UploadMessage | null {
       return {
         label: 'Waiting',
         text: 'Saved audio is waiting to upload.',
+        next: null,
         urgent: false,
         canRetry: true,
       };
     case 'offline':
-    case 'retrying':
+    case 'retrying': {
+      const copy = reasonCopy[reason ?? 'offline'];
       return {
         label: status.phase === 'offline' ? 'Offline' : 'Retrying',
         text: status.stalled
           ? 'Uploads are not getting through. Audio is safe on this computer and TraceMate keeps trying.'
-          : reasonText[reason ?? 'offline'],
+          : copy.text,
+        next: status.stalled
+          ? 'Check your network connection, then choose Retry now. If it still fails, tell your project leader.'
+          : copy.next,
         urgent: false,
         canRetry: true,
       };
-    case 'blocked':
+    }
+    case 'blocked': {
+      const copy = reasonCopy[reason ?? 'consent_not_current'];
       return {
         label: temporary ? 'Paused' : 'Not uploaded',
-        text: reasonText[reason ?? 'consent_not_current'],
+        text: copy.text,
+        next: copy.next,
         urgent: !temporary,
         canRetry: reason === 'consent_not_current',
       };
-    case 'failed':
+    }
+    case 'failed': {
+      const copy = reasonCopy[reason ?? 'rejected'];
       return {
         label: 'Not uploaded',
-        text: reasonText[reason ?? 'rejected'],
+        text: copy.text,
+        next: copy.next,
         urgent: true,
         canRetry: false,
       };
+    }
   }
+}
+
+function clockTime(epochMs: number): string {
+  return new Intl.DateTimeFormat(undefined, { timeStyle: 'medium' }).format(
+    new Date(epochMs),
+  );
 }
 
 /** The presentational part, driven by a status so it can be tested directly. */
 export function UploadStatusView({
   status,
   onRetry,
+  receivedAt,
 }: {
   status: UploadStatus;
   onRetry(): Promise<void> | void;
+  /** This laptop's time when the status arrived, for the next-try time. */
+  receivedAt?: number;
 }) {
   const message = uploadMessage(status);
   const messageRef = useRef<HTMLDivElement>(null);
   const [retrying, setRetrying] = useState(false);
+  // Fixed when the status arrives, so the shown time does not drift.
+  const nextTryAt = useMemo(
+    () =>
+      status.retryInMs === null || status.waiting === 0
+        ? null
+        : (receivedAt ?? Date.now()) + status.retryInMs,
+    [status, receivedAt],
+  );
+  const lastUploaded =
+    status.lastUploadedAt === null ? null : Date.parse(status.lastUploadedAt);
 
   if (status.saved === 0 && !message) return null;
 
@@ -134,6 +298,16 @@ export function UploadStatusView({
 
   const polite = message && !message.urgent ? message : null;
   const urgent = message?.urgent ? message : null;
+  const seal = sealMessage(status);
+  const sealLine = seal && (
+    <p dir="auto">
+      <StatusIndicator tone={seal.tone}>{seal.label}</StatusIndicator>{' '}
+      {seal.text}
+      {seal.next && (
+        <span className="upload-next"> Next step: {seal.next}</span>
+      )}
+    </p>
+  );
   return (
     <section className="upload-status" aria-labelledby="upload-status-heading">
       <h3 id="upload-status-heading">Upload</h3>
@@ -150,10 +324,32 @@ export function UploadStatusView({
           <dt>Waiting</dt>
           <dd>{status.waiting}</dd>
         </div>
-        {status.failed > 0 && (
+        <div>
+          <dt>Not uploaded</dt>
+          <dd>{status.failed}</dd>
+        </div>
+      </dl>
+      <dl className="upload-times">
+        <div>
+          <dt>Last upload</dt>
+          <dd>
+            {lastUploaded === null || Number.isNaN(lastUploaded) ? (
+              'None yet'
+            ) : (
+              <time dateTime={status.lastUploadedAt ?? undefined}>
+                {clockTime(lastUploaded)}
+              </time>
+            )}
+          </dd>
+        </div>
+        {nextTryAt !== null && (
           <div>
-            <dt>Not uploaded</dt>
-            <dd>{status.failed}</dd>
+            <dt>Next try</dt>
+            <dd>
+              <time dateTime={new Date(nextTryAt).toISOString()}>
+                {clockTime(nextTryAt)}
+              </time>
+            </dd>
           </div>
         )}
       </dl>
@@ -168,6 +364,9 @@ export function UploadStatusView({
           {polite && (
             <p dir="auto">
               <strong>{polite.label}.</strong> {polite.text}
+              {polite.next && (
+                <span className="upload-next"> Next step: {polite.next}</span>
+              )}
             </p>
           )}
         </div>
@@ -175,6 +374,9 @@ export function UploadStatusView({
           {urgent && (
             <p dir="auto">
               <strong>{urgent.label}.</strong> {urgent.text}
+              {urgent.next && (
+                <span className="upload-next"> Next step: {urgent.next}</span>
+              )}
             </p>
           )}
         </div>
@@ -190,6 +392,14 @@ export function UploadStatusView({
           </button>
         )}
       </div>
+      <div className="upload-seal">
+        <div role="status" aria-live="polite" aria-atomic="true">
+          {!seal?.urgent && sealLine}
+        </div>
+        <div role="alert" aria-atomic="true">
+          {seal?.urgent && sealLine}
+        </div>
+      </div>
     </section>
   );
 }
@@ -201,6 +411,11 @@ export function UploadStatusPanel({
   meetingId: string;
   participantId: string;
 }) {
-  const { status, retry } = useUploadStatus(meetingId, participantId);
-  return <UploadStatusView status={status} onRetry={retry} />;
+  const { status, retry, receivedAt } = useUploadStatus(
+    meetingId,
+    participantId,
+  );
+  return (
+    <UploadStatusView status={status} onRetry={retry} receivedAt={receivedAt} />
+  );
 }

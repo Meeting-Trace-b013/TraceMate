@@ -1,9 +1,12 @@
+import { isDeepStrictEqual } from 'node:util';
 import type {
   AudioChunkMetadata,
+  RecordingFinalize,
   RecordingSession,
   RecordingSessionCreate,
+  RecordingStatus,
 } from '@tracemate/contracts';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, asc, eq, gte, sql } from 'drizzle-orm';
 import type { ApiDatabase } from '../../db/connection.js';
 import {
   audioChunks,
@@ -21,6 +24,7 @@ import {
   type Transaction,
 } from '../idempotency.js';
 import { meetingScope } from '../meetings/store.js';
+import { missingSequenceRanges } from './coverage.js';
 import { lateUploadWindowMs, type ChunkInput } from './inputs.js';
 import { lockAudioWrite, type AudioStorage } from './storage.js';
 
@@ -90,17 +94,22 @@ async function serverTime(tx: Transaction) {
   return result.rows[0]!.now;
 }
 
-function sessionResponse(
+export function sessionResponse(
   session: typeof recordingSessions.$inferSelect,
 ): RecordingSession {
   return {
-    ...session,
+    id: session.id,
+    participantId: session.participantId,
+    consentId: session.consentId,
+    clockUncertaintyMs: session.clockUncertaintyMs,
+    muteMode: session.muteMode,
+    status: session.status,
     startedAt: session.startedAt.toISOString(),
     mediaType: 'audio/flac',
     sampleRateHz: 16_000,
     channelCount: 1,
-    expectedChunkCount: null,
-    captureGaps: [],
+    expectedChunkCount: session.expectedChunkCount,
+    captureGaps: session.captureGaps,
   };
 }
 
@@ -233,8 +242,21 @@ export async function storeChunk(
       );
     if (!session)
       return failure(404, recordingMissing.code, recordingMissing.message);
-    if (session.status !== 'open' || locked.grant?.id !== session.consentId)
+    // A sealed session still accepts its missing sequences (ADR 005).
+    if (
+      session.status === 'quarantined' ||
+      locked.grant?.id !== session.consentId
+    )
       return noConsent();
+    if (
+      session.expectedChunkCount !== null &&
+      input.sequence >= session.expectedChunkCount
+    )
+      return failure(
+        409,
+        'outside_recording_manifest',
+        'This sequence is outside the sealed manifest.',
+      );
 
     const { meeting, grant } = locked;
     const now = await serverTime(tx);
@@ -322,4 +344,103 @@ export async function storeChunk(
       throw error;
     }
   });
+}
+
+/**
+ * Seals the expected chunk count and capture gaps (ADR 005). Capture ends but
+ * uploads of the missing sequences continue. An identical manifest replays and
+ * a different one conflicts. Locks in the upload order: meeting, participant.
+ */
+export function sealRecordingSession(
+  database: ApiDatabase,
+  scope: OwnerScope,
+  sessionId: string,
+  input: RecordingFinalize,
+): Promise<Outcome<RecordingStatus>> {
+  return database.transaction(async (tx) => {
+    await tx.execute(sql`SET LOCAL lock_timeout = '5s'`);
+    await tx.execute(sql`SET LOCAL synchronous_commit = on`);
+    const locked = await lockOwner(tx, scope);
+    if (!locked?.grant) return noConsent();
+    const [session] = await tx
+      .select()
+      .from(recordingSessions)
+      .where(
+        and(
+          eq(recordingSessions.id, sessionId),
+          eq(recordingSessions.participantId, scope.participantId),
+        ),
+      );
+    if (!session)
+      return failure(404, recordingMissing.code, recordingMissing.message);
+    if (
+      session.status === 'quarantined' ||
+      locked.grant.id !== session.consentId
+    )
+      return noConsent();
+
+    const conflict = () =>
+      failure(
+        409,
+        'recording_manifest_conflict',
+        'The manifest conflicts with the sealed manifest or existing receipts.',
+      );
+    if (session.status === 'finalized') {
+      if (
+        session.expectedChunkCount !== input.expectedChunkCount ||
+        !isDeepStrictEqual(session.captureGaps, input.captureGaps) ||
+        !isDeepStrictEqual(session.clockSamples, input.clockSamples)
+      )
+        return conflict();
+      return {
+        kind: 'success',
+        status: 200,
+        body: await recordingStatus(tx, session),
+      };
+    }
+
+    const [outside] = await tx
+      .select({ sequence: audioChunks.sequence })
+      .from(audioChunks)
+      .where(
+        and(
+          eq(audioChunks.sessionId, sessionId),
+          gte(audioChunks.sequence, input.expectedChunkCount),
+        ),
+      )
+      .limit(1);
+    if (outside) return conflict();
+    const [sealed] = await tx
+      .update(recordingSessions)
+      .set({ ...input, status: 'finalized' })
+      .where(eq(recordingSessions.id, sessionId))
+      .returning();
+    if (!sealed) throw new Error('Sealed session was not updated.');
+    return {
+      kind: 'success',
+      status: 200,
+      body: await recordingStatus(tx, sealed),
+    };
+  });
+}
+
+export async function recordingStatus(
+  database: ApiDatabase | Transaction,
+  session: typeof recordingSessions.$inferSelect,
+): Promise<RecordingStatus> {
+  const chunks =
+    session.expectedChunkCount === null
+      ? []
+      : await database
+          .select({ sequence: audioChunks.sequence })
+          .from(audioChunks)
+          .where(eq(audioChunks.sessionId, session.id))
+          .orderBy(asc(audioChunks.sequence));
+  return {
+    session: sessionResponse(session),
+    missingSequenceRanges: missingSequenceRanges(
+      session.expectedChunkCount,
+      chunks,
+    ),
+  };
 }

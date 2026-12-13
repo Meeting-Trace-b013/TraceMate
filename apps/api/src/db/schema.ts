@@ -1,5 +1,7 @@
+import type { CaptureGap, RecordingClockSample } from '@tracemate/contracts';
 import { sql } from 'drizzle-orm';
 import {
+  type AnyPgColumn,
   bigint,
   check,
   foreignKey,
@@ -254,6 +256,63 @@ export const consentRecords = pgTable(
   ],
 );
 
+/**
+ * The latest recorder presence report for each participant (Task 3.3, ADR 028).
+ * One row, replaced by each newer report. `no_signal` is never stored: the API
+ * derives it from `last_heartbeat_at` when it reads the row. Nothing here
+ * affects recording sessions, manifests or upload coverage (ADR 005).
+ */
+export const recorderPresence = pgTable(
+  'recorder_presence',
+  {
+    participantId: uuid('participant_id')
+      .primaryKey()
+      .references(() => participants.id),
+    status: text({ enum: ['idle', 'recording', 'paused'] }).notNull(),
+    pauseReason: text('pause_reason', {
+      enum: [
+        'mute_detected',
+        'mute_unavailable',
+        'manual',
+        'device_interrupted',
+        'permission_lost',
+      ],
+    }),
+    muteMode: text('mute_mode', { enum: ['default', 'strict'] }).notNull(),
+    chunksSaved: bigint('chunks_saved', { mode: 'number' }).notNull(),
+    chunksUploaded: bigint('chunks_uploaded', { mode: 'number' }).notNull(),
+    chunksWaiting: bigint('chunks_waiting', { mode: 'number' }).notNull(),
+    lastHeartbeatAt: timestamp('last_heartbeat_at', {
+      withTimezone: true,
+    }).notNull(),
+  },
+  (table) => [
+    check(
+      'recorder_presence_status_valid',
+      sql`${table.status} IN ('idle', 'recording', 'paused')`,
+    ),
+    check(
+      'recorder_presence_pause_reason_valid',
+      sql`${table.pauseReason} IS NULL OR ${table.pauseReason} IN ('mute_detected', 'mute_unavailable', 'manual', 'device_interrupted', 'permission_lost')`,
+    ),
+    // A paused recorder always says why, and only a paused recorder does.
+    check(
+      'recorder_presence_paused_has_reason',
+      sql`(${table.status} = 'paused') = (${table.pauseReason} IS NOT NULL)`,
+    ),
+    check(
+      'recorder_presence_mute_mode_valid',
+      sql`${table.muteMode} IN ('default', 'strict')`,
+    ),
+    check(
+      'recorder_presence_counts_range',
+      sql`${table.chunksSaved} BETWEEN 0 AND 9007199254740991
+        AND ${table.chunksUploaded} BETWEEN 0 AND 9007199254740991
+        AND ${table.chunksWaiting} BETWEEN 0 AND 9007199254740991`,
+    ),
+  ],
+);
+
 export const audioStorageIdentity = pgTable(
   'audio_storage_identity',
   {
@@ -275,9 +334,19 @@ export const recordingSessions = pgTable(
       mode: 'number',
     }).notNull(),
     muteMode: text('mute_mode', { enum: ['default', 'strict'] }).notNull(),
-    status: text({ enum: ['open', 'quarantined'] })
+    status: text({ enum: ['open', 'finalized', 'quarantined'] })
       .notNull()
       .default('open'),
+    // Sealed manifest (ADR 005). All three stay empty until the participant seals.
+    expectedChunkCount: bigint('expected_chunk_count', { mode: 'number' }),
+    captureGaps: jsonb('capture_gaps')
+      .$type<CaptureGap[]>()
+      .notNull()
+      .default(sql`'[]'::jsonb`),
+    clockSamples: jsonb('clock_samples')
+      .$type<RecordingClockSample[]>()
+      .notNull()
+      .default(sql`'[]'::jsonb`),
   },
   (table) => [
     foreignKey({
@@ -295,7 +364,15 @@ export const recordingSessions = pgTable(
     ),
     check(
       'recording_sessions_status_valid',
-      sql`${table.status} IN ('open', 'quarantined')`,
+      sql`${table.status} IN ('open', 'finalized', 'quarantined')`,
+    ),
+    // A finalized session has a count and an open one has none. A session
+    // quarantined after sealing keeps its count.
+    check(
+      'recording_sessions_manifest_valid',
+      sql`(${table.status} <> 'finalized' OR ${table.expectedChunkCount} IS NOT NULL)
+        AND (${table.status} <> 'open' OR ${table.expectedChunkCount} IS NULL)
+        AND (${table.expectedChunkCount} IS NULL OR ${table.expectedChunkCount} BETWEEN 0 AND 9007199254740991)`,
     ),
     check(
       'recording_sessions_mute_mode_valid',
@@ -339,5 +416,230 @@ export const audioChunks = pgTable(
       sql`${table.byteLength} BETWEEN 1 AND 2097152`,
     ),
     check('audio_chunks_sha256_valid', sql`${table.sha256} ~ '^[0-9a-f]{64}$'`),
+  ],
+);
+
+const activeJobStatuses = [
+  'queued',
+  'preparing',
+  'transcribing',
+  'synchronizing',
+  'extracting',
+  'summarizing',
+  'validating',
+] as const;
+const jobStatuses = [
+  ...activeJobStatuses,
+  'succeeded',
+  'failed',
+  'cancelled',
+] as const;
+const rerunModes = [
+  'resume_from_checkpoint',
+  'from_start',
+  'analysis_only',
+] as const;
+const jobStages = [
+  'preparing',
+  'transcribing',
+  'synchronizing',
+  'extracting',
+  'summarizing',
+  'validating',
+] as const;
+
+/**
+ * One processing run over a frozen set of chunks (Task 3.2, ADR 030). The
+ * table is the queue and the only job state. `internal_withdrawals` records who
+ * withdrew after the freeze and is never part of a response.
+ */
+export const processingJobs = pgTable(
+  'processing_jobs',
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    meetingId: uuid('meeting_id')
+      .notNull()
+      .references(() => meetings.id),
+    requestedBy: uuid('requested_by')
+      .notNull()
+      .references(() => users.id),
+    status: text({ enum: jobStatuses }).notNull().default('queued'),
+    inputCoverage: text('input_coverage', { enum: ['complete', 'partial'] })
+      .notNull()
+      .default('complete'),
+    omissions: jsonb()
+      .$type<
+        {
+          participantId: string;
+          sessionId: string | null;
+          reason: string;
+        }[]
+      >()
+      .notNull()
+      .default(sql`'[]'::jsonb`),
+    progressPercent: smallint('progress_percent').default(0),
+    currentStage: text('current_stage', { enum: jobStages }),
+    stageCheckpoints: jsonb('stage_checkpoints')
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default(sql`'{}'::jsonb`),
+    attemptCount: integer('attempt_count').notNull().default(0),
+    leaseOwner: text('lease_owner'),
+    leaseUntil: timestamp('lease_until', { withTimezone: true }),
+    errorStage: text('error_stage', { enum: jobStages }),
+    errorCode: text('error_code'),
+    errorMessage: text('error_message'),
+    internalWithdrawals: jsonb('internal_withdrawals')
+      .$type<{ participantId: string; at: string }[]>()
+      .notNull()
+      .default(sql`'[]'::jsonb`),
+    /**
+     * The fencing token. Every claim increments it, so a worker that lost its
+     * lease cannot write even if the same worker name claims the job again.
+     */
+    leaseEpoch: bigint('lease_epoch', { mode: 'number' }).notNull().default(0),
+    /** A rerun is a new row. These three columns link it to the job it replaced. */
+    previousJobId: uuid('previous_job_id').references(
+      (): AnyPgColumn => processingJobs.id,
+    ),
+    rerunMode: text('rerun_mode', { enum: rerunModes }),
+    supersededAt: timestamp('superseded_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .default(sql`clock_timestamp()`),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .default(sql`clock_timestamp()`),
+  },
+  (table) => [
+    // One non-terminal job per meeting. A rerun starts after the last one ends.
+    uniqueIndex('processing_jobs_one_active_per_meeting')
+      .on(table.meetingId)
+      .where(sql`${table.status} NOT IN ('succeeded', 'failed', 'cancelled')`),
+    // A job is rerun at most once, so two racing reruns cannot both succeed.
+    uniqueIndex('processing_jobs_one_rerun_per_job')
+      .on(table.previousJobId)
+      .where(sql`${table.previousJobId} IS NOT NULL`),
+    index('processing_jobs_status_lease_idx').on(
+      table.status,
+      table.leaseUntil,
+    ),
+    index('processing_jobs_meeting_created_idx').on(
+      table.meetingId,
+      table.createdAt,
+      table.id,
+    ),
+    check(
+      'processing_jobs_status_valid',
+      sql`${table.status} IN ('queued', 'preparing', 'transcribing', 'synchronizing', 'extracting', 'summarizing', 'validating', 'succeeded', 'failed', 'cancelled')`,
+    ),
+    check(
+      'processing_jobs_coverage_valid',
+      sql`${table.inputCoverage} IN ('complete', 'partial')`,
+    ),
+    check(
+      'processing_jobs_stage_valid',
+      sql`${table.currentStage} IS NULL OR ${table.currentStage} IN ('preparing', 'transcribing', 'synchronizing', 'extracting', 'summarizing', 'validating')`,
+    ),
+    // A running job is always at the stage its status names.
+    check(
+      'processing_jobs_stage_matches_status',
+      sql`${table.status} NOT IN ('preparing', 'transcribing', 'synchronizing', 'extracting', 'summarizing', 'validating')
+        OR ${table.currentStage} IS NOT DISTINCT FROM ${table.status}`,
+    ),
+    check(
+      'processing_jobs_progress_range',
+      sql`${table.progressPercent} IS NULL OR ${table.progressPercent} BETWEEN 0 AND 100`,
+    ),
+    check('processing_jobs_attempts_range', sql`${table.attemptCount} >= 0`),
+    check(
+      'processing_jobs_lease_pair',
+      sql`(${table.leaseOwner} IS NULL) = (${table.leaseUntil} IS NULL)`,
+    ),
+    // The error is a stage, a bounded code and a bounded message, all or none.
+    check(
+      'processing_jobs_error_valid',
+      sql`(${table.status} = 'failed') = (${table.errorCode} IS NOT NULL)
+        AND (${table.errorCode} IS NULL) = (${table.errorStage} IS NULL)
+        AND (${table.errorCode} IS NULL) = (${table.errorMessage} IS NULL)
+        AND (${table.errorCode} IS NULL OR (${table.errorCode} ~ '^[a-z][a-z0-9_]{0,63}$'
+          AND char_length(${table.errorMessage}) BETWEEN 1 AND 500))`,
+    ),
+    check('processing_jobs_epoch_range', sql`${table.leaseEpoch} >= 0`),
+    check(
+      'processing_jobs_rerun_valid',
+      sql`(${table.previousJobId} IS NULL) = (${table.rerunMode} IS NULL)
+        AND (${table.rerunMode} IS NULL OR ${table.rerunMode} IN ('resume_from_checkpoint', 'from_start', 'analysis_only'))`,
+    ),
+    // Only a finished job is superseded.
+    check(
+      'processing_jobs_superseded_valid',
+      sql`${table.supersededAt} IS NULL OR ${table.status} IN ('succeeded', 'failed', 'cancelled')`,
+    ),
+    check(
+      'processing_jobs_checkpoints_size',
+      sql`pg_column_size(${table.stageCheckpoints}) <= 1048576`,
+    ),
+  ],
+);
+
+/** The frozen timing of one recording session in a job. Immutable. */
+export const jobInputSessions = pgTable(
+  'job_input_sessions',
+  {
+    jobId: uuid('job_id')
+      .notNull()
+      .references(() => processingJobs.id),
+    sessionId: uuid('session_id')
+      .notNull()
+      .references(() => recordingSessions.id),
+    participantId: uuid('participant_id')
+      .notNull()
+      .references(() => participants.id),
+    startedAt: timestamp('started_at', { withTimezone: true }).notNull(),
+    clockUncertaintyMs: bigint('clock_uncertainty_ms', {
+      mode: 'number',
+    }).notNull(),
+    expectedChunkCount: bigint('expected_chunk_count', {
+      mode: 'number',
+    }).notNull(),
+    captureGaps: jsonb('capture_gaps').$type<CaptureGap[]>().notNull(),
+    clockSamples: jsonb('clock_samples')
+      .$type<RecordingClockSample[]>()
+      .notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.jobId, table.sessionId] }),
+    index('job_input_sessions_session_idx').on(table.sessionId),
+  ],
+);
+
+/** One frozen chunk of a job. Immutable, with its offset and duration copied. */
+export const jobInputs = pgTable(
+  'job_inputs',
+  {
+    jobId: uuid('job_id')
+      .notNull()
+      .references(() => processingJobs.id),
+    sessionId: uuid('session_id').notNull(),
+    sequence: bigint({ mode: 'number' }).notNull(),
+    startOffsetMs: bigint('start_offset_ms', { mode: 'number' }).notNull(),
+    durationMs: integer('duration_ms').notNull(),
+    byteLength: integer('byte_length').notNull(),
+    sha256: text().notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.jobId, table.sessionId, table.sequence] }),
+    foreignKey({
+      name: 'job_inputs_audio_chunk_fk',
+      columns: [table.sessionId, table.sequence],
+      foreignColumns: [audioChunks.sessionId, audioChunks.sequence],
+    }),
+    foreignKey({
+      name: 'job_inputs_job_session_fk',
+      columns: [table.jobId, table.sessionId],
+      foreignColumns: [jobInputSessions.jobId, jobInputSessions.sessionId],
+    }),
+    index('job_inputs_session_idx').on(table.sessionId),
   ],
 );

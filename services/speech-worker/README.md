@@ -114,3 +114,7 @@ Rates are micro-averaged: total errors divided by total reference words across t
 ```sh
 tm-speech-eval score examples/synthetic/manifest.json --hypotheses examples/synthetic/hypotheses
 ```
+
+## Processing jobs
+
+A worker that runs processing jobs claims them from the API's private worker API and never touches PostgreSQL, Redis or the audio volume. The route contract, lease rules and a Python example are in [docs/api/WORKER_API.md](../../docs/api/WORKER_API.md) ([ADR 030](../../docs/decisions/030-processing-jobs.md)). This package does not call it yet.

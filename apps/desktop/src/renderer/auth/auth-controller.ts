@@ -9,7 +9,8 @@ import type {
 export type AuthState =
   | { status: 'loading' }
   | { status: 'signed-out'; notice: string | null }
-  | { status: 'signed-in'; session: SessionSummary };
+  | { status: 'signing-out' }
+  | { status: 'signed-in'; session: SessionSummary; generation: number };
 
 export interface AuthTimers {
   set(callback: () => void, delayMs: number): unknown;
@@ -58,6 +59,8 @@ export function createAuthController(
     : { status: 'signed-out', notice: bridgeMissingNotice };
   const listeners = new Set<() => void>();
   let expiryTimer: unknown = null;
+  let generation = 0;
+  let authenticating = false;
 
   function set(next: AuthState): void {
     state = next;
@@ -70,6 +73,7 @@ export function createAuthController(
   }
 
   function signedOut(notice: string | null): void {
+    generation += 1;
     stopExpiryTimer();
     set({ status: 'signed-out', notice });
   }
@@ -87,21 +91,42 @@ export function createAuthController(
       expire();
       return;
     }
-    set({ status: 'signed-in', session });
+    const current = ++generation;
     expiryTimer = timers.set(
       () => {
+        if (current !== generation) return;
         expiryTimer = null;
         expire();
       },
       Math.min(remaining, maxTimerDelay),
     );
+    set({ status: 'signed-in', session, generation: current });
   }
 
-  function settle(
-    result: DesktopResult<SessionSummary>,
-  ): DesktopResult<SessionSummary> {
-    if (result.ok) signedIn(result.value);
-    return result;
+  async function authenticate(
+    request: (account: AccountBridge) => Promise<DesktopResult<SessionSummary>>,
+  ): Promise<DesktopResult<SessionSummary>> {
+    if (!bridge) return missingBridge();
+    if (authenticating || state.status === 'signing-out') {
+      return {
+        ok: false,
+        error: {
+          kind: 'conflict',
+          message: 'An account change is in progress.',
+        },
+      };
+    }
+    authenticating = true;
+    const current = generation;
+    try {
+      const result = await request(bridge);
+      if (current !== generation) return endedSession();
+      if (result.ok) signedIn(result.value);
+      else if (state.status === 'loading') signedOut(null);
+      return result;
+    } finally {
+      authenticating = false;
+    }
   }
 
   return {
@@ -111,33 +136,52 @@ export function createAuthController(
       return () => listeners.delete(listener);
     },
     async restore() {
-      if (!bridge) return;
+      if (!bridge || state.status !== 'loading') return;
+      const current = generation;
       const session = await bridge.getSession();
+      if (current !== generation || authenticating) return;
       if (session.status === 'signed-in') signedIn(session.session);
       else signedOut(null);
     },
-    async signIn(input) {
-      if (!bridge) return missingBridge();
-      return settle(await bridge.signIn(input));
+    signIn(input) {
+      return authenticate((account) => account.signIn(input));
     },
-    async register(input) {
-      if (!bridge) return missingBridge();
-      return settle(await bridge.register(input));
+    register(input) {
+      return authenticate((account) => account.register(input));
     },
     async signOut() {
+      if (!bridge || state.status !== 'signed-in') return;
+      const current = ++generation;
       stopExpiryTimer();
-      await bridge?.signOut();
-      signedOut(null);
+      set({ status: 'signing-out' });
+      // Discard the workspace before waiting for main to revoke the session.
+      const result = await bridge.signOut().catch(() => null);
+      if (current === generation) {
+        signedOut(result?.ok ? null : 'TraceMate could not confirm sign-out.');
+      }
     },
     async run(request) {
       if (!bridge) return missingBridge();
+      if (state.status !== 'signed-in') return endedSession();
+      const current = generation;
       const result = await request(bridge);
+      if (current !== generation) return endedSession();
       if (!result.ok && result.error.kind === 'signed-out') {
         signedOut(sessionEndedNotice);
       }
       return result;
     },
-    dispose: stopExpiryTimer,
+    dispose() {
+      generation += 1;
+      stopExpiryTimer();
+    },
+  };
+}
+
+function endedSession(): DesktopResult<never> {
+  return {
+    ok: false,
+    error: { kind: 'signed-out', message: sessionEndedNotice },
   };
 }
 

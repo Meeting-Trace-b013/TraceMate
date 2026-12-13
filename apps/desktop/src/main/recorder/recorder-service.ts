@@ -31,10 +31,11 @@ import { errorCode } from './chunk-store';
 import { createChunker, type Chunker, type PcmChunk } from './chunker';
 import type { ChunkDurationSetting } from './config';
 import type { createRecordingAuthorization } from './consent-gate';
-import type {
-  RecordingIdentity,
-  RecordingSessionWriter,
-  RecordingStore,
+import {
+  SealedRecordingError,
+  type RecordingIdentity,
+  type RecordingSessionWriter,
+  type RecordingStore,
 } from './recording-store';
 
 /** A saved chunk as main sees it. The path never reaches the renderer. */
@@ -193,6 +194,9 @@ interface ActiveSession {
   writes: Promise<void>;
   error: RecorderError | null;
 }
+
+const sealedMessage =
+  'Your recording for this meeting is already closed, so new audio could not be uploaded. Nothing was recorded.';
 
 function fail(kind: DesktopError['kind'], message: string) {
   return { ok: false, error: { kind, message } } as const;
@@ -561,6 +565,8 @@ export function createRecorderService({
       });
     } catch (error) {
       await policy.stop();
+      if (error instanceof SealedRecordingError)
+        return fail('conflict', sealedMessage);
       return fail('storage', describeStorageFailure(error, true).message);
     }
     policy.setConsent('granted');

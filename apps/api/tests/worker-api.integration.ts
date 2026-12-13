@@ -1,0 +1,1773 @@
+import { spawn } from 'node:child_process';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join as joinPath, resolve } from 'node:path';
+import {
+  healthPath,
+  type AuthSession,
+  type ConsentRecord,
+  type Meeting,
+  type MeetingParticipant,
+  type ProcessingJob,
+  type RecordingFinalize,
+  type RecordingStatus,
+} from '@tracemate/contracts';
+import { eq, sql } from 'drizzle-orm';
+import { Client } from 'pg';
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+} from 'vitest';
+import { readApiConfig } from '../src/config/environment.js';
+import { applyMigrations } from '../src/db/migrations.js';
+import {
+  audioChunks,
+  jobInputs,
+  processingJobs,
+  recordingSessions,
+} from '../src/db/schema.js';
+import { findWithdrawalsSinceFreeze } from '../src/modules/processing/withdrawals.js';
+import { buildServer, type ServerOptions } from '../src/server.js';
+
+const databaseUrl = process.env.TEST_DATABASE_URL;
+if (!databaseUrl)
+  throw new Error('TEST_DATABASE_URL must point to disposable PostgreSQL.');
+const admin = new Client({ connectionString: databaseUrl });
+const jwtSecret = randomBytes(32).toString('base64url');
+// A random token for this run only. It is never printed.
+const workerToken = randomBytes(32).toString('base64url');
+const noticeVersion = 'recording-v1';
+const fakeWorkerScript = resolve(
+  import.meta.dirname,
+  '../../../scripts/dev/fake-worker.mjs',
+);
+const stages = [
+  'preparing',
+  'transcribing',
+  'synchronizing',
+  'extracting',
+  'summarizing',
+  'validating',
+] as const;
+
+interface Lease {
+  workerId: string;
+  fencingToken: number;
+}
+interface WorkerView {
+  jobId: string;
+  status: string;
+  currentStage: string | null;
+  completedStages: string[];
+  nextStage: string | null;
+  progressPercent: number;
+  attempt: number;
+  fencingToken: number;
+  leaseExpiresAt: string | null;
+  leaseSeconds: number;
+  heartbeatSeconds: number;
+  rerunMode: string | null;
+  workerId: string;
+}
+
+/**
+ * Live HTTP against disposable PostgreSQL: the private worker listener, leases,
+ * the sweep, reruns and the fake worker. Job time comes from a fake clock, so
+ * a lease "expires" when a test moves it. Chunk receipts are seeded directly:
+ * no audio volume or FFmpeg is needed, because nothing here reads a file.
+ */
+describe(
+  'the private worker API, leases and reruns',
+  { timeout: 120_000 },
+  () => {
+    let databaseName: string;
+    let app: ReturnType<typeof buildServer>;
+    let origin: string;
+    let workerOrigin: string;
+    let now = new Date('2026-12-20T18:00:00.000Z');
+    const advance = (seconds: number) => {
+      now = new Date(now.getTime() + seconds * 1000);
+    };
+    const extraApps: ReturnType<typeof buildServer>[] = [];
+    const directories: string[] = [];
+    const databases: string[] = [];
+    let nextUser = 0;
+
+    const db = () => app.database!;
+    const configFor = (
+      name: string,
+      env: Record<string, string | undefined> = {},
+    ) => {
+      const url = new URL(databaseUrl!);
+      url.pathname = `/${name}`;
+      return readApiConfig({
+        DATABASE_URL: url.href,
+        API_LOG_LEVEL: 'silent',
+        JWT_SECRET: jwtSecret,
+        WORKER_API_TOKEN: workerToken,
+        ...env,
+      });
+    };
+    const serverOptions: ServerOptions = {
+      workerClock: () => now,
+      // The tests call the sweep themselves, so no timer runs in the background.
+      workerSweepIntervalMs: 0,
+    };
+
+    async function startServer(
+      env: Record<string, string | undefined> = {},
+      options: ServerOptions = serverOptions,
+    ) {
+      const server = buildServer(configFor(databaseName, env), options);
+      const publicOrigin = await server.listen({
+        host: '127.0.0.1',
+        port: 0,
+      });
+      const privateOrigin = server.workerApp
+        ? await server.workerApp.listen({ host: '127.0.0.1', port: 0 })
+        : undefined;
+      return { server, publicOrigin, privateOrigin };
+    }
+
+    // One database, application and set of accounts for the whole suite, with a
+    // new project and meeting for every test. Accounts cost the most to create
+    // (bcrypt), so they are made once.
+    let people: Record<
+      'owner' | 'leader' | 'reviewer' | 'member' | 'outsider',
+      { id: string; email: string; token: string }
+    >;
+
+    beforeAll(async () => {
+      await admin.connect();
+      databaseName = `tracemate_workerapi_${randomUUID().replaceAll('-', '')}`;
+      await admin.query(`CREATE DATABASE "${databaseName}"`);
+      await applyMigrations(configFor(databaseName).database!);
+      const started = await startServer();
+      app = started.server;
+      origin = started.publicOrigin;
+      workerOrigin = started.privateOrigin!;
+      const made = await Promise.all(
+        ['owner', 'leader', 'reviewer', 'member', 'outsider'].map(account),
+      );
+      const [owner, leader, reviewer, member, outsider] = made;
+      people = {
+        owner: owner!,
+        leader: leader!,
+        reviewer: reviewer!,
+        member: member!,
+        outsider: outsider!,
+      };
+    });
+    afterAll(async () => {
+      try {
+        await app?.close();
+        for (const extra of extraApps) await extra.close();
+        for (const directory of directories)
+          await rm(directory, { recursive: true, force: true });
+        for (const name of databases)
+          await admin.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
+      } finally {
+        await admin
+          .query(`DROP DATABASE IF EXISTS "${databaseName}" WITH (FORCE)`)
+          .finally(() => admin.end());
+      }
+    });
+    beforeEach(() => {
+      now = new Date('2026-12-20T18:00:00.000Z');
+    });
+    // Whatever a test leaves queued must not be claimed by the next one.
+    afterEach(async () => {
+      await db().execute(sql`
+        UPDATE processing_jobs
+        SET status = 'cancelled', current_stage = NULL, lease_owner = NULL, lease_until = NULL
+        WHERE status NOT IN ('succeeded', 'failed', 'cancelled')
+      `);
+    });
+
+    async function http<T>(
+      base: string,
+      method: string,
+      path: string,
+      options: {
+        token?: string | null;
+        body?: unknown;
+        key?: string;
+        lease?: Lease;
+        headers?: Record<string, string>;
+      } = {},
+    ) {
+      const response = await fetch(base + path, {
+        method,
+        signal: AbortSignal.timeout(15_000),
+        headers: {
+          ...(options.token
+            ? { authorization: `Bearer ${options.token}` }
+            : {}),
+          ...(options.body !== undefined
+            ? { 'content-type': 'application/json' }
+            : {}),
+          ...(options.key ? { 'idempotency-key': options.key } : {}),
+          ...(options.lease
+            ? {
+                'x-worker-id': options.lease.workerId,
+                'x-fencing-token': String(options.lease.fencingToken),
+              }
+            : {}),
+          ...options.headers,
+        },
+        body:
+          options.body === undefined ? undefined : JSON.stringify(options.body),
+      });
+      const text = await response.text();
+      return {
+        status: response.status,
+        headers: response.headers,
+        body: (text ? JSON.parse(text) : undefined) as T,
+      };
+    }
+
+    const request = <T>(
+      method: string,
+      path: string,
+      token?: string,
+      body?: unknown,
+      key?: string,
+    ) => http<T>(origin, method, path, { token, body, key });
+
+    /** A call to the worker listener. The worker token is sent unless `token` says otherwise. */
+    const worker = <T>(
+      method: string,
+      path: string,
+      options: {
+        token?: string | null;
+        body?: unknown;
+        lease?: Lease;
+      } = {},
+    ) =>
+      http<T>(workerOrigin, method, `/internal/v1/processing${path}`, {
+        ...options,
+        token: options.token === undefined ? workerToken : options.token,
+      });
+
+    async function account(label: string) {
+      const email = `${label}-${++nextUser}@example.test`;
+      const password = 'Disposable worker API test password';
+      await http(origin, 'POST', '/api/v1/auth/accounts', {
+        body: { email, password, displayName: label },
+      });
+      const signedIn = await http<AuthSession>(
+        origin,
+        'POST',
+        '/api/v1/auth/sessions',
+        { body: { email, password } },
+      );
+      expect(signedIn.status).toBe(201);
+      return {
+        id: signedIn.body.user.id,
+        email,
+        token: signedIn.body.accessToken,
+      };
+    }
+    type Person = (typeof people)[keyof typeof people];
+
+    /** A new project with the five accounts, and a meeting that is in progress. */
+    async function team() {
+      const { owner, leader, reviewer, member, outsider } = people;
+      const project = await request<{ id: string }>(
+        'POST',
+        '/api/v1/projects',
+        owner.token,
+        { name: 'Worker API' },
+        randomUUID(),
+      );
+      for (const [person, roleKey] of [
+        [leader, 'leader'],
+        [reviewer, 'reviewer'],
+        [member, 'member'],
+      ] as const)
+        expect(
+          (
+            await request(
+              'POST',
+              `/api/v1/projects/${project.body.id}/members`,
+              owner.token,
+              { email: person.email, roleKey },
+              randomUUID(),
+            )
+          ).status,
+        ).toBe(201);
+      const scheduled = await request<Meeting>(
+        'POST',
+        `/api/v1/projects/${project.body.id}/meetings`,
+        owner.token,
+        { title: 'Worker review', startsAt: '2026-12-20T17:00:00.000Z' },
+        randomUUID(),
+      );
+      const meetingId = scheduled.body.id;
+      expect(
+        (
+          await request('PATCH', `/api/v1/meetings/${meetingId}`, owner.token, {
+            status: 'in_progress',
+          })
+        ).status,
+      ).toBe(200);
+      return { owner, leader, reviewer, member, outsider, meetingId };
+    }
+
+    async function join(meetingId: string, person: Person) {
+      const attendance = await request<MeetingParticipant>(
+        'PUT',
+        `/api/v1/meetings/${meetingId}/participants/me`,
+        person.token,
+        { conferenceApp: 'teams' },
+      );
+      expect(attendance.status).toBe(201);
+      const granted = await request<ConsentRecord>(
+        'POST',
+        `/api/v1/participants/${attendance.body.id}/consents`,
+        person.token,
+        { decision: 'granted', noticeVersion },
+        randomUUID(),
+      );
+      expect(granted.status).toBe(201);
+      return { participantId: attendance.body.id, consentId: granted.body.id };
+    }
+
+    const withdraw = (participantId: string, token: string) =>
+      request<ConsentRecord>(
+        'POST',
+        `/api/v1/participants/${participantId}/consents`,
+        token,
+        { decision: 'withdrawn', noticeVersion },
+        randomUUID(),
+      );
+
+    async function seedSession(
+      participantId: string,
+      consentId: string,
+      chunks: number,
+    ) {
+      const [session] = await db()
+        .insert(recordingSessions)
+        .values({
+          participantId,
+          consentId,
+          startedAt: new Date('2026-12-20T17:00:00.000Z'),
+          clockUncertaintyMs: 40,
+          muteMode: 'default',
+        })
+        .returning();
+      for (let sequence = 0; sequence < chunks; sequence++)
+        await db()
+          .insert(audioChunks)
+          .values({
+            sessionId: session!.id,
+            sequence,
+            startOffsetMs: sequence * 10_000,
+            durationMs: 10_000,
+            byteLength: 1_000 + sequence,
+            sha256: randomBytes(32).toString('hex'),
+            storageKey: randomUUID(),
+          });
+      return session!.id;
+    }
+
+    async function recorded(meetingId: string, person: Person, chunks: number) {
+      const { participantId, consentId } = await join(meetingId, person);
+      const sessionId = await seedSession(participantId, consentId, chunks);
+      const sealed = await request<RecordingStatus>(
+        'PUT',
+        `/api/v1/recording-sessions/${sessionId}/finalization`,
+        person.token,
+        {
+          expectedChunkCount: chunks,
+          captureGaps: [],
+          clockSamples: [],
+        } satisfies RecordingFinalize,
+      );
+      expect(sealed.status).toBe(200);
+      return { participantId, sessionId };
+    }
+
+    /** A queued job over two sealed recordings, created through Finalize. */
+    async function finalized(chunksA = 3, chunksB = 2) {
+      const t = await team();
+      const a = await recorded(t.meetingId, t.owner, chunksA);
+      const b = await recorded(t.meetingId, t.leader, chunksB);
+      expect(
+        (
+          await request(
+            'PATCH',
+            `/api/v1/meetings/${t.meetingId}`,
+            t.owner.token,
+            {
+              status: 'ended',
+            },
+          )
+        ).status,
+      ).toBe(200);
+      const created = await request<ProcessingJob>(
+        'POST',
+        `/api/v1/meetings/${t.meetingId}/processing-jobs`,
+        t.leader.token,
+        undefined,
+        randomUUID(),
+      );
+      expect(created.status).toBe(202);
+      return { ...t, a, b, job: created.body, chunks: chunksA + chunksB };
+    }
+
+    const publicJob = async (jobId: string, token: string) => {
+      const response = await request<ProcessingJob>(
+        'GET',
+        `/api/v1/processing-jobs/${jobId}`,
+        token,
+      );
+      expect(response.status).toBe(200);
+      return response.body;
+    };
+    const row = async (jobId: string) => {
+      const [stored] = await db()
+        .select()
+        .from(processingJobs)
+        .where(eq(processingJobs.id, jobId));
+      return stored!;
+    };
+
+    const claim = (workerId: string) =>
+      worker<WorkerView>('POST', '/claims', { body: { workerId } });
+    async function claimed(workerId = `worker-${randomUUID().slice(0, 8)}`) {
+      const response = await claim(workerId);
+      expect(response.status).toBe(200);
+      return {
+        view: response.body,
+        lease: {
+          workerId,
+          fencingToken: response.body.fencingToken,
+        } satisfies Lease,
+        jobId: response.body.jobId,
+      };
+    }
+    const stageCall = (
+      jobId: string,
+      lease: Lease,
+      stage: string,
+      action: 'start' | 'progress' | 'complete',
+      body?: unknown,
+    ) =>
+      worker<WorkerView>('POST', `/jobs/${jobId}/stages/${stage}/${action}`, {
+        lease,
+        body,
+      });
+    /** Runs `count` stages from the first unfinished one, with no checkpoint data. */
+    async function runStages(jobId: string, lease: Lease, count: number) {
+      for (const stage of stages.slice(0, count)) {
+        expect((await stageCall(jobId, lease, stage, 'start')).status).toBe(
+          200,
+        );
+        expect((await stageCall(jobId, lease, stage, 'complete')).status).toBe(
+          200,
+        );
+      }
+    }
+    const sweep = () => app.workerApi!.sweep();
+
+    // ---------------------------------------------------------------------
+    describe('the private listener', () => {
+      it('refuses a missing, wrong or malformed worker token with 401', async () => {
+        for (const attempt of [
+          { token: null },
+          { token: 'wrong-token-of-the-wrong-value-for-this-api' },
+          { token: `${workerToken}x` },
+          { token: workerToken.slice(1) },
+        ]) {
+          const response = await worker<{ code: string }>('POST', '/claims', {
+            ...attempt,
+            body: { workerId: 'w1' },
+          });
+          expect(response.status).toBe(401);
+          expect(response.body.code).toBe('worker_unauthorized');
+          expect(response.headers.get('www-authenticate')).toBe('Bearer');
+        }
+        const basic = await http(
+          workerOrigin,
+          'POST',
+          '/internal/v1/processing/claims',
+          {
+            headers: { authorization: `Basic ${workerToken}` },
+            body: { workerId: 'w1' },
+          },
+        );
+        expect(basic.status).toBe(401);
+      });
+
+      it('rejects a user JWT on the worker port', async () => {
+        const response = await worker('POST', '/claims', {
+          token: people.owner.token,
+          body: { workerId: 'w1' },
+        });
+        expect(response.status).toBe(401);
+      });
+
+      it('rejects the worker token on the public port', async () => {
+        for (const path of [
+          '/api/v1/projects',
+          '/api/v1/meetings/' + randomUUID() + '/processing-jobs/latest',
+          '/api/v1/processing-jobs/' + randomUUID(),
+        ]) {
+          const response = await request('GET', path, workerToken);
+          expect(response.status).toBe(401);
+        }
+      });
+
+      it('has no worker route on the public port', async () => {
+        for (const token of [workerToken, people.owner.token, undefined]) {
+          const claim = await request(
+            'POST',
+            '/internal/v1/processing/claims',
+            token,
+            { workerId: 'w1' },
+          );
+          expect(claim.status).toBe(404);
+          expect(
+            (
+              await request(
+                'GET',
+                `/internal/v1/processing/jobs/${randomUUID()}/manifest`,
+                token,
+              )
+            ).status,
+          ).toBe(404);
+        }
+      });
+
+      it('has no public route on the worker port', async () => {
+        for (const path of [
+          '/api/v1/projects',
+          '/api/v1/auth/sessions',
+          `/api/v1/processing-jobs/${randomUUID()}`,
+          healthPath,
+        ]) {
+          const response = await http(workerOrigin, 'GET', path, {
+            token: workerToken,
+          });
+          expect(response.status).toBe(404);
+        }
+      });
+
+      it('does not exist when the token is missing or too short, and the public API still starts', async () => {
+        for (const env of [
+          { WORKER_API_TOKEN: undefined },
+          { WORKER_API_TOKEN: 'x'.repeat(31) },
+        ]) {
+          const started = await startServer(env);
+          extraApps.push(started.server);
+          expect(started.server.workerApp).toBeNull();
+          expect(started.privateOrigin).toBeUndefined();
+          const health = await http(started.publicOrigin, 'GET', healthPath);
+          expect(health.status).toBe(200);
+          await started.server.close();
+          extraApps.pop();
+        }
+      });
+    });
+
+    // ---------------------------------------------------------------------
+    describe('claims and leases', () => {
+      it('has nothing to claim when no job is queued', async () => {
+        const response = await claim('worker-a');
+        expect(response.status).toBe(204);
+      });
+
+      it('claims the queued job with an attempt, a fencing token and a lease', async () => {
+        const t = await finalized();
+        const { view } = await claimed('worker-a');
+        expect(view).toMatchObject({
+          jobId: t.job.id,
+          attempt: 1,
+          fencingToken: 1,
+          workerId: 'worker-a',
+          nextStage: 'preparing',
+          completedStages: [],
+          leaseSeconds: 60,
+          heartbeatSeconds: 20,
+          rerunMode: null,
+        });
+        expect(view.leaseExpiresAt).toBe('2026-12-20T18:01:00.000Z');
+        // Claimed but not started: still queued to every member.
+        expect((await publicJob(t.job.id, t.member.token)).status).toBe(
+          'queued',
+        );
+      });
+
+      it('lets exactly one of two concurrent workers claim a single job', async () => {
+        await finalized();
+        const results = await Promise.all(
+          Array.from({ length: 4 }, (_, index) => claim(`worker-${index}`)),
+        );
+        expect(results.map(({ status }) => status).sort()).toEqual([
+          200, 204, 204, 204,
+        ]);
+      });
+
+      it('gives a worker that asks again the same claim, so a lost response loses nothing', async () => {
+        await finalized();
+        const first = await claim('worker-a');
+        const again = await claim('worker-a');
+        expect(again.status).toBe(200);
+        expect(again.body).toMatchObject({
+          jobId: first.body.jobId,
+          fencingToken: first.body.fencingToken,
+          attempt: 1,
+        });
+      });
+
+      it('extends the lease on a heartbeat', async () => {
+        const t = await finalized();
+        const { lease } = await claimed();
+        advance(40);
+        const beat = await worker<WorkerView>(
+          'POST',
+          `/jobs/${t.job.id}/heartbeat`,
+          { lease },
+        );
+        expect(beat.status).toBe(200);
+        expect(beat.body.leaseExpiresAt).toBe('2026-12-20T18:01:40.000Z');
+        advance(50);
+        // 90 s after the claim, which the first lease would not have survived.
+        expect(
+          (await worker('POST', `/jobs/${t.job.id}/heartbeat`, { lease }))
+            .status,
+        ).toBe(200);
+      });
+
+      it('requeues an expired lease with the next attempt and a new fencing token', async () => {
+        const t = await finalized();
+        const first = await claimed('worker-a');
+        advance(61);
+        expect(await sweep()).toBe(1);
+        const stored = await row(t.job.id);
+        expect(stored).toMatchObject({
+          status: 'queued',
+          leaseOwner: null,
+          leaseUntil: null,
+          attemptCount: 1,
+          leaseEpoch: 1,
+        });
+        const second = await claimed('worker-b');
+        expect(second.view).toMatchObject({ attempt: 2, fencingToken: 2 });
+        // The first worker cannot write, even if it keeps its old token.
+        const late = await worker<{ code: string }>(
+          'POST',
+          `/jobs/${t.job.id}/heartbeat`,
+          { lease: first.lease },
+        );
+        expect(late.status).toBe(409);
+        expect(late.body.code).toBe('lease_lost');
+      });
+
+      it('rejects a stale fencing token even when the same worker name claims again', async () => {
+        const t = await finalized();
+        const first = await claimed('worker-a');
+        advance(61);
+        await sweep();
+        const second = await claimed('worker-a');
+        expect(second.lease.fencingToken).toBe(first.lease.fencingToken + 1);
+        const stale = await worker<{ code: string }>(
+          'POST',
+          `/jobs/${t.job.id}/heartbeat`,
+          { lease: first.lease },
+        );
+        expect(stale.status).toBe(409);
+        expect(stale.body.code).toBe('lease_lost');
+        expect(
+          (
+            await worker('POST', `/jobs/${t.job.id}/heartbeat`, {
+              lease: second.lease,
+            })
+          ).status,
+        ).toBe(200);
+      });
+
+      it('refuses a late worker whose lease ended, before any sweep runs', async () => {
+        const t = await finalized();
+        const { lease } = await claimed();
+        advance(61);
+        for (const attempt of [
+          worker('POST', `/jobs/${t.job.id}/heartbeat`, { lease }),
+          stageCall(t.job.id, lease, 'preparing', 'start'),
+          worker('GET', `/jobs/${t.job.id}/manifest`, { lease }),
+        ])
+          expect((await attempt).status).toBe(409);
+        expect((await row(t.job.id)).status).toBe('queued');
+      });
+
+      it('lets the claim itself expire a stale lease', async () => {
+        await finalized();
+        await claimed('worker-a');
+        advance(61);
+        const next = await claim('worker-b');
+        expect(next.status).toBe(200);
+        expect(next.body).toMatchObject({ attempt: 2, fencingToken: 2 });
+      });
+
+      it('fails with max_attempts_exceeded when the last attempt expires', async () => {
+        const t = await finalized();
+        for (let attempt = 1; attempt <= 3; attempt++) {
+          const { lease } = await claimed(`worker-${attempt}`);
+          await stageCall(t.job.id, lease, 'preparing', 'start');
+          advance(61);
+          await sweep();
+        }
+        const stored = await row(t.job.id);
+        expect(stored).toMatchObject({
+          status: 'failed',
+          errorCode: 'max_attempts_exceeded',
+          errorStage: 'preparing',
+          attemptCount: 3,
+          leaseOwner: null,
+        });
+        expect(await publicJob(t.job.id, t.member.token)).toMatchObject({
+          status: 'failed',
+          failure: { stage: 'preparing', code: 'max_attempts_exceeded' },
+        });
+        expect((await claim('worker-9')).status).toBe(204);
+      });
+
+      it('handles an expired lease once when two sweeps run together', async () => {
+        const t = await finalized();
+        await claimed();
+        advance(61);
+        const counts = await Promise.all([sweep(), sweep(), sweep()]);
+        expect(counts.reduce((sum, count) => sum + count, 0)).toBe(1);
+        expect(await row(t.job.id)).toMatchObject({
+          status: 'queued',
+          attemptCount: 1,
+        });
+      });
+
+      it('resumes after an API restart once the lease has expired', async () => {
+        const t = await finalized();
+        const first = await claimed('worker-a');
+        await runStages(t.job.id, first.lease, 1);
+        await stageCall(t.job.id, first.lease, 'transcribing', 'start');
+        // The API stops in the middle of the job. The worker is not told. The
+        // restarted process reads the same database and finds the same job.
+        await app.close();
+        const restarted = await startServer();
+        app = restarted.server;
+        origin = restarted.publicOrigin;
+        workerOrigin = restarted.privateOrigin!;
+        advance(61);
+        expect(await sweep()).toBe(1);
+        const resumed = await claim('worker-b');
+        expect(resumed.status).toBe(200);
+        expect(resumed.body).toMatchObject({
+          jobId: t.job.id,
+          attempt: 2,
+          completedStages: ['preparing'],
+          nextStage: 'transcribing',
+        });
+        // The progress of the finished stage was kept, not reset.
+        expect((await row(t.job.id)).progressPercent).toBeGreaterThanOrEqual(5);
+      });
+    });
+
+    // ---------------------------------------------------------------------
+    describe('stages, checkpoints and completion', () => {
+      it('runs a job end to end and shows rising progress to every member', async () => {
+        const t = await finalized(3, 2);
+        const { lease, jobId } = await claimed();
+        const manifest = await worker<{
+          sessions: Record<string, unknown>[];
+          chunks: Record<string, unknown>[];
+        }>('GET', `/jobs/${jobId}/manifest`, { lease });
+        expect(manifest.status).toBe(200);
+        expect(manifest.body.sessions).toHaveLength(2);
+        expect(manifest.body.chunks).toHaveLength(5);
+        expect(Object.keys(manifest.body.chunks[0]!).sort()).toEqual([
+          'byteLength',
+          'durationMs',
+          'sequence',
+          'sessionId',
+          'sha256',
+          'startOffsetMs',
+        ]);
+        expect(Object.keys(manifest.body.sessions[0]!).sort()).toEqual([
+          'captureGaps',
+          'clockSamples',
+          'clockUncertaintyMs',
+          'expectedChunkCount',
+          'participantId',
+          'sessionId',
+          'startedAt',
+        ]);
+        expect(JSON.stringify(manifest.body)).not.toMatch(/storage|path|key/i);
+
+        const seen: [string, number | null][] = [];
+        for (const stage of stages) {
+          await stageCall(jobId, lease, stage, 'start');
+          seen.push(await snapshot());
+          await stageCall(jobId, lease, stage, 'progress', { fraction: 0.5 });
+          seen.push(await snapshot());
+          await stageCall(jobId, lease, stage, 'complete');
+          seen.push(await snapshot());
+        }
+        async function snapshot(): Promise<[string, number | null]> {
+          const job = await publicJob(t.job.id, t.member.token);
+          return [job.status, job.progressPercent];
+        }
+        const percents = seen.map(([, percent]) => percent ?? -1);
+        expect([...percents].sort((a, b) => a - b)).toEqual(percents);
+        expect(seen.map(([status]) => status)).toEqual(
+          stages.flatMap((stage) => [stage, stage, stage]),
+        );
+        expect(percents.at(-1)).toBe(99);
+
+        const done = await worker<WorkerView>(
+          'POST',
+          `/jobs/${jobId}/complete`,
+          {
+            lease,
+          },
+        );
+        expect(done.status).toBe(200);
+        expect(await publicJob(t.job.id, t.leader.token)).toMatchObject({
+          status: 'succeeded',
+          progressPercent: 100,
+          failure: null,
+        });
+        expect((await claim('worker-next')).status).toBe(204);
+      });
+
+      it('answers a repeated stage, progress, checkpoint and job completion without harm', async () => {
+        const t = await finalized();
+        const { lease, jobId } = await claimed();
+        await stageCall(jobId, lease, 'preparing', 'start');
+        expect(
+          (await stageCall(jobId, lease, 'preparing', 'start')).status,
+        ).toBe(200);
+        const put = (data: unknown) =>
+          worker('PUT', `/jobs/${jobId}/stages/preparing/checkpoint`, {
+            lease,
+            body: { data },
+          });
+        expect((await put({ step: 1 })).status).toBe(200);
+        expect((await put({ step: 1 })).status).toBe(200);
+        const completed = () =>
+          stageCall(jobId, lease, 'preparing', 'complete', {
+            checkpoint: { done: true },
+          });
+        const first = await completed();
+        const again = await stageCall(jobId, lease, 'preparing', 'complete', {
+          checkpoint: { done: 'a later value must not replace it' },
+        });
+        expect(first.status).toBe(200);
+        expect(again.status).toBe(200);
+        expect(again.body.completedStages).toEqual(['preparing']);
+        const stored = await worker<{
+          stages: Record<string, { completed: boolean; data: unknown }>;
+        }>('GET', `/jobs/${jobId}/checkpoints`, { lease });
+        expect(stored.body.stages.preparing).toEqual({
+          completed: true,
+          data: { done: true },
+        });
+        // A checkpoint cannot be rewritten after its stage is complete.
+        const late = await put({ step: 2 });
+        expect(late.status).toBe(409);
+        for (const stage of stages.slice(1)) {
+          await stageCall(jobId, lease, stage, 'start');
+          await stageCall(jobId, lease, stage, 'complete');
+        }
+        const finish = () =>
+          worker('POST', `/jobs/${jobId}/complete`, { lease });
+        expect((await finish()).status).toBe(200);
+        expect((await finish()).status).toBe(200);
+        expect((await publicJob(t.job.id, t.member.token)).status).toBe(
+          'succeeded',
+        );
+      });
+
+      it('never lets progress decrease', async () => {
+        const t = await finalized();
+        const { lease, jobId } = await claimed();
+        await stageCall(jobId, lease, 'preparing', 'start');
+        await stageCall(jobId, lease, 'preparing', 'complete');
+        await stageCall(jobId, lease, 'transcribing', 'start');
+        await stageCall(jobId, lease, 'transcribing', 'progress', {
+          fraction: 0.8,
+        });
+        const high = (await publicJob(t.job.id, t.member.token))
+          .progressPercent!;
+        const low = await stageCall(jobId, lease, 'transcribing', 'progress', {
+          fraction: 0.1,
+        });
+        expect(low.status).toBe(200);
+        expect(low.body.progressPercent).toBe(high);
+        expect(
+          (await publicJob(t.job.id, t.member.token)).progressPercent,
+        ).toBe(high);
+      });
+
+      it('refuses out-of-order stages, bad input, wrong leases and unknown jobs', async () => {
+        const t = await finalized();
+        const { lease, jobId } = await claimed('worker-a');
+        const skip = await stageCall(jobId, lease, 'transcribing', 'start');
+        expect(skip.status).toBe(409);
+        expect(skip.body).toMatchObject({ code: 'stage_out_of_order' });
+        const early = await stageCall(jobId, lease, 'preparing', 'progress', {
+          fraction: 0.2,
+        });
+        expect(early.body).toMatchObject({ code: 'stage_not_running' });
+        expect(
+          (await stageCall(jobId, lease, 'nonsense', 'start')).status,
+        ).toBe(400);
+        await stageCall(jobId, lease, 'preparing', 'start');
+        for (const fraction of [-0.1, 1.5, 'half', null])
+          expect(
+            (
+              await stageCall(jobId, lease, 'preparing', 'progress', {
+                fraction,
+              })
+            ).status,
+          ).toBe(400);
+        const incomplete = await worker<{ code: string }>(
+          'POST',
+          `/jobs/${jobId}/complete`,
+          { lease },
+        );
+        expect(incomplete.body.code).toBe('stages_incomplete');
+
+        const path = `/jobs/${jobId}/heartbeat`;
+        expect((await worker('POST', path)).status).toBe(400); // no lease headers
+        expect(
+          (
+            await worker('POST', path, {
+              lease: { workerId: 'worker-b', fencingToken: lease.fencingToken },
+            })
+          ).status,
+        ).toBe(409);
+        expect(
+          (
+            await worker('POST', path, {
+              lease: {
+                workerId: 'worker-a',
+                fencingToken: lease.fencingToken + 1,
+              },
+            })
+          ).status,
+        ).toBe(409);
+        const unknown = await worker<{ code: string }>(
+          'POST',
+          `/jobs/${randomUUID()}/heartbeat`,
+          { lease },
+        );
+        expect(unknown.status).toBe(404);
+        expect(unknown.body.code).toBe('processing_job_not_found');
+        expect(
+          (await worker('POST', '/jobs/not-a-uuid/heartbeat', { lease }))
+            .status,
+        ).toBe(400);
+        expect((await row(t.job.id)).status).toBe('preparing');
+      });
+
+      it('limits a checkpoint to its documented size', async () => {
+        const t = await finalized();
+        const { lease, jobId } = await claimed();
+        await stageCall(jobId, lease, 'preparing', 'start');
+        const save = (data: unknown) =>
+          worker<{ code: string }>(
+            'PUT',
+            `/jobs/${jobId}/stages/preparing/checkpoint`,
+            { lease, body: { data } },
+          );
+        const fits = await save({ text: 'x'.repeat(100 * 1024) });
+        expect(fits.status).toBe(200);
+        const tooBig = await save({ text: 'x'.repeat(129 * 1024) });
+        expect(tooBig.status).toBe(413);
+        expect(tooBig.body.code).toBe('checkpoint_too_large');
+        expect((await save(undefined)).status).toBe(400);
+        // A bare body without "data" is refused too.
+        expect(
+          (
+            await worker('PUT', `/jobs/${jobId}/stages/preparing/checkpoint`, {
+              lease,
+              body: { nope: 1 },
+            })
+          ).status,
+        ).toBe(400);
+        expect((await row(t.job.id)).status).toBe('preparing');
+      });
+
+      it('keeps the whole checkpoint column inside its database limit', async () => {
+        const t = await finalized();
+        const { lease, jobId } = await claimed();
+        // Small numbers are cheap as text and dear as jsonb, so six of these
+        // outgrow the 1 MiB column even though each fits the 128 KiB rule.
+        const numbers = Array.from({ length: 50_000 }, () => 1);
+        const statuses: number[] = [];
+        for (const stage of stages) {
+          await stageCall(jobId, lease, stage, 'start');
+          const response = await stageCall(jobId, lease, stage, 'complete', {
+            checkpoint: numbers,
+          });
+          statuses.push(response.status);
+          if (response.status !== 200) break;
+        }
+        expect(statuses).toContain(413);
+        expect(
+          statuses.every((status) => status === 200 || status === 413),
+        ).toBe(true);
+        // The job is still consistent and readable.
+        expect((await publicJob(t.job.id, t.member.token)).status).not.toBe(
+          'failed',
+        );
+      });
+
+      it('records a worker-reported failure once and never retries it on its own', async () => {
+        const t = await finalized();
+        const { lease, jobId } = await claimed();
+        await runStages(jobId, lease, 1);
+        await stageCall(jobId, lease, 'transcribing', 'start');
+        const failure = {
+          stage: 'transcribing',
+          code: 'provider_quota',
+          message: 'The speech provider refused the request.',
+        };
+        const fail = () =>
+          worker<WorkerView>('POST', `/jobs/${jobId}/fail`, {
+            lease,
+            body: failure,
+          });
+        expect((await fail()).status).toBe(200);
+        expect((await fail()).status).toBe(200); // the same report again
+        expect(await publicJob(t.job.id, t.member.token)).toMatchObject({
+          status: 'failed',
+          failure,
+        });
+        // A different outcome after the job finished is refused.
+        const other = await worker<{ code: string }>(
+          'POST',
+          `/jobs/${jobId}/fail`,
+          { lease, body: { ...failure, code: 'other_code' } },
+        );
+        expect(other.status).toBe(409);
+        expect(other.body.code).toBe('job_finished');
+        // Time passes: nothing requeues a failed job.
+        advance(600);
+        expect(await sweep()).toBe(0);
+        expect((await claim('worker-b')).status).toBe(204);
+        expect(await row(t.job.id)).toMatchObject({
+          status: 'failed',
+          attemptCount: 1,
+          leaseOwner: null,
+        });
+      });
+
+      it('validates a failure report', async () => {
+        const t = await finalized();
+        const { lease, jobId } = await claimed();
+        for (const body of [
+          undefined,
+          {},
+          { stage: 'nope', code: 'ok_code', message: 'm' },
+          { stage: 'preparing', code: 'Upper', message: 'm' },
+          { stage: 'preparing', code: 'a'.repeat(65), message: 'm' },
+          { stage: 'preparing', code: 'ok_code', message: '   ' },
+          { stage: 'preparing', code: 'ok_code', message: 'm'.repeat(501) },
+        ])
+          expect(
+            (await worker('POST', `/jobs/${jobId}/fail`, { lease, body }))
+              .status,
+          ).toBe(400);
+        expect((await row(t.job.id)).status).toBe('queued');
+      });
+    });
+
+    // ---------------------------------------------------------------------
+    describe('withdrawal during and after a job (D5)', () => {
+      it('does not fail the job, and records who withdrew in the internal column only', async () => {
+        const t = await finalized();
+        const { lease, jobId } = await claimed();
+        await runStages(jobId, lease, 2);
+        expect(await findWithdrawalsSinceFreeze(db(), jobId)).toEqual([]);
+        expect((await withdraw(t.b.participantId, t.leader.token)).status).toBe(
+          201,
+        );
+        // The worker keeps working: the manifest is the frozen one.
+        const manifest = await worker<{ chunks: unknown[] }>(
+          'GET',
+          `/jobs/${jobId}/manifest`,
+          { lease },
+        );
+        expect(manifest.status).toBe(200);
+        expect(manifest.body.chunks).toHaveLength(5);
+        const live = await findWithdrawalsSinceFreeze(db(), jobId);
+        expect(live).toEqual([
+          {
+            participantId: t.b.participantId,
+            at: expect.stringMatching(/^\d{4}-\d\d-\d\dT/),
+          },
+        ]);
+        for (const stage of stages.slice(2)) {
+          await stageCall(jobId, lease, stage, 'start');
+          await stageCall(jobId, lease, stage, 'complete');
+        }
+        expect(
+          (await worker('POST', `/jobs/${jobId}/complete`, { lease })).status,
+        ).toBe(200);
+        const stored = await row(jobId);
+        expect(stored.status).toBe('succeeded');
+        expect(stored.internalWithdrawals).toEqual(live);
+        for (const person of [t.owner, t.leader, t.member])
+          expect(
+            JSON.stringify(await publicJob(jobId, person.token)),
+          ).not.toMatch(
+            new RegExp(`${t.b.participantId}|withdraw|internal`, 'i'),
+          );
+        // The frozen inputs still list the withdrawn participant's chunks.
+        const inputs = await db()
+          .select()
+          .from(jobInputs)
+          .where(eq(jobInputs.jobId, jobId));
+        expect(inputs).toHaveLength(5);
+      });
+
+      it('also records the withdrawals of a job that fails', async () => {
+        const t = await finalized();
+        const { lease, jobId } = await claimed();
+        await withdraw(t.a.participantId, t.owner.token);
+        await worker('POST', `/jobs/${jobId}/fail`, {
+          lease,
+          body: { stage: 'preparing', code: 'x_code', message: 'Stopped.' },
+        });
+        expect((await row(jobId)).internalWithdrawals).toEqual([
+          { participantId: t.a.participantId, at: expect.any(String) },
+        ]);
+      });
+    });
+
+    // ---------------------------------------------------------------------
+    describe('rerun', () => {
+      const rerun = (
+        jobId: string,
+        token: string | undefined,
+        mode: string,
+        key: string | undefined = randomUUID(),
+      ) =>
+        http<ProcessingJob & { code?: string }>(
+          origin,
+          'POST',
+          `/api/v1/processing-jobs/${jobId}/reruns`,
+          { token, body: { mode }, key },
+        );
+
+      /** Runs the development fake worker against the worker listener. */
+      async function fakeWorker(...args: string[]) {
+        const directory = await mkdtemp(joinPath(tmpdir(), 'tracemate-fake-'));
+        directories.push(directory);
+        const callLog = joinPath(directory, 'calls.jsonl');
+        const child = spawn(
+          process.execPath,
+          [
+            fakeWorkerScript,
+            '--url',
+            workerOrigin,
+            '--stage-delay-ms',
+            '0',
+            '--steps',
+            '1',
+            '--call-log',
+            callLog,
+            ...args,
+          ],
+          {
+            env: { ...process.env, WORKER_API_TOKEN: workerToken },
+            stdio: ['ignore', 'pipe', 'pipe'],
+          },
+        );
+        let output = '';
+        child.stdout.on('data', (chunk: Buffer) => (output += String(chunk)));
+        child.stderr.on('data', (chunk: Buffer) => (output += String(chunk)));
+        const code = await new Promise<number | null>((done) =>
+          child.on('close', done),
+        );
+        const text = await readFile(callLog, 'utf8').catch(() => '');
+        const calls = text
+          .split('\n')
+          .filter(Boolean)
+          .map(
+            (line) =>
+              JSON.parse(line) as {
+                method: string;
+                route: string;
+                status: number;
+                stage?: string;
+              },
+          );
+        expect(output).not.toContain(workerToken);
+        return {
+          code,
+          calls,
+          started: calls
+            .filter(({ route }) => route.endsWith('/start'))
+            .map(({ stage }) => stage),
+        };
+      }
+
+      it('runs a whole job with the fake worker and shows each stage in its call log', async () => {
+        const t = await finalized();
+        const run = await fakeWorker();
+        expect(run.code).toBe(0);
+        expect(run.started).toEqual([...stages]);
+        expect(await publicJob(t.job.id, t.member.token)).toMatchObject({
+          status: 'succeeded',
+          progressPercent: 100,
+        });
+      });
+
+      it('resumes from the failed stage and skips the stages that finished', async () => {
+        const t = await finalized();
+        const failed = await fakeWorker('--fail-at', 'transcribing');
+        expect(failed.code).toBe(0);
+        expect(failed.started).toEqual(['preparing', 'transcribing']);
+        const before = await publicJob(t.job.id, t.member.token);
+        expect(before).toMatchObject({
+          status: 'failed',
+          failure: { stage: 'transcribing', code: 'fake_failure' },
+        });
+
+        const created = await rerun(
+          t.job.id,
+          t.leader.token,
+          'resume_from_checkpoint',
+        );
+        expect(created.status).toBe(202);
+        expect(created.body).toMatchObject({
+          status: 'queued',
+          previousJobId: t.job.id,
+          rerunMode: 'resume_from_checkpoint',
+          supersededAt: null,
+          progressPercent: 5,
+          meetingId: t.job.meetingId,
+        });
+        // The old job keeps its failure and is marked as replaced.
+        expect(await publicJob(t.job.id, t.member.token)).toMatchObject({
+          status: 'failed',
+          failure: before.failure,
+          supersededAt: expect.any(String),
+        });
+
+        const resumed = await fakeWorker();
+        expect(resumed.code).toBe(0);
+        // The fake worker's call log proves the first stage was not run again.
+        expect(resumed.started).toEqual([
+          'transcribing',
+          'synchronizing',
+          'extracting',
+          'summarizing',
+          'validating',
+        ]);
+        expect(await publicJob(created.body.id, t.member.token)).toMatchObject({
+          status: 'succeeded',
+          progressPercent: 100,
+        });
+        const latest = await request<ProcessingJob>(
+          'GET',
+          `/api/v1/meetings/${t.meetingId}/processing-jobs/latest`,
+          t.member.token,
+        );
+        expect(latest.body.id).toBe(created.body.id);
+      });
+
+      it('copies the frozen inputs into the new job', async () => {
+        const t = await finalized(3, 2);
+        await fakeWorker('--fail-at', 'preparing');
+        const created = await rerun(t.job.id, t.owner.token, 'from_start');
+        expect(created.status).toBe(202);
+        const copied = await db()
+          .select()
+          .from(jobInputs)
+          .where(eq(jobInputs.jobId, created.body.id));
+        expect(copied).toHaveLength(5);
+        // The copy is immutable like the original.
+        await expect(
+          db().execute(
+            sql`UPDATE job_inputs SET duration_ms = 1 WHERE job_id = ${created.body.id}`,
+          ),
+        ).rejects.toThrow();
+      });
+
+      it('starts over with from_start and runs every stage again', async () => {
+        const t = await finalized();
+        expect((await fakeWorker()).code).toBe(0);
+        const created = await rerun(t.job.id, t.leader.token, 'from_start');
+        expect(created.status).toBe(202);
+        expect(created.body).toMatchObject({
+          rerunMode: 'from_start',
+          progressPercent: 0,
+        });
+        const again = await fakeWorker();
+        expect(again.started).toEqual([...stages]);
+      });
+
+      it('reruns only the analysis stages with analysis_only', async () => {
+        const t = await finalized();
+        expect((await fakeWorker()).code).toBe(0);
+        const created = await rerun(t.job.id, t.leader.token, 'analysis_only');
+        expect(created.status).toBe(202);
+        expect(created.body).toMatchObject({
+          rerunMode: 'analysis_only',
+          progressPercent: 60,
+        });
+        const run = await fakeWorker();
+        expect(run.started).toEqual([
+          'extracting',
+          'summarizing',
+          'validating',
+        ]);
+        expect(await publicJob(created.body.id, t.member.token)).toMatchObject({
+          status: 'succeeded',
+        });
+      });
+
+      it('refuses analysis_only without a complete transcript', async () => {
+        const t = await finalized();
+        await fakeWorker('--fail-at', 'transcribing');
+        const refused = await rerun(t.job.id, t.leader.token, 'analysis_only');
+        expect(refused.status).toBe(409);
+        expect(refused.body.code).toBe('rerun_requires_transcript');
+      });
+
+      it('allows analysis_only after a failure that left the transcript complete', async () => {
+        const t = await finalized();
+        await fakeWorker('--fail-at', 'summarizing');
+        const created = await rerun(t.job.id, t.leader.token, 'analysis_only');
+        expect(created.status).toBe(202);
+        expect((await fakeWorker()).started).toEqual([
+          'extracting',
+          'summarizing',
+          'validating',
+        ]);
+      });
+
+      it('refuses resume from a succeeded job and any rerun of a running job', async () => {
+        const t = await finalized();
+        const active = await rerun(t.job.id, t.leader.token, 'from_start');
+        expect(active.status).toBe(409);
+        expect(active.body.code).toBe('processing_active');
+        await claimed();
+        expect(
+          (await rerun(t.job.id, t.leader.token, 'from_start')).body.code,
+        ).toBe('processing_active');
+        await db().execute(sql`
+          UPDATE processing_jobs SET status = 'cancelled', current_stage = NULL,
+            lease_owner = NULL, lease_until = NULL WHERE id = ${t.job.id}
+        `);
+        expect(
+          (await rerun(t.job.id, t.leader.token, 'from_start')).body.code,
+        ).toBe('rerun_not_available');
+        // A fresh meeting for the succeeded case.
+        const done = await finalized();
+        expect((await fakeWorker()).code).toBe(0);
+        const resume = await rerun(
+          done.job.id,
+          done.leader.token,
+          'resume_from_checkpoint',
+        );
+        expect(resume.status).toBe(409);
+        expect(resume.body.code).toBe('rerun_requires_failed_job');
+      });
+
+      it('replaces a job only once', async () => {
+        const t = await finalized();
+        await fakeWorker('--fail-at', 'preparing');
+        const first = await rerun(t.job.id, t.leader.token, 'from_start');
+        expect(first.status).toBe(202);
+        await fakeWorker('--fail-at', 'preparing');
+        const second = await rerun(t.job.id, t.leader.token, 'from_start');
+        expect(second.status).toBe(409);
+        expect(second.body.code).toBe('job_superseded');
+        // The newest job can be rerun.
+        expect(
+          (await rerun(first.body.id, t.leader.token, 'from_start')).status,
+        ).toBe(202);
+      });
+
+      it('creates one job when two reruns race, and keeps one active job per meeting', async () => {
+        const t = await finalized();
+        await fakeWorker('--fail-at', 'preparing');
+        const results = await Promise.all([
+          rerun(t.job.id, t.leader.token, 'from_start'),
+          rerun(t.job.id, t.owner.token, 'from_start'),
+          rerun(t.job.id, t.leader.token, 'resume_from_checkpoint'),
+        ]);
+        const statuses = results.map(({ status }) => status).sort();
+        expect(statuses).toEqual([202, 409, 409]);
+        const active = await db().execute<{ count: string }>(sql`
+          SELECT count(*) FROM processing_jobs
+          WHERE meeting_id = ${t.meetingId} AND status NOT IN ('succeeded', 'failed', 'cancelled')
+        `);
+        expect(active.rows[0]!.count).toBe('1');
+        // The index itself refuses a second active job.
+        await expect(
+          db().execute(sql`
+            INSERT INTO processing_jobs (meeting_id, requested_by)
+            SELECT meeting_id, requested_by FROM processing_jobs WHERE id = ${t.job.id}
+          `),
+        ).rejects.toThrow();
+      });
+
+      it('replays a rerun with the same key and refuses the key for another mode', async () => {
+        const t = await finalized();
+        await fakeWorker('--fail-at', 'transcribing');
+        const key = randomUUID();
+        const first = await rerun(
+          t.job.id,
+          t.leader.token,
+          'resume_from_checkpoint',
+          key,
+        );
+        const replay = await rerun(
+          t.job.id,
+          t.leader.token,
+          'resume_from_checkpoint',
+          key,
+        );
+        expect(first.status).toBe(202);
+        expect(replay.status).toBe(202);
+        expect(replay.body.id).toBe(first.body.id);
+        const other = await rerun(t.job.id, t.leader.token, 'from_start', key);
+        expect(other.status).toBe(409);
+        expect(other.body.code).toBe('idempotency_key_conflict');
+        const count = await db().execute<{ count: string }>(sql`
+          SELECT count(*) FROM processing_jobs WHERE meeting_id = ${t.meetingId}
+        `);
+        expect(count.rows[0]!.count).toBe('2');
+      });
+
+      it('applies the capability table and validates the request', async () => {
+        const t = await finalized();
+        await fakeWorker('--fail-at', 'preparing');
+        for (const [person, status] of [
+          [t.reviewer, 403],
+          [t.member, 403],
+          [t.outsider, 404],
+        ] as const)
+          expect(
+            (await rerun(t.job.id, person.token, 'from_start')).status,
+          ).toBe(status);
+        expect((await rerun(t.job.id, undefined, 'from_start')).status).toBe(
+          401,
+        );
+        expect(
+          (await rerun(randomUUID(), t.leader.token, 'from_start')).status,
+        ).toBe(404);
+        expect(
+          (await rerun('not-a-uuid', t.leader.token, 'from_start')).status,
+        ).toBe(400);
+        for (const body of [
+          {},
+          { mode: 'sideways' },
+          { mode: 'from_start', extra: true },
+          [],
+          'from_start',
+        ])
+          expect(
+            (
+              await http(
+                origin,
+                'POST',
+                `/api/v1/processing-jobs/${t.job.id}/reruns`,
+                {
+                  token: t.leader.token,
+                  body,
+                  key: randomUUID(),
+                },
+              )
+            ).status,
+          ).toBe(400);
+        expect(
+          (
+            await http(
+              origin,
+              'POST',
+              `/api/v1/processing-jobs/${t.job.id}/reruns`,
+              {
+                token: t.leader.token,
+                body: { mode: 'from_start' },
+              },
+            )
+          ).status,
+        ).toBe(400);
+        // None of the refusals created a job.
+        const count = await db().execute<{ count: string }>(sql`
+          SELECT count(*) FROM processing_jobs WHERE meeting_id = ${t.meetingId}
+        `);
+        expect(count.rows[0]!.count).toBe('1');
+      });
+
+      it('refuses from_start after a withdrawal but still allows resume and analysis', async () => {
+        const t = await finalized();
+        expect((await fakeWorker()).code).toBe(0);
+        expect((await withdraw(t.b.participantId, t.leader.token)).status).toBe(
+          201,
+        );
+        const blocked = await rerun(t.job.id, t.leader.token, 'from_start');
+        expect(blocked.status).toBe(409);
+        expect(blocked.body.code).toBe('rerun_blocked_by_withdrawal');
+        // The refusal never says who withdrew.
+        expect(JSON.stringify(blocked.body)).not.toContain(t.b.participantId);
+        const analysis = await rerun(t.job.id, t.leader.token, 'analysis_only');
+        expect(analysis.status).toBe(202);
+      });
+
+      it('cannot be started by Finalize', async () => {
+        const t = await finalized();
+        await fakeWorker('--fail-at', 'preparing');
+        const again = await request<{ code: string }>(
+          'POST',
+          `/api/v1/meetings/${t.meetingId}/processing-jobs`,
+          t.leader.token,
+          undefined,
+          randomUUID(),
+        );
+        expect(again.status).toBe(409);
+        expect(again.body.code).toBe('processing_already_requested');
+      });
+
+      it('lets a worker that dies mid-stage lose its lease, and the next worker resume it', async () => {
+        const t = await finalized();
+        const dead = await fakeWorker('--die-at', 'transcribing');
+        expect(dead.code).toBe(137);
+        expect(dead.started).toEqual(['preparing', 'transcribing']);
+        // The lease is still live: another worker finds nothing to claim.
+        expect((await claim('worker-early')).status).toBe(204);
+        advance(61);
+        expect(await sweep()).toBe(1);
+        const resumed = await fakeWorker();
+        expect(resumed.code).toBe(0);
+        expect(resumed.started).toEqual([
+          'transcribing',
+          'synchronizing',
+          'extracting',
+          'summarizing',
+          'validating',
+        ]);
+        expect(await row(t.job.id)).toMatchObject({
+          status: 'succeeded',
+          attemptCount: 2,
+        });
+      });
+
+      it('fails the job when workers keep dying past the attempt limit', async () => {
+        const t = await finalized();
+        for (let attempt = 0; attempt < 3; attempt++) {
+          expect((await fakeWorker('--die-at', 'preparing')).code).toBe(137);
+          advance(61);
+          await sweep();
+        }
+        expect(await row(t.job.id)).toMatchObject({
+          status: 'failed',
+          errorCode: 'max_attempts_exceeded',
+          attemptCount: 3,
+        });
+        // The leader can resume it from the checkpoint.
+        const created = await rerun(
+          t.job.id,
+          t.leader.token,
+          'resume_from_checkpoint',
+        );
+        expect(created.status).toBe(202);
+      });
+    });
+
+    // ---------------------------------------------------------------------
+    describe('a partial job (Task 3.4)', () => {
+      it('gives a worker only the included sessions, and reruns keep it that way', async () => {
+        const t = await team();
+        const kept = await recorded(t.meetingId, t.owner, 3);
+        const { participantId, consentId } = await join(t.meetingId, t.member);
+        const unsealed = await seedSession(participantId, consentId, 2);
+        expect(
+          (
+            await request(
+              'PATCH',
+              `/api/v1/meetings/${t.meetingId}`,
+              t.owner.token,
+              { status: 'ended' },
+            )
+          ).status,
+        ).toBe(200);
+        const omissions = [
+          {
+            participantId,
+            sessionId: unsealed,
+            reason: 'unfinished_session',
+          },
+        ];
+        const created = await request<ProcessingJob>(
+          'POST',
+          `/api/v1/meetings/${t.meetingId}/processing-jobs`,
+          t.leader.token,
+          { omitParticipantIds: [participantId] },
+          randomUUID(),
+        );
+        expect(created.status).toBe(202);
+        expect(created.body).toMatchObject({
+          inputCoverage: 'partial',
+          omissions,
+        });
+
+        /** Claims the job and checks what the worker is told it may read. */
+        async function claimPartial(jobId: string) {
+          const next = await claimed();
+          expect(next.jobId).toBe(jobId);
+          const manifest = await worker<{
+            inputCoverage: string;
+            sessions: { sessionId: string; participantId: string }[];
+            chunks: { sessionId: string; sequence: number }[];
+          }>('GET', `/jobs/${jobId}/manifest`, { lease: next.lease });
+          expect(manifest.status).toBe(200);
+          expect(manifest.body.inputCoverage).toBe('partial');
+          expect(manifest.body.sessions).toEqual([
+            expect.objectContaining({
+              sessionId: kept.sessionId,
+              participantId: kept.participantId,
+            }),
+          ]);
+          expect(
+            manifest.body.chunks.map(({ sessionId, sequence }) => [
+              sessionId,
+              sequence,
+            ]),
+          ).toEqual([0, 1, 2].map((sequence) => [kept.sessionId, sequence]));
+          const text = JSON.stringify(manifest.body);
+          expect(text).not.toContain(participantId);
+          expect(text).not.toContain(unsealed);
+          return next.lease;
+        }
+        async function finish(jobId: string, lease: Lease) {
+          for (const stage of stages.slice(3)) {
+            expect((await stageCall(jobId, lease, stage, 'start')).status).toBe(
+              200,
+            );
+            expect(
+              (await stageCall(jobId, lease, stage, 'complete')).status,
+            ).toBe(200);
+          }
+          expect(
+            (await worker('POST', `/jobs/${jobId}/complete`, { lease })).status,
+          ).toBe(200);
+        }
+        async function rerunPartial(previousJobId: string, mode: string) {
+          const response = await request<ProcessingJob>(
+            'POST',
+            `/api/v1/processing-jobs/${previousJobId}/reruns`,
+            t.leader.token,
+            { mode },
+            randomUUID(),
+          );
+          expect(response.status).toBe(202);
+          expect(response.body).toMatchObject({
+            rerunMode: mode,
+            previousJobId,
+            inputCoverage: 'partial',
+            omissions,
+          });
+          expect(
+            await publicJob(response.body.id, t.member.token),
+          ).toMatchObject({ inputCoverage: 'partial', omissions });
+          return response.body.id;
+        }
+
+        const first = await claimPartial(created.body.id);
+        await runStages(created.body.id, first, 3);
+        expect(
+          (await stageCall(created.body.id, first, 'extracting', 'start'))
+            .status,
+        ).toBe(200);
+        expect(
+          (
+            await worker('POST', `/jobs/${created.body.id}/fail`, {
+              lease: first,
+              body: {
+                stage: 'extracting',
+                code: 'test_failure',
+                message: 'Failed on purpose.',
+              },
+            })
+          ).status,
+        ).toBe(200);
+
+        const resumed = await rerunPartial(
+          created.body.id,
+          'resume_from_checkpoint',
+        );
+        await finish(resumed, await claimPartial(resumed));
+
+        const analysis = await rerunPartial(resumed, 'analysis_only');
+        await finish(analysis, await claimPartial(analysis));
+
+        // The left-out participant's audio is no input, so their withdrawal
+        // does not block a fresh run, and the omission stays.
+        expect((await withdraw(participantId, t.member.token)).status).toBe(
+          201,
+        );
+        const fresh = await rerunPartial(analysis, 'from_start');
+        await claimPartial(fresh);
+      });
+    });
+
+    describe('shutdown', () => {
+      it.skipIf(process.platform === 'win32')(
+        'releases the audio ownership lock after closing both listeners',
+        async () => {
+          const directory = await mkdtemp(
+            joinPath(tmpdir(), 'tracemate-audio-'),
+          );
+          directories.push(directory);
+          // The suite database holds seeded chunk receipts without files, which
+          // a new volume would rightly refuse, so this test gets its own database.
+          const shutdownDatabase = `tracemate_workerapi_${randomUUID().replaceAll('-', '')}`;
+          await admin.query(`CREATE DATABASE "${shutdownDatabase}"`);
+          databases.push(shutdownDatabase);
+          await applyMigrations(configFor(shutdownDatabase).database!);
+          const env = { API_AUDIO_STORAGE_DIRECTORY: directory };
+          const first = buildServer(
+            configFor(shutdownDatabase, env),
+            serverOptions,
+          );
+          await first.listen({ host: '127.0.0.1', port: 0 });
+          await first.workerApp!.listen({ host: '127.0.0.1', port: 0 });
+          extraApps.push(first);
+          // One process owns the volume. A second one is refused.
+          const second = buildServer(
+            configFor(shutdownDatabase, env),
+            serverOptions,
+          );
+          await expect(second.ready()).rejects.toThrow(/owns the audio volume/);
+          await second.close().catch(() => undefined);
+          // A graceful close stops the worker listener, then frees the lock.
+          await first.close();
+          extraApps.pop();
+          expect(first.workerApp!.server.listening).toBe(false);
+          const third = buildServer(
+            configFor(shutdownDatabase, env),
+            serverOptions,
+          );
+          extraApps.push(third);
+          await third.ready();
+          await third.close();
+          extraApps.pop();
+        },
+      );
+    });
+  },
+);

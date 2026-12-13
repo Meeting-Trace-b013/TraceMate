@@ -38,50 +38,50 @@ async function debuggerFor(port) {
   const ws = new WebSocket(target.webSocketDebuggerUrl);
   await once(ws, 'open', { signal: AbortSignal.timeout(5_000) });
   let id = 0;
+  async function send(method, params) {
+    const current = ++id;
+    const signal = AbortSignal.timeout(5_000);
+    return new Promise((resolve, reject) => {
+      function finish(error, value) {
+        signal.removeEventListener('abort', abort);
+        ws.removeEventListener('message', receive);
+        if (error) reject(error);
+        else resolve(value);
+      }
+      function abort() {
+        finish(new Error(`${method} timed out.`));
+      }
+      function receive(event) {
+        const message = JSON.parse(event.data);
+        if (message.id !== current) return;
+        if (message.error || message.result.exceptionDetails) {
+          finish(new Error(`${method} failed.`));
+        } else {
+          finish(null, message.result);
+        }
+      }
+      signal.addEventListener('abort', abort, { once: true });
+      ws.addEventListener('message', receive);
+      ws.send(JSON.stringify({ id: current, method, params }));
+    });
+  }
   return {
+    send,
     async evaluate(expression) {
-      const current = ++id;
-      const signal = AbortSignal.timeout(5_000);
-      return new Promise((resolve, reject) => {
-        function finish(error, value) {
-          signal.removeEventListener('abort', abort);
-          ws.removeEventListener('message', receive);
-          if (error) reject(error);
-          else resolve(value);
-        }
-        function abort() {
-          finish(new Error('Renderer command timed out.'));
-        }
-        function receive(event) {
-          const message = JSON.parse(event.data);
-          if (message.id !== current) return;
-          if (message.error || message.result.exceptionDetails) {
-            finish(new Error('Renderer command failed.'));
-          } else {
-            finish(null, message.result.result.value);
-          }
-        }
-        signal.addEventListener('abort', abort, { once: true });
-        ws.addEventListener('message', receive);
-        ws.send(
-          JSON.stringify({
-            id: current,
-            method: 'Runtime.evaluate',
-            params: {
-              expression,
-              awaitPromise: true,
-              returnByValue: true,
-            },
-          }),
-        );
+      const result = await send('Runtime.evaluate', {
+        expression,
+        awaitPromise: true,
+        returnByValue: true,
       });
+      return result.result.value;
     },
     close: () => ws.close(),
   };
 }
 
 async function smoke(origin, directory) {
-  const fixture = await seedMeeting(origin);
+  const projectName = 'W'.repeat(97);
+  const fixture = await seedMeeting(origin, { projectName });
   const account = fixture.accounts.find(({ device }) => device === 'mac');
   const port = await loopbackPort();
   const profile = join(directory, 'synthetic-electron');
@@ -131,6 +131,25 @@ async function smoke(origin, directory) {
       }
     })()`);
     await click('Sign in');
+    await wait(
+      'long project name',
+      `document.querySelector('.item-title')?.textContent === ${JSON.stringify(projectName)}`,
+    );
+    for (const width of [360, 180]) {
+      await client.send('Emulation.setDeviceMetricsOverride', {
+        width,
+        height: 408,
+        deviceScaleFactor: 1,
+        mobile: false,
+      });
+      await wait('compact content viewport', `innerWidth === ${width}`);
+      assert.equal(
+        await read('document.documentElement.scrollWidth'),
+        width,
+        `A valid long project name must fit a ${width}px content viewport.`,
+      );
+    }
+    await client.send('Emulation.clearDeviceMetricsOverride');
     await click(
       'owner project',
       `document.querySelector('[data-role="owner"]')?.closest('button')`,

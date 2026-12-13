@@ -1,0 +1,235 @@
+/* FE-04: sign-in, registration, session restore and sign-out, outside the
+   workspace shell. One readable column on the canvas, no card. */
+
+.auth-screen {
+  display: grid;
+  align-content: center;
+  min-block-size: 100vh;
+  padding: var(--space-6) var(--space-4) var(--space-7);
+}
+
+.auth-column {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-6);
+  inline-size: min(100%, 22.5rem);
+  margin-inline: auto;
+}
+
+.auth-brand {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+}
+
+.auth-brand .brand {
+  gap: var(--space-2);
+}
+
+.auth-brand .brand strong {
+  font: var(--weight-semibold) var(--type-control) var(--font-ui);
+}
+
+.auth-brand .brand-mark {
+  gap: 2px;
+  inline-size: 1.75rem;
+  block-size: 1.75rem;
+  border-radius: var(--radius-control);
+}
+
+.auth-brand .brand-mark i {
+  inline-size: 2px;
+  block-size: 6px;
+}
+
+.auth-brand .brand-mark i:nth-child(2) {
+  block-size: 12px;
+}
+
+.auth-brand .brand-mark i:nth-child(3) {
+  block-size: 9px;
+}
+
+.auth-brand .environment {
+  padding: 0.125rem var(--space-2);
+  font: var(--weight-medium) var(--type-meta) var(--font-ui);
+}
+
+.auth {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-5);
+  overflow-wrap: anywhere;
+}
+
+.auth-heading h1 {
+  margin: 0;
+  font: var(--weight-title) var(--type-title) var(--font-ui);
+  text-wrap: balance;
+}
+
+/* A focus target after switching modes, as in the workspace pages. */
+.auth-heading h1[tabindex='-1']:focus {
+  outline: none;
+}
+
+.auth-heading p {
+  margin: var(--space-1) 0 0;
+  color: var(--text-secondary);
+  font: var(--weight-normal) var(--type-body) var(--font-ui);
+  text-wrap: pretty;
+}
+
+/* Session ended or expired: a quiet rule, not a banner. */
+.auth-notice {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-2);
+  margin: 0;
+  padding: var(--space-1) 0 var(--space-1) var(--space-3);
+  border-inline-start: var(--focus-width) solid var(--status-warning);
+  font: var(--weight-normal) var(--type-body) var(--font-ui);
+}
+
+.auth-notice .tm-icon {
+  margin-block-start: 0.125rem;
+  color: var(--status-warning);
+}
+
+.auth-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+}
+
+.auth-password {
+  position: relative;
+  min-inline-size: 0;
+}
+
+.auth-password input.tm-input {
+  padding-inline-end: calc(var(--control-compact) + var(--space-2));
+}
+
+.auth-password-toggle.tm-button {
+  position: absolute;
+  inset-block-start: 2px;
+  inset-inline-end: 2px;
+  color: var(--text-muted);
+}
+
+.auth-password-toggle.tm-button:focus-visible {
+  outline-offset: calc(-1 * var(--focus-width));
+}
+
+.auth-password-toggle.tm-button:hover,
+.auth-password-toggle.tm-button[aria-pressed='true'] {
+  color: var(--text-primary);
+}
+
+.auth-error {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: var(--border-width) solid
+    color-mix(in srgb, var(--status-danger) 45%, var(--border-subtle));
+  border-radius: var(--radius-control);
+  background: color-mix(
+    in srgb,
+    var(--status-danger) 7%,
+    var(--surface-canvas)
+  );
+  font: var(--weight-normal) var(--type-body) var(--font-ui);
+}
+
+.auth-error .tm-icon {
+  margin-block-start: 0.125rem;
+  color: var(--status-danger);
+}
+
+.auth-error p {
+  margin: 0;
+}
+
+.auth-submit.tm-button {
+  inline-size: 100%;
+  min-block-size: 2.5rem;
+  margin-block-start: var(--space-1);
+}
+
+.auth-switch {
+  margin: 0;
+  color: var(--text-secondary);
+  font: var(--weight-normal) var(--type-body) var(--font-ui);
+}
+
+button.auth-link {
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  background: none;
+  color: var(--action-primary);
+  font: var(--weight-semibold) var(--type-body) var(--font-ui);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+button.auth-link:hover:not(:disabled) {
+  background: none;
+  color: var(--action-hover);
+}
+
+button.auth-link:disabled {
+  opacity: 1;
+  color: var(--text-disabled);
+  text-decoration: none;
+}
+
+/* Reachability only. A reachable server can still refuse a sign-in, which
+   the form reports next to its action. */
+.auth-server {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  padding-block-start: var(--space-3);
+  border-block-start: var(--border-width) solid var(--border-subtle);
+}
+
+.auth-server > p {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--text-muted);
+  font: var(--weight-normal) var(--type-meta) var(--font-ui);
+}
+
+/* Text aligns with the column edge; the padding stays as hit area. */
+.auth-server-retry.tm-button {
+  min-block-size: var(--control-compact);
+  margin-inline-end: calc(-1 * var(--space-2));
+  padding-inline: var(--space-2);
+  color: var(--text-secondary);
+  font: var(--weight-medium) var(--type-meta) var(--font-ui);
+  white-space: nowrap;
+}
+
+@media (max-height: 34rem), (max-width: 30rem) {
+  .auth-screen {
+    padding-block: var(--space-5);
+  }
+
+  .auth-column {
+    gap: var(--space-5);
+  }
+
+  .auth {
+    gap: var(--space-4);
+  }
+}
+
+.auth-password-toggle.tm-button[aria-pressed='true']:not(:hover) {
+  background: transparent;
+}

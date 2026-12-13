@@ -12,6 +12,7 @@ import type {
   UtcTimestamp,
 } from '@tracemate/contracts';
 import type { BrowserExtensionStatus } from './browser-extension';
+import type { LiveStatusSnapshot } from './live-status';
 import type {
   InterruptedRecording,
   RecorderSnapshot,
@@ -59,6 +60,7 @@ export interface DesktopBridge
     RecordingPolicyBridge,
     RecorderBridge,
     UploadBridge,
+    LiveStatusBridge,
     BrowserExtensionBridge {
   checkBackend(): Promise<BackendHealth>;
   getMicrophoneAccess(): Promise<MicrophoneAccess>;
@@ -116,6 +118,24 @@ export interface UploadBridge {
   /** A hint that the browser reports the network is back. */
   reportNetworkOnline(): Promise<DesktopResult<null>>;
   onUploadStatusChanged(listener: (status: UploadStatus) => void): () => void;
+}
+
+export const watchLiveStatusChannel = 'tracemate:watch-live-status';
+export const unwatchLiveStatusChannel = 'tracemate:unwatch-live-status';
+/** Main to renderer only: new rows for the watched meeting. */
+export const liveStatusChangedChannel = 'tracemate:live-status-changed';
+
+/**
+ * The leader live status panel (Task 3.8, ADR 029). The renderer names the
+ * meeting. Main polls the participant list every five seconds with the token
+ * it holds and pushes typed rows. Only one meeting is watched at a time.
+ */
+export interface LiveStatusBridge {
+  watchLiveStatus(meetingId: string): Promise<DesktopResult<null>>;
+  unwatchLiveStatus(): Promise<DesktopResult<null>>;
+  onLiveStatusChanged(
+    listener: (snapshot: LiveStatusSnapshot) => void,
+  ): () => void;
 }
 
 export const getBrowserExtensionChannel = 'tracemate:get-browser-extension';

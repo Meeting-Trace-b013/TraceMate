@@ -1,5 +1,14 @@
 export const healthPath = '/api/v1/health';
 
+/**
+ * Recorder presence timing (FR-019, ADR 028). The desktop reports every
+ * interval. The API derives `no_signal` when a report is more than the timeout
+ * old, so exactly the timeout still counts as a live report. Keep both values
+ * here so the client cadence and the server rule cannot drift apart.
+ */
+export const recorderHeartbeatIntervalMs = 5_000;
+export const recorderNoSignalAfterMs = 20_000;
+
 export interface HealthResponseV1 {
   status: 'ok';
   version: string;

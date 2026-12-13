@@ -4,7 +4,7 @@ Run workspace commands from the repository root. The root development, test, and
 
 Use `npm run build:packages` after changing package source while a development session is running. Restart the affected app if it has loaded the previous output.
 
-For a desktop smoke check, start `npm run dev:desktop` before the API and confirm that it displays **Backend unavailable**. Start `npm run dev:api` and click **Retry Connection**. The desktop should display **Backend connected** and the API version.
+For a desktop smoke check, start `npm run dev:desktop` before the API and confirm that the sign-in footer displays **Server unavailable**. Start `npm run dev:api` and click **Check again**. The footer should display **Server reachable**.
 
 The Microphone panel lists inputs and shows a live level after access is granted. Follow the [manual microphone check](../TEST_STRATEGY.md#microphone-picker-manual-check) on real hardware.
 
@@ -21,7 +21,7 @@ npm run infra:up
 npm run db:migrate
 ```
 
-Run the migration command before starting work that needs the schema. For schema changes, edit the Drizzle declarations in `apps/api/src/db/schema.ts`, run `npm run db:generate -- --name=describe_schema_change`, and review the generated SQL. Commit the SQL and Drizzle metadata together. Apply them to a disposable database and repeat the migration command before opening the PR. Add subsequent changes as new migrations. The API starts independently of this command.
+Run the migration command before starting work that needs the schema. Task 3.3 added migration `0006_recorder_presence`, so an existing database needs `npm run db:migrate` before the presence route works. The desktop's presence reports log outcome classes and codes only. Set `TRACEMATE_RECORDING_DIAGNOSTICS=1` to also log each successful report. For schema changes, edit the Drizzle declarations in `apps/api/src/db/schema.ts`, run `npm run db:generate -- --name=describe_schema_change`, and review the generated SQL. Commit the SQL and Drizzle metadata together. Apply them to a disposable database and repeat the migration command before opening the PR. Add subsequent changes as new migrations. The API starts independently of this command.
 
 To reproduce the infrastructure job, use a separate Compose project with Docker running and free loopback ports. The integration tests create and drop uniquely named databases on that disposable PostgreSQL instance. `TEST_DATABASE_URL` must point to that instance with permission to create databases. The final command removes only the isolated project's volumes.
 
@@ -39,7 +39,7 @@ If you changed the Compose defaults or ports, adjust the test URL as well. In Po
 
 After signing in, create a project with `POST /api/v1/projects` and an `Idempotency-Key` header. The caller becomes the only owner. The owner adds registered accounts with `POST /api/v1/projects/{projectId}/members` and changes roles with `PUT /api/v1/projects/{projectId}/members/{userId}`. An account outside the project receives 404 for every project route. [OpenAPI](../api/openapi.yaml) and [ADR 014](../decisions/014-project-authorization.md)
 
-Run the project tests with `npm test` for the unit tests and `npm run test:db` for the PostgreSQL suites. In PowerShell, set `$env:TEST_DATABASE_URL` as described above when PostgreSQL uses a non-default port. Docker Compose reads `.env` from the `infra` folder. Set `$env:POSTGRES_PORT` in the shell to change the published PostgreSQL port.
+Run the project tests with `npm test` for the unit tests and `npm run test:db` for the PostgreSQL suites. `test:db` runs one test file at a time (`fileParallelism: false` in `vitest.database.config.ts`) and takes about four minutes, because the suites hash passwords with bcrypt and start many disposable databases, and running them in parallel made slow tests exceed their default 5-second timeout on a small machine. In PowerShell, set `$env:TEST_DATABASE_URL` as described above when PostgreSQL uses a non-default port. Docker Compose reads `.env` from the `infra` folder. Set `$env:POSTGRES_PORT` in the shell to change the published PostgreSQL port.
 
 ## Account authentication
 

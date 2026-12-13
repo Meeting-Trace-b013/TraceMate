@@ -1,13 +1,11 @@
 :root {
-  font-family: system-ui, sans-serif;
-  color: #edf2f9;
-  background: #10151e;
+  font-family: var(--font-ui);
+  color: var(--text-primary);
+  background: var(--surface-canvas);
   color-scheme: dark;
-  --border: #303d51;
-  --muted: #a9b6c9;
-  /* Design-system status roles (docs/design/DESIGN_SYSTEM.md). */
-  --status-recording: #ff9386;
-  --status-warning: #e8bd79;
+  /* Legacy aliases for the FE-02 semantic tokens (FE-03). */
+  --border: var(--border-subtle);
+  --muted: var(--text-muted);
 }
 
 * {
@@ -17,16 +15,9 @@
 body {
   margin: 0;
   min-height: 100vh;
-  background: radial-gradient(ellipse at 50% 0, #1c2e46, transparent 65%);
+  background: var(--surface-canvas);
 }
 
-.app-shell {
-  width: min(100% - 3rem, 36rem);
-  margin: 0 auto;
-  padding: clamp(2.5rem, 12vh, 5.5rem) 0 2.5rem;
-}
-
-.app-header,
 .brand,
 .status {
   display: flex;
@@ -34,17 +25,9 @@ body {
   gap: 0.75rem;
 }
 
-.app-header {
+.brand {
   flex-wrap: wrap;
-  justify-content: space-between;
-  margin-bottom: 1.5rem;
-}
-
-.brand h1 {
-  margin: 0;
-  font-size: 1.85rem;
-  letter-spacing: -0.04em;
-  line-height: 1.1;
+  min-inline-size: 0;
 }
 
 .brand-mark {
@@ -54,16 +37,16 @@ body {
   gap: 3px;
   width: 2.75rem;
   height: 2.75rem;
-  border: 1px solid #597aa6;
-  border-radius: 0.8rem;
-  background: #284a74;
+  border: 1px solid var(--action-pressed);
+  border-radius: var(--radius-surface);
+  background: var(--surface-selected);
 }
 
 .brand-mark i {
   width: 3px;
   height: 9px;
   border-radius: 2px;
-  background: #c9e2ff;
+  background: var(--action-primary);
 }
 
 .brand-mark i:nth-child(2) {
@@ -75,32 +58,24 @@ body {
 }
 
 .environment {
-  border: 1px solid #4c6080;
+  border: 1px solid var(--border-control);
   border-radius: 2rem;
   padding: 0.25rem 0.65rem;
-  color: #c9d9f0;
+  color: var(--text-secondary);
   font-size: 0.8rem;
   font-weight: 600;
 }
 
-.connection,
 .panel {
   border: 1px solid var(--border);
-  border-radius: 1rem;
-  padding: clamp(1.25rem, 5vw, 2rem);
-  background: #171f2b;
-  box-shadow: 0 14px 36px #080c1466;
+  border-radius: var(--radius-surface);
+  padding: clamp(1rem, 4vw, 1.5rem);
+  background: var(--surface-panel);
 }
 
-.connection h2,
 .panel h2 {
   margin: 0;
   font-size: 1.15rem;
-}
-
-.connection-result {
-  min-height: 5.25rem;
-  padding-block: 1rem;
 }
 
 .status,
@@ -119,26 +94,26 @@ body {
   height: 0.55rem;
   flex: 0 0 auto;
   border-radius: 50%;
-  background: #a8c5f2;
+  background: var(--text-muted);
 }
 
 [data-status='connected'] .status-dot {
-  background: #73dcac;
+  background: var(--status-success);
 }
 
 [data-status='unavailable'] .status-dot,
 [data-status='needs-access'] .status-dot,
 [data-status='no-device'] .status-dot,
 [data-status='error'] .status-dot {
-  background: #f5bb78;
+  background: var(--status-warning);
 }
 
 [data-status='live'] .status-dot {
-  background: #73dcac;
+  background: var(--status-success);
 }
 
 [data-status='blocked'] .status-dot {
-  background: #f28b82;
+  background: var(--status-danger);
 }
 
 .detail {
@@ -148,11 +123,11 @@ body {
 }
 
 button {
-  border: 1px solid #526c90;
-  border-radius: 0.5rem;
-  padding: 0.6rem 0.9rem;
-  background: #253750;
-  color: #edf2f9;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-control);
+  padding: 0.5rem 0.875rem;
+  background: var(--surface-panel);
+  color: var(--text-primary);
   font: inherit;
   font-size: 0.875rem;
   font-weight: 600;
@@ -160,12 +135,12 @@ button {
 }
 
 button:hover:not(:disabled) {
-  background: #30496a;
+  background: var(--surface-raised);
 }
 
 button:focus-visible {
-  outline: 2px solid #a9ceff;
-  outline-offset: 3px;
+  outline: var(--focus-width) solid var(--focus-ring);
+  outline-offset: var(--focus-offset);
 }
 
 button:disabled {
@@ -225,11 +200,11 @@ button:disabled {
 
 select {
   width: 100%;
-  border: 1px solid #526c90;
+  border: 1px solid var(--border-control);
   border-radius: 0.5rem;
   padding: 0.55rem 0.7rem;
-  background: #10151e;
-  color: #edf2f9;
+  background: var(--surface-inset);
+  color: var(--text-primary);
   font: inherit;
   font-size: 0.9rem;
 }
@@ -240,7 +215,7 @@ select:disabled {
 }
 
 select:focus-visible {
-  outline: 2px solid #a9ceff;
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
 
@@ -254,7 +229,7 @@ select:focus-visible {
   overflow: hidden;
   border: 1px solid var(--border);
   border-radius: 1rem;
-  background: #10151e;
+  background: var(--surface-inset);
 }
 
 .level-fill {
@@ -262,7 +237,12 @@ select:focus-visible {
   inset: 0;
   transform: scaleX(var(--level, 0));
   transform-origin: left center;
-  background: linear-gradient(90deg, #4fbf8c 0%, #73dcac 70%, #f5bb78 90%);
+  background: linear-gradient(
+    90deg,
+    var(--status-success) 0%,
+    var(--status-success) 70%,
+    var(--status-warning) 90%
+  );
   transition: transform 60ms linear;
 }
 
@@ -273,7 +253,7 @@ select:focus-visible {
   left: calc(var(--peak, 0) * 100%);
   width: 2px;
   margin-left: -1px;
-  background: #edf2f9;
+  background: var(--text-primary);
   opacity: 0.85;
 }
 
@@ -299,35 +279,6 @@ button.secondary {
 
 /* Task 2.7: account, project, meeting and consent screens */
 
-.header-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.75rem;
-}
-
-.account {
-  max-width: 14rem;
-  overflow: hidden;
-  color: #c9d9f0;
-  font-size: 0.9rem;
-  font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.auth-layout > .connection {
-  margin-top: 1.25rem;
-}
-
-.auth.panel {
-  margin-top: 0;
-}
-
-.form {
-  margin-top: 1rem;
-}
-
 .field > span,
 .choice-group legend {
   color: var(--muted);
@@ -335,32 +286,30 @@ button.secondary {
   font-weight: 600;
 }
 
-input[type='text'],
-input[type='email'],
-input[type='password'] {
+input[type='text'] {
   width: 100%;
-  border: 1px solid #526c90;
+  border: 1px solid var(--border-control);
   border-radius: 0.5rem;
   padding: 0.55rem 0.7rem;
-  background: #10151e;
-  color: #edf2f9;
+  background: var(--surface-inset);
+  color: var(--text-primary);
   font: inherit;
   font-size: 0.9rem;
 }
 
 input:focus-visible {
-  outline: 2px solid #a9ceff;
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
 
 input[aria-invalid='true'] {
-  border-color: #f28b82;
+  border-color: var(--status-danger);
 }
 
 .field-error,
 .form-error {
   margin: 0;
-  color: #ffb4ab;
+  color: var(--status-danger);
   font-size: 0.875rem;
   line-height: 1.5;
 }
@@ -373,43 +322,14 @@ input[aria-invalid='true'] {
   margin: 0 0 0.5rem;
 }
 
-.notice {
-  margin: 0.75rem 0 0;
-  border: 1px solid #6b5a33;
-  border-radius: 0.5rem;
-  padding: 0.6rem 0.8rem;
-  background: #2b2416;
-  color: #f5d9a8;
-  font-size: 0.875rem;
-}
-
 button.primary {
-  border-color: #6f9bd6;
-  background: #2f5f99;
+  border-color: var(--action-primary);
+  background: var(--action-primary);
+  color: var(--text-on-action);
 }
 
 button.primary:hover:not(:disabled) {
-  background: #3a70b0;
-}
-
-button.link {
-  border: 0;
-  padding: 0;
-  background: none;
-  color: #a9ceff;
-  text-decoration: underline;
-}
-
-button.link:hover:not(:disabled) {
-  background: none;
-}
-
-.back {
-  margin-bottom: 0.75rem;
-}
-
-.switch-mode {
-  margin-top: 1rem;
+  background: var(--action-hover);
 }
 
 .inline-form {
@@ -438,6 +358,7 @@ button.link:hover:not(:disabled) {
 
 .item-list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.6rem;
   margin: 1rem 0;
   padding: 0;
@@ -446,13 +367,14 @@ button.link:hover:not(:disabled) {
 
 .item {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.4rem;
   width: 100%;
   border: 1px solid var(--border);
   border-radius: 0.75rem;
   padding: 0.8rem 1rem;
-  background: #10151e;
-  text-align: left;
+  background: var(--surface-inset);
+  text-align: start;
   font-weight: 400;
 }
 
@@ -466,6 +388,17 @@ button.link:hover:not(:disabled) {
 
 .item-title {
   font-weight: 600;
+}
+
+.item-title,
+#meetings-title,
+#join-title,
+.live-status .panel-heading .detail {
+  overflow-wrap: anywhere;
+}
+
+.live-status .panel-heading > div {
+  min-inline-size: 0;
 }
 
 .item-meta {
@@ -483,20 +416,22 @@ button.link:hover:not(:disabled) {
 }
 
 .badge {
-  border: 1px solid #4c6080;
-  border-radius: 2rem;
-  padding: 0.1rem 0.55rem;
-  color: #c9d9f0;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-control);
+  padding: 0.125rem 0.5rem;
+  color: var(--text-secondary);
   font-size: 0.75rem;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  font-weight: 600;
 }
 
 .badge[data-meeting-status='in_progress'] {
-  border-color: #3e8f69;
-  background: #173a2b;
-  color: #9ff0c9;
+  border-color: var(--status-success);
+  background: color-mix(
+    in srgb,
+    var(--status-success) 12%,
+    var(--surface-panel)
+  );
+  color: var(--status-success);
 }
 
 .badge[data-meeting-status='ended'] {
@@ -510,19 +445,21 @@ button.link:hover:not(:disabled) {
   border: 1px solid var(--border);
   border-radius: 0.75rem;
   padding: 0.9rem 1rem;
-  background: #10151e;
+  background: var(--surface-inset);
   line-height: 1.6;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .notice-text:focus-visible {
-  outline: 2px solid #a9ceff;
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
 
 .choice-group {
   display: flex;
   flex-wrap: wrap;
+  min-inline-size: 0;
   gap: 0.5rem 1rem;
   margin: 0 0 0.75rem;
   border: 0;
@@ -541,12 +478,34 @@ button.link:hover:not(:disabled) {
   font-size: 0.9rem;
 }
 
-.consent .actions {
-  margin-top: 1rem;
+.join-panel {
+  padding: clamp(1rem, 4vw, 1.5rem);
+}
+
+.consent {
+  margin-block-start: 0.75rem;
+  border-block-start: 1px solid var(--border);
+  padding-block-start: 0.75rem;
+}
+
+.consent h3 {
+  margin: 0;
+  font-size: 1.15rem;
+}
+
+.consent-actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: 0.6rem;
+  margin-block-start: 0.75rem;
+}
+
+.consent-actions button {
+  min-block-size: 2.5rem;
 }
 
 .join-outcome[data-consent='granted'] {
-  border-color: #3e8f69;
+  border-color: var(--status-success);
 }
 
 .slot {
@@ -586,11 +545,11 @@ button.link:hover:not(:disabled) {
 }
 
 .recorder button[aria-disabled='true']:hover {
-  background: #253750;
+  background: var(--surface-panel);
 }
 
 .recorder button.primary[aria-disabled='true']:hover {
-  background: #2f5f99;
+  background: var(--action-primary);
 }
 
 /* Reserved for verified active local capture. */
@@ -621,7 +580,7 @@ button.link:hover:not(:disabled) {
 }
 
 .mute-notice:focus-visible {
-  outline: 2px solid #9cc2f5;
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
 
@@ -675,7 +634,7 @@ button.link:hover:not(:disabled) {
   border-inline-start-width: 0.25rem;
   border-radius: 0.5rem;
   padding: 0.5rem 0.75rem;
-  background: #10151e;
+  background: var(--surface-inset);
 }
 
 .mute-check[data-state='unknown'] {
@@ -707,7 +666,7 @@ button.link:hover:not(:disabled) {
 }
 
 .control-text {
-  color: #edf2f9;
+  color: var(--text-primary);
 }
 
 .control-hint {
@@ -715,7 +674,7 @@ button.link:hover:not(:disabled) {
 }
 
 [data-status='extension-connected'] .status-dot {
-  background: #73dcac;
+  background: var(--status-success);
 }
 
 [data-status='extension-unavailable'] .status-dot {
@@ -736,7 +695,7 @@ button.link:hover:not(:disabled) {
 }
 
 .browser-extension button[aria-disabled='true']:hover {
-  background: #253750;
+  background: var(--surface-panel);
 }
 
 /* Upload status (Task 3.6). Logical properties keep it RTL safe.
@@ -773,12 +732,17 @@ button.link:hover:not(:disabled) {
   font-variant-numeric: tabular-nums;
 }
 
-.upload-message p {
+.upload-message p,
+.upload-seal p {
   margin: 0 0 0.5rem;
 }
 
+.upload-seal p {
+  margin-block-start: 0.5rem;
+}
+
 .upload-message:focus-visible {
-  outline: 2px solid #9cc2f5;
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
 
@@ -786,5 +750,171 @@ button.link:hover:not(:disabled) {
 .upload-message[data-phase='retrying'],
 .upload-message[data-urgent='true'] {
   border-inline-start: 0.35rem solid var(--status-warning);
+  padding-inline-start: 0.5rem;
+}
+
+/* Leader live status panel (Task 3.8). The table needs room, so this screen
+   widens the shell. Logical properties keep it RTL safe. Each state is a word;
+   colour and the leading-edge bar only add to it. */
+.item-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.live-status-state p {
+  margin: 0.75rem 0 0;
+  padding-inline-start: 0.6rem;
+  border-inline-start: 0.35rem solid var(--border);
+  line-height: 1.5;
+}
+
+.live-status-state[data-tone='warning'] p {
+  border-inline-start-color: var(--status-warning);
+}
+
+.live-status-state[data-tone='stopped'] p {
+  border-inline-start-color: var(--muted);
+}
+
+.live-status-updated {
+  margin-block-start: 0.5rem;
+}
+
+.live-status-summary {
+  margin-block: 0.75rem;
+}
+
+.live-status-summary p {
+  margin: 0 0 0.35rem;
+  line-height: 1.5;
+}
+
+.numeric {
+  font-variant-numeric: tabular-nums;
+}
+
+.live-status-table {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+}
+
+.live-status-table:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.live-status-table table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.875rem;
+}
+
+.live-status-table caption {
+  padding: 0.6rem 0.75rem;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  text-align: start;
+}
+
+.live-status-table th,
+.live-status-table td {
+  padding: 0.5rem 0.75rem;
+  border-block-start: 1px solid var(--border);
+  text-align: start;
+  vertical-align: top;
+  white-space: nowrap;
+}
+
+.live-status-table thead th {
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.live-status-table thead abbr {
+  text-decoration: none;
+}
+
+.live-status-table tbody th {
+  font-weight: 600;
+  white-space: normal;
+  min-inline-size: 9rem;
+}
+
+/* A pause reason can be long, so this cell wraps instead of widening the table (Task 3.9). */
+.live-status-table .recorder-cell {
+  white-space: normal;
+  min-inline-size: 7rem;
+  max-inline-size: 14rem;
+}
+
+.recorder-status {
+  display: inline-block;
+  padding-inline-start: 0.45rem;
+  border-inline-start: 0.25rem solid var(--border-control);
+  font-weight: 600;
+}
+
+.recorder-status[data-recorder='recording'] {
+  border-inline-start-color: var(--status-recording);
+}
+
+.recorder-status[data-recorder='paused'],
+.recorder-status[data-recorder='no_signal'] {
+  border-inline-start-color: var(--status-warning);
+}
+
+.recorder-status[data-recorder='not_reported'] {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.live-status-legend {
+  display: grid;
+  gap: 0.25rem;
+  margin-block: 0.75rem 0;
+}
+
+.live-status-legend div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.live-status-legend dt {
+  font-weight: 600;
+}
+
+.live-status-legend dd {
+  margin: 0;
+}
+
+/* Richer upload status (Task 3.8). Times sit outside the live regions. */
+.upload-times {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1.25rem;
+  margin: 0 0 0.5rem;
+  font-size: 0.8125rem;
+}
+
+.upload-times div {
+  display: flex;
+  gap: 0.4rem;
+}
+
+.upload-times dt {
+  color: var(--muted);
+}
+
+.upload-times dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.upload-message[data-phase='idle'] {
+  border-inline-start: 0.35rem solid var(--status-success);
   padding-inline-start: 0.5rem;
 }

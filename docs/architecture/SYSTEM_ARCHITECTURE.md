@@ -1,6 +1,6 @@
 # System architecture
 
-The [November 30 Features specification](../requirements/TraceMate-Features-2026-11-30.pdf) defines product behavior. The current [stack and foundation](overview.md) establish Electron, React, TypeScript and plain CSS, the Node.js/Fastify API, PostgreSQL and Redis, and separate Python workers. The shell, health endpoint, local infrastructure, PostgreSQL persistence and account session API are implemented. [ADR 012](../decisions/012-account-sessions.md) This diagram describes the required product and draft implementation boundaries.
+The [November 30 Features specification](../requirements/TraceMate-Features-2026-11-30.pdf) defines product behavior. The current [stack and foundation](overview.md) establish Electron, React, TypeScript and plain CSS, the Node.js/Fastify API, PostgreSQL (which is also the job queue, [ADR 030](../decisions/030-processing-jobs.md)), Redis for other coordination, and separate Python workers. The shell, health endpoint, local infrastructure, PostgreSQL persistence and account session API are implemented. [ADR 012](../decisions/012-account-sessions.md) This diagram describes the required product and draft implementation boundaries.
 
 ```mermaid
 flowchart LR
@@ -27,7 +27,7 @@ flowchart LR
   subgraph Server["Leader laptop on Docker"]
     API["Node.js and Fastify"]
     DB["PostgreSQL including pgvector"]
-    Redis["Redis job delivery"]
+    WorkerAPI["Private worker API (same process)"]
     Audio["Private FLAC, archive and evidence storage"]
     Speech["Python speech and alignment worker"]
     AI["Python extraction, summary and validation"]
@@ -36,12 +36,12 @@ flowchart LR
     Chat["Project-scoped grounded chat"]
     API --> DB
     API --> Audio
-    API --> Redis
-    Redis --> Speech
-    Audio --> Speech
+    API --> WorkerAPI
+    WorkerAPI -->|"claim, progress, one chunk at a time"| Speech
     Speech --> AI
-    Speech --> DB
-    AI --> DB
+    Speech -->|"results through the worker API only"| WorkerAPI
+    AI -->|"results through the worker API only"| WorkerAPI
+    WorkerAPI --> DB
     DB --> Review
     Review --> Board
     DB --> Chat
@@ -51,7 +51,11 @@ flowchart LR
 
 ## Desktop responsibilities
 
-Each consenting desktop captures one local microphone track. A recording bot and a mixed conference stream are outside the product design. The React UI presents consent, device/app selection, active level and duration, mute checks, Pause, Resume, Stop, Open folder and saved/uploaded/waiting counts. Task 2.8 implements device selection, the active level and the recorded-time display. Main grants audio-only media to the app renderer and denies other permissions. [ADR 016](../decisions/016-microphone-access.md) Task 2.9 adds Start, Stop, the saved-chunk count and local FLAC chunks after a grant. [ADR 022](../decisions/022-recorder-core.md) Use typed IPC with sender validation for settings, restricted file and database access, and the upload manager. Task 3.6 implements the upload manager in Electron main beside the recorder, without calling it: it uploads each saved chunk after verifying the journal, retries with backoff, resumes after a restart or sign-in, and blocks sends first on withdrawal, sign-out or an account or origin mismatch. The renderer receives counts and reason codes only. [ADR 027](../decisions/027-upload-queue.md) Electron main retains session tokens and validates the configured backend address. The local MV3 extension reports only browser-meeting mute observations to the desktop through a trusted local bridge. It takes no screenshots and webpages cannot act as a trusted sender. [Features pp. 2–4](../requirements/TraceMate-Features-2026-11-30.pdf#page=2)
+The renderer mounts navigation, account-scoped data and subscriptions inside the signed-in workspace. It discards the workspace when sign-out starts or the session ends, and ignores asynchronous results from superseded sessions. [Desktop sessions](../decisions/017-desktop-sessions.md)
+
+FE-02 adds a renderer-only presentation layer for semantic tokens and React primitives. A development-only showcase exercises that layer with synthetic meeting data and component-local state. Production startup continues to mount the desktop application through the existing renderer entry point. [Desktop design system](../design/DESIGN_SYSTEM.md) FE-03 places the signed-in screens in a renderer application shell with a sidebar, breadcrumbs, an account disclosure and a server reachability status, still without a routing package. The recording panel reports only its recorder phase to the shell, so navigation cannot leave an active recording. The shell adds no IPC. [Application shell](../design/FE-03-SHELL.md)
+
+Each consenting desktop captures one local microphone track. A recording bot and a mixed conference stream are outside the product design. The React UI presents consent, device/app selection, active level and duration, mute checks, Pause, Resume, Stop, Open folder and saved/uploaded/waiting counts. Task 2.8 implements device selection, the active level and the recorded-time display. Main grants audio-only media to the app renderer and denies other permissions. [ADR 016](../decisions/016-microphone-access.md) Task 2.9 adds Start, Stop, the saved-chunk count and local FLAC chunks after a grant. [ADR 022](../decisions/022-recorder-core.md) Use typed IPC with sender validation for settings, restricted file and database access, and the upload manager. Task 3.6 implements the upload manager in Electron main beside the recorder, without calling it: it uploads each saved chunk after verifying the journal, retries with backoff, resumes after a restart or sign-in, and blocks sends first on withdrawal, sign-out or an account or origin mismatch. The renderer receives counts and reason codes only. [ADR 027](../decisions/027-upload-queue.md) Task 3.8 adds the last upload and next try times, a next step for each reason and an All uploaded state to that panel. It also adds the owner's and leader's Live status view: while it is open, Electron main polls the participant list every five seconds with the token it holds, one request at a time with a three-second timeout, and pushes typed rows to the renderer through a sender-validated subscription. Main stops on close, sign-out, 401, 403, 404, 409 or an ended meeting and marks rows stale on other failures. [ADR 029](../decisions/029-leader-live-status.md) Electron main retains session tokens and validates the configured backend address. The local MV3 extension reports only browser-meeting mute observations to the desktop through a trusted local bridge. It takes no screenshots and webpages cannot act as a trusted sender. [Features pp. 2–4](../requirements/TraceMate-Features-2026-11-30.pdf#page=2)
 
 ### Smart Mute and lifecycle
 
@@ -72,7 +76,7 @@ flowchart LR
   Det --> Policy["Recording policy"]
 ```
 
-While participating, the client reports presence every five seconds. The server derives No signal after twenty seconds without a heartbeat. Recorder presence and mute policy are separate from meeting state, recording manifest state and upload coverage. SQLite logs sessions, chunk metadata, upload receipts and pause/resume events. Capture finishes the open chunk on orderly quit. Crash recovery marks the local session Interrupted, restarts eligible transfers and leaves the microphone idle. [ADR 004](../decisions/004-local-recovery.md)
+While participating, the client reports presence every five seconds and at once when its status or pause reason changes (Task 3.3, [ADR 028](../decisions/028-recorder-presence.md)). Electron main sends it and the renderer does not. The server stores the latest report per participant with its own receive time and derives No signal when a report is more than twenty seconds old, without a background job. Owners and leaders read it on the participant list, which carries each participant's display name, and see it in the desktop's Live status view (Task 3.8, [ADR 029](../decisions/029-leader-live-status.md)). Recorder presence and mute policy are separate from meeting state, recording manifest state and upload coverage. SQLite logs sessions, chunk metadata, upload receipts and pause/resume events. Capture finishes the open chunk on orderly quit. Crash recovery marks the local session Interrupted, restarts eligible transfers and leaves the microphone idle. [ADR 004](../decisions/004-local-recovery.md)
 
 ### Capture and audio formats
 
@@ -83,7 +87,7 @@ While participating, the client reports presence every five seconds. The server 
 | Speech preparation                | Decode FLAC, identify speech using Silero VAD and maintain mappings from filtered windows to the unaltered source timeline. Send at most five minutes of speech per request as FLAC. The worker adapter handles each model's sample representation.                      |
 | Archival                          | After the retention hold and default seven days, archive speech as Opus. Preserve playable evidence clips and their timing at full audio deletion after thirty days. Delete the confirmed local copy after three days. [ADR 007](../decisions/007-retention-deletion.md) |
 
-Task 2.9 implements the capture stage up to local files. The renderer opens the chosen microphone with echo cancellation, noise suppression and automatic gain off. An AudioWorklet resamples it to 16 kHz and sends 100 ms batches of 16-bit samples to main through a sender-validated preload method. Main starts a session only for a participant whose granted consent it read from the API, cuts the samples into contiguous chunks of 10 seconds by default, encodes each chunk with the in-house FLAC encoder in `packages/shared`, and writes it atomically to private recording storage. Offsets within a continuous stretch come from the sample count. The first batch after a pause sets a new offset on the session’s monotonic timeline. Stopping, quitting, closing the window and signing out seal the open chunk. The renderer receives chunk metadata without file paths. Task 2.10 adds the main-process SQLite journal and moves new chunks into an API-origin and account namespace. Main commits each file intent before writing the FLAC and reports success after publishing it and marking it available. Task 2.11 closes each capture generation on Pause, seals accepted audio and journals the boundary. Each launch checks the files against the journal, marks unclosed sessions Interrupted and leaves the microphone idle. The signed-in account can see recovered recordings for its own attendance and open their session folder through main. Upload remains planned. [ADR 024](../decisions/024-recording-lifecycle.md) [ADR 022](../decisions/022-recorder-core.md) and [ADR 023](../decisions/023-recording-persistence.md)
+Task 2.9 implements the capture stage up to local files. The renderer opens the chosen microphone with echo cancellation, noise suppression and automatic gain off. An AudioWorklet resamples it to 16 kHz and sends 100 ms batches of 16-bit samples to main through a sender-validated preload method. Main starts a session only for a participant whose granted consent it read from the API, cuts the samples into contiguous chunks of 10 seconds by default, encodes each chunk with the in-house FLAC encoder in `packages/shared`, and writes it atomically to private recording storage. Offsets within a continuous stretch come from the sample count. The first batch after a pause sets a new offset on the session’s monotonic timeline. Stopping, quitting, closing the window and signing out seal the open chunk. The renderer receives chunk metadata without file paths. Task 2.10 adds the main-process SQLite journal and moves new chunks into an API-origin and account namespace. Main commits each file intent before writing the FLAC and reports success after publishing it and marking it available. Task 2.11 closes each capture generation on Pause, seals accepted audio and journals the boundary. Each launch checks the files against the journal, marks unclosed sessions Interrupted and leaves the microphone idle. The signed-in account can see recovered recordings for its own attendance and open their session folder through main. Upload is the separate queue described below. [ADR 024](../decisions/024-recording-lifecycle.md) [ADR 022](../decisions/022-recorder-core.md) and [ADR 023](../decisions/023-recording-persistence.md)
 
 The consent correction reads meeting status and the caller's attendance in one API snapshot. Electron main uses a short-lived authorization tied to that participant and the signed-in account. It checks before microphone access, Start and Resume, and rechecks while previewing, recording or paused. Checks run one at a time. An overdue renewal runs when the previous check settles. A failed check immediately closes audio acceptance. With a qualifying transport failure on an established session, main suspends the grant and allows at most two checks inside the original lease. Both streams close during recovery. A fresh verified grant reopens capture only if the current manual and Smart Mute policy permits. Denial, withdrawal, meeting end, expiry and exhausted checks stop the session. The timer reports accepted audio separately from elapsed time. [ADR 022](../decisions/022-recorder-core.md#consent-gate) and [ADR 024](../decisions/024-recording-lifecycle.md#authorization-renewal-through-a-tunnel)
 
@@ -93,20 +97,21 @@ WebM/Opus appeared in historical draft examples. It does not satisfy the lossles
 
 The Docker Compose deployment keeps PostgreSQL, Redis and the API on host loopback ports. An Access-protected named Cloudflare Tunnel is the intended shared staging ingress. The backup job streams coordinated PostgreSQL and audio snapshots while the sole writer is stopped, then restarts the API. The restore check runs in Docker without a network and validates the restored database and matching audio volume. [ADR 019](../decisions/019-leader-hosted-deployment.md)
 
+Electron main also runs the upload queue, which sends each saved chunk and, once the meeting has ended, seals the participant's recording manifest (desktop manifest sealing, unassigned). It seals one manifest per API session, only when no local session is open or awaiting recovery and no chunk is still being written, computes the request once, stores it in SQLite and resends the same bytes. It learns that the meeting ended from the own-attendance read it already makes for consent, and reuses the queue's wake-ups and 60-second recheck. After sealing, the recorder refuses to start for that participant. [ADR 027](../decisions/027-upload-queue.md#manifest-sealing-desktop-manifest-sealing-unassigned)
+
 ## Server responsibilities
 
 The Fastify API implements scheduling, attendance and consent decisions. PostgreSQL serializes meeting transitions and participant decisions. Each consent event records the exact notice version and a per-participant sequence. Recording and upload handlers recheck the current participant decision under lock. See [ADR 015](../decisions/015-meetings-and-consent.md).
 
 The leader hosts Docker services with a protected named tunnel for staging and a temporary Quick Tunnel for the separate disposable development project. Task 2.6 implements this for the API: one image runs the migration and the API, volumes persist PostgreSQL, Redis, audio and the JWT key, only the API is reachable through the tunnel, and workers are not deployed yet. [ADR 019](../decisions/019-leader-hosted-deployment.md) and [deployment guide](../development/DEPLOYMENT.md) The login flow accepts and validates local, LAN and tunnel addresses. Features describes tunnel-only remote access in its diagram and also lists local and LAN addresses in its settings. Loopback HTTP supports development health and account testing. Use authenticated HTTPS for remote access and settle LAN transport policy before rollout. Keep the JWT signing secret and provider credentials on the server. [Features pp. 8–10](../requirements/TraceMate-Features-2026-11-30.pdf#page=8)
 
-The Fastify API owns identity, role checks, meeting lifecycle, consent, upload admission, job state, review, task publication and chat access. Keep PostgreSQL as the durable source and pass references via Redis. The worker library and relay strategy for downstream processing still need an implementation decision. Task 2.5 stores original FLAC on a dedicated private volume and commits PostgreSQL receipts after file durability. [ADR 018](../decisions/018-audio-chunk-intake.md) Use the job manifest with immutable chunk references, recheck consent before publishing, and make receipts and stage writes safe to repeat.
+The Fastify API owns identity, role checks, meeting lifecycle, consent, upload admission, job state, review, task publication and chat access. PostgreSQL is the durable source and the only job queue: a worker claims a job with a lease (`FOR UPDATE SKIP LOCKED`) through a private worker API, a separate Fastify listener in the same Node process that shares the database pool and the single audio-volume owner. Workers never touch PostgreSQL, Redis or the audio volume, and no worker route exists on the public port. [ADR 030](../decisions/030-processing-jobs.md) records the decision. Job creation and the frozen inputs (Task 3.2 part 1), and the worker API, lease with a fencing token, stage checkpoints, the lease sweep and the three reruns (part 2, [contract](../api/WORKER_API.md)) and the checked audio read (part 3) are implemented and tested with a development fake worker. The audio read is a worker-only route that checks the lease, the frozen inputs, the participant's current consent and the stored digest before it sends one chunk, and it re-checks consent just before the first byte. A small window remains if a withdrawal commits after that last check ([ADR 030](../decisions/030-processing-jobs.md#the-residual-window)). No real worker has run. Task 2.5 stores original FLAC on a dedicated private volume and commits PostgreSQL receipts after file durability. [ADR 018](../decisions/018-audio-chunk-intake.md) Use the job manifest with immutable chunk references, recheck consent before publishing, and make receipts and stage writes safe to repeat.
 
 ```mermaid
 sequenceDiagram
   participant D as Participant desktop
   participant A as Fastify API
   participant L as Leader
-  participant Q as Redis
   participant W as Python workers
   participant R as Authorized reviewer
   D->>A: Join, grant consent and open a track
@@ -116,19 +121,20 @@ sequenceDiagram
   end
   L->>A: End meeting
   D->>A: Seal recording manifest and finish eligible uploads
-  L->>A: Finalize and process after complete coverage
-  A->>Q: Enqueue immutable input manifest reference
-  Q->>W: Deliver job
-  W-->>A: Persist stage progress and evidence-linked results
+  L->>A: Finalize and process (complete coverage or named omissions)
+  A->>A: Freeze inputs and create the queued job in PostgreSQL
+  W->>A: Claim the job with a lease through the worker API
+  W-->>A: Heartbeat, stage progress and checkpoints through the worker API
+  Note over W,A: A lease that expires requeues the job. A reported failure does not.
   R->>A: Review suggestions and approve qualifying tasks
   A-->>R: Return review and official task result
 ```
 
 ### Processing and evidence
 
-Prepare input after complete upload coverage. Measure server-clock offsets throughout each recording, interpolate between accepted samples reported with the manifest, preserve monotonic gap timing, and align to actual meeting start. Speech segments retain source-participant provenance. With crosstalk, a track label identifies the recording microphone. Test a safe echo-deduplication method against genuine simultaneous speech and preserve overlap. [ADRs 009–010](../decisions/README.md)
+Prepare input after complete upload coverage, or after the owner or leader names the missing or incomplete participants to leave out; the job then records partial coverage and its inputs exclude their sessions ([ADR 030](../decisions/030-processing-jobs.md#partial-finalize-task-34)). Measure server-clock offsets throughout each recording, interpolate between accepted samples reported with the manifest, preserve monotonic gap timing, and align to actual meeting start. Speech segments retain source-participant provenance. With crosstalk, a track label identifies the recording microphone. Test a safe echo-deduplication method against genuine simultaneous speech and preserve overlap. [ADRs 009–010](../decisions/README.md)
 
-The required stage flow is queue, prepare, transcribe, synchronize, extract, summarize, validate and complete. Persist checkpoints and distinguish resume from last completed stage, fresh rerun and re-analysis of an existing transcript. The Features model targets and fallback order follow below. Verify identifiers, availability, quotas and model quality on this codebase before reporting support. [Features p. 10](../requirements/TraceMate-Features-2026-11-30.pdf#page=10)
+The required stage flow is queue, prepare, transcribe, synchronize, extract, summarize, validate and complete. Checkpoints are persisted per stage (Task 3.2). A rerun is a new job over the same frozen inputs and is one of three modes: resume from the last completed stage, a fresh run, or re-analysis of an existing transcript. A fresh run is refused after a participant withdrew, so text derived before the withdrawal is kept ([ADR 030](../decisions/030-processing-jobs.md)). The Features model targets and fallback order follow below. Verify identifiers, availability, quotas and model quality on this codebase before reporting support. [Features p. 10](../requirements/TraceMate-Features-2026-11-30.pdf#page=10)
 
 | Job                          | Model and fallback order from Features                                                                                                                                                          |
 | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

@@ -149,12 +149,15 @@ describe('upload IPC', () => {
     )) as { value: Record<string, unknown> };
     expect(Object.keys(result.value).sort()).toEqual([
       'failed',
+      'lastUploadedAt',
       'meetingId',
       'participantId',
       'phase',
       'reason',
       'retryInMs',
       'saved',
+      'seal',
+      'sealReason',
       'stalled',
       'uploaded',
       'waiting',

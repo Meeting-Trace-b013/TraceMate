@@ -8,10 +8,13 @@ import type {
   Meeting,
   MeetingPage,
   MeetingParticipant,
+  MeetingParticipantPage,
+  PauseReason,
   Project,
   ProjectMemberPage,
   ProjectPage,
   ProjectRoleKey,
+  RecorderPresence,
 } from '@tracemate/contracts';
 
 /**
@@ -159,11 +162,79 @@ export function isMeetingParticipant(
     isText(value.id) &&
     isText(value.meetingId) &&
     isText(value.userId) &&
+    // Required since Task 3.8. Checked strictly only where it is shown
+    // (isListedParticipant), so joining keeps working with an older API.
+    (value.displayName === undefined || isString(value.displayName)) &&
     isTimestamp(value.joinedAt) &&
     isOneOf(consentStates, value.consentState) &&
     (value.conferenceApp === null || isConferenceApp(value.conferenceApp)) &&
     (value.recorderPresence === null || isObject(value.recorderPresence))
   );
+}
+
+export const pauseReasons = [
+  'mute_detected',
+  'mute_unavailable',
+  'manual',
+  'device_interrupted',
+  'permission_lost',
+] as const satisfies readonly PauseReason[];
+
+function isCount(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+
+/**
+ * A pause reason code: one this desktop knows, or a well-formed code a newer
+ * API may add. The panel shows an unknown one as "other reason" (Task 3.9)
+ * instead of treating the whole list as unreadable.
+ */
+function isPauseReasonCode(value: unknown): boolean {
+  return (
+    isOneOf(pauseReasons, value) ||
+    (isString(value) && /^[a-z][a-z0-9_]{0,63}$/u.test(value))
+  );
+}
+
+/** The full presence shape (ADR 028). `paused` needs a reason. */
+export function isRecorderPresence(value: unknown): value is RecorderPresence {
+  if (!isObject(value)) return false;
+  const status = value.status;
+  const reasonOk =
+    status === 'paused'
+      ? isPauseReasonCode(value.pauseReason)
+      : value.pauseReason === null || isPauseReasonCode(value.pauseReason);
+  return (
+    isOneOf(['idle', 'recording', 'paused', 'no_signal'] as const, status) &&
+    reasonOk &&
+    (value.muteMode === null ||
+      isOneOf(['default', 'strict'] as const, value.muteMode)) &&
+    isCount(value.chunksSaved) &&
+    isCount(value.chunksUploaded) &&
+    isCount(value.chunksWaiting) &&
+    isNullableTimestamp(value.lastHeartbeatAt)
+  );
+}
+
+/**
+ * A participant as the leader's live status panel needs it (Task 3.8): a
+ * display name and a fully valid presence or null.
+ */
+export function isListedParticipant(
+  value: unknown,
+): value is MeetingParticipant {
+  return (
+    isMeetingParticipant(value) &&
+    isText((value as unknown as Fields).displayName) &&
+    (value.recorderPresence === null ||
+      isRecorderPresence(value.recorderPresence))
+  );
+}
+
+export function isListedParticipantPage(
+  value: unknown,
+): value is MeetingParticipantPage {
+  return isPage(value, isListedParticipant);
 }
 
 export function isConsentRecord(value: unknown): value is ConsentRecord {
