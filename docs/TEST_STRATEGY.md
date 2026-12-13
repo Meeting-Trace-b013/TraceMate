@@ -23,15 +23,19 @@ GitHub Actions runs once for each pull request commit to `dev` or `main` and onc
 
 Pull requests to `main`, CI changes, any path the classifier does not recognise and any failure to compute the diff run every job. The manual [**CI full cross-platform**](../.github/workflows/ci-full.yml) workflow runs every job on every platform for milestones, releases and platform-sensitive work. The **TraceMate CI** aggregate fails unless Linux verification and job selection succeed and every selected job succeeds. A job may be skipped only when it was not selected. The aggregate also checks that release pull requests to `main` come from this repository's `dev`, and the small [Release source](../.github/workflows/release-source.yml) workflow repeats that check when a pull request is retargeted. Jobs have timeouts, and npm and pip downloads are cached. [Workflow](../.github/workflows/ci.yml)
 
-**Temporary policy.** The free GitHub Actions minutes are used up. The [temporary local verification policy](development/GIT_WORKFLOW.md#temporary-local-verification-while-hosted-ci-is-unavailable) turns the table above into local checks on the latest PR commit. The baseline is always required. PostgreSQL, deployment and worker checks follow the selection. Platform-sensitive desktop changes need Windows and macOS. Renderer-only desktop changes need Electron checks on one platform, with the other deferred. The workflows are unchanged.
+**Temporary policy.** Use the [local verification requirements](development/GIT_WORKFLOW.md#temporary-local-verification-while-hosted-ci-is-unavailable) while hosted CI is unavailable.
 
 The classifier, the aggregate rules and the workflow structure have Vitest coverage in [`scripts/ci`](../scripts/ci/). To preview the selection locally, run `git diff --name-only origin/dev...HEAD | node scripts/ci/changed-areas.mjs`.
 
-Keep deterministic JavaScript and TypeScript tests in their workspace with names such as `*.test.ts`, `*.spec.ts` or `*.test.tsx`. The root `npm test` uses Vitest's workspace-wide default discovery. Verify a new test with `npm exec -- vitest list --filesOnly` and run the root suite before pushing. If a new component needs a different runner or a service-dependent suite, introduce a reproducible test command and wire it into an appropriate GitHub Actions job in the same PR. [Vitest discovery defaults](https://vitest.dev/config/include)
+Keep deterministic JavaScript and TypeScript tests in their workspace with names such as `*.test.ts`, `*.spec.ts` or `*.test.tsx`. The root `npm test` uses Vitest's workspace-wide default discovery. Confirm discovery with a scoped Vitest run for the changed test files. Follow the [execution modes](development/GIT_WORKFLOW.md#execution-modes) for when to run the full suite. If a new component needs a different runner or a service-dependent suite, introduce a reproducible test command and wire it into an appropriate GitHub Actions job in the same PR. [Vitest discovery defaults](https://vitest.dev/config/include)
 
-CI validates the commands and assertions registered in the workflow. Task authors and active coding agents maintain coverage, documentation, acceptance evidence and CI setup. Reviewers can check that a diff and its evidence cover the intended behavior. The [Definition of done](../CONTRIBUTING.md#definition-of-done) covers those responsibilities.
+CI validates the commands and assertions registered in the workflow. Task authors and active coding agents maintain coverage, documentation, acceptance evidence and CI setup. Reviewers can check that a diff and its evidence cover the intended behavior. The [Definition of done](development/GIT_WORKFLOW.md#definition-of-done) covers those responsibilities.
 
 The [checklist sync tests](../scripts/checklist/sync.test.mjs) exercise merged PR matching, signed delivery and protected cell updates with fakes in the root Vitest suite. Follow the [live verification steps](development/GIT_WORKFLOW.md#verify-and-recover) after configuring both services.
+
+### Deferred verification for the agent workflow update
+
+Run the PR's hosted **TraceMate CI** on GitHub when free Actions minutes are available again. Follow [Restore hosted CI](development/GIT_WORKFLOW.md#restore-hosted-ci) to record the result.
 
 ## Extending verification as components land
 
@@ -3420,7 +3424,18 @@ Prerequisites: the local API and PostgreSQL (`npm run infra:up`, `npm run db:mig
 
 ### Local verification
 
-LOCAL_VERIFICATION_PLACEHOLDER
+Run on 2026-12-13 on Windows 11 Home 10.0.26200 x64 with Node 24.11.1, npm 11.6.2 and Docker 29.1.2, in a clean detached worktree of `2455186`. The classifier gave `database=true deployment=true platforms=true worker=false full=false`. The desktop tier is **platform-sensitive**, because the change touches the Electron main process, the recorder and its journal.
+
+- **Passed:** `npm ci`, `npm run lint`, `npm run format:check`, `npm run typecheck`, `npm run build`, and `npm test` (100 files, 1,839 passed, 3 skipped). `npm run test:package -w @tracemate/desktop`, whose check now expects journal v7 and an empty `recording_clock_samples` table, passed on Windows x64.
+- **Passed:** `npm run test:db` on Linux (Node 24.23.0 in `node:24-bookworm` with FFmpeg, from `git archive` of the commit, with a fresh `postgres:17-alpine`): 9 files, all 242 tests. That includes `clock.integration.ts` (4). An earlier run failed once, when the skewed-clock test sampled its start 20 ms after the consent grant. Admission needs `startedAt − clockUncertaintyMs` at or after the grant, so the test now waits 500 ms, as a laptop does between consent and capture. The product code did not change.
+- **Passed in the acceptance runner** (`scripts\acceptance\run-windows.ps1`, report revision `2455186`, clean): the prerequisites (except Python), the npm gates, the package smoke, the API container, the health, account and authorization smoke, the log redaction check, and the restart, Redis outage, PostgreSQL outage, graceful stop and bad URL checks.
+- **Failed, not caused by this change:** the runner's `npm run test:db` on Windows (25 failed, 195 passed, 22 skipped). The recordings and clock suites need the POSIX private audio directory. One worker API test expects the Unix kill code 137, and Windows reports 3221226505. The Linux run above covers all three.
+- **Failed once, then passed 4 of 4:** the runner's Electron UI and synthetic capture check stopped 6.4 s in with `Runtime.evaluate failed`, during sign-in, before the microphone starts (the clock sampler starts with the microphone). The same smoke on the same commit, against a fresh acceptance server, then passed four times in a row, each with a decoded synthetic capture. The cause of the first failure was not captured.
+- **Skipped:** the worker suites (`worker=false`; Python 3.12 is not installed here) and the encrypted backup smoke (needs POSIX permissions).
+- **Blocked:** every macOS check (`npm test`, `npm run build`, the package check, the Electron UI and synthetic capture check). No Mac was available.
+- **Deferred:** hosted CI (GitHub Actions has been blocked by billing since 2026-12-08), to run when it returns. The manual steps above and the two-laptop cue test (Task 3.18), as listed under Results.
+
+The PR's **Local verification** comment repeats these checks on the final commit, which adds only the merge of `dev` (documents) and this record.
 
 ## Accepting the notice again (Task 3.22)
 

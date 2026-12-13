@@ -19,6 +19,6 @@ The stage owns the shared behavior:
 
 ## Consequences
 
-The prototype's measured approach carries over unchanged, and Tasks 2.17 and 2.18 can compare engines and language modes with the same stage. Duplicate pickup across laptops needs several tracks and remains with Task 3.14. Reading chunks from storage, the job claim (PostgreSQL through the worker API, [ADR 030](030-processing-jobs.md)), and persisting checkpoints belong to the processing coordinator (Task 3.2) and pipeline integration (Task 3.11). Real model quality, Groq quotas and local model performance are unverified until the benchmark runs on consented recordings.
+The prototype's measured approach carries over unchanged, and Tasks 2.17 and 2.18 can compare engines and language modes with the same stage. Duplicate pickup across laptops needs several tracks and remains with Task 3.14. Reading chunks from storage, the job claim (PostgreSQL through the worker API, [ADR 030](030-processing-jobs.md)), and persisting checkpoints belong to the processing coordinator (Task 3.2) and pipeline integration (Task 3.11). Real model quality, Groq quotas and local model performance are unverified until the benchmark runs on consented recordings. Task 2.18 measured the language modes and vocabulary hints on one read recording and proposes auto with a vocabulary list for mixed meetings in [ADR 031](031-speech-language-approach.md).
 
 [Speech worker](../../services/speech-worker/README.md)

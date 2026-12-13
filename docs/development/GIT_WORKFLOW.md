@@ -11,25 +11,70 @@
 | `docs/*`    | Documentation changes, for example `docs/meeting-consent`                                       |
 | `chore/*`   | Tooling and repository maintenance, for example `chore/ci-cache`                                |
 
-Use lowercase, hyphen-separated names and include a task ID when available. Keep direct pushes to `main` and `dev` limited to the initial creation of confirmed missing branches during repository setup.
+Use lowercase, hyphen-separated names and include a task ID when available. Keep direct pushes to `main` and `dev` limited to the initial creation of confirmed missing branches during repository setup. Keep the Actions spending limit at $0 in every mode.
+
+## Execution modes
+
+Select a mode explicitly in the task request, for example `VERIFY PR #42`. Use **IMPLEMENT** by default when no mode is specified. Run multiple modes when the task explicitly requests their combined outcomes. Otherwise, stop at the selected mode's handoff. The modes divide work within the same PR and share the [definition of done](#definition-of-done).
+
+Use the task, changed paths, existing PR handoff and recorded evidence to scope work. Search by path, heading or identifier and read matching sections of large references. Avoid whole-repository discovery, repeated investigation and unrelated skill loading. Keep command output to status and short summaries. Save detailed logs outside Git and inspect them when needed. Expand scope only for a concrete dependency or correctness reason and record it briefly.
+
+### IMPLEMENT (default)
+
+- Read the task-relevant contracts, source and tests. Implement the requested scope. Add or update targeted automated tests for changed behavior and regressions, run them, and run scoped static checks. For a documentation-only change, validate the changed Markdown and links.
+- Follow the [branch and PR steps](#develop-and-open-a-pull-request) to commit, push and open or update a draft PR to `dev`. The draft can carry pending verification and documentation. List affected docs and traceability, outstanding checks and blockers, and the checks already run with the commit and results. Report the branch, commit and PR link, then stop.
+
+### VERIFY
+
+- Start from the latest PR commit and its handoff. Review the changes against the acceptance criteria through their normal entry points and run the [baseline](#baseline-checks) and applicable integration, regression and platform checks. Follow the [temporary local policy](#temporary-local-verification-while-hosted-ci-is-unavailable) while it applies.
+- Reuse passing evidence only when it covers the exact current commit, required check, environment and scope under the applicable policy. Rerun missing, failed or stale checks. Fix task-related regressions on the task branch and verify the resulting commit.
+- Record actual results, skipped checks and reasons, permitted deferrals, and blockers in the PR. For manual checks, include the environment, prerequisites, steps, expected result and observed result. Hand off any remaining items.
+
+### FINALIZE
+
+- Update directly affected documentation and traceability under the [documentation workflow](../DOCUMENTATION.md#maintaining-affected-documents). Update thesis content when academically relevant. Explain briefly in the PR when no affected product documentation needs updating.
+- Complete outstanding mandatory checks and refresh any evidence invalidated by the final commit. Update the PR with the final results and links. Mark it ready for manual review when the [definition of done](#definition-of-done) is satisfied. Keep blockers visible while required work remains open.
+
+## Definition of done
+
+Before a PR is ready for review and merge, meet the acceptance criteria and complete applicable checks and directly affected documentation in that PR. Only the deferrals explicitly permitted by the current verification policy may remain. [Review and merge rules](#handle-conflicts-and-reviews)
+
+- Add automated coverage for new behavior and regressions. Update tests when behavior changes. Revise or remove assertions only for intentionally retired behavior and record the reason. Maintain contract, integration and end-to-end coverage as applicable. Never weaken tests, disable checks to hide failures, or fabricate evidence. [Test strategy](../TEST_STRATEGY.md)
+- Keep test discovery, commands, lockfiles and CI coverage aligned when dependencies, runtimes, services, tests or builds change. Use controlled fixtures and fakes for routine checks. Apply the [temporary zero-cost policy](#what-stays-the-same) while hosted CI is unavailable.
+- Keep affected contracts, shared types, schemas, migrations and deployment instructions current. Keep requirement status and traceability tied to actual evidence. [Documentation workflow](../DOCUMENTATION.md)
+- Use the [baseline](#baseline-checks) and applicable scope checks. When hosted CI is available, verify required checks for the latest PR commit. Run the manual **CI full cross-platform** workflow for milestones, releases and platform-sensitive work. Verify microphone capture, Smart Mute, native or OS integrations and packaging on both Windows and macOS, including relevant manual or hardware checks. Record the OS versions, devices and results. For visible desktop changes, include [Electron visual evidence](../design/VISUAL_VERIFICATION.md). During the quota outage, the [temporary local policy](#temporary-local-verification-while-hosted-ci-is-unavailable) governs check selection, evidence and permitted deferrals.
+
+### Baseline checks
+
+Run these from the repository root. Complete the baseline and applicable local checks before opening a PR for review or moving a draft to ready. A draft may be pushed after scoped implementation checks pass.
+
+```sh
+npm ci
+npm run lint
+npm run format:check
+npm run typecheck
+npm test
+npm run build
+```
+
+Run `npm run test:db` against disposable PostgreSQL for API, authentication, database, contract or shared package changes. For worker changes, run `ruff check .`, `ruff format --check .` and `python -m pytest` in each affected worker. Use the [test strategy's job selection](../TEST_STRATEGY.md#continuous-verification) and task-specific sections to identify additional checks.
 
 ## Develop and open a pull request
 
-1. Check `git status --short --branch` and run `git fetch --prune origin`. Preserve any teammate changes. If unrelated edits prevent a safe branch switch, use a separate Git worktree or coordinate with the owner of the changes.
-2. Create the task branch from the latest integration branch, for example `git switch -c feature/tm-002-api-contracts origin/dev`. Resume an existing task branch when one already exists.
-3. Implement the task and meet the [Definition of done](../../CONTRIBUTING.md#definition-of-done). Update the affected tests, CI, contracts and docs. Run the applicable checks and verify the acceptance criteria.
-4. Review the diff and stage only task files. Check `git diff --cached --check` and `git diff --cached` for unrelated changes, generated files, and credentials before committing.
-5. Use Conventional Commits, such as `feat(api): define meeting contracts (TM-002)` or `docs(architecture): describe participant capture (TM-003)`. Keep independently reviewable changes in separate commits.
-6. Push with `git push -u origin <task-branch>`. Open or update the pull request targeting `dev`, using `gh pr create --base dev --head <task-branch>` for a new pull request. Include the task ID, changes, and exact verification results. Record the commit hash, pushed branch, and pull request URL.
-7. Check GitHub Actions for the latest PR commit, for example with `gh pr checks --watch`. CI runs once per pull request commit and skips jobs the change does not need, so run the local checks before pushing. Run the manual **CI full cross-platform** workflow from the Actions tab for milestones, releases and platform-sensitive work. Inspect failed job steps and distinguish changes that need a fix from runner failures. Fix regressions on the same branch and validate the new commit. Rerun a transient failure on GitHub and confirm its result. Report local, CI and manual evidence separately.
+1. Check `git status --short --branch` and run `git fetch --prune origin`. Preserve teammate changes. Use a separate worktree if unrelated edits prevent a safe branch switch.
+2. Start the task branch from the latest `origin/dev`, for example `git switch -c feature/tm-002-api-contracts origin/dev`. Resume the existing task branch if there is one.
+3. Review the diff and stage only task files. Check `git diff --cached --check` and the staged diff for unrelated changes, generated files, local environment files and credentials.
+4. Use Conventional Commits, such as `feat(api): define meeting contracts (TM-002)`. Keep independently reviewable changes in separate commits.
+5. Push with `git push -u origin <task-branch>`. Open or update the PR against `dev` using the [PR template](../../.github/PULL_REQUEST_TEMPLATE.md). For IMPLEMENT, use `gh pr create --draft --base dev --head <task-branch>` for a new PR.
+6. When verifying hosted CI, inspect checks for the latest PR commit, for example with `gh pr checks --watch`. Diagnose failures, rerun transient failures on GitHub and confirm the results.
 
-If a check stays blocked, preserve work on the task branch and report the blocker and any unverified behavior. Report authentication, push, and pull request errors verbatim with any credentials redacted.
+If blocked, preserve work on the task branch and report the blocker and unverified scope. Report authentication, push and PR errors with credentials redacted.
 
 ## Handle conflicts and reviews
 
 From the task branch, fetch and merge the latest integration changes with `git fetch --prune origin` and `git merge origin/dev`. Resolve the conflicts in context. Stage the resolved files, run the checks again, and finish the merge with `git commit`. If the resolution is unclear, use `git merge --abort` and coordinate with the other contributor. Preserve published history and use a regular push.
 
-Authorized maintainers merge pull requests manually. Resolve any open review conversations first and verify that **TraceMate CI** and any other required CI checks pass for the current changes. While hosted CI is unavailable, the [temporary local verification policy](#temporary-local-verification-while-hosted-ci-is-unavailable) replaces this check. Preserve the source branch and its history. Never force-push or merge changes with failing checks.
+Authorized maintainers merge pull requests manually. Confirm the [definition of done](#definition-of-done), resolve any open review conversations and verify that **TraceMate CI** and any other required CI checks pass for the current changes. While hosted CI is unavailable, the [temporary local verification policy](#temporary-local-verification-while-hosted-ci-is-unavailable) replaces this check. Preserve the source branch and its history. Never force-push or merge changes with failing checks.
 
 - **`dev`.** Teammate approval is encouraged and optional once required CI passes.
 - **`main`.** Open a milestone promotion pull request from this repository's `dev`. Require at least one teammate with write access to approve the current changes and require successful CI. Use a merge commit to preserve release ancestry.
@@ -48,7 +93,7 @@ The organization's free GitHub Actions minutes are used up, so **TraceMate CI** 
 ### What stays the same
 
 - Keep `.github/workflows/` and `scripts/ci/` as they are. Do not delete, disable, rename or weaken a workflow, job or step to work around the quota. A change to a CI definition should wait for hosted CI unless it is urgent.
-- Keep the Actions spending limit at $0. Do not add a payment method for Actions, use larger runners or start the **CI full cross-platform** workflow while the quota is exhausted.
+- Do not add a payment method for Actions, use larger runners or start the **CI full cross-platform** workflow while the quota is exhausted.
 - A missing, queued, cancelled or billing-failed GitHub Actions check never counts as passed.
 
 ### Decide the scope
@@ -73,7 +118,7 @@ For desktop changes (`platforms=true`), classify the change into one of the thre
 
 | Scope                                   | Required before merging                                                                                                                                                                                                                                                                                            |
 | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Every pull request                      | The baseline on one platform: `npm ci`, `npm run lint`, `npm run format:check`, `npm run typecheck`, `npm test` and `npm run build`                                                                                                                                                                                |
+| Every pull request                      | The [baseline](#baseline-checks) on one platform                                                                                                                                                                                                                                                                   |
 | `database=true`                         | `npm run test:db` against disposable PostgreSQL and Redis on macOS or Linux, using a separate Compose project and never your development database. On Windows, `recordings.integration.ts` cannot run (see [Recorder presence](../TEST_STRATEGY.md#recorder-presence-task-33)).                                    |
 | `deployment=true`                       | The deployment and recovery checks, through the [acceptance runner](TWO_LAPTOP_ACCEPTANCE.md#local-automated-runs) or by following the `deployment` job in [`ci.yml`](../../.github/workflows/ci.yml)                                                                                                              |
 | `worker=true`                           | In each changed worker under `services/`: `ruff check .`, `ruff format --check .`, `python -m pytest` and the scoring commands from `ci.yml`                                                                                                                                                                       |
