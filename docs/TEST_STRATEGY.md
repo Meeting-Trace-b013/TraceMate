@@ -80,7 +80,7 @@ For visible renderer changes, compare before and after screenshots from the runn
 
 ### FE-01.1 regression checks
 
-The root Vitest suite mounts the real desktop app with fake IPC and exercises revocation followed by sign-in to a second account, explicit sign-out with live status open, and late replies from a closed session. Component tests check that both consent choices use equivalent, keyboard-operable controls. The [Electron acceptance smoke](../scripts/acceptance/electron-smoke.mjs) asserts that the long project name fits emulated 360 px and 180 px content viewports. For native Electron verification, compare the two decisions at the default window and follow the keyboard order through notice, app choice and the decisions. Open a project from a list containing a valid 97-character unbroken name at the 360 × 440 window minimum and repeat at 200% zoom. The document must fit the viewport width. [Results and scope](design/FE-01-AUDIT.md#fe-011--fix-verification)
+The root Vitest suite mounts the real desktop app with fake IPC and exercises revocation followed by sign-in to a second account, explicit sign-out with live status open, and late replies from a closed session. Component tests check that both consent choices use equivalent, keyboard-operable controls. The [Electron acceptance smoke](../scripts/acceptance/electron-smoke.mjs) asserts that the long project name fits emulated 360 px and 180 px content viewports. For native Electron verification, compare the two decisions at the default window and follow the keyboard order through app choice, **Join meeting**, notice and the decisions (FE-06 split joining from the decision). Open a project from a list containing a valid 97-character unbroken name at the 360 × 440 window minimum and repeat at 200% zoom. The document must fit the viewport width. [Results and scope](design/FE-01-AUDIT.md#fe-011--fix-verification)
 
 ### FE-02 design foundations
 
@@ -109,6 +109,36 @@ Run the built Electron app with an isolated profile against a disposable Fastify
 
 Record the baseline, package, Electron synthetic capture and visual evidence for each applicable platform under the [temporary local verification policy](development/GIT_WORKFLOW.md#temporary-local-verification-while-hosted-ci-is-unavailable). [FE-05 record](design/FE-05-PROJECTS-MEMBERS.md)
 
+### FE-06 meetings and consent
+
+The [meeting-room tests](../apps/desktop/tests/meeting-room.test.tsx) mount the real app over a stateful fake API whose meeting state only moves forward, as ADR 015 requires. They cover:
+
+- list ordering and long Arabic titles;
+- **New meeting**, Start, End and Live status for Owner, Leader, Reviewer and Member, with role-aware empty and scheduled copy;
+- schedule validation, one request per submission, and key reuse on retry or a new key for a changed meeting;
+- Start and End confirmation with initial focus, a single send, a retry after failure and focus return;
+- a conflict after someone else moved the meeting;
+- join before consent for all four roles, then decline, review, agree and withdraw, with focus after each step;
+- a failed withdrawal that keeps the recorder hidden and retries with the same key;
+- a changed notice, and a decision made during an older read;
+- a recorder that stays mounted through refresh and its failure;
+- a meeting that ends while the member chooses an app, and an authorization-lost event;
+- first-load retry, the unavailable state, and the ended-meeting copy regression from FE-03 PR #57.
+
+The [consent component tests](../apps/desktop/tests/consent-choice.test.tsx) check the notice region, the equal decisions and the state-aware summaries. The [field tests](../apps/desktop/tests/meeting-fields.test.ts) cover title rules, local-to-UTC conversion, impossible dates and the forward-only merge. The [IPC tests](../apps/desktop/tests/account-ipc.test.ts) and [main-process tests](../apps/desktop/tests/account-service.test.ts) cover argument validation, the PATCH and Idempotency-Key requests, response validation, the transition conflict message and attendance that belongs to another account.
+
+Run the built Electron app with an isolated profile against a disposable Fastify and PostgreSQL stack. Seed a project with each role, an ended, two live and two scheduled meetings, one long Arabic-first title and one unbroken English title.
+
+1. As owner at 900 × 640, check the order (live, then scheduled soonest, then ended) and the state line of each row. Select **New meeting**, submit an empty title, then schedule a mixed Arabic and English title. One `POST` carries an Idempotency-Key, and the row appears with **Meeting scheduled.**
+2. Open a scheduled meeting. Select **Start meeting** and confirm focus on the dialog's **Start meeting**. Press Escape. Inject a failure on `PATCH /meetings/{id}`, confirm, and see the error with the dialog still open. Remove the failure and confirm again. Focus returns to the title and the Join step appears.
+3. Open a live meeting. No recording decision is offered before joining. Submit **Join meeting** without an app. Focus moves to the first app, and arrow keys change the app. Join with an app. Focus moves to **Recording consent**, and the notice region scrolls with the keyboard. At 360 × 440 and at 200% zoom, scroll to the decisions and check that both are inside the window.
+4. Decline, use **Review recording consent**, then agree. **Local recording** appears with **Enable microphone**. Enable the fake microphone, then select **End meeting**. The dialog focuses **Keep meeting live**. Confirm. The recorder unmounts and the page says the microphone is off, with no instruction to enable it.
+5. Open the ended meeting you never joined, then fail a meeting read (503 and 404). Check **Try again** and **This meeting is unavailable** with **Back to meetings**.
+6. Sign in as member, leader and reviewer. Only the leader sees **New meeting** and **End meeting**. The member sees the waiting copy on a scheduled meeting. Repeat a join at 360 × 440 on the long Arabic title.
+7. Run a screen-reader pass of the steps, notice region and dialogs when available.
+
+FE-06 changes Electron main, preload and the bridge, so it is platform-sensitive. Record the baseline, package, acceptance runner and visual evidence for macOS and Windows under the [temporary local verification policy](development/GIT_WORKFLOW.md#temporary-local-verification-while-hosted-ci-is-unavailable). Windows cannot be deferred in this tier. [FE-06 record](design/FE-06-MEETINGS-CONSENT.md)
+
 ## Desktop sign-in and join manual check
 
 Routine CI exercises the desktop account service, IPC checks and screens with a scripted API. Run this check against a real local API before reporting the Electron flow as verified. Record the OS version, TraceMate revision and date. Prerequisites: `npm run infra:up`, `npm run db:migrate` and a graphical desktop session.
@@ -118,8 +148,8 @@ Routine CI exercises the desktop account service, IPC checks and screens with a 
 3. The project list is empty and says so. Create a project. It appears with the **Owner** role.
 4. Select **Sign out**, then sign in with a wrong password. The form reads **The email or password is incorrect.** Sign in with the right password.
 5. With a second account, create a project, add the first account as a member and schedule three meetings through the API. Start one, and start and end another. Select the project in the desktop. The list shows one **Scheduled**, one **Live** and one **Ended** meeting, and only the live meeting has **Join**.
-6. Select **Join**. The screen shows the notice text and version, the five meeting apps with none selected, and no microphone controls. Both buttons stay disabled until an app is chosen. Choose an app and select **Decline and join without recording**. The screen confirms that you joined without recording. The attendance list read by the leader shows the decision and app.
-7. Join again. The screen shows the existing decision and does not ask again.
+6. Select **Join**. The meeting room lists three steps: **Join**, **Recording consent** and **Local recording**. Join lists the five meeting apps with none selected. No consent choice and no microphone controls are shown yet. **Join meeting** without an app asks you to choose one. Choose an app and select **Join meeting**. Join shows the time and app, and Recording consent shows the notice text and version with **Agree to recording** and **Decline recording**. Select **Decline recording**. The step confirms that TraceMate will not use your microphone. The attendance list read by the leader shows the decision and app.
+7. Open the meeting again. The screen shows the existing decision and does not ask again.
 8. With a third account that is not a member, confirm the project is absent from its list.
 9. Close and reopen the app. On Windows and macOS you stay signed in. On Linux without a secret service, you sign in again.
 10. Reset the first account's password with `npm run auth:reset-password`. The next action in the desktop returns to sign-in with **Your session has ended. Sign in again.**
@@ -129,7 +159,7 @@ Expected result: no step opens the microphone or shows a camera or screen prompt
 
 ## Microphone picker manual check
 
-Join a live meeting, choose **Agree and join**, and select **Enable microphone** before step 1.
+Join a live meeting with **Join meeting**, choose **Agree to recording**, and select **Enable microphone** before step 1.
 
 Routine CI exercises the microphone picker with fake devices, Web Audio and permission requests. Run this check on a real laptop for each OS before reporting hardware behavior as verified. Record the OS version, TraceMate revision, devices and date. Prerequisites: a built-in microphone and a removable USB or Bluetooth headset. On macOS, reset the consent first with `tccutil reset Microphone com.github.Electron` for development runs.
 
@@ -160,8 +190,8 @@ Task 2.9 covers the recorder core with fakes in `npm test`. No test opens a real
 Run this on a real laptop for each OS before reporting capture as verified. Record the OS version, TraceMate revision, devices and date. Prerequisites: a local API with a live meeting, as in the [sign-in and join check](#desktop-sign-in-and-join-manual-check), a built-in microphone, a removable USB or Bluetooth headset, and FFmpeg for inspection. Use the `relative_path` in the SQLite journal to find the chunks. The [storage layout](architecture/DATABASE_DESIGN.md#local-sqlite-journal) describes the paths. The default development profile is `%APPDATA%\@tracemate\desktop` on Windows and `~/Library/Application Support/@tracemate/desktop` on macOS.
 
 1. Open the join screen of a live meeting. Before a decision, no picker or recorder is shown and the OS microphone indicator stays off.
-2. With a second account, choose an app and select **Decline and join without recording**. No picker or recorder appears and no session folder is created.
-3. With the first account, select **Agree and join**. The current consent appears with **Enable microphone**. Select it and confirm the picker appears before Start is enabled.
+2. With a second account, choose an app, select **Join meeting**, then **Decline recording**. No picker or recorder appears and no session folder is created.
+3. With the first account, choose an app, select **Join meeting**, then **Agree to recording**. Local recording appears with **Enable microphone**. Select it and confirm the picker appears before Start is enabled.
 4. Select **Start recording**. The status reads **Recording**, the OS microphone indicator turns on, the device list is locked and the timer counts. After about 10 seconds the panel reads **1 chunk saved on this computer.**
 5. Speak for about 30 seconds and include a distinctive marker word. Select **Stop recording**. The status reads **Recording stopped** and the count includes the shorter final chunk. The OS indicator turns off.
 6. Open the session folder. It holds `000000.flac`, `000001.flac` and so on, and no `.partial` file. For each file, `ffprobe -v error -show_entries stream=codec_name,sample_rate,channels -of csv=p=0 <file>` prints `flac,16000,1` and `ffmpeg -v error -err_detect crccheck+explode -i <file> -f null -` prints nothing. Join the chunks and listen. The marker is present and the boundaries have no gap or click.
@@ -983,7 +1013,7 @@ Written for Windows PowerShell 5.1, and the API steps (2 to 5) ran as written on
    Start-Process .\node_modules\electron\dist\electron.exe -NoNewWindow -ArgumentList '.\apps\desktop', ('"--user-data-dir={0}"' -f $profile)
    ```
 
-   In the app, sign in with the member email and password printed above, open **Presence check**, select **Join** on **Desktop presence**, choose an app, select **Agree and join**, select **Enable microphone**, choose your microphone and select **Start recording**. Watch window 2 after each action:
+   In the app, sign in with the member email and password printed above, open **Presence check**, select **Join** on **Desktop presence**, choose an app, select **Join meeting** and **Agree to recording**, select **Enable microphone**, choose your microphone and select **Start recording**. Watch window 2 after each action:
 
    | Action in the desktop                                                      | Expect in the watcher (within about 5 s, usually at once)                                        |
    | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
@@ -3166,7 +3196,7 @@ Run every block in one PowerShell 5.1 window opened in the repository root. You 
    "password: $Password"
    ```
 
-   In the app: sign in with that email and password, open **Project A**, choose **Join** on **Meeting A**, pick **Teams**, choose **Agree and join**, then **Enable microphone**, then **Start recording**. Speak for about 10 seconds and choose **Stop recording**. Wait for **All uploaded** in the Upload panel.
+   In the app: sign in with that email and password, open **Project A**, choose **Join** on **Meeting A**, pick **Teams**, choose **Join meeting** and **Agree to recording**, then **Enable microphone**, then **Start recording**. Speak for about 10 seconds and choose **Stop recording**. Wait for **All uploaded** in the Upload panel.
 
    **Expect:** **Saved** and **Uploaded** show the same number (5 in the run shown) and **Not uploaded** is 0. Below them: **Waiting to close**, "TraceMate closes this recording after the meeting ends, so it can be processed."
 
@@ -3224,7 +3254,7 @@ Run every block in one PowerShell 5.1 window opened in the repository root. You 
    StartApp
    ```
 
-   In the app (you stay signed in): open **Project B**, **Join** **Meeting B**, pick **Teams**, **Agree and join**, **Enable microphone**, **Start recording** and speak for about 10 seconds. **Do not stop.** Kill the app from PowerShell while it records:
+   In the app (you stay signed in): open **Project B**, **Join** **Meeting B**, pick **Teams**, **Join meeting**, **Agree to recording**, **Enable microphone**, **Start recording** and speak for about 10 seconds. **Do not stop.** Kill the app from PowerShell while it records:
 
    ```powershell
    taskkill /PID $App.Id /T /F | Out-Null
