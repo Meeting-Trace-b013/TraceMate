@@ -2,8 +2,13 @@ import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
 import { migrateRecordingDatabase } from '../src/main/recorder/recording-database';
 
+/** Takes a fully migrated test database back to its schema v6 shape. */
+const dropV7 = `
+  DROP TABLE recording_clock_samples;
+  ALTER TABLE recording_sessions DROP COLUMN clock_source;`;
+
 /** Takes a fully migrated test database back to its schema v4 shape. */
-const dropV5 = `
+const dropV5 = `${dropV7}
   DROP TABLE upload_manifests;
   DROP TABLE upload_chunks;
   DROP TABLE upload_sessions;
@@ -16,7 +21,7 @@ describe('recording database migrations', () => {
     using db = new DatabaseSync(':memory:');
     migrateRecordingDatabase(db);
     expect(db.prepare('PRAGMA user_version').get()).toEqual({
-      user_version: 6,
+      user_version: 7,
     });
     expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
     expect(db.prepare('PRAGMA foreign_keys').get()).toEqual({
@@ -33,7 +38,7 @@ describe('recording database migrations', () => {
 
     migrateRecordingDatabase(db);
     expect(db.prepare('PRAGMA user_version').get()).toEqual({
-      user_version: 6,
+      user_version: 7,
     });
   });
 
@@ -97,11 +102,12 @@ describe('recording database migrations', () => {
     migrateRecordingDatabase(db);
 
     expect(db.prepare('PRAGMA user_version').get()).toEqual({
-      user_version: 6,
+      user_version: 7,
     });
-    // Schema v5 adds one nullable column. Every existing value is unchanged.
+    // Schemas v5 and v7 each add one nullable column. Every existing value
+    // is unchanged.
     expect(db.prepare('SELECT * FROM recording_sessions').all()).toEqual(
-      sessions.map((row) => ({ ...row, mute_mode: null })),
+      sessions.map((row) => ({ ...row, mute_mode: null, clock_source: null })),
     );
     expect(db.prepare('SELECT * FROM recording_events').all()).toEqual(events);
     expect(db.prepare('SELECT * FROM recording_overrides').all()).toEqual([]);

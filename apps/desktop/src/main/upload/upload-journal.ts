@@ -14,7 +14,7 @@ import type { MuteMode } from '@tracemate/contracts';
 import { sha256 } from '../recorder/chunk-store';
 import { recordingTransaction } from '../recorder/recording-database';
 import type { UploadReason, UploadSealState } from '../../upload';
-import { buildManifest } from './manifest';
+import { buildManifest, type ManifestClockSample } from './manifest';
 
 export interface UploadScope {
   readonly apiOrigin: string;
@@ -775,11 +775,31 @@ export function createUploadJournal(
             .all(...owner)
             .map((row) => text(row.session_id)),
         );
+        const clockSamples = new Map<string, ManifestClockSample[]>();
+        for (const row of db
+          .prepare(
+            `SELECT k.session_id, k.offset_ms, k.server_time, k.uncertainty_ms
+             FROM recording_clock_samples k
+             JOIN recording_sessions s ON s.id = k.session_id
+             WHERE s.api_origin = ? AND s.account_id = ? AND s.participant_id = ?
+             ORDER BY k.session_id, k.offset_ms`,
+          )
+          .all(...owner)) {
+          const id = text(row.session_id);
+          const list = clockSamples.get(id) ?? [];
+          list.push({
+            offsetMs: Number(row.offset_ms),
+            serverTime: text(row.server_time),
+            uncertaintyMs: Number(row.uncertainty_ms),
+          });
+          clockSamples.set(id, list);
+        }
         const result = buildManifest({
           apiStartedAt: session!.startedAt,
           sessions,
           chunks,
           openPauses,
+          clockSamples,
         });
         if (!result.ok) return 'invalid';
         db.prepare(

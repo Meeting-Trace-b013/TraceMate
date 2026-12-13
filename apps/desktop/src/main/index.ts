@@ -3,6 +3,7 @@ import {
   BrowserWindow,
   clipboard,
   ipcMain,
+  powerMonitor,
   safeStorage,
   session,
   shell,
@@ -33,6 +34,7 @@ import {
 } from './account-ipc';
 import { createAccountService } from './account-service';
 import { createApiTransport } from './api-client';
+import { createClockSync, type ClockLogEvent } from './clock/clock-sync';
 import { checkBackendHealth, resolveApiOrigin } from './backend-health';
 import { createMicrophoneAccess } from './microphone-access';
 import {
@@ -191,6 +193,15 @@ function logPresence(event: PresenceLogEvent): void {
   }
 }
 
+/** Clock logs carry reasons, outcome classes and rounded numbers only. */
+function logClockSync(event: ClockLogEvent): void {
+  if (event.event === 'failed' || event.event === 'outlier') {
+    console.warn('[clock-sync]', JSON.stringify(event));
+  } else {
+    console.info('[clock-sync]', JSON.stringify(event));
+  }
+}
+
 /** Live status logs carry outcome classes and status codes only. */
 function logLiveStatus(event: LiveStatusLogEvent): void {
   if (event.event === 'failed') {
@@ -257,6 +268,16 @@ async function launch(): Promise<void> {
     transport: apiTransport,
     vault,
   });
+  // Clock alignment with the server (Task 3.7, ADR 010). It samples while a
+  // microphone lease or a recording is active, so every place below that
+  // ends presence reporting also ends sampling.
+  const clockSync = createClockSync({
+    transport: apiTransport,
+    token: async () =>
+      (await signedInAccounts.getUploadAccount())?.accessToken ?? null,
+    log: logClockSync,
+  });
+  powerMonitor.on('resume', () => clockSync.systemResumed());
 
   const broadcast = createRendererBroadcaster(
     () => BrowserWindow.getAllWindows().map((window) => window.webContents),
@@ -268,6 +289,7 @@ async function launch(): Promise<void> {
     (message) => {
       broadcast(microphoneAuthorizationLostChannel, message);
       presence.stop();
+      clockSync.deactivate();
       void recorder.stop('authorization-lost');
     },
     undefined,
@@ -387,6 +409,7 @@ async function launch(): Promise<void> {
       () => BrowserWindow.getAllWindows().map((window) => window.webContents),
       rendererUrl,
     ),
+    clock: clockSync,
   });
 
   // The upload queue (Task 3.6, ADR 027). It reads saved chunks from the
@@ -405,6 +428,7 @@ async function launch(): Promise<void> {
     },
     transport: apiTransport,
     fallbackMuteMode: muteMode === 'strict' ? 'strict' : 'default',
+    clockPending: (sessionId) => recorder.clockPending(sessionId),
     onStatus: (status) => broadcast(uploadStatusChangedChannel, status),
     log: (event) => {
       // IDs, sequence numbers, counts, status classes and reason codes only.
@@ -443,6 +467,7 @@ async function launch(): Promise<void> {
   });
   const releaseMicrophone = () => {
     presence.stop();
+    clockSync.deactivate();
     authorization.clear();
   };
 
@@ -511,13 +536,17 @@ async function launch(): Promise<void> {
         const identity = result.ok
           ? authorization.currentIdentity(input.participantId)
           : null;
-        if (identity) presence.start(identity);
+        if (identity) {
+          presence.start(identity);
+          clockSync.activate();
+        }
         return result;
       },
       [disableMicrophoneChannel]: async (meetingId, participantId) => {
         const input = scope(meetingId, participantId);
         if (input && authorization.disable(input)) {
           presence.stop({ final: true });
+          clockSync.deactivate();
           await recorder.stop('user');
         }
       },
@@ -541,6 +570,7 @@ async function launch(): Promise<void> {
           liveStatus.unwatch();
           uploads.suspend();
           presence.stop();
+          clockSync.deactivate();
           try {
             return await signedInAccounts.register(input);
           } finally {
@@ -637,7 +667,15 @@ async function launch(): Promise<void> {
     assertTrustedSender,
   );
 
+  let previousRecorderStatus = recorder.snapshot().status;
   recorder.subscribe((snapshot) => {
+    // A pause and a resume each get a fresh sample, so no interpolation runs
+    // across a sleep or network change that happened while paused.
+    if (previousRecorderStatus === 'recording' && snapshot.status === 'paused')
+      clockSync.resample('pause');
+    if (previousRecorderStatus === 'paused' && snapshot.status === 'recording')
+      clockSync.resample('resume');
+    previousRecorderStatus = snapshot.status;
     if (snapshot.status === 'stopping') {
       // A Stop the participant chose, or a device or storage failure on this
       // laptop, ends with one last idle report. A sign-out, quit or lost
@@ -650,6 +688,7 @@ async function launch(): Promise<void> {
           snapshot.stopReason !== 'app-quit' &&
           snapshot.stopReason !== 'authorization-lost',
       });
+      clockSync.deactivate();
       authorization.clear();
     }
     // The journal has closed the session, so its manifest may now be due.
@@ -664,7 +703,14 @@ async function launch(): Promise<void> {
   });
   registerTrustedHandlers(
     ipcMain,
-    createUploadHandlers(uploads),
+    createUploadHandlers({
+      status: uploads.status,
+      retryNow: uploads.retryNow,
+      hintNetworkOnline() {
+        uploads.hintNetworkOnline();
+        clockSync.resample('network');
+      },
+    }),
     assertTrustedSender,
   );
   registerTrustedHandlers(
@@ -699,6 +745,7 @@ async function launch(): Promise<void> {
     quitting = true;
     liveStatus.unwatch();
     presence.dispose();
+    clockSync.dispose();
     authorization.clear();
     void recorder
       .stop('app-quit')
