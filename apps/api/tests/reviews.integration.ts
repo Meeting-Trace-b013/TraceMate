@@ -550,6 +550,23 @@ describe('reviews over HTTP and PostgreSQL', { timeout: 30_000 }, () => {
     expect(
       (await post(withdrawnItem, f.reviewer.token, approve)).json().code,
     ).toBe('invalid_evidence');
+    const retained = await post(withdrawnItem, f.reviewer.token, edit);
+    expect(retained.statusCode).toBe(422);
+    expect(retained.json().code).toBe('invalid_evidence');
+    expect((await get(withdrawnItem, f.reviewer.token)).json().items).toEqual(
+      [],
+    );
+
+    const cleared = await post(withdrawnItem, f.reviewer.token, {
+      ...edit,
+      evidenceSegmentIds: [],
+    });
+    expect(cleared.statusCode).toBe(201);
+    expect(cleared.json().item).toMatchObject({
+      revision: 2,
+      evidenceSegmentIds: [],
+      warnings: ['missing_evidence', 'unclear_owner'],
+    });
   });
 
   it('allows only one decision when two reviewers race and never publishes a progress task', async () => {

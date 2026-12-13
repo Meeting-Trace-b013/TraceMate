@@ -288,7 +288,8 @@ export function writeReview(
           'Approval requires at least one evidence segment.',
         );
       if (
-        (approves || replacement?.length) &&
+        input.action !== 'reject' &&
+        evidenceSegmentIds.length > 0 &&
         !(await checkEvidence(tx, current.jobId, evidenceSegmentIds))
       )
         return failure(
