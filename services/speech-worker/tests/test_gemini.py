@@ -126,17 +126,56 @@ def test_gemini_reads_retry_delay_from_the_error_body():
         (Response(404, text="models/gemini-2.5-flash is not found"), 86400, False),
         (Response(413), 3600, False),
         (Response(400, text="Request payload size exceeds the limit"), 3600, False),
-        (Response(503), 30, False),
+        ([Response(503)] * 4, 30, False),  # still busy after three retries
         (Response(400, text="invalid argument"), 60, False),
         (ConnectionError("offline"), 30, False),
     ],
 )
 def test_gemini_failures_become_engine_unavailable(response, retry_after, provider_wide):
     with pytest.raises(EngineUnavailable) as err:
-        gemini(FakePost(response)).transcribe(silence(), language="ar", prompt=None)
+        responses = response if isinstance(response, list) else [response]
+        gemini(FakePost(*responses)).transcribe(silence(), language="ar", prompt=None)
     assert err.value.retry_after == retry_after
     assert err.value.provider_wide is provider_wide
     assert "test-key" not in str(err.value)
+
+
+class ReadTimeout(Exception):
+    """Stands in for requests.exceptions.ReadTimeout (matched by name, like any client's timeout)."""
+
+
+@pytest.mark.parametrize(
+    "busy", [Response(500), Response(503, text="The model is overloaded"), Response(504), ReadTimeout()]
+)
+def test_gemini_retries_a_busy_chunk_after_short_waits(busy):
+    waited = []
+    post = FakePost(busy, busy, Response(200, answer("تمام")))
+    out = gemini(post, sleep=waited.append).transcribe(silence(), language="ar", prompt=None)
+    assert [s.text for s in out.segments] == ["تمام"]
+    assert waited == [5.0, 15.0] and len(post.calls) == 3
+
+
+def test_gemini_gives_up_after_three_busy_retries():
+    waited = []
+    post = FakePost(ReadTimeout(), Response(503), ReadTimeout(), ReadTimeout())
+    with pytest.raises(EngineUnavailable) as err:
+        gemini(post, sleep=waited.append).transcribe(silence(), language="ar", prompt=None)
+    assert waited == [5.0, 15.0, 30.0] and len(post.calls) == 4
+    assert "ReadTimeout" in str(err.value) and err.value.retry_after == 30
+
+
+def test_gemini_does_not_retry_other_network_errors():
+    post = FakePost(ConnectionError("offline"))
+    with pytest.raises(EngineUnavailable):
+        gemini(post).transcribe(silence(), language="ar", prompt=None)
+    assert len(post.calls) == 1
+
+
+def test_gemini_rate_limit_and_busy_retries_are_counted_separately():
+    waited = []
+    post = FakePost(Response(503), Response(429), Response(503), Response(429), Response(200, answer("ok")))
+    gemini(post, sleep=waited.append).transcribe(silence(), language="ar", prompt=None)
+    assert waited == [5.0, 15.0, 15.0, 15.0] and len(post.calls) == 5
 
 
 def test_gemini_requires_a_key():

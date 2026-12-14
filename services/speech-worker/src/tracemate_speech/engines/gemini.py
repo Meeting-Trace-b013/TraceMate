@@ -30,6 +30,10 @@ LANGUAGES = ("ar", "en")
 MAX_INLINE_BYTES = 14 * 1024 * 1024
 SHORT_WAIT_S = 20.0
 DEFAULT_RATE_WAIT_S = 15.0
+# A busy model answers 500/503/504 or does not answer in time. Such a chunk is sent again after
+# these waits, so one flaky request does not restart the whole window in the stage.
+BUSY_WAITS_S = (5.0, 15.0, 30.0)
+BUSY_STATUSES = (500, 503, 504)
 
 INSTRUCTION = {
     "ar": (
@@ -102,7 +106,9 @@ class GeminiTranscribe:
         return EngineResult(segments=segments, language=lang, model=self.name)
 
     def _send(self, body: dict) -> dict:
-        for attempt in range(3):
+        rate_tries = 0
+        busy_tries = 0
+        while True:
             try:
                 res = self._post(
                     self._url,
@@ -111,6 +117,10 @@ class GeminiTranscribe:
                     timeout=self._timeout,
                 )
             except Exception as e:  # network failure of any HTTP client
+                if _is_timeout(e) and busy_tries < len(BUSY_WAITS_S):
+                    self._sleep(BUSY_WAITS_S[busy_tries])
+                    busy_tries += 1
+                    continue
                 raise EngineUnavailable(f"network error ({type(e).__name__})", retry_after=30) from e
             status = res.status_code
             if status == 200:
@@ -118,8 +128,9 @@ class GeminiTranscribe:
             text = (res.text or "")[:300].lower()
             if status == 429:
                 wait = _retry_after(res.headers, res.text)
-                if wait <= SHORT_WAIT_S and attempt < 2:
+                if wait <= SHORT_WAIT_S and rate_tries < 2:
                     self._sleep(wait)
+                    rate_tries += 1
                     continue
                 raise EngineUnavailable("rate limit reached", retry_after=wait)
             # Gemini answers a bad key with 400 API_KEY_INVALID, not 401.
@@ -129,10 +140,18 @@ class GeminiTranscribe:
                 raise EngineUnavailable(f"model {self.model} not available", retry_after=24 * 3600)
             if status == 413 or (status == 400 and "size" in text):
                 raise EngineUnavailable("audio window too large for Gemini inline audio", retry_after=3600)
+            if status in BUSY_STATUSES and busy_tries < len(BUSY_WAITS_S):
+                self._sleep(BUSY_WAITS_S[busy_tries])
+                busy_tries += 1
+                continue
             if status >= 500:
                 raise EngineUnavailable(f"Gemini server error {status}", retry_after=30)
             raise EngineUnavailable(f"Gemini error {status}", retry_after=60)
-        raise EngineUnavailable("rate limit reached", retry_after=DEFAULT_RATE_WAIT_S)
+
+
+def _is_timeout(error: Exception) -> bool:
+    """True for a read or connect timeout of any HTTP client (requests.Timeout, TimeoutError, ...)."""
+    return isinstance(error, TimeoutError) or "timeout" in type(error).__name__.lower()
 
 
 def _answer_text(answer: dict) -> str:
