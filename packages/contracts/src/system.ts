@@ -384,6 +384,40 @@ export interface TranscriptSegment {
   revision: number;
 }
 
+/** Proposed: the read route is not implemented yet (OpenAPI `proposed`). */
+export interface TranscriptSegmentPage {
+  items: TranscriptSegment[];
+  nextCursor: string | null;
+}
+
+/**
+ * Proposed meeting summary (FR-017, FR-028). Each topic and next step cites
+ * the transcript segments that support it, as the summary step's line
+ * evidence does. The read route is not implemented yet.
+ */
+export interface SummaryTopic {
+  title: string;
+  summary: string;
+  evidenceSegmentIds: [EntityId, ...EntityId[]];
+}
+
+export interface SummaryNextStep {
+  text: string;
+  evidenceSegmentIds: [EntityId, ...EntityId[]];
+}
+
+export interface MeetingSummary {
+  meetingId: EntityId;
+  processingJobId: EntityId;
+  inputCoverage: 'complete' | 'partial';
+  omissions: ProcessingOmission[];
+  approvedItemCount: number;
+  summary: string;
+  topics: SummaryTopic[];
+  nextSteps: SummaryNextStep[];
+  languageTag: string;
+}
+
 export type ReviewStatus = 'pending' | 'approved' | 'rejected';
 export type ItemWarning = 'missing_evidence' | 'unclear_owner';
 
