@@ -1,5 +1,9 @@
 # Documentation change history
 
+## 2026-12-15 · Meeting results schema (task number unassigned)
+
+[PR #79](https://github.com/Meeting-Trace-b013/TraceMate/pull/79) adds [ADR 033](decisions/033-results-persistence.md), which records the maintainer's decisions R1 to R9 for meeting results and the proposed database rules of migration 0010. The PR also adds a row to the [decision register](decisions/README.md), a pointer from [ADR 030](decisions/030-processing-jobs.md#planned-not-implemented), the new and extended tables in the [database design](architecture/DATABASE_DESIGN.md#results-migration), a [test strategy section](TEST_STRATEGY.md#meeting-results-schema-unassigned) and a [traceability section](requirements/TRACEABILITY.md#meeting-results-schema-unassigned). Requirement wording and status, the OpenAPI contract, the worker API and the documentation version are unchanged. Reconciling PR #78's records is a later pull request.
+
 ## 2026-12-15 · Meeting results screen (task number unassigned)
 
 [PR #78](https://github.com/Meeting-Trace-b013/TraceMate/pull/78) records the desktop results screen for [FR-013](requirements/SRS.md#fr-013) and [FR-017](requirements/SRS.md#fr-017) in the [traceability matrix](requirements/TRACEABILITY.md#meeting-results-screen-unassigned) (a new section, and the FR-013 and FR-017 rows), the SRS delivery note, the [design system](design/DESIGN_SYSTEM.md), the [contract notes](api/CONTRACT_NOTES.md) and a new [test strategy section](TEST_STRATEGY.md#meeting-results-screen-unassigned). The proposed `MeetingSummary` in [OpenAPI](api/openapi.yaml) and the shared types gains per-topic and per-next-step evidence segment IDs. Both read routes stay proposed and unimplemented, which is the recorded integration blocker. FR-013 and FR-017 stay Planned. Requirement wording, the database and the documentation version are unchanged. Team approval of the contract change is not recorded.
