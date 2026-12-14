@@ -194,20 +194,20 @@ def test_build_engines_adds_gemini_only_with_a_key():
         build_engines("gemini", {})
 
 
-def test_default_chain_is_gemini_then_cohere_then_groq_then_local():
+def test_default_chain_follows_adr_033():
     env = {"GROQ_API_KEY": "g", "GEMINI_API_KEY": "k", "COHERE_API_KEY": "c", "TM_LOCAL_MODELS": "small"}
     assert [e.name for e in build_engines(None, env)] == [
         f"gemini:{MODEL}",
-        "cohere:cohere-transcribe-arabic-07-2026",
+        "gemini:gemini-3.6-flash",
+        "cohere:cohere-transcribe-2.0",
         "groq:whisper-large-v3",
-        "groq:whisper-large-v3-turbo",
         "local:small",
     ]
 
 
 def test_default_chain_skips_engines_without_a_key(caplog):
     names = [e.name for e in build_engines(None, {"GROQ_API_KEY": "g", "TM_LOCAL_MODELS": "small"})]
-    assert names == ["groq:whisper-large-v3", "groq:whisper-large-v3-turbo", "local:small"]
+    assert names == ["groq:whisper-large-v3", "local:small"]
     assert "GEMINI_API_KEY is not set" in caplog.text and "COHERE_API_KEY is not set" in caplog.text
 
 
@@ -224,3 +224,15 @@ def test_stage_sends_gemini_chunks_with_track_times_and_no_prompt():
         (40.0, 41.0, "تاني جملة"),
     ]
     assert all(s.engine == f"gemini:{MODEL}" for s in out.segments)
+
+
+def test_a_rate_limited_gemini_model_falls_back_to_the_next_gemini_model():
+    # Google counts rate limits per model: a daily limit on 3.8 must not cool down 3.6.
+    regions = [(1 * S, 3 * S)]
+    audio = (np.random.default_rng(2).standard_normal(5 * S) * 0.3).astype(np.float32)
+    first = GeminiTranscribe(MODEL, "test-key", post=FakePost(Response(429, headers={"retry-after": "57600"})))
+    second = GeminiTranscribe(
+        "gemini-3.6-flash", "test-key", post=FakePost(Response(200, answer("تمام"))), sleep=lambda s: None
+    )
+    out = SpeechStage([first, second], FixedVad(regions)).run(audio, SpeechSettings(language_mode="ar"))
+    assert [(s.engine, s.text) for s in out.segments] == [("gemini:gemini-3.6-flash", "تمام")]

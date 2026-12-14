@@ -7,8 +7,8 @@ COHERE_API_KEY           (none: Cohere engines are skipped)
 COHERE_BASE_URL          https://api.cohere.com/v2
 GEMINI_API_KEY           (none: Gemini engines are skipped)
 GEMINI_BASE_URL          https://generativelanguage.googleapis.com/v1beta
-TM_SPEECH_ENGINES        gemini:gemini-3.8-flash,cohere:cohere-transcribe-arabic-07-2026,
-                         groq:whisper-large-v3,groq:whisper-large-v3-turbo,local   (ADR 033)
+TM_SPEECH_ENGINES        gemini:gemini-3.8-flash,gemini:gemini-3.6-flash,cohere:cohere-transcribe-2.0,
+                         groq:whisper-large-v3,local   (ADR 033)
 TM_LOCAL_MODELS          large-v3-turbo,large-v3,medium,small   (for the "local" engine)
 TM_DETECTOR_MODEL        small    (local model for per-region language detection)
 TM_WHISPER_DEVICE        cpu      (cuda with an NVIDIA GPU)
@@ -36,11 +36,11 @@ from .engines.scripted import PlaceholderTranscriber
 
 log = logging.getLogger("tracemate.speech.config")
 
-# Agreed order (ADRs 032 and 033): Gemini, then Cohere, then Groq, then local Whisper. An engine whose
-# key is missing is skipped with a warning, so the chain still works with only a Groq key.
+# Order of ADR 033: Gemini 3.8 Flash, Gemini 3.6 Flash (Google counts rate limits per model, so it can
+# take over when 3.8 is out of quota), Cohere Transcribe 2.0, Groq whisper-large-v3, then local Whisper.
+# An engine whose key is missing is skipped with a warning, so the chain still works with only a Groq key.
 DEFAULT_ENGINES = (
-    "gemini:gemini-3.8-flash,cohere:cohere-transcribe-arabic-07-2026,"
-    "groq:whisper-large-v3,groq:whisper-large-v3-turbo,local"
+    "gemini:gemini-3.8-flash,gemini:gemini-3.6-flash,cohere:cohere-transcribe-2.0,groq:whisper-large-v3,local"
 )
 DEFAULT_ENV_FILE = Path(__file__).resolve().parents[2] / ".env"  # services/speech-worker/.env
 

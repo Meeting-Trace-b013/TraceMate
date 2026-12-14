@@ -35,8 +35,8 @@ The [November 30 Features specification](../requirements/TraceMate-Features-2026
 | 029 | [Leader live status panel](029-leader-live-status.md)                                      | Implemented for Task 3.8; field proposed                                                                       |
 | 030 | [Processing jobs, Finalize & process and the PostgreSQL job queue](030-processing-jobs.md) | Parts 1 to 3 implemented for Task 3.2 and partial finalize for Task 3.4 (D9); D6, details and numbers proposed |
 | 031 | [Speech language approach](031-speech-language-approach.md)                                | Accepted 2026-12-14; one read recording measured                                                               |
-| 032 | [Cohere speech engine](032-cohere-speech-engine.md)                                        | Accepted 2026-12-14 as the second engine; chunk accuracy not measured                                          |
-| 033 | [Gemini speech engine](033-gemini-speech-engine.md)                                        | Accepted 2026-12-14 as the first engine; in-app chunked run not scored                                         |
+| 032 | [Cohere speech engine](032-cohere-speech-engine.md)                                        | Accepted 2026-12-14; Cohere 2.0 after Gemini, exact order awaits team confirmation                             |
+| 033 | [Gemini speech engine](033-gemini-speech-engine.md)                                        | Accepted 2026-12-14; exact order awaits team confirmation; in-app Gemini run not scored                        |
 
 The approved source settles functional behavior. A merged draft or passing contract test supplies no evidence of working recording, model quality or desktop support. The former manual-only demo proposal, earlier WebM transport example and older leader-upload or meeting-bot PoCs are historical. The current main API uses Node.js and Fastify. [Stack and verification](../architecture/overview.md)
 

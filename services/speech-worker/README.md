@@ -50,11 +50,11 @@ Each recording produces `<name>.txt`, which `tm-speech-eval score` reads, and `<
 | `local:<model>`               | One Faster-Whisper model, downloaded if missing                                              |
 | `placeholder`                 | No model: writes `[speech 3.2s]` for every speech window                                     |
 
-The default chain ([ADR 033](../../docs/decisions/033-gemini-speech-engine.md)) is `gemini:gemini-3.8-flash,cohere:cohere-transcribe-arabic-07-2026,groq:whisper-large-v3,groq:whisper-large-v3-turbo,local`. An engine whose key is not set is skipped with a warning, so with only `GROQ_API_KEY` the chain is Groq, then local, as before. See `src/tracemate_speech/config.py` for all variables.
+The default chain ([ADR 033](../../docs/decisions/033-gemini-speech-engine.md)) is `gemini:gemini-3.8-flash,gemini:gemini-3.6-flash,cohere:cohere-transcribe-2.0,groq:whisper-large-v3,local`. Google counts rate limits per model, so 3.6 can take over when 3.8 is out of quota. An engine whose key is not set is skipped with a warning, so with only `GROQ_API_KEY` the chain is Groq, then local. See `src/tracemate_speech/config.py` for all variables.
 
-### Cohere Transcribe (second engine)
+### Cohere Transcribe (after Gemini)
 
-[ADR 032](../../docs/decisions/032-cohere-speech-engine.md) adds Cohere's Arabic model. It is the second engine of the default chain. To run it first, with Groq as the fallback:
+[ADR 032](../../docs/decisions/032-cohere-speech-engine.md) adds Cohere. The default chain uses `cohere-transcribe-2.0` after the two Gemini models (28.7% WER with chunks on the Task 2.18 recording). To run Cohere's Arabic model first, with Groq as the fallback:
 
 ```sh
 tm-speech transcribe <recording.flac> --out <runs>/cohere --language ar --engines cohere:cohere-transcribe-arabic-07-2026,groq:whisper-large-v3,local
@@ -70,7 +70,7 @@ The model returns text without timestamps, so the stage joins neighbouring speec
 tm-speech-eval transcribe <set> --engine gemini:gemini-3.8-flash --language ar
 ```
 
-Like Cohere, it returns text without timestamps, so it gets chunks of at most 30 s and each line gets its chunk's times. The engine sends a fixed word-for-word instruction (Egyptian Arabic in Arabic script, English in Latin letters), not the stage prompt, so `--vocabulary` has no effect on it. A block of lines repeated back to back in one answer is kept once. A busy (500, 503, 504) or timed-out chunk is retried after 5, 15 and 30 s before the window falls back to Cohere. It can still invent words, so check its output against a reference. Free-tier requests may be used by Google and read by reviewers: never send real company recordings with a free-tier key, and only use recordings of team members who know about it until the consent notice names Google ([ADR 030, D7](../../docs/decisions/030-processing-jobs.md#provider-consent-d7)).
+Like Cohere, it returns text without timestamps, so it gets chunks of at most 30 s and each line gets its chunk's times. The engine sends a fixed word-for-word instruction (Egyptian Arabic in Arabic script, English in Latin letters), not the stage prompt, so `--vocabulary` has no effect on it. A block of lines repeated back to back in one answer is kept once. A busy (500, 503, 504) or timed-out chunk is retried after 5, 15 and 30 s before the window falls back to the next engine. It can still invent words, so check its output against a reference. Free-tier requests may be used by Google and read by reviewers: never send real company recordings with a free-tier key, and only use recordings of team members who know about it until the consent notice names Google ([ADR 030, D7](../../docs/decisions/030-processing-jobs.md#provider-consent-d7)).
 
 ## Benchmark speech models (Task 2.17)
 
