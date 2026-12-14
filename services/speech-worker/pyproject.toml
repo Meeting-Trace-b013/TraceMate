@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tracemate-speech"
-version = "0.3.0"
+version = "0.4.0"
 description = "TraceMate speech worker: silence removal, transcription and the speech evaluation toolkit"
 requires-python = ">=3.11"
 dependencies = ["numpy>=1.26,<3", "soundfile>=0.12,<1", "requests>=2.31,<3"]

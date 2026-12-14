@@ -4,7 +4,7 @@
 - Prompt leakage: Whisper sometimes copies its prompt into silent or unclear audio.
 - Hallucination: subtitle phrases Whisper invents on silence or noise.
 - Repetition: "quality, quality, quality" loops are collapsed; very repetitive output is retried.
-Duplicate pickup of one voice by two laptops needs several tracks and belongs to Task 3.14.
+Duplicate pickup of one voice by two laptops needs several tracks: see timeline.py (Task 3.14).
 """
 
 from __future__ import annotations
