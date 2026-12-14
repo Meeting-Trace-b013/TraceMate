@@ -36,6 +36,7 @@ The [November 30 Features specification](../requirements/TraceMate-Features-2026
 | 030 | [Processing jobs, Finalize & process and the PostgreSQL job queue](030-processing-jobs.md) | Parts 1 to 3 implemented for Task 3.2 and partial finalize for Task 3.4 (D9); D6, details and numbers proposed |
 | 031 | [Speech language approach](031-speech-language-approach.md)                                | Proposed for Task 2.18; one read recording measured                                                            |
 | 032 | [Cohere speech engine](032-cohere-speech-engine.md)                                        | Proposed for Task 3.1; region accuracy not yet measured                                                        |
+| 033 | [Gemini speech engine](033-gemini-speech-engine.md)                                        | Proposed for Task 3.1; optional engine, not measured                                                           |
 
 The approved source settles functional behavior. A merged draft or passing contract test supplies no evidence of working recording, model quality or desktop support. The former manual-only demo proposal, earlier WebM transport example and older leader-upload or meeting-bot PoCs are historical. The current main API uses Node.js and Fastify. [Stack and verification](../architecture/overview.md)
 
