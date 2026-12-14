@@ -2,10 +2,12 @@
 
   tm-speech transcribe <audio files...> --out <folder> [--language ar|en|mixed|auto]
                        [--engines groq:whisper-large-v3,local] [--vocabulary "TraceMate, backend"]
+  tm-speech timeline <manifest.json> --tracks <folder> --out <timeline.json> [--transcript <lines.json>]
 
-For each file it writes <name>.txt (plain text, input for tm-speech-eval score) and
-<name>.json (segments with track times, language, confidence and engine). Transcript text is
-written only to the output folder, never printed or logged. Keep that folder outside Git.
+transcribe writes, for each file, <name>.txt (plain text, input for tm-speech-eval score) and
+<name>.json (segments with track times, language, confidence and engine). timeline merges the
+<sessionId>.json files of one meeting into one timeline on server time (Tasks 3.13 and 3.14).
+Transcript text is written only to the output files, never printed or logged. Keep them outside Git.
 """
 
 from __future__ import annotations
@@ -22,6 +24,7 @@ from .audio import load_audio_file
 from .config import DEFAULT_ENV_FILE, build_detector, build_engines, load_env_file
 from .language import MODES, needs_detection, normalize_mode
 from .stage import AllEnginesUnavailable, SpeechSettings, SpeechStage
+from .timeline import TimelineError, build_timeline, parse_manifest
 from .vad import make_vad
 
 
@@ -76,6 +79,50 @@ def _transcribe(args: argparse.Namespace) -> int:
     return 1 if failed else 0
 
 
+def _read_json(path: Path, what: str):
+    try:
+        return json.loads(path.read_text(encoding="utf-8-sig"))
+    except FileNotFoundError:
+        raise ValueError(f"{what} not found: {path}") from None
+    except json.JSONDecodeError as e:
+        raise ValueError(f"{what} is not valid JSON: {path} ({e.msg})") from None
+
+
+def _timeline(args: argparse.Namespace) -> int:
+    try:
+        sessions = parse_manifest(_read_json(Path(args.manifest), "manifest"))
+    except TimelineError as e:
+        raise ValueError(f"manifest: {e}") from None
+    tracks = Path(args.tracks)
+    segments = {}
+    for session in sessions:
+        file = tracks / f"{session.session_id}.json"
+        if file.is_file():
+            data = _read_json(file, "track")
+            segments[session.session_id] = data.get("segments", []) if isinstance(data, dict) else data
+    missing = [s.session_id for s in sessions if s.session_id not in segments]
+    if missing and not args.allow_missing:
+        raise ValueError(f"no track file for {len(missing)} session(s): {', '.join(missing)} (or use --allow-missing)")
+    try:
+        timeline = build_timeline(sessions, segments)
+    except TimelineError as e:
+        raise ValueError(str(e)) from None
+    out = Path(args.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(timeline.to_dict(), ensure_ascii=False, indent=1), encoding="utf-8")
+    if args.transcript:
+        lines = Path(args.transcript)
+        lines.parent.mkdir(parents=True, exist_ok=True)
+        lines.write_text(json.dumps(timeline.transcript(), ensure_ascii=False, indent=1), encoding="utf-8")
+    counts = timeline.counts()
+    flags = ", ".join(f"{k} {v}" for k, v in counts.items() if k not in ("lines", "kept")) or "no flags"
+    print(
+        f"{len(sessions)} sessions ({len(missing)} without a track), {counts['lines']} lines, "
+        f"{counts['kept']} kept for extraction ({flags}) -> {out}"
+    )
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="tm-speech", description=__doc__.split("\n\n")[0])
     parser.add_argument("--env-file", default=str(DEFAULT_ENV_FILE), help="KEY=VALUE file (default: worker .env)")
@@ -91,6 +138,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--vad", choices=("silero", "energy"), help="default: TM_VAD or silero")
     p.add_argument("--no-detector", action="store_true", help="mixed/auto: let the engine detect the language")
     p.set_defaults(func=_transcribe)
+    p = sub.add_parser("timeline", help="merge a meeting's transcribed tracks into one timeline")
+    p.add_argument("manifest", help="the job manifest (worker API format)")
+    p.add_argument("--tracks", required=True, help="folder with one <sessionId>.json from tm-speech transcribe")
+    p.add_argument("--out", required=True, help="timeline JSON to write (keep it outside Git)")
+    p.add_argument("--transcript", help="also write the lines for extraction ({line, speaker, text})")
+    p.add_argument("--allow-missing", action="store_true", help="sessions without a track file are left out")
+    p.set_defaults(func=_timeline)
     return parser
 
 

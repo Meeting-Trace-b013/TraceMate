@@ -3537,6 +3537,10 @@ For every cell, capture the OS and app or browser versions, extension version wh
 - **Mute latency.** Record detection latency, missed and false transitions, and observed unknowns by platform and policy. Compare to the Features expectations of roughly 0.5 seconds typically and up to roughly two seconds on macOS Teams/Discord. Attach environment and run evidence before claiming platform support.
 - **Release evidence.** Zero unauthorized capture/upload and zero duplicate tasks for a replayed approval are functional acceptance conditions. Quality and timing targets require a labeled baseline and team approval. A small scripted run supports the demo decision. Record the fixture size and language mix with every reported quality score.
 
+### Meeting timeline and cross-track guards (Tasks 3.13 and 3.14)
+
+[`test_timeline.py`](../services/speech-worker/tests/test_timeline.py) runs in the speech worker suite with synthetic segments and needs no audio or model. It checks clock interpolation with the larger bound and 100 ppm outside the samples, the session start without samples, pauses through the chunk map, two laptops with different starts merged in server time with their participant, sessions without segments, manifest errors and impossible segment times. For the guards it checks that a quieter copy on another laptop becomes `echo` and leaves the extraction lines with the numbering kept, that an echo inside a 30 s text-only line is found, that wide clock bounds widen the window, and that genuine overlap, the same short answer from two people, the same words without a level difference and the same words at another time are all kept. It also checks same-speaker repeats, the rate flag and the `tm-speech timeline` command, which prints counts only. **Not covered:** two laptops in one room with real leakage, microphones with different gain, and the timeline inside a processing job (Tasks 3.18 and 3.11).
+
 Run the current contract suite with `npm exec -- vitest run apps/api/tests/openapi.test.ts` after `npm run build:packages`. The baseline commands in the [README](../README.md) run it with all existing tests.
 
 ## Audio intake verification
