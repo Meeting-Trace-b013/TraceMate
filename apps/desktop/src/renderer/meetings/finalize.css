@@ -1,0 +1,315 @@
+/* Leader Finalize & process (Task 3.21). Rows rather than a table, so the
+   screen stays readable at the 360 px minimum without sideways scrolling.
+   Every state is a word; the row bar and the dot only repeat it. Logical
+   properties keep it right-to-left safe. */
+
+.finalize {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--space-5);
+  container-type: inline-size;
+}
+
+/* Notices: readiness, stale or stopped reads and a failed job */
+
+.finalize-notice {
+  display: grid;
+  gap: var(--space-1);
+  max-inline-size: 48rem;
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  border-inline-start: 2px solid var(--border-control);
+  border-radius: var(--radius-control);
+  background: var(--surface-inset);
+  color: var(--text-secondary);
+  font: var(--weight-normal) var(--type-body) var(--font-ui);
+}
+
+.finalize-notice p {
+  margin: 0;
+}
+
+.finalize-notice-title {
+  color: var(--text-primary);
+  font-weight: var(--weight-semibold);
+}
+
+.finalize-notice[data-tone='success'] {
+  border-inline-start-color: var(--status-success);
+}
+
+.finalize-notice[data-tone='warning'] {
+  border-inline-start-color: var(--status-warning);
+}
+
+.finalize-notice[data-tone='danger'] {
+  border-inline-start-color: var(--status-danger);
+}
+
+.finalize-notice[data-tone='stopped'] {
+  border-inline-start-color: var(--text-muted);
+}
+
+/* Groups */
+
+.finalize-group {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--space-3);
+}
+
+.finalize-group-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-4);
+}
+
+.finalize-group-heading h2 {
+  margin: 0;
+  font: var(--weight-semibold) var(--type-section) var(--font-ui);
+}
+
+.finalize-counts,
+.finalize-footnote,
+.finalize-hint,
+.finalize-sub {
+  margin: 0;
+  color: var(--text-muted);
+  font: var(--weight-normal) var(--type-meta) var(--font-ui);
+  font-variant-numeric: tabular-nums;
+}
+
+.finalize-footnote {
+  max-inline-size: 48rem;
+}
+
+/* Participant rows */
+
+.finalize-rows {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: var(--border-width) solid var(--border-subtle);
+  border-radius: var(--radius-surface);
+  background: var(--surface-panel);
+  list-style: none;
+}
+
+.finalize-row {
+  --finalize-tone: var(--border-control);
+
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--space-1) var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  border-inline-start: 3px solid var(--finalize-tone);
+}
+
+.finalize-row + .finalize-row {
+  border-block-start: var(--border-width) solid var(--border-subtle);
+}
+
+.finalize-row[data-upload='complete'] {
+  --finalize-tone: var(--status-success);
+}
+
+.finalize-row[data-upload='incomplete'] {
+  --finalize-tone: var(--status-warning);
+}
+
+.finalize-row[data-upload='missing'] {
+  --finalize-tone: var(--status-danger);
+}
+
+.finalize-row-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
+  min-inline-size: 0;
+}
+
+.finalize-name {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  margin: 0;
+  overflow: hidden;
+  color: var(--text-primary);
+  font: var(--weight-semibold) var(--type-body) var(--font-ui);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.finalize-sessions {
+  grid-column: 1;
+  margin: 0;
+  padding: 0;
+  color: var(--text-secondary);
+  font: var(--weight-normal) var(--type-meta) var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  list-style: none;
+}
+
+.finalize-leave-out {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  align-self: center;
+}
+
+@container (max-width: 30rem) {
+  .finalize-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .finalize-leave-out {
+    grid-column: 1;
+    grid-row: auto;
+  }
+}
+
+/* Action */
+
+.finalize-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+}
+
+.finalize-hint {
+  flex: 1 1 16rem;
+  max-inline-size: 36rem;
+}
+
+.finalize-error {
+  max-inline-size: 48rem;
+  margin: 0;
+  color: var(--status-danger);
+  font: var(--weight-normal) var(--type-body) var(--font-ui);
+}
+
+/* Dialog */
+
+.finalize-omitted {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-3);
+  padding: 0;
+  list-style: none;
+}
+
+.finalize-omitted li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
+  font-weight: var(--weight-semibold);
+}
+
+.finalize-dialog-error {
+  margin-block-start: var(--space-3);
+}
+
+.finalize-dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin-block-start: var(--space-4);
+}
+
+/* Processing */
+
+.finalize-job-status {
+  font: var(--weight-semibold) var(--type-body) var(--font-ui);
+}
+
+.finalize-progress {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  max-inline-size: 36rem;
+  color: var(--text-secondary);
+  font: var(--weight-medium) var(--type-meta) var(--font-ui);
+}
+
+.finalize-progress progress {
+  flex: 1 1 12rem;
+  block-size: 0.5rem;
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: var(--surface-inset);
+  accent-color: var(--action-primary);
+  appearance: none;
+}
+
+.finalize-progress progress::-webkit-progress-bar {
+  border-radius: var(--radius-control);
+  background: var(--surface-inset);
+}
+
+.finalize-progress progress::-webkit-progress-value {
+  border-radius: var(--radius-control);
+  background: var(--action-primary);
+  transition: inline-size var(--motion-fast) var(--motion-ease);
+}
+
+.finalize-percent {
+  min-inline-size: 3ch;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.finalize-steps {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: var(--border-width) solid var(--border-subtle);
+  border-radius: var(--radius-surface);
+  background: var(--surface-panel);
+  list-style: none;
+}
+
+.finalize-steps li {
+  --finalize-tone: var(--border-subtle);
+
+  display: grid;
+  gap: 0.125rem;
+  padding: var(--space-3) var(--space-4);
+  border-block-start: 3px solid var(--finalize-tone);
+}
+
+.finalize-steps li[data-state='done'] {
+  --finalize-tone: var(--status-success);
+}
+
+.finalize-steps li[data-state='current'] {
+  --finalize-tone: var(--action-primary);
+}
+
+.finalize-steps li[data-state='failed'] {
+  --finalize-tone: var(--status-danger);
+}
+
+.finalize-step-name {
+  color: var(--text-primary);
+  font: var(--weight-semibold) var(--type-body) var(--font-ui);
+}
+
+.finalize-steps li[data-state='waiting'] .finalize-step-name {
+  color: var(--text-secondary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .finalize-progress progress::-webkit-progress-value {
+    transition: none;
+  }
+}

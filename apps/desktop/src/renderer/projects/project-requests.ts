@@ -1,9 +1,9 @@
-import type { AccountBridge, DesktopError, DesktopResult } from '../../bridge';
-import type { AuthController } from '../auth/auth-controller';
+import type { DesktopError, DesktopResult } from '../../bridge';
+import type { AuthController, ControlledBridge } from '../auth/auth-controller';
 
 export function runProjectRequest<T>(
   controller: AuthController,
-  request: (bridge: AccountBridge) => Promise<DesktopResult<T>>,
+  request: (bridge: ControlledBridge) => Promise<DesktopResult<T>>,
 ): Promise<DesktopResult<T>> {
   return controller.run(request).catch(() => ({
     ok: false,

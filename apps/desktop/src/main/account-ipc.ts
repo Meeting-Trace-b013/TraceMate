@@ -17,6 +17,10 @@ import {
   getOwnAttendanceChannel,
   getSessionChannel,
   joinMeetingChannel,
+  getFinalizeOverviewChannel,
+  getLatestProcessingJobChannel,
+  requestProcessingChannel,
+  type RequestProcessingInput,
   listMeetingsChannel,
   listProjectsChannel,
   registerChannel,
@@ -309,6 +313,49 @@ export function createAccountHandlers(
       const input = readJoinMeetingInput(value);
       return input ? service.joinMeeting(input) : invalidInput();
     },
+    [getFinalizeOverviewChannel]: async (meetingId) =>
+      isEntityId(meetingId)
+        ? service.getFinalizeOverview(meetingId)
+        : invalidInput(),
+    [getLatestProcessingJobChannel]: async (meetingId) =>
+      isEntityId(meetingId)
+        ? service.getLatestProcessingJob(meetingId)
+        : invalidInput(),
+    [requestProcessingChannel]: async (value) => {
+      const input = readRequestProcessingInput(value);
+      return input ? service.requestProcessing(input) : invalidInput();
+    },
+  };
+}
+
+/** The API's limit on the participants one Finalize request leaves out. */
+export const maxOmittedParticipants = 50;
+
+/**
+ * Finalize & process input (Task 3.21). The API rejects a list longer than 50
+ * or with a duplicate in any letter case, so main refuses it first.
+ */
+export function readRequestProcessingInput(
+  value: unknown,
+): RequestProcessingInput | undefined {
+  const input = fields(value, ['meetingId', 'omitParticipantIds', 'requestId']);
+  if (
+    !input ||
+    !isEntityId(input.meetingId) ||
+    typeof input.requestId !== 'string' ||
+    !requestId.test(input.requestId) ||
+    !Array.isArray(input.omitParticipantIds) ||
+    input.omitParticipantIds.length > maxOmittedParticipants
+  )
+    return undefined;
+  const ids: unknown[] = input.omitParticipantIds;
+  if (!ids.every(isEntityId)) return undefined;
+  const distinct = new Set(ids.map((id) => id.toLowerCase()));
+  if (distinct.size !== ids.length) return undefined;
+  return {
+    meetingId: input.meetingId,
+    omitParticipantIds: [...ids],
+    requestId: input.requestId,
   };
 }
 

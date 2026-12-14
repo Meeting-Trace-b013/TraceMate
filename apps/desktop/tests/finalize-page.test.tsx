@@ -1,0 +1,518 @@
+// @vitest-environment happy-dom
+
+import type { ProcessingJob, ProjectRoleKey } from '@tracemate/contracts';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type {
+  DesktopError,
+  DesktopResult,
+  FinalizeOverview,
+  RequestProcessingInput,
+} from '../src/bridge';
+import {
+  createAuthController,
+  type ControlledBridge,
+} from '../src/renderer/auth/auth-controller';
+import { FinalizePage } from '../src/renderer/pages/FinalizePage';
+import {
+  completeEntry,
+  coverage,
+  incompleteEntry,
+  meeting,
+  missingEntry,
+  otherParticipantId,
+  otherSessionId,
+  participantId,
+  processingJob,
+  project,
+  thirdParticipantId,
+  user,
+} from './fakes/api';
+import { deferred } from './fakes/deferred';
+
+const ok = <T,>(value: T): DesktopResult<T> => ({ ok: true, value });
+const fail = (
+  kind: DesktopError['kind'],
+  message: string,
+  code?: string,
+): DesktopResult<never> => ({ ok: false, error: { kind, message, code } });
+
+const ended = meeting({
+  status: 'ended',
+  endedAt: '2026-12-06T12:00:00.000Z',
+});
+const names = {
+  [participantId]: 'Mona Adel',
+  [otherParticipantId]: 'Omar',
+  [thirdParticipantId]: 'سارة',
+};
+
+function overview(overrides: Partial<FinalizeOverview> = {}): FinalizeOverview {
+  return {
+    coverage: coverage([completeEntry(), incompleteEntry(), missingEntry()]),
+    names,
+    latestJob: null,
+    ...overrides,
+  };
+}
+
+function fakeBridge(initial: FinalizeOverview = overview()) {
+  return {
+    getSession: vi.fn(async () => ({
+      status: 'signed-in' as const,
+      session: {
+        user,
+        expiresAt: '2090-01-01T00:00:00.000Z',
+        remembered: true,
+      },
+    })),
+    getFinalizeOverview: vi.fn(
+      async (): Promise<DesktopResult<FinalizeOverview>> => ok(initial),
+    ),
+    getLatestProcessingJob: vi.fn(
+      async (): Promise<DesktopResult<ProcessingJob | null>> => ok(null),
+    ),
+    requestProcessing: vi.fn(
+      async (
+        input: RequestProcessingInput,
+      ): Promise<DesktopResult<ProcessingJob>> =>
+        ok(
+          input.omitParticipantIds.length
+            ? processingJob({
+                inputCoverage: 'partial',
+                omissions: input.omitParticipantIds.map((id) => ({
+                  participantId: id,
+                  sessionId: null,
+                  reason: 'no_audio' as const,
+                })),
+              })
+            : processingJob(),
+        ),
+    ),
+  };
+}
+
+describe('Finalize & process screen (Task 3.21)', () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+  });
+
+  afterEach(async () => {
+    await act(() => root.unmount());
+    container.remove();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    globalThis.IS_REACT_ACT_ENVIRONMENT = undefined;
+  });
+
+  async function show(
+    fake: ReturnType<typeof fakeBridge>,
+    role: ProjectRoleKey | null = 'leader',
+  ) {
+    const controller = createAuthController(
+      fake as unknown as ControlledBridge,
+    );
+    await controller.restore();
+    await act(async () =>
+      root.render(
+        <FinalizePage
+          controller={controller}
+          summary={{ project: project(), role }}
+          meeting={ended}
+        />,
+      ),
+    );
+    return controller;
+  }
+
+  const text = () => container.textContent ?? '';
+  const dialog = () =>
+    container.querySelector<HTMLDialogElement>('dialog[open]');
+  const notice = () =>
+    container.querySelector('.finalize-notice')?.textContent ?? '';
+
+  function button(label: string, within: ParentNode = container) {
+    const found = [
+      ...within.querySelectorAll<HTMLButtonElement>('button'),
+    ].find(
+      (item) =>
+        item.textContent?.trim() === label ||
+        item.getAttribute('aria-label') === label,
+    );
+    if (!found) throw new Error(`Missing button ${label}`);
+    return found;
+  }
+
+  function leaveOut(name: string) {
+    const box = container.querySelector<HTMLInputElement>(
+      `input[aria-label="Leave out of processing: ${name}"]`,
+    );
+    if (!box) throw new Error(`No leave-out choice for ${name}`);
+    return box;
+  }
+
+  const primary = () => button('Finalize & process');
+
+  async function click(element: HTMLElement) {
+    await act(async () => element.click());
+  }
+
+  it('shows the server coverage per participant and session, outstanding first', async () => {
+    await show(fakeBridge());
+    const rows = [...container.querySelectorAll('.finalize-row')];
+    expect(rows.map((row) => row.getAttribute('data-upload'))).toEqual([
+      'missing',
+      'incomplete',
+      'complete',
+    ]);
+    expect(rows[0]?.textContent).toContain('سارة');
+    expect(rows[0]?.textContent).toContain('No recording received');
+    expect(rows[1]?.textContent).toContain(
+      '7 of 10 chunks received · missing chunks 3–4, 9',
+    );
+    expect(rows[2]?.textContent).toContain('12 of 12 chunks received');
+    expect(rows[2]?.querySelector('input')).toBeNull();
+    expect(text()).toContain(
+      '3 expected · 1 complete · 1 incomplete · 1 missing',
+    );
+    expect(notice()).toContain(
+      '1 recording is missing and 1 recording is incomplete',
+    );
+    expect(primary().disabled).toBe(true);
+    expect(text()).toContain('Decide about 2 more participants');
+  });
+
+  it('needs every outstanding participant chosen, then an acknowledgement', async () => {
+    const fake = fakeBridge();
+    await show(fake);
+
+    await click(leaveOut('Omar'));
+    expect(button('Finalize & process').disabled).toBe(true);
+    expect(text()).toContain('Decide about 1 more participant');
+
+    await click(leaveOut('سارة'));
+    const process = button('Process without 2 participants');
+    expect(process.disabled).toBe(false);
+    expect(notice()).toContain('Ready without 2 participants');
+
+    await click(process);
+    expect(dialog()?.textContent).toContain('Process without 2 participants?');
+    expect(dialog()?.textContent).toContain('Omar');
+    expect(dialog()?.textContent).toContain('سارة');
+    // The irreversible choice starts on Cancel.
+    expect(document.activeElement?.textContent).toBe('Cancel');
+    const confirm = button('Process without them', dialog()!);
+    expect(confirm.disabled).toBe(true);
+    await click(confirm);
+    expect(fake.requestProcessing).not.toHaveBeenCalled();
+
+    await click(
+      dialog()!.querySelector<HTMLInputElement>('input[type="checkbox"]')!,
+    );
+    expect(confirm.disabled).toBe(false);
+    await click(confirm);
+
+    expect(fake.requestProcessing).toHaveBeenCalledTimes(1);
+    const sent = fake.requestProcessing.mock.calls[0]![0];
+    expect(new Set(sent.omitParticipantIds)).toEqual(
+      new Set([otherParticipantId, thirdParticipantId]),
+    );
+    expect(sent.requestId).toMatch(/\S/u);
+    expect(dialog()).toBeNull();
+    expect(text()).toContain('Waiting for a processing worker');
+    expect(text()).toContain('Processed without the participants below.');
+    expect(text()).toContain('Omar');
+  });
+
+  it('asks for a lighter confirmation when every recording is in', async () => {
+    const fake = fakeBridge(
+      overview({ coverage: coverage([completeEntry()]) }),
+    );
+    await show(fake);
+    expect(notice()).toContain('All expected recordings are in');
+    expect(container.querySelector('.finalize-row input')).toBeNull();
+
+    await click(primary());
+    expect(dialog()?.textContent).toContain('Start processing?');
+    expect(dialog()?.querySelector('input[type="checkbox"]')).toBeNull();
+    await click(button('Start processing', dialog()!));
+    expect(fake.requestProcessing).toHaveBeenCalledWith({
+      meetingId: ended.id,
+      omitParticipantIds: [],
+      requestId: expect.any(String),
+    });
+    expect(text()).toContain('Every expected recording is included.');
+  });
+
+  it('sends one request for repeated clicks and reuses the key after a network failure', async () => {
+    const fake = fakeBridge(
+      overview({ coverage: coverage([completeEntry()]) }),
+    );
+    const slow = deferred<DesktopResult<ProcessingJob>>();
+    fake.requestProcessing
+      .mockResolvedValueOnce(
+        fail('network', 'TraceMate cannot reach the server.'),
+      )
+      .mockImplementationOnce(() => slow.promise);
+    await show(fake);
+    await click(primary());
+
+    await click(button('Start processing', dialog()!));
+    expect(dialog()?.textContent).toContain(
+      'TraceMate cannot reach the server.',
+    );
+    const retry = button('Try again', dialog()!);
+    await act(async () => {
+      retry.click();
+      retry.click();
+      retry.click();
+    });
+    expect(fake.requestProcessing).toHaveBeenCalledTimes(2);
+    const [firstKey, secondKey] = fake.requestProcessing.mock.calls.map(
+      ([input]) => input.requestId,
+    );
+    expect(secondKey).toBe(firstKey);
+    // The dialog cannot be dismissed while the request is in flight.
+    expect(retry.getAttribute('aria-busy')).toBe('true');
+
+    await act(async () => slow.resolve(ok(processingJob())));
+    expect(fake.requestProcessing).toHaveBeenCalledTimes(2);
+    expect(dialog()).toBeNull();
+  });
+
+  it('uses a new key for a changed choice and re-reads coverage after a refusal', async () => {
+    const fake = fakeBridge(
+      overview({ coverage: coverage([completeEntry(), incompleteEntry()]) }),
+    );
+    fake.requestProcessing.mockResolvedValueOnce(
+      fail(
+        'conflict',
+        'Someone you chose to leave out is no longer missing or incomplete.',
+        'invalid_omission',
+      ),
+    );
+    await show(fake);
+    // Omar's upload completes after the first read.
+    fake.getFinalizeOverview.mockResolvedValue(
+      ok(
+        overview({
+          coverage: coverage([
+            completeEntry(),
+            completeEntry(otherParticipantId, otherSessionId),
+          ]),
+        }),
+      ),
+    );
+
+    await click(leaveOut('Omar'));
+    await click(button('Process without 1 participant'));
+    await click(dialog()!.querySelector<HTMLInputElement>('input')!);
+    await click(button('Process without them', dialog()!));
+
+    expect(fake.getFinalizeOverview).toHaveBeenCalledTimes(2);
+    expect(dialog()).toBeNull();
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain(
+      'no longer missing or incomplete',
+    );
+    // The completed participant drops out of the choice by itself.
+    expect(notice()).toContain('All expected recordings are in');
+
+    await click(primary());
+    await click(button('Start processing', dialog()!));
+    const [first, second] = fake.requestProcessing.mock.calls.map(
+      ([input]) => input,
+    );
+    expect(first?.omitParticipantIds).toEqual([otherParticipantId]);
+    expect(second?.omitParticipantIds).toEqual([]);
+    expect(second?.requestId).not.toBe(first?.requestId);
+  });
+
+  it('explains a meeting that has not ended and a meeting nobody agreed to record', async () => {
+    await show(
+      fakeBridge(
+        overview({ coverage: coverage([completeEntry()], 'in_progress') }),
+      ),
+    );
+    expect(notice()).toContain('The meeting has not ended');
+    expect(text()).not.toContain('Leave out of processing');
+    expect(() => primary()).toThrow();
+    await act(() => root.unmount());
+
+    root = createRoot(container);
+    await show(fakeBridge(overview({ coverage: coverage([]), names: {} })));
+    expect(notice()).toContain('No recordings to process');
+    expect(container.querySelector('.finalize-row')).toBeNull();
+    await act(() => root.unmount());
+
+    root = createRoot(container);
+    await show(fakeBridge(overview({ coverage: coverage([missingEntry()]) })));
+    expect(notice()).toContain('No complete recording yet');
+    expect(text()).not.toContain('Leave out of processing');
+    expect(primary().disabled).toBe(true);
+  });
+
+  it('names only expected participants, with a fallback for an unknown name', async () => {
+    await show(
+      fakeBridge(
+        overview({
+          coverage: coverage([completeEntry(), missingEntry()]),
+          names: { [participantId]: 'Mona Adel' },
+        }),
+      ),
+    );
+    const rows = [...container.querySelectorAll('.finalize-name')].map(
+      (row) => row.textContent,
+    );
+    expect(rows).toEqual(['Participant', 'Mona Adel']);
+  });
+
+  it('shows nothing to choose for a role that cannot finalize', async () => {
+    const fake = fakeBridge();
+    await show(fake, 'member');
+    expect(text()).toContain('available to owners and leaders');
+    expect(fake.getFinalizeOverview).not.toHaveBeenCalled();
+  });
+
+  it('shows the server refusal for a role change and offers a retry for a network failure', async () => {
+    const forbidden = fakeBridge();
+    forbidden.getFinalizeOverview.mockResolvedValue(
+      fail('forbidden', 'Your project role does not allow this.', 'forbidden'),
+    );
+    await show(forbidden);
+    expect(text()).toContain('Your project role does not allow this.');
+    expect(() => button('Try again')).toThrow();
+    await act(() => root.unmount());
+
+    root = createRoot(container);
+    const offline = fakeBridge();
+    offline.getFinalizeOverview.mockResolvedValueOnce(
+      fail('network', 'TraceMate cannot reach the server.'),
+    );
+    await show(offline);
+    await click(button('Try again'));
+    expect(container.querySelectorAll('.finalize-row')).toHaveLength(3);
+  });
+
+  it('follows progress until the job finishes and lists what was left out', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const fake = fakeBridge(
+      overview({
+        latestJob: processingJob({
+          status: 'transcribing',
+          progressPercent: 35,
+          inputCoverage: 'partial',
+          omissions: [
+            {
+              participantId: otherParticipantId,
+              sessionId: otherSessionId,
+              reason: 'missing_chunks',
+            },
+            {
+              participantId: thirdParticipantId,
+              sessionId: null,
+              reason: 'some_future_reason' as never,
+            },
+          ],
+        }),
+      }),
+    );
+    await show(fake);
+
+    expect(container.querySelector('.finalize-row')).toBeNull();
+    expect(() => button('Finalize & process')).toThrow();
+    expect(container.querySelector('progress')?.getAttribute('value')).toBe(
+      '35',
+    );
+    const steps = () =>
+      [...container.querySelectorAll('.finalize-steps li')].map((step) =>
+        step.getAttribute('data-state'),
+      );
+    expect(steps()).toEqual([
+      'done',
+      'current',
+      'waiting',
+      'waiting',
+      'waiting',
+      'waiting',
+    ]);
+    expect(text()).toContain('Omar');
+    expect(text()).toContain('missing chunks');
+    expect(text()).toContain('سارة');
+    expect(text()).toContain('left out');
+
+    fake.getLatestProcessingJob
+      .mockResolvedValueOnce(fail('network', 'offline'))
+      .mockResolvedValueOnce(
+        ok(processingJob({ status: 'extracting', progressPercent: 70 })),
+      )
+      .mockResolvedValueOnce(
+        ok(processingJob({ status: 'succeeded', progressPercent: 100 })),
+      );
+
+    await act(() => vi.advanceTimersByTimeAsync(3_000));
+    expect(text()).toContain('Showing the last known progress');
+    // One failure doubles the wait.
+    await act(() => vi.advanceTimersByTimeAsync(3_000));
+    expect(fake.getLatestProcessingJob).toHaveBeenCalledTimes(1);
+    await act(() => vi.advanceTimersByTimeAsync(3_000));
+    expect(container.querySelector('progress')?.getAttribute('value')).toBe(
+      '70',
+    );
+    expect(text()).not.toContain('Showing the last known progress');
+    await act(() => vi.advanceTimersByTimeAsync(3_000));
+    expect(text()).toContain('Processing complete');
+    expect(container.querySelector('progress')).toBeNull();
+    expect(steps().every((state) => state === 'done')).toBe(true);
+
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    expect(fake.getLatestProcessingJob).toHaveBeenCalledTimes(3);
+  });
+
+  it('shows a failed stage with its message and stops reading', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const fake = fakeBridge(
+      overview({
+        latestJob: processingJob({
+          status: 'failed',
+          progressPercent: 40,
+          failure: {
+            stage: 'extracting',
+            code: 'extraction_failed',
+            message: 'The extraction worker stopped.',
+          },
+        }),
+      }),
+    );
+    await show(fake);
+    expect(text()).toContain('Processing failed');
+    expect(text()).toContain('Failed while extracting items');
+    expect(text()).toContain('The extraction worker stopped.');
+    expect(text()).toContain('Rerunning is not available on this screen yet.');
+    const states = [...container.querySelectorAll('.finalize-steps li')].map(
+      (step) => step.getAttribute('data-state'),
+    );
+    expect(states.slice(0, 4)).toEqual(['done', 'done', 'done', 'failed']);
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    expect(fake.getLatestProcessingJob).not.toHaveBeenCalled();
+  });
+
+  it('stops reading progress when access is lost', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const fake = fakeBridge(overview({ latestJob: processingJob() }));
+    fake.getLatestProcessingJob.mockResolvedValue(
+      fail('forbidden', 'Your project role does not allow this.'),
+    );
+    await show(fake);
+    await act(() => vi.advanceTimersByTimeAsync(3_000));
+    expect(text()).toContain('Your project role does not allow this.');
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    expect(fake.getLatestProcessingJob).toHaveBeenCalledTimes(1);
+  });
+});

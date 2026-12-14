@@ -18,6 +18,9 @@ import {
   microphoneAuthorizationLostChannel,
   getSessionChannel,
   joinMeetingChannel,
+  getFinalizeOverviewChannel,
+  getLatestProcessingJobChannel,
+  requestProcessingChannel,
   listMeetingsChannel,
   listProjectsChannel,
   registerChannel,
@@ -116,6 +119,12 @@ const bridge: DesktopBridge = {
   attendMeeting: (meetingId, conferenceApp) =>
     ipcRenderer.invoke(attendMeetingChannel, meetingId, conferenceApp),
   joinMeeting: (input) => ipcRenderer.invoke(joinMeetingChannel, input),
+  getFinalizeOverview: (meetingId) =>
+    ipcRenderer.invoke(getFinalizeOverviewChannel, meetingId),
+  getLatestProcessingJob: (meetingId) =>
+    ipcRenderer.invoke(getLatestProcessingJobChannel, meetingId),
+  requestProcessing: (input) =>
+    ipcRenderer.invoke(requestProcessingChannel, input),
   getRecordingPolicy: () => ipcRenderer.invoke(getRecordingPolicyChannel),
   requestRecordingIntent: (sessionId, intent) =>
     ipcRenderer.invoke(recordingIntentChannel, sessionId, intent),

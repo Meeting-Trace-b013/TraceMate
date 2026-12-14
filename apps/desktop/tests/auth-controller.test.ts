@@ -12,6 +12,7 @@ import {
   sessionEndedNotice,
   sessionExpiredNotice,
   type AuthTimers,
+  type ControlledBridge,
 } from '../src/renderer/auth/auth-controller';
 import { now, otherUserId, project, user } from './fakes/api';
 import { deferred } from './fakes/deferred';
@@ -49,7 +50,9 @@ function fakeTimers() {
   return { timers, scheduled };
 }
 
-function fakeBridge(overrides: Partial<AccountBridge> = {}): AccountBridge {
+function fakeBridge(
+  overrides: Partial<ControlledBridge> = {},
+): ControlledBridge {
   const ok = <T>(value: T): Promise<DesktopResult<T>> =>
     Promise.resolve({ ok: true, value });
   return {
@@ -64,10 +67,10 @@ function fakeBridge(overrides: Partial<AccountBridge> = {}): AccountBridge {
     getConsentNotice: vi.fn(),
     joinMeeting: vi.fn(),
     ...overrides,
-  } as AccountBridge;
+  } as ControlledBridge;
 }
 
-function controllerFor(bridge: AccountBridge | null) {
+function controllerFor(bridge: ControlledBridge | null) {
   const clock = fakeTimers();
   const controller = createAuthController(bridge, {
     timers: clock.timers,

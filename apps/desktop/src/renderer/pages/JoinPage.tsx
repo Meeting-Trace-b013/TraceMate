@@ -48,12 +48,15 @@ export function JoinPage({
   meeting: listed,
   role = null,
   onLiveStatus,
+  onFinalize,
   onBack,
 }: {
   controller: AuthController;
   meeting: Meeting;
   role?: ProjectRoleKey | null;
   onLiveStatus?: (meeting: Meeting) => void;
+  /** Opens Finalize & process for an ended meeting (Task 3.21). */
+  onFinalize?: (meeting: Meeting) => void;
   onBack?: () => void;
 }) {
   const room = useMeetingRoom(controller, listed);
@@ -210,6 +213,15 @@ export function JoinPage({
                 aria-label={`Live status for ${meeting.title}`}
               >
                 Live status
+              </Button>
+            )}
+            {manage && ready && meeting.status === 'ended' && onFinalize && (
+              <Button
+                variant="primary"
+                onClick={() => onFinalize(meeting)}
+                aria-label={`Finalize & process ${meeting.title}`}
+              >
+                Finalize & process
               </Button>
             )}
             {lifecycleAction}

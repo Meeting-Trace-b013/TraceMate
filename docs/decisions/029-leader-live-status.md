@@ -89,7 +89,7 @@ The recording panel's upload section ([UploadStatusPanel.tsx](../../apps/desktop
 
 1. **`displayName` on `MeetingParticipant`** (above).
 2. **No signal also means stopped** (ADR 028 proposal 3). A leader cannot tell a deliberate Stop from a lost laptop after 20 seconds. Keeping Idle would need reports to continue after Stop.
-3. **Ended meeting view.** The panel stops at the end and keeps the last rows. The authoritative "all recordings are in" view belongs to coverage and finalization. The server side is Task 3.2 (implemented, [ADR 030](030-processing-jobs.md)). The desktop seals recordings since desktop manifest sealing (unassigned, [ADR 027](027-upload-queue.md#manifest-sealing-desktop-manifest-sealing-unassigned)). A desktop screen that shows coverage is not built and no desktop task is assigned to it.
+3. **Ended meeting view.** The panel stops at the end and keeps the last rows. The authoritative "all recordings are in" view belongs to coverage and finalization. The server side is Task 3.2 (implemented, [ADR 030](030-processing-jobs.md)). The desktop seals recordings since desktop manifest sealing (unassigned, [ADR 027](027-upload-queue.md#manifest-sealing-desktop-manifest-sealing-unassigned)). The leader's [Finalize & process screen](030-processing-jobs.md#desktop-finalize-screen-task-321) shows coverage since Task 3.21.
 
 ## Limits and what is not claimed
 

@@ -2,7 +2,9 @@ import type {
   AuthSession,
   Meeting,
   MeetingParticipant,
+  MeetingParticipantPage,
   OwnAttendance,
+  ProcessingJob,
   Project,
   ProjectMember,
   ProjectMemberPage,
@@ -11,7 +13,9 @@ import type {
 import type {
   AccountBridge,
   DesktopError,
+  FinalizeBridge,
   DesktopResult,
+  FinalizeOverview,
   SessionState,
   SessionSummary,
 } from '../bridge';
@@ -21,9 +25,12 @@ import {
   isAuthSession,
   isConsentNotice,
   isConsentRecord,
+  isListedParticipantPage,
   isMeeting,
   isMeetingPage,
   isMeetingParticipant,
+  isMeetingRecordingCoverage,
+  isProcessingJob,
   isProject,
   isProjectAiSettings,
   isProjectMember,
@@ -35,7 +42,7 @@ import type { SessionVault } from './session-vault';
 import type { TransportDiagnostic } from './transport-diagnostic';
 
 /** The account operations main performs for the renderer. */
-export type AccountService = AccountBridge;
+export type AccountService = AccountBridge & FinalizeBridge;
 
 export interface RecordingAccount {
   userId: string;
@@ -81,6 +88,8 @@ export interface AccountServiceOptions {
 }
 
 export const attendanceRequestTimeoutMs = 1_500;
+/** 100 pages of 50 is far beyond any meeting. Stops a cursor loop. */
+export const maxFinalizeParticipantPages = 100;
 
 const signedOutMessage = 'Your session has ended. Sign in again.';
 const invalidResponseMessage =
@@ -96,7 +105,19 @@ const conflictMessages: Record<string, string> = {
     'This meeting has already moved to another state. Refresh to see its current status.',
   idempotency_key_conflict:
     'This request was already sent with different details. Try again.',
+  meeting_not_ended: 'End the meeting before you finalize it.',
+  recordings_incomplete:
+    'Some expected recordings are still missing or incomplete. Check the updated list, wait for the uploads or leave those participants out.',
+  invalid_omission:
+    'Someone you chose to leave out is no longer missing or incomplete. Check the updated list and choose again.',
+  no_recordings_to_process:
+    'At least one complete recording is needed to process this meeting.',
+  processing_already_requested:
+    'Processing was already requested for this meeting.',
 };
+
+const processingBusyMessage =
+  'The server is busy saving this meeting’s recordings. Try again in a moment.';
 
 function fail<T>(
   kind: DesktopError['kind'],
@@ -115,6 +136,10 @@ function projectPath(projectId: string): string {
 
 function cursorQuery(cursor: string | null): string {
   return cursor ? `?cursor=${encodeURIComponent(cursor)}` : '';
+}
+
+function meetingPath(meetingId: string): string {
+  return `/api/v1/meetings/${encodeURIComponent(meetingId)}`;
 }
 
 function matchesId(actual: string, expected: string): boolean {
@@ -146,6 +171,9 @@ export function describeFailure(response: ApiResponse): DesktopError {
   const withCode = (kind: DesktopError['kind'], message: string) =>
     code ? { kind, message, code } : { kind, message };
 
+  if (status === 503 && code === 'processing_busy') {
+    return withCode('server-unavailable', processingBusyMessage);
+  }
   if (status >= 500) {
     return withCode(
       'server-unavailable',
@@ -438,6 +466,64 @@ export function createAccountService({
     );
   }
 
+  /** The latest job, or null when Finalize was never requested. */
+  async function latestJob(
+    meetingId: string,
+    session?: AuthSession,
+  ): Promise<DesktopResult<ProcessingJob | null>> {
+    const result = await projectRequest(
+      {
+        method: 'GET',
+        path: `${meetingPath(meetingId)}/processing-jobs/latest`,
+      },
+      (body): body is ProcessingJob =>
+        isProcessingJob(body) && matchesId(body.meetingId, meetingId),
+      session,
+    );
+    if (
+      !result.ok &&
+      result.error.kind === 'not-found' &&
+      result.error.code === 'processing_job_not_found'
+    )
+      return { ok: true, value: null };
+    return result;
+  }
+
+  /**
+   * Display names for the expected participants only. The coverage never
+   * names declined, pending or withdrawn attendees, so neither does this.
+   */
+  async function expectedNames(
+    meetingId: string,
+    expected: ReadonlySet<string>,
+    session: AuthSession,
+  ): Promise<DesktopResult<Record<string, string>>> {
+    const names: Record<string, string> = {};
+    const seen = new Set<string>();
+    let cursor: string | null = null;
+    for (let page = 0; page < maxFinalizeParticipantPages; page += 1) {
+      const read: DesktopResult<MeetingParticipantPage> = await projectRequest(
+        {
+          method: 'GET',
+          path: `${meetingPath(meetingId)}/participants${cursorQuery(cursor)}`,
+        },
+        isListedParticipantPage,
+        session,
+      );
+      if (!read.ok) return read;
+      for (const participant of read.value.items) {
+        const id = participant.id.toLowerCase();
+        if (expected.has(id) && matchesId(participant.meetingId, meetingId))
+          names[id] = participant.displayName;
+      }
+      cursor = read.value.nextCursor;
+      if (!cursor || seen.has(cursor)) break;
+      seen.add(cursor);
+    }
+    // A name that is not found shows as "Participant". Coverage still decides.
+    return { ok: true, value: names };
+  }
+
   return {
     getOwnAttendance,
     async getRecordingAccount() {
@@ -673,6 +759,74 @@ export function createAccountService({
           path: `/api/v1/meetings/${encodeURIComponent(meetingId)}/consent-notice`,
         },
         isConsentNotice,
+      );
+    },
+
+    async getFinalizeOverview(meetingId) {
+      const account = await activeSession();
+      if (!account) return fail('signed-out', signedOutMessage);
+      const coverage = await projectRequest(
+        {
+          method: 'GET',
+          path: `${meetingPath(meetingId)}/recording-coverage`,
+        },
+        (body): body is FinalizeOverview['coverage'] =>
+          isMeetingRecordingCoverage(body) &&
+          matchesId(body.meetingId, meetingId),
+        account,
+      );
+      if (!coverage.ok) return coverage;
+      const expected = new Set(
+        coverage.value.expectedParticipants.map((entry) =>
+          entry.participantId.toLowerCase(),
+        ),
+      );
+      const names = expected.size
+        ? await expectedNames(meetingId, expected, account)
+        : { ok: true as const, value: {} };
+      if (!names.ok) return names;
+      const job = await latestJob(meetingId, account);
+      if (!job.ok) return job;
+      return {
+        ok: true,
+        value: {
+          coverage: coverage.value,
+          names: names.value,
+          latestJob: job.value,
+        },
+      };
+    },
+
+    getLatestProcessingJob(meetingId) {
+      return latestJob(meetingId);
+    },
+
+    requestProcessing({ meetingId, omitParticipantIds, requestId }) {
+      const omitted = new Set(omitParticipantIds.map((id) => id.toLowerCase()));
+      return projectRequest(
+        {
+          method: 'POST',
+          path: `${meetingPath(meetingId)}/processing-jobs`,
+          body: omitParticipantIds.length ? { omitParticipantIds } : {},
+          idempotencyKey: requestId,
+        },
+        // A replayed key returns the original job, which had the same choice.
+        (body): body is ProcessingJob => {
+          if (!isProcessingJob(body) || !matchesId(body.meetingId, meetingId))
+            return false;
+          if (!omitted.size)
+            return (
+              body.inputCoverage === 'complete' && body.omissions.length === 0
+            );
+          const named = new Set(
+            body.omissions.map((entry) => entry.participantId.toLowerCase()),
+          );
+          return (
+            body.inputCoverage === 'partial' &&
+            named.size === omitted.size &&
+            [...named].every((id) => omitted.has(id))
+          );
+        },
       );
     },
 
