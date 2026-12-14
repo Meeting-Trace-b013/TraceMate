@@ -6,6 +6,7 @@ import {
   readCreateMeetingInput,
   readJoinMeetingInput,
   readRequestProcessingInput,
+  readTranscriptPageInput,
   registerTrustedHandlers,
   type IpcHandler,
 } from '../src/main/account-ipc';
@@ -52,6 +53,8 @@ const accountChannels = [
   bridgeModule.getFinalizeOverviewChannel,
   bridgeModule.getLatestProcessingJobChannel,
   bridgeModule.requestProcessingChannel,
+  bridgeModule.getMeetingResultsChannel,
+  bridgeModule.listTranscriptSegmentsChannel,
 ];
 
 function fakeService(): AccountService &
@@ -80,6 +83,8 @@ function fakeService(): AccountService &
     getFinalizeOverview: vi.fn(async () => result),
     getLatestProcessingJob: vi.fn(async () => result),
     requestProcessing: vi.fn(async () => result),
+    getMeetingResults: vi.fn(async () => result),
+    listTranscriptSegments: vi.fn(async () => result),
   } as never;
 }
 
@@ -443,6 +448,58 @@ describe('Finalize & process IPC (Task 3.21)', () => {
   });
 });
 
+describe('meeting results IPC', () => {
+  const jobId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+
+  it('passes a valid meeting ID and transcript page request to the service', async () => {
+    const service = fakeService();
+    const handlers = createAccountHandlers(service);
+    const call = (channel: string, ...args: unknown[]) =>
+      (handlers[channel] as IpcHandler)(...args);
+
+    await call(bridgeModule.getMeetingResultsChannel, meetingId);
+    await call(bridgeModule.listTranscriptSegmentsChannel, {
+      jobId,
+      cursor: 'opaque/cursor',
+    });
+
+    expect(service.getMeetingResults).toHaveBeenCalledWith(meetingId);
+    expect(service.listTranscriptSegments).toHaveBeenCalledWith({
+      jobId,
+      cursor: 'opaque/cursor',
+    });
+  });
+
+  it('refuses malformed meeting IDs, job IDs and cursors before the API', async () => {
+    const service = fakeService();
+    const handlers = createAccountHandlers(service);
+    const call = (channel: string, ...args: unknown[]) =>
+      (handlers[channel] as IpcHandler)(...args);
+
+    for (const bad of ['not-a-uuid', null, 42, `${meetingId}/x`])
+      expect(await call(bridgeModule.getMeetingResultsChannel, bad)).toEqual(
+        invalid,
+      );
+    for (const bad of [
+      null,
+      { jobId },
+      { jobId: '../x', cursor: 'c' },
+      { jobId, cursor: '' },
+      { jobId, cursor: null },
+      { jobId, cursor: 'c'.repeat(4097) },
+      { jobId, cursor: 'c', extra: true },
+    ])
+      expect(
+        await call(bridgeModule.listTranscriptSegmentsChannel, bad),
+      ).toEqual(invalid);
+    expect(service.getMeetingResults).not.toHaveBeenCalled();
+    expect(service.listTranscriptSegments).not.toHaveBeenCalled();
+    expect(readTranscriptPageInput({ jobId, cursor: 'c'.repeat(4096) })).toEqual(
+      { jobId, cursor: 'c'.repeat(4096) },
+    );
+  });
+});
+
 describe('registerTrustedHandlers', () => {
   const rendererUrl = 'file:///C:/TraceMate/out/renderer/index.html';
   type Frame = { url: string };
@@ -540,6 +597,8 @@ describe('preload bridge', () => {
       omitParticipantIds: [],
       requestId: 'finalize-1',
     });
+    await bridge.getMeetingResults(meetingId);
+    await bridge.listTranscriptSegments({ jobId: meetingId, cursor: 'c2' });
 
     expect(electron.invoke.mock.calls).toEqual([
       [bridgeModule.getSessionChannel],
@@ -565,6 +624,11 @@ describe('preload bridge', () => {
       [
         bridgeModule.requestProcessingChannel,
         { meetingId, omitParticipantIds: [], requestId: 'finalize-1' },
+      ],
+      [bridgeModule.getMeetingResultsChannel, meetingId],
+      [
+        bridgeModule.listTranscriptSegmentsChannel,
+        { jobId: meetingId, cursor: 'c2' },
       ],
     ]);
   });

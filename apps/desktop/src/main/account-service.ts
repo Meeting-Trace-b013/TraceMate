@@ -14,6 +14,9 @@ import type {
   AccountBridge,
   DesktopError,
   FinalizeBridge,
+  MeetingResults,
+  ResultPart,
+  ResultsBridge,
   DesktopResult,
   FinalizeOverview,
   SessionState,
@@ -30,19 +33,21 @@ import {
   isMeetingPage,
   isMeetingParticipant,
   isMeetingRecordingCoverage,
+  isMeetingSummaryFor,
   isProcessingJob,
   isProject,
   isProjectAiSettings,
   isProjectMember,
   isProjectMemberPage,
   isProjectPage,
+  isTranscriptSegmentPageFor,
 } from './api-validation';
 import { apiOriginMessage } from './backend-health';
 import type { SessionVault } from './session-vault';
 import type { TransportDiagnostic } from './transport-diagnostic';
 
 /** The account operations main performs for the renderer. */
-export type AccountService = AccountBridge & FinalizeBridge;
+export type AccountService = AccountBridge & FinalizeBridge & ResultsBridge;
 
 export interface RecordingAccount {
   userId: string;
@@ -148,6 +153,30 @@ function matchesId(actual: string, expected: string): boolean {
 
 function invalidResponse<T>(): DesktopResult<T> {
   return fail('invalid-response', invalidResponseMessage);
+}
+
+function jobPath(jobId: string): string {
+  return `/api/v1/processing-jobs/${encodeURIComponent(jobId)}`;
+}
+
+const finishedJobStatuses: readonly ProcessingJob['status'][] = [
+  'succeeded',
+  'failed',
+  'cancelled',
+];
+
+/**
+ * Turns one results read into its part state. A 409 means the job has not
+ * produced this part. A 404 without an API error code comes from the
+ * server's unknown-route handler, so this server does not offer the read yet
+ * (every TraceMate resource 404 carries a code).
+ */
+export function toResultPart<T>(result: DesktopResult<T>): ResultPart<T> {
+  if (result.ok) return { status: 'ready', value: result.value };
+  if (result.error.kind === 'conflict') return { status: 'not-ready' };
+  if (result.error.kind === 'not-found' && !result.error.code)
+    return { status: 'unavailable' };
+  return { status: 'failed', error: result.error };
 }
 
 /** Turns a failed API response into a message a member can act on. */
@@ -827,6 +856,52 @@ export function createAccountService({
             [...named].every((id) => omitted.has(id))
           );
         },
+      );
+    },
+
+    async getMeetingResults(meetingId): Promise<DesktopResult<MeetingResults>> {
+      const account = await activeSession();
+      if (!account) return fail('signed-out', signedOutMessage);
+      const job = await latestJob(meetingId, account);
+      if (!job.ok) return job;
+      if (!job.value || !finishedJobStatuses.includes(job.value.status))
+        return {
+          ok: true,
+          value: { job: job.value, summary: null, transcript: null },
+        };
+      const jobId = job.value.id;
+      const [summary, transcript] = await Promise.all([
+        projectRequest(
+          { method: 'GET', path: `${jobPath(jobId)}/summary` },
+          isMeetingSummaryFor(jobId, meetingId),
+          account,
+        ),
+        projectRequest(
+          { method: 'GET', path: `${jobPath(jobId)}/transcript-segments` },
+          isTranscriptSegmentPageFor(jobId, meetingId),
+          account,
+        ),
+      ]);
+      // A session that ended during either read ends the whole screen.
+      for (const read of [summary, transcript])
+        if (!read.ok && read.error.kind === 'signed-out') return read;
+      return {
+        ok: true,
+        value: {
+          job: job.value,
+          summary: toResultPart(summary),
+          transcript: toResultPart(transcript),
+        },
+      };
+    },
+
+    listTranscriptSegments({ jobId, cursor }) {
+      return projectRequest(
+        {
+          method: 'GET',
+          path: `${jobPath(jobId)}/transcript-segments${cursorQuery(cursor)}`,
+        },
+        isTranscriptSegmentPageFor(jobId),
       );
     },
 

@@ -21,6 +21,8 @@ import {
   getFinalizeOverviewChannel,
   getLatestProcessingJobChannel,
   requestProcessingChannel,
+  getMeetingResultsChannel,
+  listTranscriptSegmentsChannel,
   listMeetingsChannel,
   listProjectsChannel,
   registerChannel,
@@ -125,6 +127,10 @@ const bridge: DesktopBridge = {
     ipcRenderer.invoke(getLatestProcessingJobChannel, meetingId),
   requestProcessing: (input) =>
     ipcRenderer.invoke(requestProcessingChannel, input),
+  getMeetingResults: (meetingId) =>
+    ipcRenderer.invoke(getMeetingResultsChannel, meetingId),
+  listTranscriptSegments: (input) =>
+    ipcRenderer.invoke(listTranscriptSegmentsChannel, input),
   getRecordingPolicy: () => ipcRenderer.invoke(getRecordingPolicyChannel),
   requestRecordingIntent: (sessionId, intent) =>
     ipcRenderer.invoke(recordingIntentChannel, sessionId, intent),

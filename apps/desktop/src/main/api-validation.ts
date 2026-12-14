@@ -10,6 +10,7 @@ import type {
   MeetingParticipant,
   MeetingParticipantPage,
   MeetingRecordingCoverage,
+  MeetingSummary,
   PauseReason,
   ProcessingJob,
   ProcessingRerunMode,
@@ -21,6 +22,8 @@ import type {
   ProjectPage,
   ProjectRoleKey,
   RecorderPresence,
+  TranscriptSegment,
+  TranscriptSegmentPage,
 } from '@tracemate/contracts';
 
 /**
@@ -436,4 +439,95 @@ export function isProcessingJob(value: unknown): value is ProcessingJob {
     (value.rerunMode === null || isOneOf(rerunModes, value.rerunMode)) &&
     isNullableTimestamp(value.supersededAt)
   );
+}
+
+/** Segment and evidence IDs are compared without regard to letter case. */
+function sameId(a: string, b: string): boolean {
+  return a.toLowerCase() === b.toLowerCase();
+}
+
+/**
+ * A transcript segment of one job (FR-013). Offsets are milliseconds from the
+ * start of the meeting timeline and a segment always has a length.
+ */
+export function isTranscriptSegment(
+  value: unknown,
+): value is TranscriptSegment {
+  return (
+    isObject(value) &&
+    isText(value.id) &&
+    isText(value.meetingId) &&
+    isText(value.processingJobId) &&
+    isText(value.participantId) &&
+    isCount(value.startMs) &&
+    isCount(value.endMs) &&
+    value.endMs > value.startMs &&
+    isCount(value.clockUncertaintyMs) &&
+    isText(value.speakerName) &&
+    isString(value.originalText) &&
+    isText(value.text) &&
+    isNullableText(value.languageTag) &&
+    isCount(value.revision) &&
+    value.revision >= 1
+  );
+}
+
+/** A transcript page whose segments all belong to the requested job. */
+export function isTranscriptSegmentPageFor(
+  jobId: string,
+  meetingId?: string,
+): (value: unknown) => value is TranscriptSegmentPage {
+  return (value): value is TranscriptSegmentPage =>
+    isPage(value, isTranscriptSegment) &&
+    value.items.every(
+      (segment) =>
+        sameId(segment.processingJobId, jobId) &&
+        (meetingId === undefined || sameId(segment.meetingId, meetingId)),
+    );
+}
+
+function isEvidence(value: unknown): value is [string, ...string[]] {
+  return (
+    Array.isArray(value) &&
+    value.length > 0 &&
+    value.every(isText) &&
+    new Set(value.map((id: string) => id.toLowerCase())).size === value.length
+  );
+}
+
+/**
+ * The proposed meeting summary (FR-017, FR-028). A topic or next step without
+ * evidence is refused, so nothing unsupported is shown as supported.
+ */
+export function isMeetingSummaryFor(
+  jobId: string,
+  meetingId: string,
+): (value: unknown) => value is MeetingSummary {
+  return (value): value is MeetingSummary =>
+    isObject(value) &&
+    isText(value.meetingId) &&
+    sameId(value.meetingId, meetingId) &&
+    isText(value.processingJobId) &&
+    sameId(value.processingJobId, jobId) &&
+    isOneOf(['complete', 'partial'] as const, value.inputCoverage) &&
+    Array.isArray(value.omissions) &&
+    value.omissions.every(isOmission) &&
+    isCount(value.approvedItemCount) &&
+    isString(value.summary) &&
+    Array.isArray(value.topics) &&
+    value.topics.every(
+      (topic) =>
+        isObject(topic) &&
+        isText(topic.title) &&
+        isString(topic.summary) &&
+        isEvidence(topic.evidenceSegmentIds),
+    ) &&
+    Array.isArray(value.nextSteps) &&
+    value.nextSteps.every(
+      (step) =>
+        isObject(step) &&
+        isText(step.text) &&
+        isEvidence(step.evidenceSegmentIds),
+    ) &&
+    isText(value.languageTag);
 }
