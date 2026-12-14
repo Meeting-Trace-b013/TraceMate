@@ -10,6 +10,8 @@ FE-02 implements the [semantic tokens](../../apps/desktop/src/renderer/styles/to
 
 Task 3.21 adds the leader's Finalize & process screen from the existing primitives. Participant rows carry a leading bar by upload state beside the state in words. Each row has its own **Leave out of processing** checkbox, unticked by default. An irreversible confirmation opens on **Cancel** and needs an acknowledgement. A six-stage strip and a native progress bar show the job. No new primitive or token was added. [Evidence](../TEST_STRATEGY.md#leader-finalize--process-screen-task-321)
 
+The meeting results screen (unassigned task) puts the AI summary beside the transcript from a 60 rem content width and stacks them below it. Topics and next steps carry an inline start rule and small outlined evidence buttons that name the cited time. Activating one focuses and highlights the transcript segment with the selection surface and an action-colored bar, and **Back to summary** returns focus. Transcript rows put a tabular time column before the speaker and the line. A speaker's continued turn hides the repeated name visually only. Every summary and transcript line uses `dir="auto"`, `unicode-bidi: plaintext` and its own `lang`. No new primitive or token was added. [Evidence](../TEST_STRATEGY.md#meeting-results-screen-unassigned)
+
 ## Product direction
 
 TraceMate should feel calm before a meeting, explicit during capture, and easy to read during review. Before a meeting, make the next action and its context easy to find. During capture, keep the local microphone state and the reason for any interruption visible. During review, give meeting evidence and its provenance a clear reading order.
