@@ -1,16 +1,25 @@
-# ADR 033 · Gemini as an optional speech engine
+# ADR 033 · Gemini as the first speech engine
 
-**Status** Proposed for Task 3.1 on 2026-12-14. Team approval is not recorded. It adds an optional engine to the speech stage of [ADR 013](013-speech-stage.md), next to the Cohere engine of [ADR 032](032-cohere-speech-engine.md). It does not choose the default engine: that stays with Task 3.1 after measurement. [FR-027](../requirements/SRS.md#fr-027), [FR-013](../requirements/SRS.md#fr-013), [NFR-008](../requirements/SRS.md#nfr-008) and the provider consent rule ([ADR 030, D7](030-processing-jobs.md#provider-consent-d7)) apply.
+**Status** Accepted on 2026-12-14 for the speech part of Task 3.1: Paula and Malak agreed on the chain Gemini, then Cohere, then Groq, as reported by Ziad (Abdallah) in the project thread. It adds an engine to the speech stage of [ADR 013](013-speech-stage.md), before the Cohere engine of [ADR 032](032-cohere-speech-engine.md). The extraction and summary models of Task 3.1 are not chosen here. [FR-027](../requirements/SRS.md#fr-027), [FR-013](../requirements/SRS.md#fr-013), [NFR-008](../requirements/SRS.md#nfr-008) and the provider consent rule ([ADR 030, D7](030-processing-jobs.md#provider-consent-d7)) apply.
 
 ## Decision
 
 1. Add the engine spec `gemini:<model>`, by default `gemini:gemini-3.8-flash`. The model is part of the spec, so other models (for example `gemini-3.5-transcribe` or `gemini-transcribe-1`, both untested) need no code change. Older names such as `gemini-2.5-flash` returned 404 on the test key and are not hardcoded.
 2. The worker calls `POST https://generativelanguage.googleapis.com/v1beta/models/<model>:generateContent` with the header `x-goog-api-key`. The body holds one user turn with a fixed instruction and the audio as `inline_data` (16 kHz mono FLAC, base64). It reads the text of the first candidate. The key comes from `GEMINI_API_KEY`. Without it, Gemini engines are skipped with a warning, like Groq and Cohere.
-3. The engine is opt-in. The built-in default chain stays Groq first, and Gemini is not in it.
+3. The default chain becomes `gemini:gemini-3.8-flash,cohere:cohere-transcribe-arabic-07-2026,groq:whisper-large-v3,groq:whisper-large-v3-turbo,local`. An engine whose key is missing is skipped with a warning, so a machine with only a Groq key keeps working as before.
 
-## Why add it
+## Why Gemini first
 
-In a manual test outside the worker, `gemini-3.8-flash` was sent the whole Task 2.18 recording (about 10 minutes of Egyptian Arabic mixed with English) in one request, and the text read well. It has not been scored against the script reference, so there is no WER to compare with Cohere (29.7%), ElevenLabs (32.7%) or Groq auto (44.3%) in [ADR 031](031-speech-language-approach.md#results). The engine exists so it can be scored through the same stage with `tm-speech-eval transcribe`.
+`gemini-3.8-flash` was sent the whole Task 2.18 recording (about 12 minutes of Egyptian Arabic mixed with English, 1,294 reference words) in one request outside the worker, with the instruction below. Its transcript was scored with `tm-speech-eval score` (`tm-norm-1`, no equivalence list) against the same script reference as the runs in [ADR 031](031-speech-language-approach.md#results). Rates are percentages.
+
+| Engine, how it was called                             | WER  | CER  | Arabic-word WER | English-word WER |
+| ----------------------------------------------------- | ---- | ---- | --------------- | ---------------- |
+| Gemini `gemini-3.8-flash`, whole file                 | 21.3 | 13.7 | 28.3            | 10.6             |
+| Cohere `cohere-transcribe-arabic-07-2026`, whole file | 29.7 |      | 31.7            | 25.9             |
+| ElevenLabs `scribe_v3`, whole file                    | 32.7 |      | 53.0            | 6.7              |
+| Groq `whisper-large-v3`, stage, `auto`                | 44.3 | 32.3 | 63.1            | 19.8             |
+
+Gemini had the lowest overall and Arabic-word error rates. Its unnormalized WER was 31.0%. Its most frequent errors were added filler words (ما, بس, يعني, ده) and a few dropped English terms. This is one recording of a read script, scored against the script text rather than a listened-to reference, so it is a first measurement, not verification.
 
 ## How the engine fits the stage
 
@@ -25,23 +34,24 @@ In a manual test outside the worker, `gemini-3.8-flash` was sent the whole Task 
 ## Known problems
 
 - **Not verified.** In the manual test the model repeated one block of lines and invented one phrase that was not spoken. The repeat filter handles the first kind only. Invented text cannot be detected without a reference.
-- **Whole file versus chunks.** The manual test sent the whole file. The worker sends 30-second chunks, which gives the model less context. For Cohere the same change raised WER from 29.7% to 38.7% at first. Score Gemini through the worker before comparing it: `tm-speech-eval transcribe --engine gemini:gemini-3.8-flash --language ar`, then `auto`.
-- **Quota.** Free-tier limits per minute and per day apply and may stop a long meeting part way. The stage then falls back to the next engine for those windows.
+- **The in-app run is not scored.** The 21.3% came from one request for the whole file. The worker sends 30-second chunks, which gives the model less context; for Cohere a similar change raised WER from 29.7% to 38.7% at first. The first run through the worker (`tm-speech-eval transcribe --engine gemini:gemini-3.8-flash --language ar`) did not finish: Google answered 503 (model overloaded), then a request timed out, and a later run hit the free-tier rate limit with a wait of about 16 hours. Score that run before relying on the 21.3%.
+- **Quota.** Free-tier limits per minute and per day apply and stopped the first in-app run. The stage then falls back to Cohere and Groq for the affected windows, so a meeting may be transcribed by more than one engine. A paid key is needed for regular use.
 
 ## Privacy
 
 Gemini is a third-party provider like Groq and Cohere. Under the [Gemini API terms](https://ai.google.dev/gemini-api/terms), content sent through unpaid (free-tier) services may be used by Google to improve its products and may be read by human reviewers. Paid services do not use it that way. So:
 
 - Do not send real company or customer recordings with a free-tier key. Use team members who know about it and synthetic content.
-- Under [ADR 030, D7](030-processing-jobs.md#provider-consent-d7), no real participant's audio goes to Gemini until the active consent notice names Google as a processor. The Task 3.11 notice update must name it if the team keeps this engine.
+- Under [ADR 030, D7](030-processing-jobs.md#provider-consent-d7), no real participant's audio goes to Gemini until the active consent notice names Google as a processor. The Task 3.11 notice update must name Google and Cohere.
 - The key stays on the server ([FR-038](../requirements/SRS.md#fr-038)) and in `.env`, never in Git, logs or errors.
 
 ## Alternatives
 
 - **Whole file in one request (Files API).** Closest to the manual test, but gives one timestamp for the whole recording, breaks [FR-013](../requirements/SRS.md#fr-013) line timing and the per-window fallback, and needs an upload step.
 - **Asking Gemini for timestamps in the text.** Possible with a different instruction, but the times are generated text, not measured, and would need checking against the audio.
-- **Not adding it.** Leaves Gemini unmeasured, so Task 3.1 could not compare it fairly.
+- **Cohere first (ADR 032 as proposed).** Second-best score and a fixed per-request contract, but higher error on English words. It stays as the first fallback.
+- **ElevenLabs `scribe_v3`.** Word timestamps and the best English, but formal-Arabic rewriting of the dialect.
 
 ## Consequences
 
-The speech worker gains `engines/gemini.py`, the `gemini:<model>` spec and `GEMINI_API_KEY`. Nothing changes for users of the default chain. If the team later chooses Gemini in Task 3.1, a new or updated record changes the default chain, the [FR-027](../requirements/SRS.md#fr-027) wording and the consent notice.
+The speech worker gains `engines/gemini.py`, the `gemini:<model>` spec and `GEMINI_API_KEY`, and its default chain starts with Gemini, then Cohere. The [FR-027](../requirements/SRS.md#fr-027) wording and the speech-to-text row of the [system architecture](../architecture/SYSTEM_ARCHITECTURE.md) name that order. Lines from Gemini and Cohere carry chunk times (at most 30 s) instead of segment times, which Task 3.13 must handle when it merges tracks. The consent notice (Task 3.11) must name Google and Cohere before real meetings.

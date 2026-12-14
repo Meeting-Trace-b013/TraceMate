@@ -1,11 +1,11 @@
 # ADR 032 · Cohere Transcribe as the first speech engine
 
-**Status** Proposed for Task 3.1 on 2026-12-13. Team approval is not recorded. It adds an engine to the speech stage of [ADR 013](013-speech-stage.md) and uses the measurement in [ADR 031](031-speech-language-approach.md). [FR-027](../requirements/SRS.md#fr-027), [FR-013](../requirements/SRS.md#fr-013), [NFR-008](../requirements/SRS.md#nfr-008) and the provider consent rule ([ADR 030, D7](030-processing-jobs.md#provider-consent-d7)) apply.
+**Status** Accepted on 2026-12-14: Paula and Malak agreed, as reported by Ziad (Abdallah) in the project thread. Proposed for Task 3.1 on 2026-12-13. The agreed chain puts Gemini ([ADR 033](033-gemini-speech-engine.md)) before Cohere, so Cohere is the second engine, not the first. It adds an engine to the speech stage of [ADR 013](013-speech-stage.md) and uses the measurement in [ADR 031](031-speech-language-approach.md). [FR-027](../requirements/SRS.md#fr-027), [FR-013](../requirements/SRS.md#fr-013), [NFR-008](../requirements/SRS.md#nfr-008) and the provider consent rule ([ADR 030, D7](030-processing-jobs.md#provider-consent-d7)) apply.
 
 ## Decision
 
 1. Add the engine spec `cohere:<model>`, by default `cohere:cohere-transcribe-arabic-07-2026`. The worker calls `POST https://api.cohere.com/v2/audio/transcriptions` with the fields `model`, `language` and `file` (16 kHz mono FLAC) and reads the `text` field of the answer. The key comes from `COHERE_API_KEY`. Without it, Cohere engines are skipped with a warning, like Groq engines without `GROQ_API_KEY`.
-2. For the demo, run the chain `cohere:cohere-transcribe-arabic-07-2026,groq:whisper-large-v3,groq:whisper-large-v3-turbo,local` with `--language ar`. Groq and local Whisper stay as fallbacks. The built-in default chain stays Groq first until the team approves this record.
+2. The agreed default chain is `gemini:gemini-3.8-flash,cohere:cohere-transcribe-arabic-07-2026,groq:whisper-large-v3,groq:whisper-large-v3-turbo,local` ([ADR 033](033-gemini-speech-engine.md)). This record originally proposed Cohere first, run with `--language ar`. Groq and local Whisper stay as fallbacks after Cohere.
 3. Do not build a hybrid of Cohere and ElevenLabs. ElevenLabs `scribe_v3` can be added later as another engine.
 
 ## Why Cohere
@@ -40,4 +40,4 @@ Cohere is a third-party provider like Groq. Under [ADR 030, D7](030-processing-j
 
 ## Consequences
 
-If approved: the default chain in `config.py` becomes Cohere first, and the [FR-027](../requirements/SRS.md#fr-027) wording and the speech-to-text row of the [system architecture](../architecture/SYSTEM_ARCHITECTURE.md) name Cohere before the Groq and Faster-Whisper chain. Until then FR-027 is met by the unchanged default chain and Cohere is opt-in. Task 3.1 also covers the extraction models, which this record does not choose.
+With [ADR 033](033-gemini-speech-engine.md), the default chain in `config.py` is Gemini, Cohere, Groq, then local Whisper, and the [FR-027](../requirements/SRS.md#fr-027) wording and the speech-to-text row of the [system architecture](../architecture/SYSTEM_ARCHITECTURE.md) name that order. Cohere's chunked accuracy inside the stage is still not measured. Task 3.1 also covers the extraction models, which this record does not choose.

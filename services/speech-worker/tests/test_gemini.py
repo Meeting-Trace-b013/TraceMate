@@ -194,9 +194,21 @@ def test_build_engines_adds_gemini_only_with_a_key():
         build_engines("gemini", {})
 
 
-def test_default_chain_does_not_include_gemini():
-    names = [e.name for e in build_engines(None, {"GROQ_API_KEY": "g", "GEMINI_API_KEY": "k"})]
-    assert not any(n.startswith("gemini") for n in names)
+def test_default_chain_is_gemini_then_cohere_then_groq_then_local():
+    env = {"GROQ_API_KEY": "g", "GEMINI_API_KEY": "k", "COHERE_API_KEY": "c", "TM_LOCAL_MODELS": "small"}
+    assert [e.name for e in build_engines(None, env)] == [
+        f"gemini:{MODEL}",
+        "cohere:cohere-transcribe-arabic-07-2026",
+        "groq:whisper-large-v3",
+        "groq:whisper-large-v3-turbo",
+        "local:small",
+    ]
+
+
+def test_default_chain_skips_engines_without_a_key(caplog):
+    names = [e.name for e in build_engines(None, {"GROQ_API_KEY": "g", "TM_LOCAL_MODELS": "small"})]
+    assert names == ["groq:whisper-large-v3", "groq:whisper-large-v3-turbo", "local:small"]
+    assert "GEMINI_API_KEY is not set" in caplog.text and "COHERE_API_KEY is not set" in caplog.text
 
 
 def test_stage_sends_gemini_chunks_with_track_times_and_no_prompt():

@@ -1,4 +1,4 @@
-"""Google Gemini as a speech engine (Task 3.1, ADR 033). Optional; not in the default chain.
+"""Google Gemini as a speech engine (Task 3.1, ADR 033). First engine of the default chain.
 
 POST {base}/models/<model>:generateContent with header x-goog-api-key. The body carries one user
 turn: a fixed transcription instruction plus the audio as inline base64 (16 kHz mono FLAC). The

@@ -1,6 +1,6 @@
 # ADR 031 · Speech language approach for mixed Arabic and English meetings
 
-**Status** Proposed for Task 2.18 on 2026-12-13. Team approval is not recorded. The measurement below is a first run on one recording, not verification. [FR-018](../requirements/SRS.md#fr-018), [FR-027](../requirements/SRS.md#fr-027) and the measurement portion of [NFR-006](../requirements/SRS.md#nfr-006) apply. It builds on the speech stage of [ADR 013](013-speech-stage.md) and the benchmark runner of Task 2.17.
+**Status** Accepted on 2026-12-14: Paula and Malak agreed, as reported by Ziad (Abdallah) in the project thread. Proposed for Task 2.18 on 2026-12-13. The measurement below is a first run on one recording, not verification. [FR-018](../requirements/SRS.md#fr-018), [FR-027](../requirements/SRS.md#fr-027) and the measurement portion of [NFR-006](../requirements/SRS.md#nfr-006) apply. It builds on the speech stage of [ADR 013](013-speech-stage.md) and the benchmark runner of Task 2.17.
 
 ## Decision
 

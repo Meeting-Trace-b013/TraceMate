@@ -29,7 +29,7 @@ Without `local`, the stage uses an energy-based speech detector and only the Gro
 
 ## Run the speech stage
 
-1. Copy `.env.example` to `.env` in this folder and put your Groq key (and, for Cohere, `COHERE_API_KEY`, for Gemini, `GEMINI_API_KEY`) in it. `.env` is ignored by Git. Never paste keys into issues, pull requests or chat.
+1. Copy `.env.example` to `.env` in this folder and put your keys in it: `GEMINI_API_KEY`, `COHERE_API_KEY` and `GROQ_API_KEY`. An engine without a key is skipped. `.env` is ignored by Git. Never paste keys into issues, pull requests or chat.
 2. Transcribe recordings:
 
    ```sh
@@ -45,16 +45,16 @@ Each recording produces `<name>.txt`, which `tm-speech-eval score` reads, and `<
 | `groq:whisper-large-v3`       | Groq cloud Whisper (needs `GROQ_API_KEY`). Skipped with a warning when the key is not set    |
 | `groq:whisper-large-v3-turbo` | Faster Groq model with its own rate limits                                                   |
 | `cohere` or `cohere:<model>`  | Cohere Transcribe, default `cohere-transcribe-arabic-07-2026` (needs `COHERE_API_KEY`)       |
-| `gemini` or `gemini:<model>`  | Google Gemini, default `gemini-3.8-flash` (needs `GEMINI_API_KEY`). Optional, not measured   |
+| `gemini` or `gemini:<model>`  | Google Gemini, default `gemini-3.8-flash` (needs `GEMINI_API_KEY`)                           |
 | `local`                       | Best already-downloaded model of `TM_LOCAL_MODELS` (large-v3-turbo, large-v3, medium, small) |
 | `local:<model>`               | One Faster-Whisper model, downloaded if missing                                              |
 | `placeholder`                 | No model: writes `[speech 3.2s]` for every speech window                                     |
 
-The default chain is `groq:whisper-large-v3,groq:whisper-large-v3-turbo,local`. See `src/tracemate_speech/config.py` for all variables.
+The default chain ([ADR 033](../../docs/decisions/033-gemini-speech-engine.md)) is `gemini:gemini-3.8-flash,cohere:cohere-transcribe-arabic-07-2026,groq:whisper-large-v3,groq:whisper-large-v3-turbo,local`. An engine whose key is not set is skipped with a warning, so with only `GROQ_API_KEY` the chain is Groq, then local, as before. See `src/tracemate_speech/config.py` for all variables.
 
-### Cohere Transcribe (proposed first engine)
+### Cohere Transcribe (second engine)
 
-[ADR 032](../../docs/decisions/032-cohere-speech-engine.md) proposes Cohere's Arabic model first, with Groq as the fallback:
+[ADR 032](../../docs/decisions/032-cohere-speech-engine.md) adds Cohere's Arabic model. It is the second engine of the default chain. To run it first, with Groq as the fallback:
 
 ```sh
 tm-speech transcribe <recording.flac> --out <runs>/cohere --language ar --engines cohere:cohere-transcribe-arabic-07-2026,groq:whisper-large-v3,local
@@ -62,15 +62,15 @@ tm-speech transcribe <recording.flac> --out <runs>/cohere --language ar --engine
 
 The model returns text without timestamps, so the stage joins neighbouring speech regions into requests of at most 30 s and each line gets its chunk's times. Tiny or very quiet chunks are not sent, and noise output (`@@` markers, `<hesitation>`-style tags, emoji, one letter repeated) is removed. With `--language ar` everything is sent as Arabic, and the model handles English terms inside it. With `--language mixed` or `auto` (needs the `local` extra for the language detector), English stretches are sent as `en`. It takes no prompt, so `--vocabulary` has no effect on it. A trial key allows 20 requests a minute and 1,000 a month. Only use recordings of team members who know about it, or synthetic content, until the consent notice names Cohere ([ADR 030, D7](../../docs/decisions/030-processing-jobs.md#provider-consent-d7)).
 
-### Gemini (optional, not measured)
+### Gemini (first engine)
 
-[ADR 033](../../docs/decisions/033-gemini-speech-engine.md) adds Google Gemini as an optional engine so it can be scored. It is not in the default chain. To score it on a labelled set:
+[ADR 033](../../docs/decisions/033-gemini-speech-engine.md) puts Google Gemini first in the default chain. A whole-file Gemini transcript scored 21.3% WER on the Task 2.18 recording; the in-app run with chunks is not scored yet. To score it on a labelled set:
 
 ```sh
 tm-speech-eval transcribe <set> --engine gemini:gemini-3.8-flash --language ar
 ```
 
-Like Cohere, it returns text without timestamps, so it gets chunks of at most 30 s and each line gets its chunk's times. The engine sends a fixed word-for-word instruction (Egyptian Arabic in Arabic script, English in Latin letters), not the stage prompt, so `--vocabulary` has no effect on it. A block of lines repeated back to back in one answer is kept once. It can still invent words, so check its output against a reference. Free-tier requests may be used by Google and read by reviewers: never send real company recordings with a free-tier key, and only use recordings of team members who know about it until the consent notice names Google ([ADR 030, D7](../../docs/decisions/030-processing-jobs.md#provider-consent-d7)).
+Like Cohere, it returns text without timestamps, so it gets chunks of at most 30 s and each line gets its chunk's times. The engine sends a fixed word-for-word instruction (Egyptian Arabic in Arabic script, English in Latin letters), not the stage prompt, so `--vocabulary` has no effect on it. A block of lines repeated back to back in one answer is kept once. A busy (500, 503, 504) or timed-out chunk is retried after 5, 15 and 30 s before the window falls back to Cohere. It can still invent words, so check its output against a reference. Free-tier requests may be used by Google and read by reviewers: never send real company recordings with a free-tier key, and only use recordings of team members who know about it until the consent notice names Google ([ADR 030, D7](../../docs/decisions/030-processing-jobs.md#provider-consent-d7)).
 
 ## Benchmark speech models (Task 2.17)
 
