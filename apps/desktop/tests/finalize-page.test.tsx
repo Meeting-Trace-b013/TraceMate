@@ -475,6 +475,38 @@ describe('Finalize & process screen (Task 3.21)', () => {
     expect(fake.getLatestProcessingJob).toHaveBeenCalledTimes(3);
   });
 
+  it('offers the results once the job has finished, and not before', async () => {
+    const onResults = vi.fn();
+    const render = async (job: ProcessingJob) => {
+      const controller = createAuthController(
+        fakeBridge(overview({ latestJob: job })) as unknown as ControlledBridge,
+      );
+      await controller.restore();
+      await act(async () =>
+        root.render(
+          <FinalizePage
+            key={job.status}
+            controller={controller}
+            summary={{ project: project(), role: 'leader' }}
+            meeting={ended}
+            onResults={onResults}
+          />,
+        ),
+      );
+    };
+    const viewResults = () =>
+      [...container.querySelectorAll('button')].find(
+        (item) => item.textContent === 'View results',
+      );
+
+    await render(processingJob({ status: 'transcribing' }));
+    expect(viewResults()).toBeUndefined();
+
+    await render(processingJob({ status: 'succeeded', progressPercent: 100 }));
+    await act(async () => viewResults()!.click());
+    expect(onResults).toHaveBeenCalledWith(ended);
+  });
+
   it('shows a failed stage with its message and stops reading', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const fake = fakeBridge(

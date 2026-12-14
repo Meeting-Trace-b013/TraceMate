@@ -103,6 +103,9 @@ function bridge({
         latestJob: null,
       }),
     ),
+    getMeetingResults: vi.fn(async () =>
+      ok({ job: null, summary: null, transcript: null }),
+    ),
   };
 }
 
@@ -281,6 +284,60 @@ describe('application shell', () => {
         .click(),
     );
     expect(heading()).toBe('Finalize & process');
+  });
+
+  it('opens the results of an ended meeting for every role', async () => {
+    const endedMeeting = meeting({
+      status: 'ended',
+      endedAt: '2026-12-06T12:00:00.000Z',
+    });
+    const resultsButtons = () =>
+      [...container.querySelectorAll('button')].filter(
+        (item) => item.textContent === 'Results',
+      );
+
+    // A live meeting has no results yet.
+    await start(bridge({ projects: [{ project: project(), role: 'member' }] }));
+    await click('Graduation project');
+    expect(resultsButtons()).toHaveLength(0);
+    await act(() => root.unmount());
+
+    root = createRoot(container);
+    const fake = await start(
+      bridge({
+        projects: [{ project: project(), role: 'member' }],
+        meetings: [endedMeeting],
+      }),
+    );
+    await click('Graduation project');
+    expect(resultsButtons()).toHaveLength(1);
+    expect(resultsButtons()[0]?.getAttribute('aria-label')).toBe(
+      'Results of Weekly sync',
+    );
+    await act(async () => resultsButtons()[0]!.click());
+    expect(heading()).toBe('Meeting results');
+    expect(document.activeElement).toBe(query('h1'));
+    expect(currentNav()).toEqual(['Weekly syncResults']);
+    expect(
+      breadcrumbs()?.querySelector('[aria-current="page"]')?.textContent,
+    ).toBe('Results');
+    expect(fake.getMeetingResults).toHaveBeenCalledWith(endedMeeting.id);
+    // A member is told who processes the meeting, with no action.
+    expect(container.textContent).toContain(
+      'Results appear here after an owner or leader processes the meeting.',
+    );
+
+    // The meeting room offers the same destination.
+    await click('Graduation project', breadcrumbs()!);
+    await click('Weekly sync');
+    await act(async () =>
+      query<HTMLElement>('.tm-page-actions')!
+        .querySelector<HTMLButtonElement>(
+          'button[aria-label="Results of Weekly sync"]',
+        )!
+        .click(),
+    );
+    expect(heading()).toBe('Meeting results');
   });
 
   it('keeps a recording participant in the meeting room until capture stops', async () => {

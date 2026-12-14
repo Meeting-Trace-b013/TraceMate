@@ -8,6 +8,7 @@ import { roleLabels } from '../meetings/labels';
 import { FinalizePage } from '../pages/FinalizePage';
 import { JoinPage } from '../pages/JoinPage';
 import { LiveStatusPage } from '../pages/LiveStatusPage';
+import { ResultsPage } from '../pages/ResultsPage';
 import { MembersPage } from '../pages/MembersPage';
 import { ProjectSettingsPage } from '../pages/ProjectSettingsPage';
 import { MeetingsPage } from '../pages/MeetingsPage';
@@ -31,7 +32,7 @@ export type Screen =
   | { name: 'meetings'; summary: ProjectSummary; created?: boolean }
   | { name: 'members' | 'project-settings'; summary: ProjectSummary }
   | {
-      name: 'join' | 'live-status' | 'finalize';
+      name: 'join' | 'live-status' | 'finalize' | 'results';
       summary: ProjectSummary;
       meeting: Meeting;
     };
@@ -39,12 +40,15 @@ export type Screen =
 const projectsScreen: Screen = { name: 'projects' };
 
 /** What a meeting screen is called in the navigation and breadcrumbs. */
-const meetingScreenLabels: Record<'join' | 'live-status' | 'finalize', string> =
-  {
-    join: 'Meeting room',
-    'live-status': 'Live status',
-    finalize: 'Finalize & process',
-  };
+const meetingScreenLabels: Record<
+  'join' | 'live-status' | 'finalize' | 'results',
+  string
+> = {
+  join: 'Meeting room',
+  'live-status': 'Live status',
+  finalize: 'Finalize & process',
+  results: 'Results',
+};
 
 function sameScreen(a: Screen, b: Screen): boolean {
   if (a.name !== b.name) return false;
@@ -271,7 +275,9 @@ export function Workspace({
         <div
           className="workspace-content"
           data-width={
-            screen.name === 'live-status' || screen.name === 'finalize'
+            screen.name === 'live-status' ||
+            screen.name === 'finalize' ||
+            screen.name === 'results'
               ? 'wide'
               : 'reading'
           }
@@ -363,6 +369,13 @@ export function Workspace({
                   meeting: next,
                 })
               }
+              onResults={(next) =>
+                navigate({
+                  name: 'results',
+                  summary: screen.summary,
+                  meeting: next,
+                })
+              }
             />
           )}
           {screen.name === 'members' && (
@@ -402,6 +415,13 @@ export function Workspace({
                     meeting: next,
                   })
                 }
+                onResults={(next) =>
+                  navigate({
+                    name: 'results',
+                    summary: screen.summary,
+                    meeting: next,
+                  })
+                }
                 onBack={() => openProject(screen.summary)}
               />
             </RecordingActivityContext>
@@ -420,6 +440,28 @@ export function Workspace({
               controller={controller}
               summary={screen.summary}
               meeting={screen.meeting}
+              onResults={(next) =>
+                navigate({
+                  name: 'results',
+                  summary: screen.summary,
+                  meeting: next,
+                })
+              }
+            />
+          )}
+          {screen.name === 'results' && (
+            <ResultsPage
+              key={screen.meeting.id}
+              controller={controller}
+              summary={screen.summary}
+              meeting={screen.meeting}
+              onFinalize={(next) =>
+                navigate({
+                  name: 'finalize',
+                  summary: screen.summary,
+                  meeting: next,
+                })
+              }
             />
           )}
         </div>

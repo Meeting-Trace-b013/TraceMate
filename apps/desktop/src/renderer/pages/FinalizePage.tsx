@@ -67,14 +67,21 @@ export function FinalizePage({
   controller,
   summary,
   meeting,
+  onResults,
 }: {
   controller: AuthController;
   summary: ProjectSummary;
   meeting: Meeting;
+  /** Opens the meeting's results once its job has finished. */
+  onResults?: (meeting: Meeting) => void;
 }) {
   const allowed = canManageMeetings(summary.role);
   return allowed ? (
-    <FinalizeBody controller={controller} meeting={meeting} />
+    <FinalizeBody
+      controller={controller}
+      meeting={meeting}
+      onResults={onResults}
+    />
   ) : (
     <>
       <PageHeader
@@ -97,9 +104,11 @@ type Load =
 function FinalizeBody({
   controller,
   meeting,
+  onResults,
 }: {
   controller: AuthController;
   meeting: Meeting;
+  onResults?: (meeting: Meeting) => void;
 }) {
   const [load, setLoad] = useState<Load>({ status: 'loading' });
   const [refreshing, setRefreshing] = useState(false);
@@ -177,6 +186,7 @@ function FinalizeBody({
               meetingId={meeting.id}
               initial={load.overview.latestJob}
               names={load.overview.names}
+              onResults={onResults && (() => onResults(meeting))}
             />
           ) : (
             <CoverageView
@@ -488,11 +498,13 @@ function ProcessingView({
   meetingId,
   initial,
   names,
+  onResults,
 }: {
   controller: AuthController;
   meetingId: string;
   initial: ProcessingJob;
   names: Readonly<Record<string, string>>;
+  onResults?: () => void;
 }) {
   const { job, stale, stopped } = useProcessingJob(
     controller,
@@ -516,6 +528,13 @@ function ProcessingView({
           {jobStatusLabel(job.status)}
         </StatusIndicator>
       </div>
+      {finished && onResults && (
+        <div className="finalize-actions">
+          <Button variant="primary" onClick={onResults}>
+            View results
+          </Button>
+        </div>
+      )}
 
       {job.progressPercent !== null && !finished && (
         <div className="finalize-progress">

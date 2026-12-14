@@ -22,6 +22,7 @@ export function MeetingsPage({
   onOpen,
   onLiveStatus,
   onFinalize,
+  onResults,
 }: {
   controller: AuthController;
   summary: ProjectSummary;
@@ -31,6 +32,8 @@ export function MeetingsPage({
   onLiveStatus?: (meeting: Meeting) => void;
   /** Owners and leaders check recordings and start processing (Task 3.21). */
   onFinalize?: (meeting: Meeting) => void;
+  /** Every member reads an ended meeting's transcript and summary. */
+  onResults?: (meeting: Meeting) => void;
 }) {
   const { project, role } = summary;
   const manage = canManageMeetings(role);
@@ -137,16 +140,27 @@ export function MeetingsPage({
                     </span>
                     <Icon name="chevron-right" />
                   </button>
-                  {meeting.status === 'ended' && manage && onFinalize && (
-                    <div className="project-row-actions">
-                      <Button
-                        onClick={() => onFinalize(meeting)}
-                        aria-label={`Finalize & process ${meeting.title}`}
-                      >
-                        Finalize & process
-                      </Button>
-                    </div>
-                  )}
+                  {meeting.status === 'ended' &&
+                    (onResults || (manage && onFinalize)) && (
+                      <div className="project-row-actions">
+                        {onResults && (
+                          <Button
+                            onClick={() => onResults(meeting)}
+                            aria-label={`Results of ${meeting.title}`}
+                          >
+                            Results
+                          </Button>
+                        )}
+                        {manage && onFinalize && (
+                          <Button
+                            onClick={() => onFinalize(meeting)}
+                            aria-label={`Finalize & process ${meeting.title}`}
+                          >
+                            Finalize & process
+                          </Button>
+                        )}
+                      </div>
+                    )}
                   {meeting.status === 'in_progress' && (
                     <div className="project-row-actions">
                       {onLiveStatus && canSeeLiveStatus(role) && (
