@@ -119,8 +119,9 @@
   font: var(--weight-normal) var(--type-meta) var(--font-ui);
 }
 
+/* Stays in the accessibility tree while empty, so its message is announced. */
 .results-evidence-notice:empty {
-  display: none;
+  position: absolute;
 }
 
 /* Transcript */
