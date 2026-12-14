@@ -61,6 +61,31 @@ tm-speech transcribe <recording.flac> --out <runs>/cohere --language ar --engine
 
 The model returns text without timestamps, so the stage joins neighbouring speech regions into requests of at most 30 s and each line gets its chunk's times. Tiny or very quiet chunks are not sent, and noise output (`@@` markers, `<hesitation>`-style tags, emoji, one letter repeated) is removed. With `--language ar` everything is sent as Arabic, and the model handles English terms inside it. With `--language mixed` or `auto` (needs the `local` extra for the language detector), English stretches are sent as `en`. It takes no prompt, so `--vocabulary` has no effect on it. A trial key allows 20 requests a minute and 1,000 a month. Only use recordings of team members who know about it, or synthetic content, until the consent notice names Cohere ([ADR 030, D7](../../docs/decisions/030-processing-jobs.md#provider-consent-d7)).
 
+## Merge a meeting's tracks (Tasks 3.13 and 3.14)
+
+Each laptop records only its own participant, so a meeting has one track per session. After each track is transcribed, `tm-speech timeline` puts every line on one timeline in server time and numbers it:
+
+```sh
+tm-speech timeline <job>/manifest.json --tracks <job>/tracks --out <job>/timeline.json --transcript <job>/lines.json
+```
+
+- `manifest.json` is the job manifest in the [worker API](../../docs/api/WORKER_API.md#manifest) format: sessions with `participantId`, `startedAt`, `clockUncertaintyMs` and `clockSamples`, and the chunks.
+- `tracks/` holds one `<sessionId>.json` per session, written by `tm-speech transcribe` for that session's chunks joined in sequence order. A session without a file stops the command, unless `--allow-missing` is given (no speech, or a withdrawn participant).
+
+**Timing ([ADR 010](../../docs/decisions/010-clock-alignment.md)).** A line's track time goes through the chunk map back to the media offset, so a pause keeps its length. The offset becomes server time by interpolating between the session's clock samples, with the larger bound of the two. Outside the samples the nearest one is used and the bound grows by 100 ppm of the distance. Without samples the session start is used. Every line keeps its session and participant, which names the microphone, not the voice ([ADR 009](../../docs/decisions/009-speaker-overlap.md)).
+
+**Guards.** Nothing is deleted. A line left out of extraction keeps its flag and `duplicateOf` in the timeline for review.
+
+| Flag               | When                                                                                                                                                                                                                                                          | Extraction |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------- |
+| `echo`             | Another laptop heard the same voice: the times overlap within both clock bounds plus 0.3 s, at least 70% of the quieter line's words appear in order in the louder line, the quieter line has at least 3 words and its level is at most 0.6 of the louder one | Left out   |
+| `possible_echo`    | The same words at the same time, but not clearly quieter. Wording and timing alone are not enough evidence                                                                                                                                                    | Kept       |
+| `repeat`           | The same participant's line repeated within 10 s (an engine loop across windows)                                                                                                                                                                              | Left out   |
+| `implausible_rate` | More than 6 words a second in a line of 8 words or more, often invented text                                                                                                                                                                                  | Kept       |
+| `overlap`          | Two participants speaking at once. Both lines stay (genuine overlap is preserved)                                                                                                                                                                             | Kept       |
+
+`timeline.json` holds every line with its number, participant, session, times from the timeline start, server time, bound, text, engine and flags. `lines.json` holds `{line, speaker, text}` for the kept lines, the input of the [extraction worker](../extraction-worker/README.md). Line numbers are those of the timeline, so evidence points at the full timeline. The speaker is the participant ID, which the API maps to a name. The thresholds come from the prototype and have not been measured on two laptops in one room (Task 3.18). The command prints counts only. Both files contain transcript text, so keep them outside Git.
+
 ## Benchmark speech models (Task 2.17)
 
 `tm-speech-eval transcribe` runs each engine on its own, with no fallback, over every recording of a labelled set. Every configuration goes through the same speech stage: the same VAD, windows and guards. The shortlist from Task 1.10, in Arabic mode:
