@@ -515,6 +515,15 @@ export const processingJobs = pgTable(
     ),
     rerunMode: text('rerun_mode', { enum: rerunModes }),
     supersededAt: timestamp('superseded_at', { withTimezone: true }),
+    /**
+     * Set once when the job's transcript is complete (results ADR 033). Before
+     * the seal the transcript rows are staging and never readable; after it
+     * they are fixed. The count is the number of stored lines at the seal.
+     */
+    transcriptSealedAt: timestamp('transcript_sealed_at', {
+      withTimezone: true,
+    }),
+    transcriptLineCount: integer('transcript_line_count'),
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
       .default(sql`clock_timestamp()`),
@@ -591,6 +600,11 @@ export const processingJobs = pgTable(
       'processing_jobs_checkpoints_size',
       sql`pg_column_size(${table.stageCheckpoints}) <= 1048576`,
     ),
+    check(
+      'processing_jobs_transcript_seal_valid',
+      sql`(${table.transcriptSealedAt} IS NULL) = (${table.transcriptLineCount} IS NULL)
+        AND (${table.transcriptLineCount} IS NULL OR ${table.transcriptLineCount} >= 0)`,
+    ),
   ],
 );
 
@@ -655,22 +669,62 @@ export const jobInputs = pgTable(
   ],
 );
 
+/** The timeline guard flags of the speech worker (FR-027, ADR 009). */
+export const transcriptQualityFlags = [
+  'echo',
+  'possible_echo',
+  'repeat',
+  'implausible_rate',
+  'overlap',
+] as const;
+export type TranscriptQualityFlag = (typeof transcriptQualityFlags)[number];
+
+/**
+ * One line of a job's meeting timeline (migration 0009, extended by 0010; ADR
+ * 033). The participant is the frozen input session's, never the worker's.
+ * `start_ms` and `end_ms` are on the meeting timeline; `media_start_ms` and
+ * `media_end_ms` are the position in the session's own audio, which ties the
+ * line to the chunks it came from. A line with `duplicate_of_line` is a
+ * suppressed echo or repeat, kept for review and never a normal line.
+ * `published_epoch` is the fencing token of the claim that wrote the line, and
+ * `source_segment_id` the line a rerun copied it from.
+ */
 export const transcriptSegments = pgTable(
   'transcript_segments',
   {
     id: uuid().defaultRandom().primaryKey(),
     jobId: uuid('job_id').notNull(),
     sessionId: uuid('session_id').notNull(),
+    lineNumber: integer('line_number').notNull(),
     startMs: bigint('start_ms', { mode: 'number' }).notNull(),
     endMs: bigint('end_ms', { mode: 'number' }).notNull(),
+    clockUncertaintyMs: bigint('clock_uncertainty_ms', {
+      mode: 'number',
+    }).notNull(),
+    mediaStartMs: bigint('media_start_ms', { mode: 'number' }),
+    mediaEndMs: bigint('media_end_ms', { mode: 'number' }),
     speakerName: text('speaker_name').notNull(),
     languageTag: text('language_tag'),
     originalText: text('original_text').notNull(),
     text: text().notNull(),
     revision: bigint({ mode: 'number' }).notNull().default(1),
+    qualityFlags: text('quality_flags')
+      .array()
+      .$type<TranscriptQualityFlag[]>()
+      .notNull()
+      .default(sql`'{}'::text[]`),
+    duplicateOfLine: integer('duplicate_of_line'),
+    publishedEpoch: bigint('published_epoch', { mode: 'number' }),
+    sourceSegmentId: uuid('source_segment_id').references(
+      (): AnyPgColumn => transcriptSegments.id,
+    ),
   },
   (table) => [
     unique('transcript_segments_job_id_id_key').on(table.jobId, table.id),
+    unique('transcript_segments_job_line_key').on(
+      table.jobId,
+      table.lineNumber,
+    ),
     foreignKey({
       name: 'transcript_segments_job_session_fk',
       columns: [table.jobId, table.sessionId],
@@ -684,11 +738,134 @@ export const transcriptSegments = pgTable(
       'transcript_segments_revision_valid',
       sql`${table.revision} BETWEEN 1 AND 9007199254740991`,
     ),
+    check('transcript_segments_line_valid', sql`${table.lineNumber} >= 1`),
+    check(
+      'transcript_segments_uncertainty_valid',
+      sql`${table.clockUncertaintyMs} BETWEEN 0 AND 9007199254740991`,
+    ),
+    check(
+      'transcript_segments_media_valid',
+      sql`(${table.mediaStartMs} IS NULL) = (${table.mediaEndMs} IS NULL)
+        AND (${table.mediaStartMs} IS NULL OR (${table.mediaStartMs} >= 0
+          AND ${table.mediaEndMs} > ${table.mediaStartMs} AND ${table.mediaEndMs} <= 9007199254740991))`,
+    ),
+    check(
+      'transcript_segments_flags_valid',
+      sql`${table.qualityFlags} <@ ARRAY['echo', 'possible_echo', 'repeat', 'implausible_rate', 'overlap']::text[]`,
+    ),
+    // Only an echo or a repeat is suppressed, and never as a copy of itself.
+    check(
+      'transcript_segments_duplicate_valid',
+      sql`${table.duplicateOfLine} IS NULL OR (${table.duplicateOfLine} >= 1
+        AND ${table.duplicateOfLine} <> ${table.lineNumber}
+        AND ${table.qualityFlags} && ARRAY['echo', 'repeat']::text[])`,
+    ),
+    // A line is written by one worker claim, or copied by a rerun, not both.
+    // A written line carries its source timing, so its eligibility can be shown.
+    check(
+      'transcript_segments_provenance_valid',
+      sql`(${table.publishedEpoch} IS NULL OR ${table.sourceSegmentId} IS NULL)
+        AND (${table.publishedEpoch} IS NULL OR (${table.publishedEpoch} >= 1 AND ${table.mediaStartMs} IS NOT NULL))`,
+    ),
     index('transcript_segments_timeline_idx').on(
       table.jobId,
       table.startMs,
       table.id,
     ),
+    index('transcript_segments_source_idx').on(table.sourceSegmentId),
+  ],
+);
+
+/**
+ * A job's meeting summary (FR-017, FR-028; ADR 033). Staging until
+ * `sealed_at`, then fixed. Written by one worker claim (`published_epoch`) or
+ * copied by a rerun (`source_job_id`).
+ */
+export const meetingSummaries = pgTable(
+  'meeting_summaries',
+  {
+    jobId: uuid('job_id')
+      .primaryKey()
+      .references(() => processingJobs.id),
+    overview: text().notNull(),
+    languageTag: text('language_tag').notNull(),
+    publishedEpoch: bigint('published_epoch', { mode: 'number' }),
+    sourceJobId: uuid('source_job_id').references(() => processingJobs.id),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .default(sql`clock_timestamp()`),
+    sealedAt: timestamp('sealed_at', { withTimezone: true }),
+  },
+  (table) => [
+    check(
+      'meeting_summaries_language_valid',
+      sql`char_length(${table.languageTag}) >= 1`,
+    ),
+    check(
+      'meeting_summaries_provenance_valid',
+      sql`(${table.publishedEpoch} IS NULL) <> (${table.sourceJobId} IS NULL)
+        AND (${table.publishedEpoch} IS NULL OR ${table.publishedEpoch} >= 1)`,
+    ),
+  ],
+);
+
+export const summaryEntryKinds = ['topic', 'next_step'] as const;
+
+/** A key topic (title and text) or a next step (text only), in order. */
+export const summaryEntries = pgTable(
+  'summary_entries',
+  {
+    jobId: uuid('job_id')
+      .notNull()
+      .references(() => meetingSummaries.jobId),
+    kind: text({ enum: summaryEntryKinds }).notNull(),
+    position: integer().notNull(),
+    title: text(),
+    body: text().notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.jobId, table.kind, table.position] }),
+    check(
+      'summary_entries_kind_valid',
+      sql`${table.kind} IN ('topic', 'next_step')`,
+    ),
+    check('summary_entries_position_valid', sql`${table.position} >= 1`),
+    check(
+      'summary_entries_text_valid',
+      sql`(${table.kind} = 'topic' AND ${table.title} IS NOT NULL AND char_length(${table.title}) >= 1)
+        OR (${table.kind} = 'next_step' AND ${table.title} IS NULL AND char_length(${table.body}) >= 1)`,
+    ),
+  ],
+);
+
+/** The transcript lines of the same job that support one summary entry. */
+export const summaryEvidence = pgTable(
+  'summary_evidence',
+  {
+    jobId: uuid('job_id').notNull(),
+    kind: text({ enum: summaryEntryKinds }).notNull(),
+    position: integer().notNull(),
+    segmentId: uuid('segment_id').notNull(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.jobId, table.kind, table.position, table.segmentId],
+    }),
+    foreignKey({
+      name: 'summary_evidence_entry_fk',
+      columns: [table.jobId, table.kind, table.position],
+      foreignColumns: [
+        summaryEntries.jobId,
+        summaryEntries.kind,
+        summaryEntries.position,
+      ],
+    }),
+    foreignKey({
+      name: 'summary_evidence_job_segment_fk',
+      columns: [table.jobId, table.segmentId],
+      foreignColumns: [transcriptSegments.jobId, transcriptSegments.id],
+    }),
+    index('summary_evidence_segment_idx').on(table.jobId, table.segmentId),
   ],
 );
 
