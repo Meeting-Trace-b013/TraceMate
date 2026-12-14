@@ -21,6 +21,9 @@ import {
   getLatestProcessingJobChannel,
   requestProcessingChannel,
   type RequestProcessingInput,
+  getMeetingResultsChannel,
+  listTranscriptSegmentsChannel,
+  type TranscriptPageInput,
   listMeetingsChannel,
   listProjectsChannel,
   registerChannel,
@@ -325,7 +328,31 @@ export function createAccountHandlers(
       const input = readRequestProcessingInput(value);
       return input ? service.requestProcessing(input) : invalidInput();
     },
+    [getMeetingResultsChannel]: async (meetingId) =>
+      isEntityId(meetingId)
+        ? service.getMeetingResults(meetingId)
+        : invalidInput(),
+    [listTranscriptSegmentsChannel]: async (value) => {
+      const input = readTranscriptPageInput(value);
+      return input ? service.listTranscriptSegments(input) : invalidInput();
+    },
   };
+}
+
+/**
+ * A later transcript page: the meeting and job it belongs to and the cursor
+ * the previous page gave. Main checks every segment against both IDs.
+ */
+export function readTranscriptPageInput(
+  value: unknown,
+): TranscriptPageInput | undefined {
+  const input = fields(value, ['meetingId', 'jobId', 'cursor']);
+  if (!input || !isEntityId(input.meetingId) || !isEntityId(input.jobId))
+    return undefined;
+  const { cursor } = input;
+  return typeof cursor === 'string' && isCursor(cursor)
+    ? { meetingId: input.meetingId, jobId: input.jobId, cursor }
+    : undefined;
 }
 
 /** The API's limit on the participants one Finalize request leaves out. */

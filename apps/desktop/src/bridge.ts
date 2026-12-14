@@ -7,6 +7,7 @@ import type {
   MeetingPage,
   MeetingParticipant,
   MeetingRecordingCoverage,
+  MeetingSummary,
   MeetingTransition,
   OwnAttendance,
   Project,
@@ -15,6 +16,7 @@ import type {
   ProjectMemberPage,
   ProcessingJob,
   ProjectRoleKey,
+  TranscriptSegmentPage,
   UtcTimestamp,
 } from '@tracemate/contracts';
 import type { BrowserExtensionStatus } from './browser-extension';
@@ -68,6 +70,7 @@ export interface DesktopBridge
     UploadBridge,
     LiveStatusBridge,
     FinalizeBridge,
+    ResultsBridge,
     BrowserExtensionBridge {
   checkBackend(): Promise<BackendHealth>;
   getMicrophoneAccess(): Promise<MicrophoneAccess>;
@@ -186,6 +189,49 @@ export interface FinalizeBridge {
   requestProcessing(
     input: RequestProcessingInput,
   ): Promise<DesktopResult<ProcessingJob>>;
+}
+
+export const getMeetingResultsChannel = 'tracemate:get-meeting-results';
+export const listTranscriptSegmentsChannel =
+  'tracemate:list-transcript-segments';
+
+/**
+ * One part of a meeting's results (summary or transcript). Main decides the
+ * state from the API response, so the renderer never guesses from HTTP.
+ */
+export type ResultPart<T> =
+  | { status: 'ready'; value: T }
+  /** The job has not produced this part (HTTP 409). */
+  | { status: 'not-ready' }
+  /** The server does not offer this read route yet (404 without an API code). */
+  | { status: 'unavailable' }
+  | { status: 'failed'; error: DesktopError };
+
+export interface MeetingResults {
+  /** The meeting's latest processing job, or null when none was requested. */
+  job: ProcessingJob | null;
+  /** Null until the job has finished; results are read only then. */
+  summary: ResultPart<MeetingSummary> | null;
+  /** The first transcript page, or null until the job has finished. */
+  transcript: ResultPart<TranscriptSegmentPage> | null;
+}
+
+export interface TranscriptPageInput {
+  /** The meeting and job the page must belong to; main checks every segment. */
+  meetingId: string;
+  jobId: string;
+  cursor: string;
+}
+
+/**
+ * Meeting results (transcript and summary). Every project member can read
+ * them; the server rechecks membership and role on every request.
+ */
+export interface ResultsBridge {
+  getMeetingResults(meetingId: string): Promise<DesktopResult<MeetingResults>>;
+  listTranscriptSegments(
+    input: TranscriptPageInput,
+  ): Promise<DesktopResult<TranscriptSegmentPage>>;
 }
 
 export const getBrowserExtensionChannel = 'tracemate:get-browser-extension';

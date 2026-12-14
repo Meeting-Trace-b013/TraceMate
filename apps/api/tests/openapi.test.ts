@@ -13,6 +13,7 @@ import {
   type Meeting,
   type MeetingParticipant,
   type MeetingRecordingCoverage,
+  type MeetingSummary,
   type MemberAddByEmail,
   type MemberUpsert,
   type ProcessingJob,
@@ -34,6 +35,7 @@ import {
   type SignInRequest,
   type Task,
   type TranscriptSegment,
+  type TranscriptSegmentPage,
   type User,
 } from '@tracemate/contracts';
 import { describe, expect, expectTypeOf, it } from 'vitest';
@@ -235,6 +237,38 @@ const examples = {
     languageTag: 'en',
     revision: 1,
   } satisfies TranscriptSegment,
+  TranscriptSegmentPage: {
+    items: [
+      {
+        id,
+        meetingId: id,
+        processingJobId: id,
+        participantId: id,
+        startMs: 0,
+        endMs: 900,
+        clockUncertaintyMs: 12,
+        speakerName: 'عضو تجريبي',
+        originalText: 'نراجع the demo غداً',
+        text: 'نراجع the demo غداً',
+        languageTag: null,
+        revision: 1,
+      },
+    ],
+    nextCursor: null,
+  } satisfies TranscriptSegmentPage,
+  MeetingSummary: {
+    meetingId: id,
+    processingJobId: id,
+    inputCoverage: 'partial',
+    omissions: [{ participantId: id, sessionId: null, reason: 'no_audio' }],
+    approvedItemCount: 0,
+    summary: 'The team reviewed the demo.',
+    topics: [
+      { title: 'Demo', summary: 'Ready for review.', evidenceSegmentIds: [id] },
+    ],
+    nextSteps: [{ text: 'Share the build.', evidenceSegmentIds: [id] }],
+    languageTag: 'en',
+  } satisfies MeetingSummary,
   ExtractedItem: {
     id,
     meetingId: id,
@@ -431,6 +465,23 @@ describe('v1 design contracts', () => {
         'x-tracemate-status': 'implemented',
       });
     }
+  });
+
+  it('requires evidence for each proposed summary topic and next step', () => {
+    const summary = examples.MeetingSummary as MeetingSummary;
+    const noEvidence = { title: 'Demo', summary: '', evidenceSegmentIds: [] };
+    expect(
+      validate('MeetingSummary', { ...summary, topics: [noEvidence] }),
+    ).toBe(false);
+    expect(
+      validate('MeetingSummary', {
+        ...summary,
+        nextSteps: [{ text: 'Share', evidenceSegmentIds: [] }],
+      }),
+    ).toBe(false);
+    expect(
+      validate('MeetingSummary', { ...summary, topics: ['Plain topic'] }),
+    ).toBe(false);
   });
 
   it.each(Object.entries(examples))(

@@ -3612,17 +3612,54 @@ components:
           type: string
         topics:
           type: array
+          description: >-
+            Proposed. Each topic cites the transcript segments of this job that support it.
           items:
-            type: string
-            minLength: 1
+            '$ref': '#/components/schemas/SummaryTopic'
         nextSteps:
           type: array
+          description: >-
+            Proposed. Suggestions from the summary, not tasks. Each cites its supporting segments.
           items:
-            type: string
-            minLength: 1
+            '$ref': '#/components/schemas/SummaryNextStep'
         languageTag:
           type: string
           minLength: 1
+    SummaryTopic:
+      type: object
+      additionalProperties: false
+      required:
+        - title
+        - summary
+        - evidenceSegmentIds
+      properties:
+        title:
+          type: string
+          minLength: 1
+        summary:
+          type: string
+        evidenceSegmentIds:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items:
+            '$ref': '#/components/schemas/EntityId'
+    SummaryNextStep:
+      type: object
+      additionalProperties: false
+      required:
+        - text
+        - evidenceSegmentIds
+      properties:
+        text:
+          type: string
+          minLength: 1
+        evidenceSegmentIds:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items:
+            '$ref': '#/components/schemas/EntityId'
     Dashboard:
       type: object
       additionalProperties: false
