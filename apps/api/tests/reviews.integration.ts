@@ -196,12 +196,16 @@ describe('reviews over HTTP and PostgreSQL', { timeout: 30_000 }, () => {
     }
     await succeededJob(jobId);
 
+    let lineNumber = 0;
     async function segment(forJob = jobId) {
       const id = randomUUID();
+      lineNumber += 1;
       await db().insert(transcriptSegments).values({
         id,
         jobId: forJob,
         sessionId,
+        lineNumber,
+        clockUncertaintyMs: 0,
         startMs: 0,
         endMs: 500,
         speakerName: 'Fixture speaker',
