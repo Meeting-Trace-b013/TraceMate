@@ -459,12 +459,14 @@ describe('meeting results IPC', () => {
 
     await call(bridgeModule.getMeetingResultsChannel, meetingId);
     await call(bridgeModule.listTranscriptSegmentsChannel, {
+      meetingId,
       jobId,
       cursor: 'opaque/cursor',
     });
 
     expect(service.getMeetingResults).toHaveBeenCalledWith(meetingId);
     expect(service.listTranscriptSegments).toHaveBeenCalledWith({
+      meetingId,
       jobId,
       cursor: 'opaque/cursor',
     });
@@ -482,21 +484,22 @@ describe('meeting results IPC', () => {
       );
     for (const bad of [
       null,
-      { jobId },
-      { jobId: '../x', cursor: 'c' },
-      { jobId, cursor: '' },
-      { jobId, cursor: null },
-      { jobId, cursor: 'c'.repeat(4097) },
-      { jobId, cursor: 'c', extra: true },
+      { meetingId, jobId },
+      { jobId, cursor: 'c' },
+      { meetingId: 'x', jobId, cursor: 'c' },
+      { meetingId, jobId: '../x', cursor: 'c' },
+      { meetingId, jobId, cursor: '' },
+      { meetingId, jobId, cursor: null },
+      { meetingId, jobId, cursor: 'c'.repeat(4097) },
+      { meetingId, jobId, cursor: 'c', extra: true },
     ])
       expect(
         await call(bridgeModule.listTranscriptSegmentsChannel, bad),
       ).toEqual(invalid);
     expect(service.getMeetingResults).not.toHaveBeenCalled();
     expect(service.listTranscriptSegments).not.toHaveBeenCalled();
-    expect(readTranscriptPageInput({ jobId, cursor: 'c'.repeat(4096) })).toEqual(
-      { jobId, cursor: 'c'.repeat(4096) },
-    );
+    const longest = { meetingId, jobId, cursor: 'c'.repeat(4096) };
+    expect(readTranscriptPageInput(longest)).toEqual(longest);
   });
 });
 
@@ -598,7 +601,11 @@ describe('preload bridge', () => {
       requestId: 'finalize-1',
     });
     await bridge.getMeetingResults(meetingId);
-    await bridge.listTranscriptSegments({ jobId: meetingId, cursor: 'c2' });
+    await bridge.listTranscriptSegments({
+      meetingId,
+      jobId: meetingId,
+      cursor: 'c2',
+    });
 
     expect(electron.invoke.mock.calls).toEqual([
       [bridgeModule.getSessionChannel],
@@ -628,7 +635,7 @@ describe('preload bridge', () => {
       [bridgeModule.getMeetingResultsChannel, meetingId],
       [
         bridgeModule.listTranscriptSegmentsChannel,
-        { jobId: meetingId, cursor: 'c2' },
+        { meetingId, jobId: meetingId, cursor: 'c2' },
       ],
     ]);
   });

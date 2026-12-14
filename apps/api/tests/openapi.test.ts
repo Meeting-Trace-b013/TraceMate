@@ -470,9 +470,9 @@ describe('v1 design contracts', () => {
   it('requires evidence for each proposed summary topic and next step', () => {
     const summary = examples.MeetingSummary as MeetingSummary;
     const noEvidence = { title: 'Demo', summary: '', evidenceSegmentIds: [] };
-    expect(validate('MeetingSummary', { ...summary, topics: [noEvidence] })).toBe(
-      false,
-    );
+    expect(
+      validate('MeetingSummary', { ...summary, topics: [noEvidence] }),
+    ).toBe(false);
     expect(
       validate('MeetingSummary', {
         ...summary,

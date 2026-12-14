@@ -1,7 +1,4 @@
-import type {
-  ProcessingJob,
-  TranscriptSegment,
-} from '@tracemate/contracts';
+import type { ProcessingJob, TranscriptSegment } from '@tracemate/contracts';
 import { omissionReasonLabel } from './finalize-labels';
 
 /**

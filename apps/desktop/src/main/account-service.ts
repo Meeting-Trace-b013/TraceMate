@@ -895,13 +895,13 @@ export function createAccountService({
       };
     },
 
-    listTranscriptSegments({ jobId, cursor }) {
+    listTranscriptSegments({ meetingId, jobId, cursor }) {
       return projectRequest(
         {
           method: 'GET',
           path: `${jobPath(jobId)}/transcript-segments${cursorQuery(cursor)}`,
         },
-        isTranscriptSegmentPageFor(jobId),
+        isTranscriptSegmentPageFor(jobId, meetingId),
       );
     },
 

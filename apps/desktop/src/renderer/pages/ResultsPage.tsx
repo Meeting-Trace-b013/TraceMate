@@ -399,7 +399,11 @@ function FinishedResults({
     current.current = { ...state, loading: true, error: null };
     setTranscript(current.current);
     const result = await runProjectRequest(controller, (bridge) =>
-      bridge.listTranscriptSegments({ jobId: job.id, cursor }),
+      bridge.listTranscriptSegments({
+        meetingId: job.meetingId,
+        jobId: job.id,
+        cursor,
+      }),
     );
     if (!mounted.current) return null;
     if (!result.ok) {
@@ -412,7 +416,10 @@ function FinishedResults({
       return null;
     }
     cursors.current.add(cursor);
-    const segments = mergeSegments(current.current.segments, result.value.items);
+    const segments = mergeSegments(
+      current.current.segments,
+      result.value.items,
+    );
     current.current = {
       segments,
       nextCursor: result.value.nextCursor,
@@ -421,7 +428,7 @@ function FinishedResults({
     };
     setTranscript(current.current);
     return segments;
-  }, [controller, job.id]);
+  }, [controller, job.id, job.meetingId]);
 
   const showEvidence = useCallback(
     async (segmentId: string, origin: HTMLElement) => {
@@ -633,9 +640,7 @@ function SummaryPanel({
                     <p className="results-point-title" dir="auto">
                       {topic.title}
                     </p>
-                    {topic.summary.trim() && (
-                      <p dir="auto">{topic.summary}</p>
-                    )}
+                    {topic.summary.trim() && <p dir="auto">{topic.summary}</p>}
                     <Evidence
                       ids={topic.evidenceSegmentIds}
                       label={topic.title}

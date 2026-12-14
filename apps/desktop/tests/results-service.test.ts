@@ -66,7 +66,9 @@ describe('reading meeting results', () => {
 
   it('does not read results while the job is still running', async () => {
     const running = processingJob({ status: 'transcribing' });
-    const { accounts, requests } = await signedIn({ [latestPath]: ok(running) });
+    const { accounts, requests } = await signedIn({
+      [latestPath]: ok(running),
+    });
     const result = await accounts.getMeetingResults(meetingId);
     expect(result).toEqual({
       ok: true,
@@ -167,7 +169,9 @@ describe('reading meeting results', () => {
       [latestPath]: ok(processingJob({ status: 'succeeded' })),
       [summaryPath]: ok(
         summaryFixture({
-          topics: [{ title: 'Unsupported', summary: '', evidenceSegmentIds: [] }],
+          topics: [
+            { title: 'Unsupported', summary: '', evidenceSegmentIds: [] },
+          ],
         } as never),
       ),
       [transcriptPath]: page([segment(0, { processingJobId: otherId })]),
@@ -190,7 +194,11 @@ describe('reading meeting results', () => {
         segment(5),
       ]),
     });
-    const result = await accounts.listTranscriptSegments({ jobId, cursor });
+    const result = await accounts.listTranscriptSegments({
+      meetingId,
+      jobId,
+      cursor,
+    });
     expect(result).toEqual({
       ok: true,
       value: { items: [segment(5)], nextCursor: null },
@@ -198,6 +206,47 @@ describe('reading meeting results', () => {
     expect(requests[0]?.path).toBe(
       `/api/v1/processing-jobs/${jobId}/transcript-segments?cursor=a%20b%2Fc%3Fd`,
     );
+  });
+});
+
+describe('evidence stays inside its job and transcript', () => {
+  it('refuses a later page with segments of another meeting or job', async () => {
+    for (const foreign of [
+      { meetingId: otherId },
+      { processingJobId: otherId },
+    ]) {
+      const { accounts } = await signedIn({
+        [`${transcriptPath}?cursor=p2`]: page([
+          segment(0),
+          segment(1, foreign),
+        ]),
+      });
+      const result = await accounts.listTranscriptSegments({
+        meetingId,
+        jobId,
+        cursor: 'p2',
+      });
+      expect(result).toMatchObject({
+        ok: false,
+        error: { kind: 'invalid-response' },
+      });
+    }
+  });
+
+  it('refuses evidence and segment IDs that are not entity IDs', () => {
+    const summaryFor = isMeetingSummaryFor(jobId, meetingId);
+    const pageFor = isTranscriptSegmentPageFor(jobId, meetingId);
+    for (const bad of ['line-3', '3', `${segmentId(1)}/x`, ' '])
+      expect(
+        summaryFor(
+          summaryFixture({
+            topics: [{ title: 'T', summary: '', evidenceSegmentIds: [bad] }],
+          }),
+        ),
+      ).toBe(false);
+    expect(
+      pageFor({ items: [segment(0, { id: 'line-0' })], nextCursor: null }),
+    ).toBe(false);
   });
 });
 
@@ -235,7 +284,9 @@ describe('results response checks', () => {
 
   it('rejects summaries for another job, duplicate evidence or plain-string topics', () => {
     expect(summaryFor(summaryFixture())).toBe(true);
-    expect(summaryFor(summaryFixture({ processingJobId: otherId }))).toBe(false);
+    expect(summaryFor(summaryFixture({ processingJobId: otherId }))).toBe(
+      false,
+    );
     expect(
       summaryFor(
         summaryFixture({

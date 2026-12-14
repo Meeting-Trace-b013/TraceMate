@@ -339,15 +339,19 @@ export function createAccountHandlers(
   };
 }
 
-/** A later transcript page: the job and the cursor the previous page gave. */
+/**
+ * A later transcript page: the meeting and job it belongs to and the cursor
+ * the previous page gave. Main checks every segment against both IDs.
+ */
 export function readTranscriptPageInput(
   value: unknown,
 ): TranscriptPageInput | undefined {
-  const input = fields(value, ['jobId', 'cursor']);
-  if (!input || !isEntityId(input.jobId)) return undefined;
+  const input = fields(value, ['meetingId', 'jobId', 'cursor']);
+  if (!input || !isEntityId(input.meetingId) || !isEntityId(input.jobId))
+    return undefined;
   const { cursor } = input;
   return typeof cursor === 'string' && isCursor(cursor)
-    ? { jobId: input.jobId, cursor }
+    ? { meetingId: input.meetingId, jobId: input.jobId, cursor }
     : undefined;
 }
 

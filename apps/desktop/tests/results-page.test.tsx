@@ -242,6 +242,7 @@ describe('meeting results screen', () => {
     await act(async () => button('Load more')!.click());
 
     expect(fake.listTranscriptSegments).toHaveBeenCalledWith({
+      meetingId: succeeded.meetingId,
       jobId: succeeded.id,
       cursor: 'p2',
     });
@@ -303,9 +304,7 @@ describe('meeting results screen', () => {
     await act(async () => source.click());
 
     expect(fake.listTranscriptSegments).toHaveBeenCalledTimes(2);
-    const cited = container.querySelector<HTMLLIElement>(
-      '[data-highlighted]',
-    );
+    const cited = container.querySelector<HTMLLIElement>('[data-highlighted]');
     expect(cited?.id).toBe(`results-segment-${segmentId(7)}`);
     expect(document.activeElement).toBe(cited);
     // The evidence button now names the time it points to.
@@ -346,9 +345,9 @@ describe('meeting results screen', () => {
     await show(fake);
     await act(async () => button('Source 1')!.click());
     expect(fake.listTranscriptSegments).not.toHaveBeenCalled();
-    expect(container.querySelector('.results-evidence-notice')?.textContent).toBe(
-      'This source is not in the transcript of this job.',
-    );
+    expect(
+      container.querySelector('.results-evidence-notice')?.textContent,
+    ).toBe('This source is not in the transcript of this job.');
   });
 
   it('states plainly that this server does not provide results yet', async () => {
@@ -362,7 +361,9 @@ describe('meeting results screen', () => {
         ),
       ),
     );
-    expect(text()).toContain('This server does not provide meeting results yet');
+    expect(text()).toContain(
+      'This server does not provide meeting results yet',
+    );
     expect(container.querySelector('.results-body')).toBeNull();
     expect(segments()).toHaveLength(0);
   });
@@ -398,7 +399,9 @@ describe('meeting results screen', () => {
     );
     expect(text()).toContain('Processed without 1 participant');
     expect(text()).toContain('Reason: left out by choice.');
-    expect(text()).toContain('Processing failed before the summary was produced.');
+    expect(text()).toContain(
+      'Processing failed before the summary was produced.',
+    );
     expect(segments()).toHaveLength(3);
   });
 
@@ -410,7 +413,11 @@ describe('meeting results screen', () => {
             {
               summary: {
                 status: 'ready',
-                value: summaryFixture({ summary: ' ', topics: [], nextSteps: [] }),
+                value: summaryFixture({
+                  summary: ' ',
+                  topics: [],
+                  nextSteps: [],
+                }),
               },
             },
             { items: [], nextCursor: null },
@@ -450,12 +457,14 @@ describe('meeting results screen', () => {
       status: 'transcribing',
       progressPercent: 40,
     });
-    const fake = fakeBridge(ok({ job: running, summary: null, transcript: null }));
+    const fake = fakeBridge(
+      ok({ job: running, summary: null, transcript: null }),
+    );
     await show(fake);
     expect(text()).toContain('Transcribing');
-    expect(
-      container.querySelector('progress')?.getAttribute('value'),
-    ).toBe('40');
+    expect(container.querySelector('progress')?.getAttribute('value')).toBe(
+      '40',
+    );
     expect(text()).toContain('This page updates on its own.');
 
     fake.getMeetingResults.mockResolvedValue(ok(ready()));
@@ -471,7 +480,11 @@ describe('meeting results screen', () => {
   it('refuses without a retry when the role or meeting is not available', async () => {
     await show(
       fakeBridge(
-        fail('forbidden', 'Your project role does not allow this.', 'forbidden'),
+        fail(
+          'forbidden',
+          'Your project role does not allow this.',
+          'forbidden',
+        ),
       ),
     );
     expect(text()).toContain('You cannot view these results');
@@ -479,7 +492,9 @@ describe('meeting results screen', () => {
   });
 
   it('retries a temporary failure', async () => {
-    const fake = fakeBridge(fail('network', 'TraceMate cannot reach the server.'));
+    const fake = fakeBridge(
+      fail('network', 'TraceMate cannot reach the server.'),
+    );
     await show(fake);
     expect(text()).toContain('The results could not be loaded');
     fake.getMeetingResults.mockResolvedValue(ok(ready()));

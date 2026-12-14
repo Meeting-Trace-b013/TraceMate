@@ -217,6 +217,8 @@ export interface MeetingResults {
 }
 
 export interface TranscriptPageInput {
+  /** The meeting and job the page must belong to; main checks every segment. */
+  meetingId: string;
   jobId: string;
   cursor: string;
 }

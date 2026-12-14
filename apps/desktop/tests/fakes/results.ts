@@ -1,7 +1,4 @@
-import type {
-  MeetingSummary,
-  TranscriptSegment,
-} from '@tracemate/contracts';
+import type { MeetingSummary, TranscriptSegment } from '@tracemate/contracts';
 import { jobId, meetingId, otherParticipantId, participantId } from './api';
 
 /**
@@ -54,7 +51,10 @@ export function summaryFixture(
       },
     ],
     nextSteps: [
-      { text: 'Share the build (synthetic).', evidenceSegmentIds: [segmentId(2)] },
+      {
+        text: 'Share the build (synthetic).',
+        evidenceSegmentIds: [segmentId(2)],
+      },
     ],
     languageTag: 'en',
     ...overrides,

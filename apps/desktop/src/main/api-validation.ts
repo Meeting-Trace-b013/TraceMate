@@ -441,6 +441,14 @@ export function isProcessingJob(value: unknown): value is ProcessingJob {
   );
 }
 
+const entityId =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
+
+/** Segment and evidence IDs are entity IDs (UUIDs), as the contract says. */
+function isEntityId(value: unknown): value is string {
+  return isString(value) && entityId.test(value);
+}
+
 /** Segment and evidence IDs are compared without regard to letter case. */
 function sameId(a: string, b: string): boolean {
   return a.toLowerCase() === b.toLowerCase();
@@ -455,7 +463,7 @@ export function isTranscriptSegment(
 ): value is TranscriptSegment {
   return (
     isObject(value) &&
-    isText(value.id) &&
+    isEntityId(value.id) &&
     isText(value.meetingId) &&
     isText(value.processingJobId) &&
     isText(value.participantId) &&
@@ -472,17 +480,20 @@ export function isTranscriptSegment(
   );
 }
 
-/** A transcript page whose segments all belong to the requested job. */
+/**
+ * A transcript page whose segments all belong to the requested job of the
+ * requested meeting, so summary evidence can only resolve inside that job.
+ */
 export function isTranscriptSegmentPageFor(
   jobId: string,
-  meetingId?: string,
+  meetingId: string,
 ): (value: unknown) => value is TranscriptSegmentPage {
   return (value): value is TranscriptSegmentPage =>
     isPage(value, isTranscriptSegment) &&
     value.items.every(
       (segment) =>
         sameId(segment.processingJobId, jobId) &&
-        (meetingId === undefined || sameId(segment.meetingId, meetingId)),
+        sameId(segment.meetingId, meetingId),
     );
 }
 
@@ -490,7 +501,7 @@ function isEvidence(value: unknown): value is [string, ...string[]] {
   return (
     Array.isArray(value) &&
     value.length > 0 &&
-    value.every(isText) &&
+    value.every(isEntityId) &&
     new Set(value.map((id: string) => id.toLowerCase())).size === value.length
   );
 }
