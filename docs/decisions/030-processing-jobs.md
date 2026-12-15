@@ -227,8 +227,8 @@ Owners and leaders open **Finalize & process** from an ended meeting. Electron m
 
 ## Planned, not implemented
 
-- The real speech, extraction and summary stages (Tasks 3.11, 3.13 and 3.15).
-- Publishing transcript lines and the summary through the worker API. The storage and its database rules are in [ADR 033](033-results-persistence.md) (migrations 0010 and 0011). Since 0011 the database refuses a line that is not a rerun copy once its participant has withdrawn or its session is quarantined, which backs D5 without trusting worker timestamps. The routes are planned.
+- The summary stage's publishing. Task 3.11 runs the speech, synchronizing and extracting stages through the worker API ([ADR 036](036-worker-job-loop.md)) and publishes transcript lines.
+- Publishing the summary through the worker API. The storage and its database rules are in [ADR 033](033-results-persistence.md) (migrations 0010 and 0011). Since 0011 the database refuses a line that is not a rerun copy once its participant has withdrawn or its session is quarantined, which backs D5 without trusting worker timestamps. The transcript route exists since Task 3.11; the summary route is planned.
 - Adding recordings that arrive after Finalize to a job ([known limit](#known-limits)).
 
 ## Provider consent (D7)
@@ -248,7 +248,7 @@ Owners and leaders open **Finalize & process** from an ended meeting. Electron m
 - Privacy follow-up, accepted for now by the leader: decide whether only the owner and leader should see the entries in a partial job's `omissions` (a contract change).
 - Decide what earlier recordings should count after a newer notice version or a decline followed by an agreement, and whether a stored offline decline should outlive a later agreement ([accepting the notice again](#accepting-the-notice-again-task-322)).
 - Decide whether late recordings need a follow-up that creates a new job.
-- Approve the notice follow-up for Task 3.11.
+- Approve the notice follow-up for Task 3.11. Task 3.11 adds only a worker-side guard: `tm-speech work` refuses Groq or Cohere unless the operator passes `--allow-providers` ([ADR 036](036-worker-job-loop.md), W9). The notice version and the API-side refusal are not built.
 - Decide whether a worker-reported failure should ever requeue (today it does not).
 - Approve the part 3 numbers and rules: `WORKER_API_READ_SLOTS` 4, a second consent check before the first byte (and no lock held while sending), `consent_withdrawn` for any consent that is not currently granted, and one `blocked` log outcome for both a withdrawal and a quarantine.
 - Decide how a worker that keeps getting `503 audio_chunk_unavailable` should end: today it reports its own failure, and nothing re-reads or repairs the volume.
