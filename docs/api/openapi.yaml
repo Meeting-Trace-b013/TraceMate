@@ -1254,8 +1254,8 @@ paths:
         Read timestamped segments for one job after speech outputs are
         committed. Offsets are relative to the meeting timeline. Overlap is allowed.
         A not-ready transcript returns 409.
-      x-tracemate-status: proposed
-      x-authorization: Project member with transcript read access
+      x-tracemate-status: implemented
+      x-authorization: Any project member (owner, leader, reviewer or member) with transcript read access
       parameters:
         - '$ref': '#/components/parameters/Cursor'
       responses:
@@ -1537,8 +1537,8 @@ paths:
         Read the transcript-grounded overview, topics and next steps with job coverage. The generated
         summary does not make pending suggestions or proposed tasks official. A not-ready summary
         returns 409.
-      x-tracemate-status: proposed
-      x-authorization: Project member with summary read access
+      x-tracemate-status: implemented
+      x-authorization: Any project member (owner, leader, reviewer or member) with summary read access
       responses:
         '200':
           description: Success.
