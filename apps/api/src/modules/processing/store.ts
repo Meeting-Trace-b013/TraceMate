@@ -1,6 +1,9 @@
 import type {
   MeetingRecordingCoverage,
+  MissingAudioInterval,
   ProcessingJob,
+  ProcessingPartialInput,
+  SequenceRange,
 } from '@tracemate/contracts';
 import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import type { ApiDatabase } from '../../db/connection.js';
@@ -18,11 +21,17 @@ import {
   failure,
   runIdempotent,
   type Failure,
+  type Transaction,
 } from '../idempotency.js';
 import type { ProjectAccess } from '../projects/authorization.js';
 import { hasCapability, isProjectRole } from '../projects/capabilities.js';
 import { readMeetingCoverage } from '../recordings/coverage.js';
-import { planOmissions } from './omissions.js';
+import {
+  planFinalize,
+  readUsableSessions,
+  type FinalizeChoice,
+  type UsableSession,
+} from './partial-inputs.js';
 
 type JobRow = typeof processingJobs.$inferSelect;
 
@@ -43,6 +52,7 @@ export function toJob(row: JobRow): ProcessingJob {
     status: row.status,
     inputCoverage: row.inputCoverage,
     omissions: row.omissions as ProcessingJob['omissions'],
+    partialInputs: row.partialInputs,
     createdAt: row.createdAt.toISOString(),
     progressPercent: row.progressPercent,
     failure:
@@ -104,6 +114,34 @@ export function getCoverage(
   );
 }
 
+/**
+ * Freezes sessions taken with the chunks they have (FIX-04): their timing as
+ * read under the meeting lock, with the missing sequence ranges and the
+ * stretches of their timeline that have no audio. Every chunk the session has
+ * is copied with the others, so sequence numbers and offsets stay their own.
+ */
+export async function freezePartialSessions(
+  tx: Transaction,
+  jobId: string,
+  partial: readonly { session: UsableSession; input: ProcessingPartialInput }[],
+) {
+  if (partial.length === 0) return;
+  await tx.insert(jobInputSessions).values(
+    partial.map(({ session, input }) => ({
+      jobId,
+      sessionId: session.sessionId,
+      participantId: session.participantId,
+      startedAt: session.startedAt,
+      clockUncertaintyMs: session.clockUncertaintyMs,
+      expectedChunkCount: session.expectedChunkCount,
+      captureGaps: session.captureGaps,
+      clockSamples: session.clockSamples,
+      missingSequenceRanges: input.missingSequenceRanges,
+      missingIntervals: input.missingIntervals,
+    })),
+  );
+}
+
 /** True when the error, or one of its causes, carries one of these PostgreSQL codes. */
 function hasDatabaseCode(error: unknown, codes: readonly string[]): boolean {
   for (let cause = error, depth = 0; cause && depth < 5; depth++) {
@@ -134,14 +172,16 @@ export function isStatementTimeout(error: unknown): boolean {
  * The meeting lock is enough for the coverage: uploads, sealing, joins, consent
  * changes and withdrawals all take that row first and wait on it. The named
  * participants are therefore judged against the coverage that is frozen
- * (Task 3.4). Their sessions never enter the job inputs.
+ * (Task 3.4). The sessions of a left-out participant never enter the job
+ * inputs. A participant processed with the audio they have (FIX-04) enters
+ * with the verified chunks of their usable sessions and the ranges they lack.
  */
 export function requestProcessing(
   database: ApiDatabase,
   meetingId: string,
   access: ProjectAccess,
   key: string,
-  omitParticipantIds: readonly string[] = [],
+  choice: FinalizeChoice = { omit: [], available: [] },
 ) {
   let meeting: typeof meetings.$inferSelect | undefined;
   return runIdempotent<ProcessingJob>(
@@ -151,10 +191,18 @@ export function requestProcessing(
       operation: 'requestProcessing',
       resource: meetingId,
       key,
-      // Without omissions the digest is the one a request with no body has
-      // always had, so keys stored before Task 3.4 still replay.
+      // Without a choice the digest is the one a request with no body has
+      // always had, and a choice to leave out only keeps its Task 3.4 digest,
+      // so keys stored earlier still replay.
       digest: digestRequest(
-        omitParticipantIds.length ? { omitParticipantIds } : null,
+        choice.available.length
+          ? {
+              omitParticipantIds: choice.omit,
+              processAvailableParticipantIds: choice.available,
+            }
+          : choice.omit.length
+            ? { omitParticipantIds: choice.omit }
+            : null,
       ),
     },
     async (tx) => {
@@ -185,17 +233,18 @@ export function requestProcessing(
           { coverage },
         );
       // With nobody named, the gate is the one from before Task 3.4.
-      if (!omitParticipantIds.length && !coverage.eligibleForFinalization)
-        return incomplete();
-      const plan = planOmissions(
+      const named = choice.omit.length + choice.available.length;
+      if (!named && !coverage.eligibleForFinalization) return incomplete();
+      const plan = planFinalize(
         coverage.expectedParticipants,
-        omitParticipantIds,
+        choice,
+        await readUsableSessions(tx, meetingId, choice.available),
       );
       if (plan.kind === 'invalid_omission')
         return failure(
           409,
           'invalid_omission',
-          'A named participant cannot be left out. Read the recording coverage again.',
+          'A named participant cannot be left out or processed with the audio they have. Read the recording coverage again.',
         );
       if (plan.kind === 'recordings_incomplete') return incomplete();
       if (plan.kind === 'no_recordings_to_process')
@@ -205,14 +254,17 @@ export function requestProcessing(
           'At least one complete recording is needed for processing.',
         );
 
-      const { sessionIds, omissions } = plan;
+      const { sessionIds, partial, omissions } = plan;
+      const partialInputs = partial.map(({ input }) => input);
       const [job] = await tx
         .insert(processingJobs)
         .values({
           meetingId,
           requestedBy: access.userId,
-          inputCoverage: omissions.length ? 'partial' : 'complete',
+          inputCoverage:
+            omissions.length || partialInputs.length ? 'partial' : 'complete',
           omissions,
+          partialInputs,
         })
         .returning();
       if (!job) throw new Error('Job insert returned no row.');
@@ -232,10 +284,18 @@ export function requestProcessing(
               ),
             captureGaps: recordingSessions.captureGaps,
             clockSamples: recordingSessions.clockSamples,
+            // A complete session misses nothing.
+            missingSequenceRanges: sql<SequenceRange[]>`'[]'::jsonb`.as(
+              'missing_sequence_ranges',
+            ),
+            missingIntervals: sql<MissingAudioInterval[]>`'[]'::jsonb`.as(
+              'missing_intervals',
+            ),
           })
           .from(recordingSessions)
           .where(inArray(recordingSessions.id, sessionIds)),
       );
+      await freezePartialSessions(tx, job.id, partial);
       await tx.insert(jobInputs).select(
         tx
           .select({
@@ -248,7 +308,12 @@ export function requestProcessing(
             sha256: audioChunks.sha256,
           })
           .from(audioChunks)
-          .where(inArray(audioChunks.sessionId, sessionIds)),
+          .where(
+            inArray(audioChunks.sessionId, [
+              ...sessionIds,
+              ...partial.map(({ session }) => session.sessionId),
+            ]),
+          ),
       );
       return { kind: 'success', status: 202, body: toJob(job) };
     },

@@ -638,6 +638,10 @@ export function readManifest(
           expectedChunkCount: session.expectedChunkCount,
           captureGaps: session.captureGaps,
           clockSamples: session.clockSamples,
+          // FIX-04: what the job lacks of this session. Audio is never joined
+          // across a missing interval; a line that crosses one is refused.
+          missingSequenceRanges: session.missingSequenceRanges,
+          missingIntervals: session.missingIntervals,
         })),
         chunks: chunks.map((chunk) => ({
           sessionId: chunk.sessionId,

@@ -809,6 +809,8 @@ describe(
           'clockSamples',
           'clockUncertaintyMs',
           'expectedChunkCount',
+          'missingIntervals',
+          'missingSequenceRanges',
           'participantId',
           'sessionId',
           'startedAt',
@@ -2417,6 +2419,125 @@ describe(
         );
         const fresh = await rerunPartial(analysis, 'from_start');
         await claimPartial(fresh);
+      });
+    });
+
+    describe('partial audio (FIX-04)', () => {
+      it('tells the worker what is missing and refuses a line across a missing interval', async () => {
+        const t = await team();
+        const kept = await recorded(t.meetingId, t.owner, 3);
+        const { participantId, consentId } = await join(t.meetingId, t.leader);
+        const holed = await seedSession(participantId, consentId, 0);
+        for (const sequence of [0, 2])
+          await db()
+            .insert(audioChunks)
+            .values({
+              sessionId: holed,
+              sequence,
+              startOffsetMs: sequence * 10_000,
+              durationMs: 10_000,
+              byteLength: 1_000,
+              sha256: randomBytes(32).toString('hex'),
+              storageKey: randomUUID(),
+            });
+        expect(
+          (
+            await request(
+              'PUT',
+              `/api/v1/recording-sessions/${holed}/finalization`,
+              t.leader.token,
+              {
+                expectedChunkCount: 4,
+                captureGaps: [],
+                clockSamples: [],
+              } satisfies RecordingFinalize,
+            )
+          ).status,
+        ).toBe(200);
+        expect(
+          (
+            await request(
+              'PATCH',
+              `/api/v1/meetings/${t.meetingId}`,
+              t.owner.token,
+              { status: 'ended' },
+            )
+          ).status,
+        ).toBe(200);
+        const created = await request<ProcessingJob>(
+          'POST',
+          `/api/v1/meetings/${t.meetingId}/processing-jobs`,
+          t.leader.token,
+          { processAvailableParticipantIds: [participantId] },
+          randomUUID(),
+        );
+        expect(created.status).toBe(202);
+
+        const { lease, jobId } = await claimed();
+        expect(jobId).toBe(created.body.id);
+        const manifest = await worker<{
+          inputCoverage: string;
+          sessions: Record<string, unknown>[];
+          chunks: { sessionId: string; sequence: number }[];
+        }>('GET', `/jobs/${jobId}/manifest`, { lease });
+        expect(manifest.status).toBe(200);
+        expect(manifest.body.inputCoverage).toBe('partial');
+        const sessions = new Map(
+          manifest.body.sessions.map((s) => [s.sessionId, s]),
+        );
+        expect(sessions.get(kept.sessionId)).toMatchObject({
+          expectedChunkCount: 3,
+          missingSequenceRanges: [],
+          missingIntervals: [],
+        });
+        expect(sessions.get(holed)).toMatchObject({
+          expectedChunkCount: 4,
+          missingSequenceRanges: [
+            { first: 1, last: 1 },
+            { first: 3, last: 3 },
+          ],
+          missingIntervals: [
+            { startOffsetMs: 10_000, endOffsetMs: 20_000 },
+            { startOffsetMs: 30_000, endOffsetMs: null },
+          ],
+        });
+        expect(
+          manifest.body.chunks
+            .filter((chunk) => chunk.sessionId === holed)
+            .map((chunk) => chunk.sequence),
+        ).toEqual([0, 2]);
+
+        await runStages(jobId, lease, 2);
+        expect(
+          (await stageCall(jobId, lease, 'synchronizing', 'start')).status,
+        ).toBe(200);
+        for (const [mediaStartMs, mediaEndMs] of [
+          [9_000, 21_000],
+          [9_000, 10_500],
+          [29_000, 31_000],
+        ] as const) {
+          const refused = await publishLines(jobId, lease, [
+            timelineLine(1, kept.sessionId),
+            timelineLine(2, holed, { mediaStartMs, mediaEndMs }),
+          ]);
+          expect(refused.status).toBe(409);
+          expect(refused.body).toMatchObject({
+            code: 'line_spans_missing_audio',
+          });
+          expect(await storedLines(jobId)).toEqual([]);
+        }
+        // Each side of the gap, a boundary within the tolerance, and a line of
+        // a complete session over the same times.
+        const published = await publishLines(jobId, lease, [
+          timelineLine(1, holed, { mediaStartMs: 1_000, mediaEndMs: 10_010 }),
+          timelineLine(2, holed, { mediaStartMs: 20_000, mediaEndMs: 29_900 }),
+          timelineLine(3, kept.sessionId, {
+            mediaStartMs: 9_000,
+            mediaEndMs: 21_000,
+          }),
+        ]);
+        expect(published.status).toBe(200);
+        expect(published.body).toMatchObject({ lineCount: 3 });
       });
     });
 

@@ -161,13 +161,13 @@ export function registerProcessing(
         if (!database || !request.projectAccess) return unavailable(reply);
         const key = requireKey(request, reply);
         if (!key) return;
-        const omitted = readFinalizeRequest(request.body);
-        if (!omitted)
+        const choice = readFinalizeRequest(request.body);
+        if (!choice)
           return sendError(
             reply,
             400,
             'invalid_input',
-            'Send no body, {} or {"omitParticipantIds": [...]} with up to 50 distinct participant IDs.',
+            'Send no body, {} or {"omitParticipantIds": [...], "processAvailableParticipantIds": [...]} with up to 50 distinct participant IDs in each list and none in both.',
           );
         try {
           return sendIdempotent(
@@ -177,7 +177,7 @@ export function registerProcessing(
               request.params.meetingId.toLowerCase(),
               request.projectAccess,
               key,
-              omitted,
+              choice,
             ),
           );
         } catch (error) {
@@ -216,7 +216,7 @@ export function registerProcessing(
             reply,
             400,
             'invalid_input',
-            'Send {"mode": "resume_from_checkpoint" | "from_start" | "analysis_only"}.',
+            'Send {"mode": "resume_from_checkpoint" | "from_start" | "analysis_only" | "include_late_audio"}.',
           );
         try {
           return sendIdempotent(

@@ -207,6 +207,48 @@ async function inputSessions(tx: Transaction, jobId: string) {
 }
 
 /**
+ * A line may touch a missing interval by this much, for rounding at the
+ * boundary of the chunk before or after it (FIX-04).
+ */
+export const missingAudioToleranceMs = 20;
+
+/**
+ * The first line, by number, whose media range overlaps one of its session's
+ * frozen missing intervals by more than the tolerance (FIX-04).
+ */
+export async function linesCrossingMissingAudio(
+  tx: Transaction,
+  jobId: string,
+  lines: readonly PublishedLine[],
+): Promise<number | undefined> {
+  const rows = await tx
+    .select({
+      sessionId: jobInputSessions.sessionId,
+      intervals: jobInputSessions.missingIntervals,
+    })
+    .from(jobInputSessions)
+    .where(
+      and(
+        eq(jobInputSessions.jobId, jobId),
+        ne(jobInputSessions.missingIntervals, sql`'[]'::jsonb`),
+      ),
+    );
+  if (rows.length === 0) return undefined;
+  const gaps = new Map(rows.map((row) => [row.sessionId, row.intervals]));
+  const crossing = lines
+    .filter((line) =>
+      (gaps.get(line.sessionId) ?? []).some(
+        ({ startOffsetMs, endOffsetMs }) =>
+          Math.min(line.mediaEndMs, endOffsetMs ?? Number.POSITIVE_INFINITY) -
+            Math.max(line.mediaStartMs, startOffsetMs) >
+          missingAudioToleranceMs,
+      ),
+    )
+    .map((line) => line.line);
+  return crossing.length ? Math.min(...crossing) : undefined;
+}
+
+/**
  * Replaces the job's staging transcript lines (Task 3.11, ADR 033). The job row
  * is locked FOR UPDATE by the lease check before any line. Every line written
  * by an earlier publish, of this claim or an earlier one, is removed first, so
@@ -250,6 +292,16 @@ export function publishTranscript(
           409,
           'unknown_session',
           'Every line must come from a session of this job. Nothing was changed.',
+        );
+
+      // FIX-04: a line may not cross a stretch the job has no audio for.
+      // Such a line can only come from audio joined across the gap.
+      const crossing = await linesCrossingMissingAudio(tx, row.id, lines);
+      if (crossing !== undefined)
+        return reject(
+          409,
+          'line_spans_missing_audio',
+          `Line ${crossing} crosses a stretch of its session that has no audio in this job. Transcribe the audio on each side of a missing interval separately. Nothing was changed.`,
         );
 
       // Rerun copies keep their numbers. A worker line cannot take one.

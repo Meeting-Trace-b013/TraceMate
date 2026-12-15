@@ -220,6 +220,22 @@ const examples = {
     status: 'synchronizing',
     inputCoverage: 'complete',
     omissions: [],
+    partialInputs: [
+      {
+        participantId: id,
+        sessionId: id,
+        includedChunkCount: 8,
+        expectedChunkCount: 10,
+        missingSequenceRanges: [
+          { first: 0, last: 0 },
+          { first: 9, last: 9 },
+        ],
+        missingIntervals: [
+          { startOffsetMs: 0, endOffsetMs: 30000 },
+          { startOffsetMs: 270000, endOffsetMs: null },
+        ],
+      },
+    ],
     createdAt: now,
     progressPercent: null,
     failure: null,

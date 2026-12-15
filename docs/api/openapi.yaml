@@ -1101,8 +1101,17 @@ paths:
         blocks with 409 recordings_incomplete, and at least one expected participant
         must stay complete (409 no_recordings_to_process). With an omission the job
         has inputCoverage partial and one omission entry per session of each named
-        participant. Nothing is left out on its own, and recordings that arrive after
-        the job exists are not added to it or to its reruns.
+        participant. A participant named in processAvailableParticipantIds (FIX-04)
+        is processed with the verified chunks of each session that was opened under
+        their current consent grant and is not quarantined. They must be expected,
+        missing chunks or unfinished, and have at least one such chunk, otherwise 409
+        invalid_omission. Their chunks keep their sequence numbers and offsets, and
+        the job lists each such session that lacks chunks in partialInputs with the
+        missing sequence ranges and timeline intervals, and its other sessions in
+        omissions. Every participant who is not complete must be named in one of the
+        two lists, and at least one participant must be processed. Nothing is left
+        out or cut short on its own, and recordings that arrive after the job exists
+        never change it; only an include_late_audio rerun takes them.
         The same Idempotency-Key with another choice returns 409
         idempotency_key_conflict. Another key after a job exists returns 409
         processing_already_requested; an unended meeting returns 409 meeting_not_ended. If the
@@ -1136,8 +1145,9 @@ paths:
         '409':
           description: >-
             Missing or incomplete recordings (recordings_incomplete, with the coverage list),
-            a named participant cannot be left out (invalid_omission, no list), no complete
-            recording would remain (no_recordings_to_process, no list), the meeting has not
+            a named participant cannot be left out or processed with the audio they have
+            (invalid_omission, no list), nobody would be processed
+            (no_recordings_to_process, no list), the meeting has not
             ended (meeting_not_ended), a job already exists (processing_already_requested),
             or the key was used with another request (idempotency_key_conflict).
           content:
@@ -1752,7 +1762,11 @@ paths:
         consent after the freeze, so text derived before the withdrawal is not
         dropped. analysis_only needs a complete transcript (409
         rerun_requires_transcript) and runs extracting, summarizing and validating
-        again. A lock held by a slow upload gives 503 processing_busy with a
+        again. include_late_audio (FIX-04) needs a job with partialInputs (409
+        rerun_requires_partial_inputs), follows the from_start rules (409
+        rerun_blocked_by_withdrawal), and freezes those sessions again from the
+        chunks received since; every other input is copied. Without a new chunk it
+        returns 409 no_late_audio. A lock held by a slow upload gives 503 processing_busy with a
         Retry-After header; retry with the same Idempotency-Key. The body is exactly
         {"mode": ...}.
       x-tracemate-status: implemented
@@ -3060,6 +3074,70 @@ components:
           uniqueItems: true
           items:
             '$ref': '#/components/schemas/EntityId'
+        processAvailableParticipantIds:
+          description: >-
+            Participants to process with the verified chunks they have, although
+            some are missing (FIX-04). None may also be in omitParticipantIds.
+            Proposed for team approval.
+          type: array
+          maxItems: 50
+          uniqueItems: true
+          items:
+            '$ref': '#/components/schemas/EntityId'
+    MissingAudioInterval:
+      type: object
+      additionalProperties: false
+      description: >-
+        A stretch of a session's own timeline with no audio in the job, as offsets
+        from the session start. endOffsetMs is null after the last received chunk,
+        where the end is unknown.
+      required:
+        - startOffsetMs
+        - endOffsetMs
+      properties:
+        startOffsetMs:
+          type: integer
+          minimum: 0
+        endOffsetMs:
+          oneOf:
+            - type: integer
+              minimum: 0
+            - type: 'null'
+    ProcessingPartialInput:
+      type: object
+      additionalProperties: false
+      description: >-
+        A session processed with the chunks it had when the job was frozen
+        (FIX-04). Immutable. expectedChunkCount is null when the recording was
+        never closed, so chunks after the last one may be missing too.
+      required:
+        - participantId
+        - sessionId
+        - includedChunkCount
+        - expectedChunkCount
+        - missingSequenceRanges
+        - missingIntervals
+      properties:
+        participantId:
+          '$ref': '#/components/schemas/EntityId'
+        sessionId:
+          '$ref': '#/components/schemas/EntityId'
+        includedChunkCount:
+          type: integer
+          minimum: 1
+        expectedChunkCount:
+          oneOf:
+            - type: integer
+              minimum: 1
+            - type: 'null'
+        missingSequenceRanges:
+          type: array
+          items:
+            '$ref': '#/components/schemas/SequenceRange'
+        missingIntervals:
+          type: array
+          items:
+            '$ref': '#/components/schemas/MissingAudioInterval'
     ProcessingOmission:
       type: object
       additionalProperties: false
@@ -3123,6 +3201,7 @@ components:
         - status
         - inputCoverage
         - omissions
+        - partialInputs
         - createdAt
         - progressPercent
         - failure
@@ -3159,6 +3238,11 @@ components:
           type: array
           items:
             '$ref': '#/components/schemas/ProcessingOmission'
+        partialInputs:
+          description: Sessions processed with missing audio (FIX-04). Empty when none.
+          type: array
+          items:
+            '$ref': '#/components/schemas/ProcessingPartialInput'
         createdAt:
           '$ref': '#/components/schemas/UtcTimestamp'
         progressPercent:
@@ -4114,6 +4198,7 @@ components:
         - resume_from_checkpoint
         - from_start
         - analysis_only
+        - include_late_audio
     ProcessingRerun:
       type: object
       additionalProperties: false
