@@ -1,5 +1,9 @@
 # Documentation change history
 
+## 2026-12-16 · FIX-05 leader-only meeting start
+
+Records the first fix from the December manual testing. Only the leader starts a meeting, as [FR-005](requirements/SRS.md#fr-005) states. [ADR 014](decisions/014-project-authorization.md) gains the `meetings.start` capability; [ADR 015](decisions/015-meetings-and-consent.md#amended-by-fix-05) and [ADR 034](decisions/034-leader-orchestrated-recording.md#leader-flow) are amended. Updated the SRS delivery note and owner role, the [contract notes](api/CONTRACT_NOTES.md#meetings-and-consent), OpenAPI, the FE-06 design record, [traceability](requirements/TRACEABILITY.md#fix-05--leader-only-meeting-start), the [test strategy](TEST_STRATEGY.md#leader-only-meeting-start-fix-05) (new record, and four older PowerShell procedures now start meetings with a leader account) and the thesis implementation and evaluation chapters, which gain a section for manual testing findings. Implemented, not Verified on physical devices; FR-005 does not change status. Requested by the team after manual testing.
+
 ## 2026-12-15 · FIX-01, FIX-02 and FIX-04 acceptance fixes
 
 Records three fixes from the cross-network run. [ADR 030](decisions/030-processing-jobs.md#processing-the-audio-a-participant-has-fix-04) gains a section on processing the audio a participant has, with migration 0013 and the `include_late_audio` rerun, proposed for team approval. The [decision register](decisions/README.md), the [contract notes](api/CONTRACT_NOTES.md#processing-jobs-and-finalize), OpenAPI, the [worker API](api/WORKER_API.md#manifest), the [database design](architecture/DATABASE_DESIGN.md), the design notes for the recorder console, the [test strategy](TEST_STRATEGY.md#acceptance-fixes-fix-01-fix-02-and-fix-04) and [traceability](requirements/TRACEABILITY.md#fix-04--processing-the-audio-a-participant-has) are updated. Implemented, not Verified on two physical devices; no requirement changes status.
