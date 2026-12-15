@@ -39,6 +39,14 @@ from tracemate_extraction.dates import DATE, UNKNOWN, VAGUE, resolve_deadline
         ("on the 31st", "2026-11-15", "2026-12-31"),  # skips a 30-day month
         ("2026-12-24", "2026-12-15", "2026-12-24"),
         ("يوم ٢٠", "2026-12-15", "2026-12-20"),  # Arabic-Indic digits
+        # Spoken days before a month name (Task 3.12 meeting test)
+        ("الخميس سبعتاشر ديسمبر", "2026-12-14", "2026-12-17"),
+        ("يوم الحد عشرين ديسمبر", "2026-12-14", "2026-12-20"),
+        ("قبل يوم عشرين ديسمبر", "2026-12-14", "2026-12-20"),
+        ("يوم الاثنين واحد وعشرين ديسمبر", "2026-12-14", "2026-12-21"),
+        ("يوم الجمعة ثمانية عشر ديسمبر", "2026-12-14", "2026-12-18"),
+        ("اتنين وعشرين ديسمبر", "2026-12-14", "2026-12-22"),
+        ("Thursday December 17", "2026-12-14", "2026-12-17"),
     ],
 )
 def test_resolves_spoken_deadlines(words, meeting_day, expected):
@@ -57,3 +65,22 @@ def test_vague_words_give_no_date(words):
 def test_unreadable_words_give_no_date(words):
     r = resolve_deadline(words, date(2026, 12, 15))
     assert (r.kind, r.date) == (UNKNOWN, None)
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        "يوم الخميس 17 سبتمبر",  # misheard month: 17 September 2027 is a Friday
+        "Friday December 17",  # 17 December 2026 is a Thursday
+        "الخميس تمنتاشر ديسمبر",
+    ],
+)
+def test_a_weekday_that_disagrees_with_the_date_gives_no_date(words):
+    r = resolve_deadline(words, date(2026, 12, 14))
+    assert (r.kind, r.date, r.rule) == (UNKNOWN, None, "weekday conflicts with date")
+
+
+@pytest.mark.parametrize("words", ["خمسه", "كمان خمسه ايام", "تلات حاجات"])
+def test_a_spoken_number_without_a_month_is_not_a_date(words):
+    r = resolve_deadline(words, date(2026, 12, 14))
+    assert r.rule != "month and day"

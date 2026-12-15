@@ -72,17 +72,19 @@ Field names follow the Task 2.20 label format, so a run can be scored directly.
 
 ### Deadlines
 
-The model copies the deadline words. `dates.py` computes the date from the meeting date, so no date arithmetic is left to the model (FR-029). Try a phrase with `tm-extract date "بعد بكرة" --meeting-date 2026-12-13`.
+The model copies the deadline words. `dates.py` computes the date from the meeting date, so no date arithmetic is left to the model (FR-029). A named date wins over a weekday, and when the two disagree ("الخميس 17 سبتمبر" heard for "الخميس 17 ديسمبر") the reviewer picks the date. Try a phrase with `tm-extract date "بعد بكرة" --meeting-date 2026-12-13`.
 
-| Words                                              | Date                                                            |
-| -------------------------------------------------- | --------------------------------------------------------------- |
-| today, النهارده / tomorrow, بكرة / بعد بكرة        | meeting day / +1 / +2                                           |
-| in 3 days, كمان يومين, خلال تلات أيام, كمان أسبوع  | + that many days                                                |
-| Thursday, next Thursday, يوم الخميس, الخميس الجاي  | the next Thursday after the meeting day; the same weekday is +7 |
-| Thursday next week, الخميس الأسبوع الجاي           | that weekday in the week starting next Sunday                   |
-| end of the week, آخر الأسبوع                       | the coming Thursday, the end of the Egyptian work week          |
-| the 20th, يوم 20, 20/12, December 20               | that date, in the next month or year if it has passed           |
-| next week, soon, later, الأسبوع الجاي, قريب, بعدين | no date (`deadline_vague`)                                      |
+| Words                                                 | Date                                                                       |
+| ----------------------------------------------------- | -------------------------------------------------------------------------- |
+| today, النهارده / tomorrow, بكرة / بعد بكرة           | meeting day / +1 / +2                                                      |
+| in 3 days, كمان يومين, خلال تلات أيام, كمان أسبوع     | + that many days                                                           |
+| Thursday, next Thursday, يوم الخميس, الخميس الجاي     | the next Thursday after the meeting day; the same weekday is +7            |
+| Thursday next week, الخميس الأسبوع الجاي              | that weekday in the week starting next Sunday                              |
+| end of the week, آخر الأسبوع                          | the coming Thursday, the end of the Egyptian work week                     |
+| the 20th, يوم 20, 20/12, December 20                  | that date, in the next month or year if it has passed                      |
+| سبعتاشر ديسمبر, ثمانية عشر ديسمبر, واحد وعشرين ديسمبر | a day spoken in words before a month name: that date                       |
+| الخميس 17 ديسمبر, Thursday December 17                | the date; when its weekday is another day, no date (`deadline_unresolved`) |
+| next week, soon, later, الأسبوع الجاي, قريب, بعدين    | no date (`deadline_vague`)                                                 |
 
 ## Summarize a meeting
 

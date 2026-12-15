@@ -1,5 +1,9 @@
 # Documentation change history
 
+## 2026-12-15 · Deadlines with a spoken day and a weekday
+
+In the NOVA STREET meeting test the transcript read "يوم الخميس 17 سبتمبر" for 17 December. The deadline code used only the weekday, so the task got 17 December with no flag and the wrong month was hidden from the reviewer. A named date is now read before the weekday, and when the two disagree the item gets no date and `deadline_unresolved`. Days spoken in words before a month name ("سبعتاشر ديسمبر", "ثمانية عشر ديسمبر", "واحد وعشرين ديسمبر") are read as that date; "قبل يوم عشرين ديسمبر" was unresolved before. The extraction worker README deadline table and the [traceability matrix](requirements/TRACEABILITY.md) describe it, and the [date tests](../services/extraction-worker/tests/test_dates.py) cover both. Extraction worker 0.1.2.
+
 ## 2026-12-15 · Cohere resends a chunk after a dropped connection
 
 On a real meeting track one dropped connection to Cohere moved the rest of a five-minute window to Groq, whose transcript was much worse. The Cohere engine now resends the same chunk after 5 and 15 seconds on a network error or a 5xx answer before the chain moves on. [ADR 032](decisions/032-cohere-speech-engine.md) and the [traceability matrix](requirements/TRACEABILITY.md) describe it, and the [Cohere tests](../services/speech-worker/tests/test_cohere.py) cover the resend and the final failure. Speech worker 0.4.1. Wording fix in the speech worker README.
