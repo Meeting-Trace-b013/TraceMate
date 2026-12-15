@@ -26,6 +26,9 @@ LANGUAGES = ("ar", "en")
 MAX_FILE_BYTES = 25 * 1024 * 1024  # Cohere's documented limit per request
 SHORT_WAIT_S = 20.0
 DEFAULT_RATE_WAIT_S = 15.0  # trial keys allow 20 requests a minute; a 429 without Retry-After waits this long
+# A network error or a 5xx answer resends the same chunk after these waits, so one dropped connection
+# does not move the whole window to the next engine (seen on a real meeting in Task 3.12).
+BUSY_WAITS_S = (5.0, 15.0)
 
 
 class CohereTranscribe:
@@ -74,7 +77,9 @@ class CohereTranscribe:
         return EngineResult(segments=segments, language=lang, model=self.name)
 
     def _send(self, flac: bytes, data: list[tuple[str, str]]) -> dict:
-        for attempt in range(3):
+        rate_retries = 0
+        busy_retries = 0
+        while True:
             try:
                 res = self._post(
                     self._url,
@@ -84,6 +89,10 @@ class CohereTranscribe:
                     timeout=self._timeout,
                 )
             except Exception as e:  # network failure of any HTTP client
+                if busy_retries < len(BUSY_WAITS_S):
+                    self._sleep(BUSY_WAITS_S[busy_retries])
+                    busy_retries += 1
+                    continue
                 raise EngineUnavailable(f"network error ({type(e).__name__})", retry_after=30) from e
             status = res.status_code
             if status == 200:
@@ -91,8 +100,9 @@ class CohereTranscribe:
             text = (res.text or "")[:200]
             if status == 429:
                 wait = _retry_after(res.headers)
-                if wait <= SHORT_WAIT_S and attempt < 2:
+                if wait <= SHORT_WAIT_S and rate_retries < 2:
                     self._sleep(wait)
+                    rate_retries += 1
                     continue
                 raise EngineUnavailable("rate limit reached", retry_after=wait)
             if status in (401, 403, 498):
@@ -102,9 +112,12 @@ class CohereTranscribe:
             if status == 413:
                 raise EngineUnavailable("audio window too large for Cohere", retry_after=3600)
             if status >= 500:
+                if busy_retries < len(BUSY_WAITS_S):
+                    self._sleep(BUSY_WAITS_S[busy_retries])
+                    busy_retries += 1
+                    continue
                 raise EngineUnavailable(f"Cohere server error {status}", retry_after=30)
             raise EngineUnavailable(f"Cohere error {status}", retry_after=60)
-        raise EngineUnavailable("rate limit reached", retry_after=DEFAULT_RATE_WAIT_S)
 
 
 def _retry_after(headers) -> float:
