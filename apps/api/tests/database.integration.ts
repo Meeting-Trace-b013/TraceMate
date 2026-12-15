@@ -143,7 +143,7 @@ describe('PostgreSQL persistence', () => {
       .values(accountRow)
       .returning();
     expect(accounts).toEqual([{ ...accountRow, id: expect.any(String) }]);
-    expect((await knownMigrations()).rowCount).toBe(11);
+    expect((await knownMigrations()).rowCount).toBe(12);
 
     await expect(
       database.insert(users).values(accountRow),
@@ -165,7 +165,7 @@ describe('PostgreSQL persistence', () => {
       .returning();
     await applyMigrations(config);
     expect(await database.select().from(users)).toEqual([original]);
-    expect((await knownMigrations()).rowCount).toBe(11);
+    expect((await knownMigrations()).rowCount).toBe(12);
   });
 
   it('upgrades the Task 2.1 schema without modifying existing accounts', async () => {
@@ -198,7 +198,7 @@ describe('PostgreSQL persistence', () => {
       await applyMigrations(config);
       expect(await database.select().from(users)).toEqual([original]);
       expect(await database.select().from(authSessions)).toEqual([]);
-      expect((await knownMigrations()).rowCount).toBe(11);
+      expect((await knownMigrations()).rowCount).toBe(12);
     } finally {
       await rm(folder, { recursive: true, force: true });
     }
@@ -229,7 +229,7 @@ describe('PostgreSQL persistence', () => {
         .returning();
 
       await applyMigrations(config);
-      expect((await knownMigrations()).rowCount).toBe(11);
+      expect((await knownMigrations()).rowCount).toBe(12);
       expect(await database.select().from(users)).toEqual([original]);
       const tables = await database.execute(
         sql`select table_name from information_schema.tables
@@ -284,7 +284,7 @@ describe('PostgreSQL persistence', () => {
       await client.query('RESET session_replication_role');
 
       await applyMigrations(config);
-      expect((await knownMigrations()).rowCount).toBe(11);
+      expect((await knownMigrations()).rowCount).toBe(12);
       const { rows } = await client.query(
         `SELECT status, lease_epoch, previous_job_id, rerun_mode, superseded_at
          FROM processing_jobs WHERE id = $1`,
@@ -383,7 +383,7 @@ describe('PostgreSQL persistence', () => {
       await client.query('RESET session_replication_role');
 
       await applyMigrations(config);
-      expect((await knownMigrations()).rowCount).toBe(11);
+      expect((await knownMigrations()).rowCount).toBe(12);
       const { rows } = await client.query(
         `SELECT job_id = $1 AS first, text, line_number, clock_uncertainty_ms, quality_flags,
                 published_epoch, source_segment_id, media_start_ms, duplicate_of_line
@@ -419,6 +419,90 @@ describe('PostgreSQL persistence', () => {
            AND table_name IN ('meeting_summaries', 'summary_entries', 'summary_evidence')`,
       );
       expect(tables.rowCount).toBe(3);
+    } finally {
+      await client.end().catch(() => undefined);
+      await rm(folder, { recursive: true, force: true });
+    }
+  });
+
+  it('upgrades the results schema (0010) to the hardened schema, and stops on a row the new rules refuse', async () => {
+    const folder = await mkdtemp(join(tmpdir(), 'tracemate-pre-hardening-'));
+    const client = new Client({ connectionString: config.connectionString });
+    try {
+      await mkdir(join(folder, 'meta'));
+      const journal = JSON.parse(
+        await readFile(join(migrationsFolder, 'meta', '_journal.json'), 'utf8'),
+      ) as { entries: { tag: string }[] };
+      const previous = journal.entries.slice(0, 11);
+      expect(previous.at(-1)?.tag).toBe('0010_results_publishing');
+      await writeFile(
+        join(folder, 'meta', '_journal.json'),
+        JSON.stringify({ ...journal, entries: previous }),
+      );
+      for (const { tag } of previous)
+        await copyFile(
+          join(migrationsFolder, `${tag}.sql`),
+          join(folder, `${tag}.sql`),
+        );
+      await applyMigrations(config, folder);
+      expect((await knownMigrations()).rowCount).toBe(11);
+
+      // Rows the 0010 triggers allowed. Foreign keys and triggers are off for
+      // this one session, so the rows stand alone.
+      const [jobId, session, item] = [randomUUID(), randomUUID(), randomUUID()];
+      const [canonical, echo, chained] = [
+        randomUUID(),
+        randomUUID(),
+        randomUUID(),
+      ];
+      await client.connect();
+      await client.query('SET session_replication_role = replica');
+      for (const [id, lineNumber, flags, duplicateOf] of [
+        [canonical, 1, [], null],
+        [echo, 2, ['echo'], 1],
+        [chained, 3, ['repeat'], 2],
+      ] as const)
+        await client.query(
+          `INSERT INTO transcript_segments (id, job_id, session_id, line_number, start_ms, end_ms, clock_uncertainty_ms,
+             speaker_name, original_text, text, quality_flags, duplicate_of_line)
+           VALUES ($1, $2, $3, $4, $4 * 1000, $4 * 1000 + 500, 0, 'Fixture speaker', 'line', 'line', $5, $6)`,
+          [id, jobId, session, lineNumber, flags, duplicateOf],
+        );
+      await client.query(
+        `INSERT INTO item_evidence (item_id, job_id, segment_id) VALUES ($1, $2, $3)`,
+        [item, jobId, canonical],
+      );
+      await client.query('RESET session_replication_role');
+
+      // A chain of suppressed lines (R10) stops the upgrade before any change.
+      await expect(applyMigrations(config)).rejects.toThrow();
+      expect((await knownMigrations()).rowCount).toBe(11);
+      await client.query('SET session_replication_role = replica');
+      await client.query(`DELETE FROM transcript_segments WHERE id = $1`, [
+        chained,
+      ]);
+      await client.query('RESET session_replication_role');
+
+      await applyMigrations(config);
+      expect((await knownMigrations()).rowCount).toBe(12);
+      const { rows } = await client.query(
+        `SELECT id, line_number, duplicate_of_line FROM transcript_segments ORDER BY line_number`,
+      );
+      expect(rows).toEqual([
+        { id: canonical, line_number: 1, duplicate_of_line: null },
+        { id: echo, line_number: 2, duplicate_of_line: 1 },
+      ]);
+      const evidence = await client.query(
+        `SELECT item_id, segment_id FROM item_evidence`,
+      );
+      expect(evidence.rows).toEqual([{ item_id: item, segment_id: canonical }]);
+      const triggers = await client.query(
+        `SELECT tgname FROM pg_trigger WHERE tgrelid = 'item_evidence'::regclass AND NOT tgisinternal ORDER BY tgname`,
+      );
+      expect(triggers.rows.map(({ tgname }) => tgname)).toEqual([
+        'item_evidence_canonical_line',
+        'item_evidence_protect_decided',
+      ]);
     } finally {
       await client.end().catch(() => undefined);
       await rm(folder, { recursive: true, force: true });
@@ -470,7 +554,7 @@ describe('PostgreSQL persistence', () => {
     }
 
     await applyMigrations(migrationConfig);
-    expect((await knownMigrations()).rowCount).toBe(11);
+    expect((await knownMigrations()).rowCount).toBe(12);
   }, 15_000);
 
   it('rolls back a failed migration and allows the checked-in migration to run afterward', async () => {
@@ -508,7 +592,7 @@ describe('PostgreSQL persistence', () => {
       expect((await knownMigrations()).rowCount).toBe(0);
 
       await applyMigrations(config);
-      expect((await knownMigrations()).rowCount).toBe(11);
+      expect((await knownMigrations()).rowCount).toBe(12);
     } finally {
       await rm(folder, { recursive: true, force: true });
     }

@@ -197,22 +197,39 @@ describe('reviews over HTTP and PostgreSQL', { timeout: 30_000 }, () => {
     await succeededJob(jobId);
 
     let lineNumber = 0;
-    async function segment(forJob = jobId) {
+    async function segment(forJob = jobId, echoOfLine?: number) {
       const id = randomUUID();
       lineNumber += 1;
-      await db().insert(transcriptSegments).values({
-        id,
-        jobId: forJob,
-        sessionId,
-        lineNumber,
-        clockUncertaintyMs: 0,
-        startMs: 0,
-        endMs: 500,
-        speakerName: 'Fixture speaker',
-        text: 'Fixture evidence',
-        originalText: 'Fixture evidence',
-      });
+      await db()
+        .insert(transcriptSegments)
+        .values({
+          id,
+          jobId: forJob,
+          sessionId,
+          lineNumber,
+          clockUncertaintyMs: 0,
+          startMs: 0,
+          endMs: 500,
+          speakerName: 'Fixture speaker',
+          text: 'Fixture evidence',
+          originalText: 'Fixture evidence',
+          ...(echoOfLine === undefined
+            ? {}
+            : { qualityFlags: ['echo'], duplicateOfLine: echoOfLine }),
+        });
       return id;
+    }
+
+    /** A line of the same job suppressed as an echo of `canonical`. */
+    async function echo(canonical: string) {
+      const [line] = await db()
+        .select({
+          jobId: transcriptSegments.jobId,
+          lineNumber: transcriptSegments.lineNumber,
+        })
+        .from(transcriptSegments)
+        .where(eq(transcriptSegments.id, canonical));
+      return segment(line!.jobId as typeof jobId, line!.lineNumber);
     }
 
     async function item({
@@ -263,6 +280,7 @@ describe('reviews over HTTP and PostgreSQL', { timeout: 30_000 }, () => {
       member,
       outsider,
       segment,
+      echo,
       item,
       succeededJob,
     };
@@ -571,6 +589,47 @@ describe('reviews over HTTP and PostgreSQL', { timeout: 30_000 }, () => {
       evidenceSegmentIds: [],
       warnings: ['missing_evidence', 'unclear_owner'],
     });
+  });
+
+  it('refuses a suppressed duplicate line as evidence and accepts its canonical line', async () => {
+    const f = await fixture();
+    const canonical = await f.segment();
+    const duplicate = await f.echo(canonical);
+    const id = await f.item({ evidenceSegmentIds: [canonical] });
+    const edit = {
+      action: 'edit',
+      expectedRevision: 1,
+      title: originalTitle,
+      details: {},
+    } as const;
+
+    // R11: the API answers as for any line that is not valid evidence.
+    for (const evidenceSegmentIds of [[duplicate], [canonical, duplicate]]) {
+      const refused = await post(id, f.reviewer.token, {
+        ...edit,
+        evidenceSegmentIds,
+      });
+      expect(refused.statusCode).toBe(422);
+      expect(refused.json().code).toBe('invalid_evidence');
+    }
+    // The database refuses it too, for a writer that skips the API.
+    await expect(
+      db()
+        .insert(itemEvidence)
+        .values({ itemId: id, jobId: f.jobId, segmentId: duplicate }),
+    ).rejects.toMatchObject({
+      cause: {
+        code: '23000',
+        message: 'Evidence cannot cite a suppressed duplicate line',
+      },
+    });
+
+    const accepted = await post(id, f.reviewer.token, {
+      ...edit,
+      evidenceSegmentIds: [canonical],
+    });
+    expect(accepted.statusCode).toBe(201);
+    expect(accepted.json().item.evidenceSegmentIds).toEqual([canonical]);
   });
 
   it('allows only one decision when two reviewers race and never publishes a progress task', async () => {

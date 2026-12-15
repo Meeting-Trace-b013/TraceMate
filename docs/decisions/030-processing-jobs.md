@@ -228,7 +228,7 @@ Owners and leaders open **Finalize & process** from an ended meeting. Electron m
 ## Planned, not implemented
 
 - The real speech, extraction and summary stages (Tasks 3.11, 3.13 and 3.15).
-- Publishing transcript lines and the summary through the worker API. The storage and its database rules are in [ADR 033](033-results-persistence.md) (migration 0010). The routes are planned.
+- Publishing transcript lines and the summary through the worker API. The storage and its database rules are in [ADR 033](033-results-persistence.md) (migrations 0010 and 0011). Since 0011 the database refuses a line that is not a rerun copy once its participant has withdrawn or its session is quarantined, which backs D5 without trusting worker timestamps. The routes are planned.
 - Adding recordings that arrive after Finalize to a job ([known limit](#known-limits)).
 
 ## Provider consent (D7)

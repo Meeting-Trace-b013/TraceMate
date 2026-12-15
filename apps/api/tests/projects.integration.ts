@@ -1476,7 +1476,7 @@ describe('projects, membership and roles', () => {
              (select count(*)::int from drizzle.__drizzle_migrations) as migrations`,
         );
         expect(counts.rows).toEqual([
-          { users: 1, sessions: 1, projects: 0, members: 0, migrations: 11 },
+          { users: 1, sessions: 1, projects: 0, members: 0, migrations: 12 },
         ]);
       } finally {
         await client.end();
