@@ -3717,6 +3717,60 @@ Pass when, at every end, all saved pre-end chunks upload, no chunk ends after th
 - The platform-sensitive desktop checks on Windows (`npm test`, `npm run build`, `npm run test:package -w @tracemate/desktop`, the acceptance runner's Electron UI check), when a Windows machine is available.
 - Hosted CI (TraceMate CI), when the Actions quota returns.
 
+## Acceptance fixes FIX-01, FIX-02 and FIX-04
+
+Three issues from the 2026-12-15 cross-network acceptance run. Status: **Implemented, not Verified on two physical devices.**
+
+### FIX-01 member display names
+
+| File                                                                                                                                     | Covers                                                                                                                                                                      |
+| ---------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [projects.integration.ts](../apps/api/tests/projects.integration.ts)                                                                     | Every role reads each member's display name, Arabic, 100-character and duplicate names, the exact member keys and no email, names after add and role change, outsiders 404. |
+| [project-workspace.test.tsx](../apps/desktop/tests/project-workspace.test.tsx)                                                           | The Members page, role dialog and controls show names with `dir="auto"`, long names wrap, duplicate names get role and join date, and no account ID is rendered.            |
+| [api-client.test.ts](../apps/desktop/tests/api-client.test.ts), [account-service.test.ts](../apps/desktop/tests/account-service.test.ts) | Main refuses a member without a display name.                                                                                                                               |
+
+### FIX-02 recorder console during recording
+
+The recording screen's sticky console used a `scroll-state(stuck: top)` container query to collapse. Collapsing shrank the console by 121 px, Chromium's scroll anchoring moved the page by that amount, the console unstuck and expanded, and the cycle repeated on every frame. Measured in Electron with Chrome DevTools Protocol metrics, a fake microphone and recording running (macOS 26.7.3, arm64, 900 × 640 window). The page was parked 5, 20, 40, 60, 90 and 140 px past the stick point for about 2 s each. The baseline is the FIX-01 commit (21e4531) without FIX-02, four runs. The fix had three runs; one window of the first was throttled by the OS and recorded no frames.
+
+| Build  | Parked 5 px past                                                                                            | Parked 20 px past                  | Parked 40 to 140 px                     |
+| ------ | ----------------------------------------------------------------------------------------------------------- | ---------------------------------- | --------------------------------------- |
+| Before | Loop in 4 of 4 runs: 121 px drift, about 605 console resizes and 1,820 layouts, 0.82 to 0.96 s of task time | Loop in 2 of 4 runs                | No loop: 3 to 9 layouts, 0.10 to 0.20 s |
+| After  | No loop: 0 drift, 0 resizes, 2 to 4 layouts                                                                 | No loop: 0 drift, at most 1 resize | No loop: 3 to 9 layouts, 0.16 to 0.22 s |
+
+At the top of the page, over about 5 s, task time was 0.26 to 0.48 s before and 0.39 to 0.44 s after, so the fix adds no steady cost. The panel also re-rendered every child for each 100 ms audio snapshot, which `memo` now limits to the console.
+
+| File                                                                       | Covers                                                                                                                                            |
+| -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [sticky-console.test.tsx](../apps/desktop/tests/sticky-console.test.tsx)   | A scroll-anchoring model that reproduces the old loop and shows none with hysteresis at any scroll position, the rule itself, and the hook's DOM. |
+| [recording-panel.test.tsx](../apps/desktop/tests/recording-panel.test.tsx) | 30 snapshots re-render only the console, and the recorded time stays exact. The count fails against the old panel.                                |
+
+### FIX-04 processing the audio a participant has
+
+| File                                                                                                             | Covers                                                                                                                                                                                                                                                                                                                                      |
+| ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [partial-inputs.test.ts](../apps/api/tests/partial-inputs.test.ts)                                               | Missing ranges and intervals for a missing first, middle, final and several chunks, unsealed sessions, and the Finalize plan for mixed choices, a stale grant, an empty session and invalid choices.                                                                                                                                        |
+| [processing.integration.ts](../apps/api/tests/processing.integration.ts)                                         | Over HTTP and PostgreSQL: the frozen chunks keep their sequence numbers and offsets for each gap case, an unsealed session, the three choices together, refused choices, withdrawn consent, a replayed and a changed request, late chunks that change nothing, the trigger on `partial_inputs`, and `include_late_audio` with its refusals. |
+| [worker-api.integration.ts](../apps/api/tests/worker-api.integration.ts)                                         | The manifest's missing ranges and intervals, and `line_spans_missing_audio` for a line across a gap, with the 20 ms tolerance.                                                                                                                                                                                                              |
+| [test_runner.py](../services/speech-worker/tests/test_runner.py)                                                 | The speech worker never transcribes across a missing first, middle, final or several chunks, holds a segment inside its run, and still transcribes a complete session as one track.                                                                                                                                                         |
+| [finalize-page.test.tsx](../apps/desktop/tests/finalize-page.test.tsx) and model, IPC, service and results tests | The three choices with waiting as the default, the counts and warnings in the confirmation, both lists in the request with one key per choice, main's checks of the response, and incomplete coverage in the job view and the results.                                                                                                      |
+
+### Manual acceptance
+
+Prepare as for [FIX-03](#manual-acceptance-on-macos-and-windows): one commit on both laptops, a disposable server and `TRACEMATE_RECORDER_CHUNK_MS=10000`.
+
+1. FIX-01: open **Members** on both laptops with an Arabic name, a long name and two members with the same name. Names show, duplicates are told apart, and no account ID appears.
+2. FIX-02: while both laptops record and upload, scroll the recording screen up and down slowly and stop just below the console. The page does not jump, the controls respond, and the recorded time keeps counting.
+3. FIX-04: on the remote, turn the network off for one chunk mid-meeting and keep it off until the meeting ends. On the leader's **Finalize** screen, choose **Process available audio** for the remote, read the counts and the warning, confirm, and check that the job and the results say audio is missing. Then turn the remote's network on and check that the job did not change.
+
+#### Deferred verification
+
+- The manual acceptance above on a macOS leader and a Windows remote, over LAN and Tailscale, when both laptops are available.
+- The FIX-02 profile on Windows and on lower-end hardware.
+- The platform-sensitive desktop checks on Windows, when a Windows machine is available.
+- A real speech run over a job with missing audio (it needs a provider key and the Task 3.11 worker setup).
+- Hosted CI (TraceMate CI), when the Actions quota returns.
+
 ## Smart Mute platform verification
 
 Use the [ADR 002 coverage matrix](decisions/002-mute-observations.md#required-platform-coverage) as the per-combination tracker. Run Zoom Desktop, Microsoft Teams Desktop and Discord Desktop on Windows and macOS. Run Google Meet, Microsoft Teams Web, Zoom Web and Discord Web on Chrome and Edge on each OS. The four Google Meet cells are **Implemented** since [Task 2.15](#browser-extension-task-215). The other 18 combinations are **Planned**.
