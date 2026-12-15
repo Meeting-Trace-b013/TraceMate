@@ -11,7 +11,10 @@ import { ParticipantRecorder } from '../components/RecordingPanel';
 import { UploadStatusPanel } from '../components/UploadStatusPanel';
 import { formatDateTime } from '../meetings/labels';
 import { LifecycleDialog } from '../meetings/LifecycleDialog';
-import { canManageMeetings } from '../meetings/meeting-fields';
+import {
+  canManageMeetings,
+  canStartMeetings,
+} from '../meetings/meeting-fields';
 import { MeetingState } from '../meetings/MeetingState';
 import { ConsentStep, JoinStep, RecordingStep } from '../meetings/MeetingSteps';
 import {
@@ -40,8 +43,8 @@ const transitionDone: Record<MeetingTransitionTarget, string> = {
 
 /**
  * The meeting room for every state. Joining, recording consent and local
- * recording are separate steps. Owners and leaders start and end the
- * meeting here.
+ * recording are separate steps. The leader starts the meeting here, and
+ * owners and leaders end it (FIX-05).
  */
 export function JoinPage({
   controller,
@@ -65,6 +68,7 @@ export function JoinPage({
   const room = useMeetingRoom(controller, listed);
   const { meeting, participant, notice, load } = room;
   const manage = canManageMeetings(role);
+  const start = canStartMeetings(role);
   const live = meeting.status === 'in_progress';
   const ready = load.status === 'ready';
 
@@ -173,13 +177,15 @@ export function JoinPage({
   const lifecycleAction =
     manage && ready ? (
       meeting.status === 'scheduled' ? (
-        <Button
-          key="start"
-          variant="primary"
-          onClick={() => openConfirm('in_progress')}
-        >
-          Start meeting
-        </Button>
+        start && (
+          <Button
+            key="start"
+            variant="primary"
+            onClick={() => openConfirm('in_progress')}
+          >
+            Start meeting
+          </Button>
+        )
       ) : live ? (
         <Button key="end" onClick={() => openConfirm('ended')}>
           End meeting
@@ -295,9 +301,11 @@ export function JoinPage({
           >
             <h2 id="meeting-not-started">Not started yet</h2>
             <p>
-              {manage
+              {start
                 ? 'Start the meeting when the team is ready. Members can then join and choose whether TraceMate records their microphone.'
-                : 'You can join after an owner or leader starts this meeting. Select Refresh to check again.'}
+                : manage
+                  ? 'Only the project leader starts meetings. Members can join once the leader starts it. Select Refresh to check again.'
+                  : 'You can join after the project leader starts this meeting. Select Refresh to check again.'}
             </p>
           </section>
         )}

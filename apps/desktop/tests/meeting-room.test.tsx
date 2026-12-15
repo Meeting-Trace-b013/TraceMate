@@ -445,9 +445,11 @@ describe('meetings and the meeting room', () => {
       await start(server({ role, meetings: [] }).fake);
       expect(text()).toContain('No meetings yet');
       expect(text()).toContain(
-        managers.has(role)
-          ? 'Schedule the first meeting'
-          : 'Owners and leaders schedule meetings.',
+        role === 'leader'
+          ? 'Schedule the first meeting, then start it'
+          : role === 'owner'
+            ? 'The project leader starts it when the team is ready.'
+            : 'Owners and leaders schedule meetings.',
       );
       expect(
         buttons(main()).filter((item) => item.textContent === 'New meeting'),
@@ -536,19 +538,21 @@ describe('meetings and the meeting room', () => {
 
   describe('lifecycle', () => {
     it.each(roles)(
-      'shows Start and End only to roles that manage meetings (%s)',
+      'shows Start only to the leader and End to managers (%s, FIX-05)',
       async (role) => {
         await start(server({ role }).fake);
         const manage = managers.has(role);
 
         await openMeeting('Sprint planning');
-        expect(!!find('Start meeting', actions())).toBe(manage);
+        expect(!!find('Start meeting', actions())).toBe(role === 'leader');
         expect(find('End meeting', actions())).toBeUndefined();
         expect(text()).toContain('Not started yet');
         expect(text()).toContain(
-          manage
+          role === 'leader'
             ? 'Start the meeting when the team is ready.'
-            : 'You can join after an owner or leader starts this meeting.',
+            : role === 'owner'
+              ? 'Only the project leader starts meetings.'
+              : 'You can join after the project leader starts this meeting.',
         );
         // Nobody joins a meeting that has not started.
         expect(main().querySelector('.meeting-steps')).toBeNull();
@@ -572,7 +576,7 @@ describe('meetings and the meeting room', () => {
     );
 
     it('confirms a start once, then opens joining and returns focus to the title', async () => {
-      const { fake } = server();
+      const { fake } = server({ role: 'leader' });
       const waiting = deferred<DesktopResult<Meeting>>();
       const transition = fake.transitionMeeting.getMockImplementation()!;
       fake.transitionMeeting.mockImplementationOnce(() => waiting.promise);
@@ -613,7 +617,7 @@ describe('meetings and the meeting room', () => {
     });
 
     it('keeps the dialog for a retry after a network failure', async () => {
-      const { fake } = server();
+      const { fake } = server({ role: 'leader' });
       fake.transitionMeeting.mockResolvedValueOnce(
         fail('network', 'TraceMate could not reach the server.'),
       );
@@ -631,7 +635,7 @@ describe('meetings and the meeting room', () => {
     });
 
     it('shows where a meeting moved after someone else changed it', async () => {
-      const { fake, state } = server();
+      const { fake, state } = server({ role: 'leader' });
       await start(fake);
       await openMeeting('Sprint planning');
       // Another leader starts and ends it meanwhile.

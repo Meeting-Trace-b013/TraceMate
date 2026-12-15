@@ -110,9 +110,11 @@ export function MeetingsPage({
             <EmptyState
               title="No meetings yet"
               description={
-                manage
+                role === 'leader'
                   ? 'Schedule the first meeting, then start it when the team is ready.'
-                  : 'Owners and leaders schedule meetings. They appear here when they do.'
+                  : manage
+                    ? 'Schedule the first meeting. The project leader starts it when the team is ready.'
+                    : 'Owners and leaders schedule meetings. They appear here when they do.'
               }
               action={
                 manage && <Button onClick={openSchedule}>New meeting</Button>
