@@ -116,6 +116,9 @@ def test_pauses_keep_their_length_on_the_meeting_timeline():
     )
     timeline = build_timeline(parse_manifest(manifest((a, chunks))), {"s-a": [seg(12.0, 14.0, "رجعنا تاني")]})
     assert timeline.lines[0].start_ms - timeline.origin_ms == 72_000
+    # The line keeps its place in the session's own audio, which ties it to its chunks (ADR 033).
+    line = timeline.to_dict()["lines"][0]
+    assert (line["mediaStartMs"], line["mediaEndMs"]) == (72_000, 74_000)
 
 
 def test_sessions_without_segments_are_listed():

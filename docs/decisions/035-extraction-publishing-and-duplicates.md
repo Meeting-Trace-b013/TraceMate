@@ -1,6 +1,6 @@
 # ADR 035 · Extraction publishing and duplicate-task links
 
-**Status** Proposed for Tasks 3.15 and 3.17 on 2026-12-15. Team approval is not recorded. E1 to E8 are implemented in the Tasks 3.15 and 3.17 pull request with automated checks ([evidence](../TEST_STRATEGY.md#extraction-publishing-and-duplicate-task-links-tasks-315-and-317)). No real meeting has run end to end, since the claim loop (Task 3.11) and transcript publishing (ADR 033) are not built. It builds on [ADR 020](020-extraction-stage.md) (the extraction stage), [ADR 030](030-processing-jobs.md) (jobs, leases, fencing tokens, withdrawals), [ADR 033](033-results-persistence.md) (sealed transcript lines, R2, R8, R11, R12) and [ADR 006](006-reviewer-permissions.md#task-35-implementation-and-follow-up) (the review handoff that Task 3.15 owes). [FR-014](../requirements/SRS.md#fr-014), [FR-016](../requirements/SRS.md#fr-016), [FR-029](../requirements/SRS.md#fr-029) and [NFR-005](../requirements/SRS.md#nfr-005) apply.
+**Status** Proposed for Tasks 3.15 and 3.17 on 2026-12-15. Team approval is not recorded. E1 to E8 are implemented in the Tasks 3.15 and 3.17 pull request with automated checks ([evidence](../TEST_STRATEGY.md#extraction-publishing-and-duplicate-task-links-tasks-315-and-317)). Task 3.11 adds the claim loop and transcript publishing ([ADR 036](036-worker-job-loop.md)), so the extracting stage now runs inside a job. No real meeting recording has run end to end yet. It builds on [ADR 020](020-extraction-stage.md) (the extraction stage), [ADR 030](030-processing-jobs.md) (jobs, leases, fencing tokens, withdrawals), [ADR 033](033-results-persistence.md) (sealed transcript lines, R2, R8, R11, R12) and [ADR 006](006-reviewer-permissions.md#task-35-implementation-and-follow-up) (the review handoff that Task 3.15 owes). [FR-014](../requirements/SRS.md#fr-014), [FR-016](../requirements/SRS.md#fr-016), [FR-029](../requirements/SRS.md#fr-029) and [NFR-005](../requirements/SRS.md#nfr-005) apply.
 
 ## Context
 
@@ -90,7 +90,7 @@ Rejecting a linked item changes nothing on the task.
 
 ## Consequences
 
-- The extraction stage can run end to end once Task 3.11 claims jobs and ADR 033's transcript publishing seals lines. Until then the tests seed a sealed transcript.
+- The extraction stage runs inside a job since Task 3.11 claims jobs and seals transcript lines ([ADR 036](036-worker-job-loop.md)). The API tests now seal their transcript through the publishing route.
 - Reviewers see one task per real piece of work across meetings, with all of its evidence, and AI output still changes no task without a person's approval.
 - A duplicate is missed when the owner is unresolved or the wording differs a lot. A missed duplicate becomes a second task, which a leader can cancel. A wrong link is caught at review, because the reviewer chooses.
 

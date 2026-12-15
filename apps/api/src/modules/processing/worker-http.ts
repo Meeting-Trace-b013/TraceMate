@@ -16,6 +16,11 @@ import {
 } from './audio-read.js';
 import { publishItems, readItems } from './extraction-publish.js';
 import { isRetryableLockError, isStatementTimeout } from './store.js';
+import {
+  publishTranscript,
+  readLines,
+  transcriptLimits,
+} from './transcript-publish.js';
 import { isProcessingStage } from './state.js';
 import {
   claimJob,
@@ -340,6 +345,30 @@ export function buildWorkerApi(
       await readTranscript(database, target.jobId, target.lease, clock()),
     );
   });
+
+  // The lines of the synchronizing stage (ADR 033, Task 3.11). A retry
+  // replaces the job's staging lines whole, until the stage completes and
+  // seals them.
+  app.put(
+    `${workerPrefix}/jobs/:jobId/stages/synchronizing/lines`,
+    { bodyLimit: transcriptLimits.bodyBytes },
+    async (request, reply) => {
+      const target = leased(request, reply);
+      if (!target) return;
+      const read = readLines(request.body);
+      if (!read.ok) return invalid(reply, read.message);
+      return send(
+        reply,
+        await publishTranscript(
+          database,
+          target.jobId,
+          target.lease,
+          clock(),
+          read.lines,
+        ),
+      );
+    },
+  );
 
   // The items of the extracting stage (ADR 035, E2 to E4). A retry replaces
   // the job's staging items whole, until the stage completes and seals them.

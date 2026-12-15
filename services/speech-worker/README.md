@@ -3,6 +3,7 @@
 Python package `tracemate_speech`:
 
 - **Speech stage** (Task 2.19): silence removal with Silero VAD and transcription behind a swappable engine interface, with the Groq and Faster-Whisper fallback chain and quality guards. [ADR 013](../../docs/decisions/013-speech-stage.md)
+- **Processing jobs** (Task 3.11): `tm-speech work` claims jobs from the private worker API and runs them through the six stages. [ADR 036](../../docs/decisions/036-worker-job-loop.md)
 - **Speech evaluation toolkit** (Task 2.16): the labelled-set format, the predeclared normalization rules and the WER/CER scoring tool used to benchmark speech models (Tasks 2.17 and 2.18).
 
 ## Set up
@@ -151,6 +152,41 @@ Rates are micro-averaged: total errors divided by total reference words across t
 tm-speech-eval score examples/synthetic/manifest.json --hypotheses examples/synthetic/hypotheses
 ```
 
-## Processing jobs
+## Run processing jobs (Task 3.11)
 
-A worker that runs processing jobs claims them from the API's private worker API and never touches PostgreSQL, Redis or the audio volume. The route contract, lease rules and a Python example are in [docs/api/WORKER_API.md](../../docs/api/WORKER_API.md) ([ADR 030](../../docs/decisions/030-processing-jobs.md)). This package does not call it yet.
+`tm-speech work` claims processing jobs from the API's private worker API and runs them through the six stages ([ADR 036](../../docs/decisions/036-worker-job-loop.md)). It never touches PostgreSQL, Redis or the audio volume. The contract is [docs/api/WORKER_API.md](../../docs/api/WORKER_API.md) ([ADR 030](../../docs/decisions/030-processing-jobs.md)).
+
+```sh
+tm-speech work --once --engines placeholder --vad energy   # one job, no model
+tm-speech work --allow-providers                           # keep claiming, Groq chain
+```
+
+| Stage           | What happens                                                                                                                   |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `preparing`     | Every chunk is downloaded through the checked audio route into the private scratch directory and checked against the manifest. |
+| `transcribing`  | Each session's chunks are joined in order and transcribed with the engine chain.                                               |
+| `synchronizing` | The tracks become one timeline with the guards. Its lines are published, and completing the stage seals them.                  |
+| `extracting`    | `tm-extract stage` runs with the same claim, so the [extraction worker](../extraction-worker/README.md) must be installed.     |
+| `summarizing`   | Completes without publishing: the summary route is not built yet.                                                              |
+| `validating`    | Completes.                                                                                                                     |
+
+Settings come from the environment or this folder's `.env` (see `.env.example`). `WORKER_API_TOKEN` is required and is the API's token. `WORKER_API_URL` defaults to `http://127.0.0.1:3001`. `TM_SPEECH_LANGUAGE` (default `ar`), `TM_SPEECH_VOCABULARY`, `TM_WORKER_SCRATCH` and `TM_EXTRACT_COMMAND` are optional, and every one has a flag. The chain is `TM_SPEECH_ENGINES` or the default Groq chain.
+
+**Provider consent.** Until the consent notice names third-party providers ([ADR 030, D7](../../docs/decisions/030-processing-jobs.md#provider-consent-d7)), a chain with Groq or Cohere needs `--allow-providers` (or `TM_ALLOW_PROVIDERS=1`). Use it only for recordings of team members who know about it, or synthetic content.
+
+The command prints one line per job with counts, never transcript text or the token. A lost lease stops the job quietly. Any other problem fails it with a public code: `speech_unavailable`, `audio_unavailable`, `timeline_invalid`, `extraction_failed` or `worker_error`. Ctrl+C stops the worker, and a job it held returns to the queue when its lease ends.
+
+### Against the Docker development stack
+
+Port 3001 is never published, so a worker reaches a Docker API from a container on the same network. On Windows a native API cannot store audio (its private-directory check), so use the stack. From the repository root in PowerShell:
+
+```powershell
+Remove-Item Env:WORKER_API_TOKEN -ErrorAction SilentlyContinue   # Compose prefers a shell variable over the env file
+npm run deploy:quick -- up
+$seed = node scripts/dev/seed-meeting.mjs --api http://127.0.0.1:3227 | ConvertFrom-Json
+Invoke-RestMethod -Method Post "http://127.0.0.1:3227/api/v1/meetings/$($seed.meetingId)/processing-jobs" -ContentType "application/json" -Body "{}" -Headers @{ Authorization = "Bearer $($seed.leaderToken)"; "Idempotency-Key" = [guid]::NewGuid() }
+$tok = (Select-String -Path infra\.env.quick -Pattern '^WORKER_API_TOKEN=(.+)$').Matches[0].Groups[1].Value
+docker run --rm --network tracemate-quick-dev_default -e WORKER_API_TOKEN=$tok -e WORKER_API_URL=http://quick-api:3001 -v "${PWD}:/repo:ro" python:3.12-slim sh -c "cp -r /repo/services /tmp/s && pip install -q /tmp/s/speech-worker /tmp/s/extraction-worker && tm-speech --env-file /none work --once --engines placeholder --vad energy"
+```
+
+The seed meeting holds synthetic tones, so it proves the job path, not transcription quality. Add `-e GROQ_API_KEY=...` and replace the engine flags with `--allow-providers` to run the Groq chain.

@@ -1158,6 +1158,310 @@ describe(
       });
     });
 
+    /** One line as the speech timeline writes it, with synthetic text. */
+    const timelineLine = (
+      line: number,
+      sessionId: string,
+      values: Record<string, unknown> = {},
+    ) => ({
+      line,
+      participantId: 'ignored by the API',
+      sessionId,
+      startMs: line * 1000,
+      endMs: line * 1000 + 900,
+      uncertaintyMs: 40,
+      mediaStartMs: line * 1000,
+      mediaEndMs: line * 1000 + 900,
+      language: 'en',
+      text: `Synthetic line ${line}`,
+      flags: [],
+      duplicateOf: null,
+      engine: 'placeholder',
+      ...values,
+    });
+    const publishLines = (jobId: string, lease: Lease, lines: unknown[]) =>
+      worker<Record<string, unknown>>(
+        'PUT',
+        `/jobs/${jobId}/stages/synchronizing/lines`,
+        { lease, body: { lines } },
+      );
+    const storedLines = (jobId: string) =>
+      db()
+        .select()
+        .from(transcriptSegments)
+        .where(eq(transcriptSegments.jobId, jobId))
+        .orderBy(transcriptSegments.lineNumber);
+
+    // ---------------------------------------------------------------------
+    describe('transcript publishing (Task 3.11)', () => {
+      /** A claimed job with the synchronizing stage running. */
+      async function synchronizing() {
+        const t = await finalized();
+        const { lease, jobId } = await claimed();
+        await runStages(jobId, lease, 2);
+        expect(
+          (await stageCall(jobId, lease, 'synchronizing', 'start')).status,
+        ).toBe(200);
+        return { t, lease, jobId };
+      }
+
+      it('stores the lines with the participant name and seals them when the stage completes', async () => {
+        const { t, lease, jobId } = await synchronizing();
+        const published = await publishLines(jobId, lease, [
+          timelineLine(1, t.a.sessionId, { language: 'ar' }),
+          timelineLine(2, t.b.sessionId, { flags: ['overlap'] }),
+          timelineLine(3, t.a.sessionId, {
+            flags: ['echo'],
+            duplicateOf: 2,
+            language: null,
+          }),
+        ]);
+        expect(published.status).toBe(200);
+        expect(published.body).toEqual({
+          jobId,
+          lineCount: 3,
+          withheldLineCount: 0,
+        });
+        const lines = await storedLines(jobId);
+        expect(
+          lines.map((l) => ({
+            line: l.lineNumber,
+            session: l.sessionId,
+            speaker: l.speakerName,
+            language: l.languageTag,
+            flags: l.qualityFlags,
+            duplicateOf: l.duplicateOfLine,
+            epoch: l.publishedEpoch,
+            media: [l.mediaStartMs, l.mediaEndMs],
+            text: l.text,
+            original: l.originalText,
+          })),
+        ).toEqual([
+          {
+            line: 1,
+            session: t.a.sessionId,
+            speaker: 'owner',
+            language: 'ar',
+            flags: [],
+            duplicateOf: null,
+            epoch: lease.fencingToken,
+            media: [1000, 1900],
+            text: 'Synthetic line 1',
+            original: 'Synthetic line 1',
+          },
+          {
+            line: 2,
+            session: t.b.sessionId,
+            speaker: 'leader',
+            language: 'en',
+            flags: ['overlap'],
+            duplicateOf: null,
+            epoch: lease.fencingToken,
+            media: [2000, 2900],
+            text: 'Synthetic line 2',
+            original: 'Synthetic line 2',
+          },
+          {
+            line: 3,
+            session: t.a.sessionId,
+            speaker: 'owner',
+            language: null,
+            flags: ['echo'],
+            duplicateOf: 2,
+            epoch: lease.fencingToken,
+            media: [3000, 3900],
+            text: 'Synthetic line 3',
+            original: 'Synthetic line 3',
+          },
+        ]);
+        expect((await row(jobId)).transcriptSealedAt).toBeNull();
+        expect(
+          (await stageCall(jobId, lease, 'synchronizing', 'complete')).status,
+        ).toBe(200);
+        const sealed = await row(jobId);
+        expect(sealed.transcriptSealedAt).not.toBeNull();
+        expect(sealed.transcriptLineCount).toBe(3);
+        // The analysis stages now read it, without the suppressed line.
+        const transcript = await worker<{ lines: unknown[] }>(
+          'GET',
+          `/jobs/${jobId}/transcript`,
+          { lease },
+        );
+        expect(transcript.status).toBe(200);
+        expect(transcript.body.lines).toEqual([
+          { line: 1, speaker: 'owner', text: 'Synthetic line 1' },
+          { line: 2, speaker: 'leader', text: 'Synthetic line 2' },
+        ]);
+        const late = await publishLines(jobId, lease, [
+          timelineLine(1, t.a.sessionId),
+        ]);
+        expect(late.status).toBe(409);
+        expect(late.body).toMatchObject({ code: 'transcript_sealed' });
+      });
+
+      it('replaces staging lines on a retry, so the seal counts only the last publish', async () => {
+        const { t, lease, jobId } = await synchronizing();
+        await publishLines(jobId, lease, [
+          timelineLine(1, t.a.sessionId),
+          timelineLine(2, t.b.sessionId),
+        ]);
+        const retried = await publishLines(jobId, lease, [
+          timelineLine(1, t.b.sessionId, { text: 'Only line' }),
+        ]);
+        expect(retried.status).toBe(200);
+        expect((await storedLines(jobId)).map((l) => l.text)).toEqual([
+          'Only line',
+        ]);
+        await stageCall(jobId, lease, 'synchronizing', 'complete');
+        expect((await row(jobId)).transcriptLineCount).toBe(1);
+      });
+
+      it('seals an explicit empty transcript when nothing was published', async () => {
+        const { lease, jobId } = await synchronizing();
+        expect(
+          (await stageCall(jobId, lease, 'synchronizing', 'complete')).status,
+        ).toBe(200);
+        const sealed = await row(jobId);
+        expect(sealed.transcriptSealedAt).not.toBeNull();
+        expect(sealed.transcriptLineCount).toBe(0);
+      });
+
+      it('withholds the lines of a participant who withdrew, and a duplicate of them, and says only how many', async () => {
+        const { t, lease, jobId } = await synchronizing();
+        expect((await withdraw(t.b.participantId, t.leader.token)).status).toBe(
+          201,
+        );
+        const published = await publishLines(jobId, lease, [
+          timelineLine(1, t.a.sessionId),
+          timelineLine(2, t.b.sessionId),
+          timelineLine(3, t.a.sessionId, { flags: ['echo'], duplicateOf: 2 }),
+          timelineLine(4, t.a.sessionId),
+        ]);
+        expect(published.status).toBe(200);
+        expect(published.body).toEqual({
+          jobId,
+          lineCount: 2,
+          withheldLineCount: 2,
+        });
+        expect(JSON.stringify(published.body)).not.toMatch(
+          new RegExp(t.b.participantId, 'i'),
+        );
+        expect((await storedLines(jobId)).map((l) => l.lineNumber)).toEqual([
+          1, 4,
+        ]);
+        // The gap is allowed, and the seal holds.
+        expect(
+          (await stageCall(jobId, lease, 'synchronizing', 'complete')).status,
+        ).toBe(200);
+        expect((await row(jobId)).transcriptLineCount).toBe(2);
+      });
+
+      it('makes a later claim publish again before the seal', async () => {
+        const { t, lease, jobId } = await synchronizing();
+        await publishLines(jobId, lease, [timelineLine(1, t.a.sessionId)]);
+        // The worker dies. Its lease ends and another worker resumes the job.
+        advance(61);
+        await sweep();
+        const next = await claimed();
+        expect(next.jobId).toBe(jobId);
+        expect(
+          (await stageCall(jobId, next.lease, 'synchronizing', 'start')).status,
+        ).toBe(200);
+        const stale = await stageCall(
+          jobId,
+          next.lease,
+          'synchronizing',
+          'complete',
+        );
+        expect(stale.status).toBe(409);
+        expect(stale.body).toMatchObject({ code: 'transcript_stale' });
+        expect((await row(jobId)).transcriptSealedAt).toBeNull();
+        const old = await publishLines(jobId, lease, [
+          timelineLine(1, t.a.sessionId),
+        ]);
+        expect(old.status).toBe(409);
+        expect(old.body).toMatchObject({ code: 'lease_lost' });
+        expect(
+          (
+            await publishLines(jobId, next.lease, [
+              timelineLine(1, t.a.sessionId),
+            ])
+          ).status,
+        ).toBe(200);
+        expect(
+          (await stageCall(jobId, next.lease, 'synchronizing', 'complete'))
+            .status,
+        ).toBe(200);
+        const lines = await storedLines(jobId);
+        expect(lines.map((l) => l.publishedEpoch)).toEqual([
+          next.lease.fencingToken,
+        ]);
+      });
+
+      it('refuses lines outside the stage, from another session and bodies it cannot read', async () => {
+        const t = await finalized();
+        const { lease, jobId } = await claimed();
+        const early = await publishLines(jobId, lease, [
+          timelineLine(1, t.a.sessionId),
+        ]);
+        expect(early.status).toBe(409);
+        expect(early.body).toMatchObject({ code: 'stage_not_running' });
+        await runStages(jobId, lease, 2);
+        await stageCall(jobId, lease, 'synchronizing', 'start');
+        const foreign = await publishLines(jobId, lease, [
+          timelineLine(1, randomUUID()),
+        ]);
+        expect(foreign.status).toBe(409);
+        expect(foreign.body).toMatchObject({ code: 'unknown_session' });
+        const a = t.a.sessionId;
+        for (const bad of [
+          { lines: 'none' },
+          { lines: [timelineLine(0, a)] },
+          { lines: [timelineLine(1, 'not-a-session')] },
+          { lines: [timelineLine(1, a, { text: '  ' })] },
+          { lines: [timelineLine(1, a, { text: 'x'.repeat(4001) })] },
+          { lines: [timelineLine(1, a, { endMs: 1000 })] },
+          { lines: [timelineLine(1, a, { mediaStartMs: -1 })] },
+          { lines: [timelineLine(1, a, { flags: ['loud'] })] },
+          { lines: [timelineLine(1, a, { language: 'not a tag' })] },
+          { lines: [timelineLine(1, a), timelineLine(1, a)] },
+          // Numbered against timeline order.
+          {
+            lines: [
+              timelineLine(1, a, { startMs: 5000, endMs: 5100 }),
+              timelineLine(2, a),
+            ],
+          },
+          // A duplicate without an echo or repeat flag, of a missing line, or of a duplicate.
+          {
+            lines: [timelineLine(1, a), timelineLine(2, a, { duplicateOf: 1 })],
+          },
+          { lines: [timelineLine(2, a, { flags: ['echo'], duplicateOf: 1 })] },
+          {
+            lines: [
+              timelineLine(1, a),
+              timelineLine(2, a, { flags: ['echo'], duplicateOf: 1 }),
+              timelineLine(3, a, { flags: ['repeat'], duplicateOf: 2 }),
+            ],
+          },
+          {
+            lines: Array.from({ length: 5001 }, (_, i) =>
+              timelineLine(i + 1, a),
+            ),
+          },
+        ]) {
+          const refused = await worker(
+            'PUT',
+            `/jobs/${jobId}/stages/synchronizing/lines`,
+            { lease, body: bad },
+          );
+          expect(refused.status).toBe(400);
+          expect(refused.body).toMatchObject({ code: 'invalid_input' });
+        }
+        expect(await storedLines(jobId)).toHaveLength(0);
+      });
+    });
+
     // ---------------------------------------------------------------------
     describe('the sealed transcript and extracted items (ADR 035)', () => {
       type Transcript = {
@@ -1303,21 +1607,26 @@ describe(
           { lease, body: { items } },
         );
 
-      /** A claimed job in the extracting stage over a sealed three-line transcript. */
+      /**
+       * A claimed job in the extracting stage over a three-line transcript
+       * that the synchronizing stage published and sealed (Task 3.11).
+       */
       async function extracting() {
         const t = await finalized();
         const { lease, jobId } = await claimed();
-        await runStages(jobId, lease, 3);
-        await sealTranscript(jobId, lease.fencingToken, [
-          { line: 1, sessionId: t.a.sessionId, speaker: 'Owner' },
-          { line: 2, sessionId: t.b.sessionId, speaker: 'Leader' },
-          {
-            line: 3,
-            sessionId: t.a.sessionId,
-            speaker: 'Owner',
-            duplicateOf: 2,
-          },
+        await runStages(jobId, lease, 2);
+        expect(
+          (await stageCall(jobId, lease, 'synchronizing', 'start')).status,
+        ).toBe(200);
+        const published = await publishLines(jobId, lease, [
+          timelineLine(1, t.a.sessionId),
+          timelineLine(2, t.b.sessionId),
+          timelineLine(3, t.a.sessionId, { flags: ['echo'], duplicateOf: 2 }),
         ]);
+        expect(published.status).toBe(200);
+        expect(
+          (await stageCall(jobId, lease, 'synchronizing', 'complete')).status,
+        ).toBe(200);
         expect(
           (await stageCall(jobId, lease, 'extracting', 'start')).status,
         ).toBe(200);

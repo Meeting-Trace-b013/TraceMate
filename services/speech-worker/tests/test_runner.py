@@ -1,0 +1,303 @@
+"""The job runner (Task 3.11): a fake worker API, synthetic FLAC chunks and a scripted transcriber.
+No network, no model and no real recording."""
+
+from __future__ import annotations
+
+import hashlib
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from tracemate_speech.audio import SAMPLE_RATE, encode_flac
+from tracemate_speech.runner import JobRunner, api_lines
+from tracemate_speech.stage import AllEnginesUnavailable
+from tracemate_speech.timeline import build_timeline, parse_manifest
+from tracemate_speech.worker_api import ApiError, Job, LeaseLost, Unauthorized
+
+S_A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+S_B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+T0 = "2026-12-20T17:00:00.000Z"
+
+
+def flac(seconds: float, seed: int) -> bytes:
+    rng = np.random.default_rng(seed)
+    return encode_flac((rng.standard_normal(int(seconds * SAMPLE_RATE)) * 0.1).astype(np.float32))
+
+
+def make_manifest(chunks_a: int = 2, chunks_b: int = 1) -> tuple[dict, dict[tuple[str, int], bytes]]:
+    audio: dict[tuple[str, int], bytes] = {}
+    chunks = []
+    for session, count in ((S_A, chunks_a), (S_B, chunks_b)):
+        for sequence in range(count):
+            data = flac(1.0, len(audio))
+            audio[(session, sequence)] = data
+            chunks.append(
+                {
+                    "sessionId": session,
+                    "sequence": sequence,
+                    "startOffsetMs": sequence * 1000,
+                    "durationMs": 1000,
+                    "byteLength": len(data),
+                    "sha256": hashlib.sha256(data).hexdigest(),
+                }
+            )
+    sessions = [
+        {
+            "sessionId": s,
+            "participantId": f"participant-{s[0]}",
+            "startedAt": T0,
+            "clockUncertaintyMs": 40,
+            "expectedChunkCount": n,
+            "captureGaps": [],
+            "clockSamples": [],
+        }
+        for s, n in ((S_A, chunks_a), (S_B, chunks_b))
+    ]
+    return {"jobId": "job-1", "inputCoverage": "complete", "sessions": sessions, "chunks": chunks}, audio
+
+
+class FakeApi:
+    """The worker API calls the runner makes, recorded in order."""
+
+    def __init__(self, manifest: dict, audio: dict, withdrawn: tuple[str, ...] = (), lose_at: str | None = None):
+        self.manifest_data = manifest
+        self.audio = audio
+        self.withdrawn = set(withdrawn)
+        self.lose_at = lose_at
+        self.calls: list[tuple] = []
+        self.published: list[dict] | None = None
+
+    def _record(self, *call):
+        self.calls.append(call)
+        if self.lose_at and call[:2] == tuple(self.lose_at.split(":")):
+            raise LeaseLost(409, "lease_lost")
+
+    def heartbeat(self, job):
+        pass
+
+    def manifest(self, job):
+        self._record("manifest")
+        return self.manifest_data
+
+    def start(self, job, stage):
+        self._record("start", stage)
+
+    def progress(self, job, stage, fraction):
+        self._record("progress", stage)
+
+    def complete_stage(self, job, stage, checkpoint=None):
+        self._record("complete", stage, checkpoint)
+
+    def publish_lines(self, job, lines):
+        self._record("publish", len(lines))
+        self.published = lines
+        return {"lineCount": len(lines), "withheldLineCount": 0}
+
+    def fail(self, job, stage, code, message):
+        self._record("fail", stage, code)
+
+    def complete_job(self, job):
+        self._record("complete_job")
+
+    def fetch_chunk(self, job, chunk, scratch):
+        self._record("fetch", chunk["sessionId"][0], chunk["sequence"])
+        if chunk["sessionId"] in self.withdrawn:
+            return None
+        path = scratch / f"{chunk['sessionId']}-{chunk['sequence']}.flac"
+        path.write_bytes(self.audio[(chunk["sessionId"], chunk["sequence"])])
+        return path
+
+
+def job(next_stage: str | None = "preparing") -> Job:
+    return Job(
+        job_id="job-1",
+        worker_id="speech-test",
+        fencing_token=1,
+        next_stage=next_stage,
+        completed_stages=(),
+        attempt=1,
+        heartbeat_seconds=60,
+        rerun_mode=None,
+    )
+
+
+class Transcriber:
+    """One segment per track, 0.2 s to 1.5 s, saying which track it heard. Remembers track lengths."""
+
+    def __init__(self, fail: Exception | None = None):
+        self.fail = fail
+        self.lengths: list[float] = []
+
+    def __call__(self, audio):
+        if self.fail:
+            raise self.fail
+        self.lengths.append(len(audio) / SAMPLE_RATE)
+        n = len(self.lengths)
+        return [{"start_s": 0.2, "end_s": 1.5, "text": f"Synthetic track {n}", "language": "en", "engine": "fake"}]
+
+
+def runner(api, tmp_path: Path, transcribe=None, extract_code: int = 0, extracted: list | None = None):
+    def extract(claimed):
+        if extracted is not None:
+            extracted.append(claimed.fencing_token)
+        return extract_code
+
+    return JobRunner(api, transcribe or Transcriber(), extract, tmp_path / "scratch")
+
+
+def stage_calls(api: FakeApi) -> list[tuple]:
+    return [c[:2] for c in api.calls if c[0] in ("start", "complete", "publish", "fail", "complete_job")]
+
+
+def test_runs_every_stage_in_order_and_publishes_the_timeline(tmp_path):
+    manifest, audio = make_manifest()
+    api = FakeApi(manifest, audio)
+    transcriber = Transcriber()
+    extracted: list = []
+    outcome = runner(api, tmp_path, transcriber, extracted=extracted).run(job())
+    assert outcome.status == "succeeded"
+    assert stage_calls(api) == [
+        ("start", "preparing"),
+        ("complete", "preparing"),
+        ("start", "transcribing"),
+        ("complete", "transcribing"),
+        ("start", "synchronizing"),
+        ("publish", 2),
+        ("complete", "synchronizing"),
+        ("start", "summarizing"),
+        ("complete", "summarizing"),
+        ("start", "validating"),
+        ("complete", "validating"),
+        ("complete_job",),
+    ]
+    assert extracted == [1]
+    # Session A's two chunks were joined into one 2 s track.
+    assert transcriber.lengths == pytest.approx([2.0, 1.0], abs=0.01)
+    assert [(x["line"], x["sessionId"], x["text"]) for x in api.published] == [
+        (1, S_A, "Synthetic track 1"),
+        (2, S_B, "Synthetic track 2"),
+    ]
+    first = api.published[0]
+    assert (first["startMs"], first["endMs"], first["mediaStartMs"], first["mediaEndMs"]) == (200, 1500, 200, 1500)
+    assert "participantId" not in first
+    # Checkpoints hold counts only.
+    checkpoints = {c[1]: c[2] for c in api.calls if c[0] == "complete"}
+    assert checkpoints["transcribing"] == {"transcribedSessions": 2, "segments": 2}
+    assert checkpoints["synchronizing"] == {"lines": 2, "withheldLines": 0}
+    assert "Synthetic" not in repr(checkpoints)
+    assert not (tmp_path / "scratch").exists()
+
+
+def test_skips_a_withdrawn_participant_and_carries_on(tmp_path):
+    manifest, audio = make_manifest()
+    api = FakeApi(manifest, audio, withdrawn=(S_B,))
+    outcome = runner(api, tmp_path).run(job())
+    assert outcome.status == "succeeded"
+    assert outcome.counts["withdrawnSessions"] == 1
+    assert [x["sessionId"] for x in api.published] == [S_A]
+
+
+def test_resumes_at_the_next_stage_and_transcribes_again_for_the_timeline(tmp_path):
+    manifest, audio = make_manifest()
+    api = FakeApi(manifest, audio)
+    outcome = runner(api, tmp_path).run(job("synchronizing"))
+    assert outcome.status == "succeeded"
+    assert stage_calls(api)[:3] == [("start", "synchronizing"), ("publish", 2), ("complete", "synchronizing")]
+    assert ("start", "preparing") not in stage_calls(api)
+
+
+def test_a_job_with_every_stage_complete_is_only_completed(tmp_path):
+    manifest, audio = make_manifest()
+    api = FakeApi(manifest, audio)
+    assert runner(api, tmp_path).run(job(None)).status == "succeeded"
+    assert stage_calls(api) == [("complete_job",)]
+
+
+def test_fails_with_speech_unavailable_when_no_engine_answers(tmp_path):
+    manifest, audio = make_manifest()
+    api = FakeApi(manifest, audio)
+    outcome = runner(api, tmp_path, Transcriber(AllEnginesUnavailable(0, 60.0, ["quota"]))).run(job())
+    assert (outcome.status, outcome.stage, outcome.code) == ("failed", "transcribing", "speech_unavailable")
+    assert api.calls[-1] == ("fail", "transcribing", "speech_unavailable")
+    assert not (tmp_path / "scratch").exists()
+
+
+def test_fails_the_extracting_stage_when_tm_extract_fails(tmp_path):
+    manifest, audio = make_manifest()
+    api = FakeApi(manifest, audio)
+    outcome = runner(api, tmp_path, extract_code=1).run(job("extracting"))
+    assert (outcome.status, outcome.stage, outcome.code) == ("failed", "extracting", "extraction_failed")
+
+
+def test_stops_quietly_when_tm_extract_lost_the_lease(tmp_path):
+    manifest, audio = make_manifest()
+    api = FakeApi(manifest, audio)
+    outcome = runner(api, tmp_path, extract_code=3).run(job("extracting"))
+    assert outcome.status == "lease_lost"
+    assert not any(c[0] == "fail" for c in api.calls)
+
+
+def test_a_lost_lease_stops_without_failing_and_clears_the_audio(tmp_path):
+    manifest, audio = make_manifest()
+    api = FakeApi(manifest, audio, lose_at="start:transcribing")
+    outcome = runner(api, tmp_path).run(job())
+    assert outcome.status == "lease_lost"
+    assert not any(c[0] in ("fail", "complete_job") for c in api.calls)
+    assert not (tmp_path / "scratch").exists()
+
+
+def test_an_unreadable_chunk_fails_with_audio_unavailable(tmp_path):
+    manifest, audio = make_manifest()
+    api = FakeApi(manifest, audio)
+
+    def broken(job, chunk, scratch):
+        raise ApiError(503, "audio_chunk_unavailable")
+
+    api.fetch_chunk = broken
+    outcome = runner(api, tmp_path).run(job())
+    assert (outcome.status, outcome.stage, outcome.code) == ("failed", "preparing", "audio_unavailable")
+
+
+def test_an_unexpected_error_fails_with_a_generic_public_code(tmp_path):
+    manifest, audio = make_manifest()
+    api = FakeApi(manifest, audio)
+    outcome = runner(api, tmp_path, Transcriber(RuntimeError("secret detail"))).run(job())
+    assert (outcome.code, outcome.stage) == ("worker_error", "transcribing")
+    assert "secret" not in repr(api.calls)
+
+
+def test_a_refused_token_is_raised(tmp_path):
+    manifest, audio = make_manifest()
+    api = FakeApi(manifest, audio)
+
+    def refuse(job):
+        raise Unauthorized(401, "worker_unauthorized")
+
+    api.manifest = refuse
+    with pytest.raises(Unauthorized):
+        runner(api, tmp_path).run(job())
+
+
+def test_api_lines_give_every_line_a_positive_length():
+    manifest, _ = make_manifest()
+    timeline = build_timeline(
+        parse_manifest(manifest),
+        {S_A: [{"start_s": 0.5, "end_s": 0.5, "text": "Instant"}], S_B: []},
+    )
+    [line] = api_lines(timeline)
+    assert line["endMs"] == line["startMs"] + 1
+    assert line["mediaEndMs"] == line["mediaStartMs"] + 1
+    assert set(line) == {
+        "line",
+        "sessionId",
+        "startMs",
+        "endMs",
+        "uncertaintyMs",
+        "mediaStartMs",
+        "mediaEndMs",
+        "language",
+        "text",
+        "flags",
+        "duplicateOf",
+    }

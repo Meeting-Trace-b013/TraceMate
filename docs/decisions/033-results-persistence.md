@@ -99,7 +99,7 @@ Every guard raises SQLSTATE `23000` with a message that names the rule and no pa
 
 ## Planned, not implemented
 
-- Worker transcript and summary publishing routes on the private listener: lease and fencing check, the withdrawal filter of R2 using `findWithdrawalsSinceFreeze`, idempotent replay by line number, and the R3 rule at stage completion.
+- Worker summary publishing on the private listener, with the summary half of R3. Transcript publishing is implemented by Task 3.11 ([below](#transcript-publishing-task-311)).
 - R13 in summary publishing (PR 3): a summary offered after a withdrawal is withheld whole, and an analysis-only rerun generates a fresh one from eligible sealed lines. No entry of the withheld summary is kept.
 - Rerun carry-over in [`rerun.ts`](../../apps/api/src/modules/processing/rerun.ts) for `analysis_only` and a `resume_from_checkpoint` past `synchronizing`.
 - The two read routes, the `transcripts.read` and `summaries.read` capabilities in the [ADR 014](014-project-authorization.md) table, and their OpenAPI status.
@@ -107,6 +107,10 @@ Every guard raises SQLSTATE `23000` with a message that names the rule and no pa
 - Real worker adapters and a real-meeting acceptance run.
 
 Extracted items over a sealed transcript are published by the routes of [ADR 035](035-extraction-publishing-and-duplicates.md) (Tasks 3.15 and 3.17), which read lines with the same eligibility rule as R11 and R12.
+
+## Transcript publishing (Task 3.11)
+
+[ADR 036](036-worker-job-loop.md) implements the worker transcript route `PUT /jobs/{jobId}/stages/synchronizing/lines` on the private listener. It checks the lease and fencing token and locks the job row `FOR UPDATE` before any line. A call replaces the claim's staging lines whole, which is safe to repeat (NFR-005). It withholds the lines of a participant whose consent is not granted now or whose session is quarantined, and a duplicate of a withheld line, reading the participants `FOR SHARE` after the job row as the R12 trigger does (R2, R12, R10). It sets the speaker name from the frozen session's participant (R5). Completing the synchronizing stage seals the lines, or an explicit empty transcript, so every succeeded job has a sealed transcript (R3 for the transcript). The route does not use `findWithdrawalsSinceFreeze`: the current consent and quarantine state decide, which is the R12 predicate and fails closed.
 
 ## Open for the team
 

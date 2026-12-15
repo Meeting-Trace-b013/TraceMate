@@ -31,6 +31,7 @@ import {
   type JobEvent,
   type JobState,
 } from './state.js';
+import { transcriptSealCount } from './transcript-publish.js';
 import { recordJobWithdrawals } from './withdrawals.js';
 
 type JobRow = typeof processingJobs.$inferSelect;
@@ -189,6 +190,8 @@ interface PersistOptions {
   checkpoints?: StageRecords;
   /** Seals the job's published items (ADR 035, E3). */
   sealItems?: boolean;
+  /** Seals the job's transcript with this many stored lines (ADR 033, Task 3.11). */
+  sealTranscript?: number;
 }
 
 /**
@@ -212,6 +215,12 @@ async function persist(
       updatedAt: now,
       ...(options.checkpoints ? { stageCheckpoints: options.checkpoints } : {}),
       ...(options.sealItems ? { itemsSealedAt: now } : {}),
+      ...(options.sealTranscript !== undefined
+        ? {
+            transcriptSealedAt: now,
+            transcriptLineCount: options.sealTranscript,
+          }
+        : {}),
       ...(options.lease === 'clear'
         ? { leaseOwner: null, leaseUntil: null }
         : options.lease === 'extend'
@@ -322,11 +331,31 @@ function apply(
         checkpoints !== undefined &&
         row.transcriptSealedAt !== null &&
         row.itemsSealedAt === null;
+      // The first completion of the synchronizing stage seals the transcript
+      // lines this claim published, or an explicit empty transcript (ADR 033
+      // R3, Task 3.11). Lines of an earlier claim must be published again.
+      let sealTranscript: number | undefined;
+      if (
+        event.type === 'complete_stage' &&
+        event.stage === 'synchronizing' &&
+        checkpoints !== undefined &&
+        row.transcriptSealedAt === null
+      ) {
+        const seal = await transcriptSealCount(tx, row.id, row.leaseEpoch);
+        if (!seal.ok)
+          return reject(
+            409,
+            'transcript_stale',
+            'Publish the transcript lines again with this claim before completing the stage.',
+          );
+        sealTranscript = seal.count;
+      }
       const saved = await persist(tx, row, next, now, {
         lease: 'extend',
         leaseSeconds: settings.leaseSeconds,
         ...(checkpoints ? { checkpoints } : {}),
         sealItems,
+        ...(sealTranscript !== undefined ? { sealTranscript } : {}),
       });
       return { ok: true, status: 200, body: workerView(saved, settings) };
     },

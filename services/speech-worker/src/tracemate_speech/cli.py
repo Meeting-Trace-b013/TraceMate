@@ -3,10 +3,12 @@
   tm-speech transcribe <audio files...> --out <folder> [--language ar|en|mixed|auto]
                        [--engines groq:whisper-large-v3,local] [--vocabulary "TraceMate, backend"]
   tm-speech timeline <manifest.json> --tracks <folder> --out <timeline.json> [--transcript <lines.json>]
+  tm-speech work [--once] [--api http://127.0.0.1:3001] [--engines ...] [--language ar] [--allow-providers]
 
 transcribe writes, for each file, <name>.txt (plain text, input for tm-speech-eval score) and
 <name>.json (segments with track times, language, confidence and engine). timeline merges the
 <sessionId>.json files of one meeting into one timeline on server time (Tasks 3.13 and 3.14).
+work claims processing jobs from the private worker API and runs them (Task 3.11).
 Transcript text is written only to the output files, never printed or logged. Keep them outside Git.
 """
 
@@ -23,9 +25,12 @@ from . import __version__
 from .audio import load_audio_file
 from .config import DEFAULT_ENV_FILE, build_detector, build_engines, load_env_file
 from .language import MODES, needs_detection, normalize_mode
+from .runner import JobRunner, extraction_command
 from .stage import AllEnginesUnavailable, SpeechSettings, SpeechStage
 from .timeline import TimelineError, build_timeline, parse_manifest
 from .vad import make_vad
+from .work import default_scratch, extract_command, new_worker_id, third_party, work_loop
+from .worker_api import WorkerApi
 
 
 def _transcribe(args: argparse.Namespace) -> int:
@@ -123,6 +128,44 @@ def _timeline(args: argparse.Namespace) -> int:
     return 0
 
 
+def _work(args: argparse.Namespace) -> int:
+    env = os.environ
+    token = env.get("WORKER_API_TOKEN", "")
+    if len(token) < 32:
+        raise ValueError("set WORKER_API_TOKEN (at least 32 characters) in the environment or the .env file")
+    mode = normalize_mode(args.language or env.get("TM_SPEECH_LANGUAGE") or "ar")
+    engines = build_engines(args.engines)
+    remote = third_party(engines)
+    allowed = args.allow_providers or env.get("TM_ALLOW_PROVIDERS", "") == "1"
+    if remote and not allowed:
+        raise ValueError(
+            f"the chain sends audio to third-party providers ({', '.join(remote)}). Until the consent notice "
+            "names them (ADR 030, D7), add --allow-providers only for recordings of team members who know "
+            "about it or synthetic content, or use --engines local"
+        )
+    detector = build_detector() if needs_detection(mode) and not args.no_detector else None
+    stage = SpeechStage(engines, make_vad(args.vad or env.get("TM_VAD", "silero")), detector)
+    settings = SpeechSettings(language_mode=mode, vocabulary=args.vocabulary or env.get("TM_SPEECH_VOCABULARY", ""))
+
+    def transcribe(audio):
+        return [s.to_dict() for s in stage.run(audio, settings).segments]
+
+    api_url = (args.api or env.get("WORKER_API_URL") or "http://127.0.0.1:3001").rstrip("/")
+    api = WorkerApi(api_url, token, new_worker_id())
+    scratch = Path(args.scratch or env.get("TM_WORKER_SCRATCH") or default_scratch())
+    extract = extraction_command(api_url, extract_command(args.extract_command or env.get("TM_EXTRACT_COMMAND")))
+    runner = JobRunner(api, transcribe, extract, scratch)
+    print(
+        f"Worker {api.worker_id} | API {api_url} | engines: {', '.join(e.name for e in engines)} | "
+        f"VAD: {stage.vad.name} | language: {mode}"
+    )
+    try:
+        return work_loop(api, runner, once=args.once, poll_s=args.poll_seconds)
+    except KeyboardInterrupt:
+        print("Stopped. A job in progress returns to the queue when its lease ends.")
+        return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="tm-speech", description=__doc__.split("\n\n")[0])
     parser.add_argument("--env-file", default=str(DEFAULT_ENV_FILE), help="KEY=VALUE file (default: worker .env)")
@@ -145,6 +188,25 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--transcript", help="also write the lines for extraction ({line, speaker, text})")
     p.add_argument("--allow-missing", action="store_true", help="sessions without a track file are left out")
     p.set_defaults(func=_timeline)
+    p = sub.add_parser("work", help="claim processing jobs from the worker API and run them")
+    p.add_argument("--api", help="private worker API origin (default: WORKER_API_URL or http://127.0.0.1:3001)")
+    p.add_argument("--once", action="store_true", help="run at most one job, then exit")
+    p.add_argument("--poll-seconds", type=float, default=5.0, help="first wait when no job is queued (max 30)")
+    p.add_argument("--engines", help="comma-separated engine chain (default: TM_SPEECH_ENGINES)")
+    p.add_argument("--language", choices=MODES, help="speech language (default: TM_SPEECH_LANGUAGE or ar)")
+    p.add_argument("--vocabulary", help="names and technical terms (default: TM_SPEECH_VOCABULARY)")
+    p.add_argument("--vad", choices=("silero", "energy"), help="default: TM_VAD or silero")
+    p.add_argument("--no-detector", action="store_true", help="mixed/auto: let the engine detect the language")
+    p.add_argument("--scratch", help="private audio scratch folder (default: TM_WORKER_SCRATCH)")
+    p.add_argument(
+        "--extract-command", help="the extraction worker command (default: TM_EXTRACT_COMMAND or tm-extract)"
+    )
+    p.add_argument(
+        "--allow-providers",
+        action="store_true",
+        help="allow Groq or Cohere for job audio (team members who know about it, or synthetic content)",
+    )
+    p.set_defaults(func=_work)
     return parser
 
 

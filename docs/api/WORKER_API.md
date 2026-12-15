@@ -2,7 +2,7 @@
 
 The private contract between the TraceMate API and the Python workers that run processing jobs. It is **not** part of the public [OpenAPI](openapi.yaml): no desktop app, browser or project member can reach it. Decisions and reasons: [ADR 030](../decisions/030-processing-jobs.md).
 
-**Status.** Implemented in Task 3.2, parts 2 and 3, and tested with the development fake worker ([`scripts/dev/fake-worker.mjs`](../../scripts/dev/fake-worker.mjs)) and automated tests ([part 2 evidence](../TEST_STRATEGY.md#private-worker-api-leases-and-reruns-task-32-part-2), [part 3 evidence](../TEST_STRATEGY.md#checked-audio-read-task-32-part-3)). **No real worker has run against it yet.** The audio read route is tested with an HTTP client and a real audio volume, not with a speech worker.
+**Status.** Implemented in Task 3.2, parts 2 and 3, and tested with the development fake worker ([`scripts/dev/fake-worker.mjs`](../../scripts/dev/fake-worker.mjs)) and automated tests ([part 2 evidence](../TEST_STRATEGY.md#private-worker-api-leases-and-reruns-task-32-part-2), [part 3 evidence](../TEST_STRATEGY.md#checked-audio-read-task-32-part-3)). Since Task 3.11 the speech worker's `tm-speech work` claims jobs and runs every stage through it ([ADR 036](../decisions/036-worker-job-loop.md)). It has run on a development stack with synthetic audio, not yet on a real meeting recording.
 
 ## What a worker may and may not touch
 
@@ -58,6 +58,7 @@ The API accepts a call only when all of these hold: the job exists, it is not fi
 | `GET /jobs/{jobId}/audio/{sessionId}/{sequence}` | One frozen audio chunk of the job, after a consent check ([below](#reading-audio)).            |
 | `GET /jobs/{jobId}/checkpoints`                  | Saved checkpoints, to resume a stage that was interrupted.                                     |
 | `GET /jobs/{jobId}/transcript`                   | The sealed transcript for the analysis stages ([below](#transcript)).                          |
+| `PUT /jobs/{jobId}/stages/synchronizing/lines`   | Publish the timeline's transcript lines ([below](#publishing-transcript-lines)).               |
 | `PUT /jobs/{jobId}/stages/extracting/items`      | Publish the extracting stage's items ([below](#publishing-items)).                             |
 | `POST /jobs/{jobId}/stages/{stage}/start`        | Begin a stage. The status becomes the stage name.                                              |
 | `POST /jobs/{jobId}/stages/{stage}/progress`     | Optional `{"fraction": 0..1}` of the running stage.                                            |
@@ -276,6 +277,7 @@ Every error is `{ "error", "message", "code" }`.
 |    503 | `audio_chunk_unavailable`, `audio_storage_unavailable`                                    | The stored chunk could not be verified, or there is no audio volume. See [Reading audio](#reading-audio).    |
 |    409 | `lease_lost`                                                                              | You no longer hold the job. Stop, discard, claim again.                                                      |
 |    409 | `job_finished`                                                                            | The job is final. Nothing more to write.                                                                     |
+|    409 | `transcript_sealed`, `transcript_stale`, `unknown_session`, `transcript_line_taken`       | Transcript publishing: sealed, lines of an earlier claim, a session outside the job, or a rerun copy's line. |
 |    409 | `stage_out_of_order`, `stage_already_completed`, `stage_not_running`, `stages_incomplete` | The call does not fit the stage order. Reread the job view.                                                  |
 |    413 | `checkpoint_too_large`, `payload_too_large`                                               | The checkpoint or body is too big.                                                                           |
 |    503 | `processing_unavailable`                                                                  | The database is busy or down. Retry the same call after the `Retry-After` seconds, or after a short delay.   |
@@ -378,6 +380,38 @@ if claim.status_code == 200:
 
 `scripts/dev/fake-worker.mjs` claims a job and walks it through the stages with dummy checkpoints. It can fail at a stage (`--fail-at transcribing`) or die mid-stage without telling the server (`--die-at transcribing`), which lets the lease expire. It is development only, is not in any image, and keeps a call log. The manual steps are in the [test strategy](../TEST_STRATEGY.md#private-worker-api-leases-and-reruns-task-32-part-2).
 
+### Publishing transcript lines
+
+`PUT /jobs/{jobId}/stages/synchronizing/lines` takes `{"lines": [...]}`, the lines of the speech timeline ([ADR 036](../decisions/036-worker-job-loop.md), W3 to W6):
+
+```json
+{
+  "lines": [
+    {
+      "line": 1,
+      "sessionId": "…",
+      "startMs": 1200,
+      "endMs": 3400,
+      "uncertaintyMs": 40,
+      "mediaStartMs": 1200,
+      "mediaEndMs": 3400,
+      "language": "ar",
+      "text": "…",
+      "flags": [],
+      "duplicateOf": null
+    }
+  ]
+}
+```
+
+- The synchronizing stage must be running for the current lease (`409 stage_not_running`). After the seal the answer is `409 transcript_sealed`.
+- `startMs` and `endMs` are milliseconds from the timeline start. `mediaStartMs` and `mediaEndMs` are the line's place in its session's own audio. Every end is after its start. Line numbers are unique, start at 1 and follow timeline order: a start never falls as the number rises. Gaps are allowed.
+- `flags` are among `echo`, `possible_echo`, `repeat`, `implausible_rate` and `overlap`. `duplicateOf` is set only on a line flagged `echo` or `repeat`, and names another line of the same request that is not itself a duplicate.
+- A line from a session outside the job is `409 unknown_session`. Anything else malformed is `400 invalid_input`. At most 5,000 lines, each of 1 to 4,000 characters, in at most 8 MiB.
+- Every call **replaces** the job's earlier staging lines whole, so a retry is safe. The speaker name comes from the session's participant, never from the worker.
+- A line whose participant's consent is not granted now, or whose session is quarantined, is withheld. So is a duplicate of a withheld line. The answer is counts only: `{"jobId", "lineCount", "withheldLineCount"}`.
+- **Completing the synchronizing stage seals the transcript** with the stored lines, or an empty transcript when nothing was published. Lines published by an earlier claim cannot be sealed: the completion answers `409 transcript_stale` until this claim publishes again.
+
 ### Transcript
 
 `GET /jobs/{jobId}/transcript` answers the job's sealed transcript in the shape `tm-extract` reads ([ADR 035](../decisions/035-extraction-publishing-and-duplicates.md), E1):
@@ -405,4 +439,4 @@ Lines come in line order. Suppressed duplicates are left out (ADR 033 R4). So is
 
 ## Not here yet
 
-- Real transcription, extraction and summaries (Tasks 3.11, 3.13 and 3.15).
+- Summary publishing and the transcript and summary read routes ([ADR 033](../decisions/033-results-persistence.md)).
