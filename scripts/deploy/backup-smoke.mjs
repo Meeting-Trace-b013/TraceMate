@@ -105,9 +105,24 @@ try {
       body: { title: 'Synthetic tone', startsAt: new Date().toISOString() },
     },
   );
+  // Only a leader starts a meeting (FIX-05), and the creator is the owner.
+  const leaderEmail = `backup-smoke-leader-${randomUUID()}@example.test`;
+  await call('POST', '/auth/accounts', 201, {
+    body: { email: leaderEmail, password, displayName: 'Backup smoke leader' },
+  });
+  const { accessToken: leaderToken } = await call(
+    'POST',
+    '/auth/sessions',
+    201,
+    { body: { email: leaderEmail, password } },
+  );
+  await call('POST', `/projects/${workspace.id}/members`, 201, {
+    token,
+    body: { email: leaderEmail, roleKey: 'leader' },
+  });
   const meetingPath = `/meetings/${meeting.id}`;
   await call('PATCH', meetingPath, 200, {
-    token,
+    token: leaderToken,
     body: { status: 'in_progress' },
   });
   const participant = await call('PUT', meetingPath + '/participants/me', 201, {

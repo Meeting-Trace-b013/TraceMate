@@ -147,16 +147,24 @@ const seal = (session, who) =>
     body: { expectedChunkCount: chunkCount, captureGaps: [], clockSamples: [] },
   });
 
+// The creator is the project owner. Only a leader starts a meeting (FIX-05),
+// so the owner adds the leader, who then runs the meeting and Finalize.
+const owner = await account('seed-owner');
 const leader = await account('seed-leader');
 const member = await account('seed-member');
 const project = await call('POST', '/projects', 201, {
-  token: leader.token,
+  token: owner.token,
   body: { name: 'Seeded processing demo' },
 });
-await call('POST', `/projects/${project.id}/members`, 201, {
-  token: leader.token,
-  body: { email: member.email, roleKey: 'member' },
-});
+for (const [who, roleKey] of [
+  [leader, 'leader'],
+  [member, 'member'],
+]) {
+  await call('POST', `/projects/${project.id}/members`, 201, {
+    token: owner.token,
+    body: { email: who.email, roleKey },
+  });
+}
 const meeting = await call('POST', `/projects/${project.id}/meetings`, 201, {
   token: leader.token,
   body: { title: 'Synthetic tone meeting', startsAt: new Date().toISOString() },

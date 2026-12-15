@@ -37,13 +37,12 @@ export async function seedMeeting(origin, { projectName } = {}) {
     );
     return response.json();
   }
-  const signedIn = [];
-  for (const account of accounts) {
+  async function register(account, displayName) {
     const user = await request('POST', '/auth/accounts', 201, {
       body: {
         email: account.email,
         password: account.password,
-        displayName: `Acceptance ${account.device}`,
+        displayName,
       },
     });
     const { accessToken } = await request('POST', '/auth/sessions', 201, {
@@ -53,9 +52,22 @@ export async function seedMeeting(origin, { projectName } = {}) {
       user.id && accessToken,
       'Registration and sign-in return an account and session.',
     );
-    signedIn.push({ ...account, userId: user.id, accessToken });
+    return { ...account, userId: user.id, accessToken };
+  }
+  const signedIn = [];
+  for (const account of accounts) {
+    signedIn.push(await register(account, `Acceptance ${account.device}`));
   }
   const [owner, member] = signedIn;
+  // Only a leader starts a meeting (FIX-05). The project creator is the
+  // owner, so the fixture adds a leader account that uses no laptop.
+  const leader = await register(
+    {
+      email: `acceptance-leader-${suffix}@example.test`,
+      password: randomBytes(24).toString('base64url'),
+    },
+    'Acceptance leader',
+  );
   const auth = { token: owner.accessToken };
   const project = await request('POST', '/projects', 201, {
     ...auth,
@@ -70,6 +82,10 @@ export async function seedMeeting(origin, { projectName } = {}) {
   });
   await request('GET', `/projects/${project.id}`, 200, {
     token: member.accessToken,
+  });
+  await request('POST', `/projects/${project.id}/members`, 201, {
+    ...auth,
+    body: { email: leader.email, roleKey: 'leader' },
   });
   const meeting = await request(
     'POST',
@@ -88,8 +104,12 @@ export async function seedMeeting(origin, { projectName } = {}) {
     token: member.accessToken,
     body: { status: 'in_progress' },
   });
-  const live = await request('PATCH', path, 200, {
+  await request('PATCH', path, 403, {
     ...auth,
+    body: { status: 'in_progress' },
+  });
+  const live = await request('PATCH', path, 200, {
+    token: leader.accessToken,
     body: { status: 'in_progress' },
   });
   assert.equal(live.status, 'in_progress');
