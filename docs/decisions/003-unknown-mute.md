@@ -1,6 +1,6 @@
 # Default and Strict mute policies
 
-**Status** Accepted for the functional baseline. Implementation details and results are tracked separately.
+**Status** Accepted for the functional baseline. Implementation details and results are tracked separately. [ADR 034](034-leader-orchestrated-recording.md) amends it on 2026-12-15 ([below](#amended-by-adr-034)).
 
 [Features, p. 4](../requirements/TraceMate-Features-2026-11-30.pdf#page=4) specifies both modes and automatic pause and resume.
 
@@ -50,3 +50,7 @@ Task 2.15 adds the Google Meet browser check for participants who chose Google M
 ## Risks and open details
 
 Default can capture speech unheard by the meeting when conferencing state is unavailable. Strict can omit intended speech. Explain both before consent. Define stale, conflicting, denied and forged-signal classifications and detailed mode switching before enabling supported adapters.
+
+## Amended by ADR 034
+
+[ADR 034](034-leader-orchestrated-recording.md#recording-modes) replaces the two modes. **Strict** becomes the default: a detected or unknown mute pauses, with no override. **Compatibility** also pauses on unknown at first, then allows the participant's [ADR 025](025-unknown-mute-notice.md) override after a clear warning. The continue-on-unknown Default mode is retired, which settles proposal 1 above. The participant chooses the mode before accepting the recording request, and the leader cannot change it. Manual Pause and Stop are replaced by the privacy stop and its local hold, which the evaluator treats like today's Stop until the participant releases it. Withdrawal and an ended meeting still win over every observation. The table above stays accurate for the code until ADR 034 delivery step 7.
