@@ -240,7 +240,7 @@ export function registerMeetings(
   app.patch(
     '/api/v1/meetings/:meetingId',
     options(authorizeResource('meeting', 'meetings.manage'), true),
-    scoped(async (db, { projectId }, request, reply) => {
+    scoped(async (db, { projectId, userId }, request, reply) => {
       const input = readMeetingTransition(request.body);
       if (!input) return badInput(reply);
       return sendOutcome(
@@ -249,6 +249,7 @@ export function registerMeetings(
           db,
           meetingId(request),
           projectId,
+          userId,
           input.status,
         ),
       );

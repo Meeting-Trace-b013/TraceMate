@@ -173,9 +173,26 @@ describe('server time and clock alignment over HTTP and PostgreSQL', () => {
       { title: 'Clock alignment', startsAt: '2026-03-02T12:00:00Z' },
       { 'idempotency-key': randomUUID() },
     );
+    // Only a leader starts a meeting (FIX-05).
+    const leader = await account();
+    const { body: leaderUser } = await request<{ id: string }>(
+      'GET',
+      '/users/me',
+      leader,
+    );
     expect(
       (
-        await request('PATCH', '/meetings/' + meeting.body.id, token, {
+        await request(
+          'PUT',
+          `/projects/${project.body.id}/members/${leaderUser.id}`,
+          token,
+          { roleKey: 'leader' },
+        )
+      ).status,
+    ).toBe(201);
+    expect(
+      (
+        await request('PATCH', '/meetings/' + meeting.body.id, leader, {
           status: 'in_progress',
         })
       ).status,

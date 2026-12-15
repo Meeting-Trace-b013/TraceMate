@@ -58,6 +58,7 @@ describe('project capability matrix', () => {
         'members.read',
         'meetings.read',
         'meetings.manage',
+        'meetings.start',
         'meetings.join',
         'attendance.read',
         'recordings.writeOwn',

@@ -381,9 +381,14 @@ describe.skipIf(process.platform === 'win32')(
       const meetingId = scheduled.body.id;
       expect(
         (
-          await request('PATCH', `/api/v1/meetings/${meetingId}`, owner.token, {
-            status: 'in_progress',
-          })
+          await request(
+            'PATCH',
+            `/api/v1/meetings/${meetingId}`,
+            leader.token,
+            {
+              status: 'in_progress',
+            },
+          )
         ).status,
       ).toBe(200);
       return { owner, leader, member, meetingId };
