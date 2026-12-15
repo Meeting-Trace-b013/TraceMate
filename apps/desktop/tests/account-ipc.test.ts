@@ -363,9 +363,11 @@ describe('account IPC handlers', () => {
 
 describe('Finalize & process IPC (Task 3.21)', () => {
   const omitted = '77777777-7777-4777-8777-777777777777';
+  const available = '66666666-6666-4666-8666-666666666666';
   const validRequest = {
     meetingId,
     omitParticipantIds: [omitted],
+    processAvailableParticipantIds: [available],
     requestId: 'finalize-1',
   };
 
@@ -378,18 +380,17 @@ describe('Finalize & process IPC (Task 3.21)', () => {
     await call(bridgeModule.getFinalizeOverviewChannel, meetingId);
     await call(bridgeModule.getLatestProcessingJobChannel, meetingId);
     await call(bridgeModule.requestProcessingChannel, validRequest);
-    await call(bridgeModule.requestProcessingChannel, {
+    const empty = {
       ...validRequest,
       omitParticipantIds: [],
-    });
+      processAvailableParticipantIds: [],
+    };
+    await call(bridgeModule.requestProcessingChannel, empty);
 
     expect(service.getFinalizeOverview).toHaveBeenCalledWith(meetingId);
     expect(service.getLatestProcessingJob).toHaveBeenCalledWith(meetingId);
     expect(service.requestProcessing).toHaveBeenNthCalledWith(1, validRequest);
-    expect(service.requestProcessing).toHaveBeenNthCalledWith(2, {
-      ...validRequest,
-      omitParticipantIds: [],
-    });
+    expect(service.requestProcessing).toHaveBeenNthCalledWith(2, empty);
   });
 
   it('refuses malformed IDs, keys and omission lists before the API', async () => {
@@ -420,6 +421,19 @@ describe('Finalize & process IPC (Task 3.21)', () => {
       { ...validRequest, omitParticipantIds: ['x'] },
       { ...validRequest, omitParticipantIds: [omitted, omitted.toUpperCase()] },
       { ...validRequest, omitParticipantIds: fifty },
+      // FIX-04: the second list follows the same rules, and nobody is in both.
+      { ...validRequest, processAvailableParticipantIds: 'all' },
+      { ...validRequest, processAvailableParticipantIds: ['x'] },
+      { ...validRequest, processAvailableParticipantIds: fifty },
+      {
+        ...validRequest,
+        processAvailableParticipantIds: [available, available.toUpperCase()],
+      },
+      {
+        ...validRequest,
+        processAvailableParticipantIds: [omitted.toUpperCase()],
+      },
+      { meetingId, omitParticipantIds: [], requestId: 'finalize-1' },
       { ...validRequest, extra: true },
       { meetingId, requestId: 'finalize-1' },
     ]) {
@@ -441,10 +455,19 @@ describe('Finalize & process IPC (Task 3.21)', () => {
     const input = readRequestProcessingInput({
       meetingId,
       omitParticipantIds: ids,
+      processAvailableParticipantIds: [],
       requestId: 'finalize-1',
     });
     expect(input?.omitParticipantIds).toEqual(ids);
     expect(input?.omitParticipantIds).not.toBe(ids);
+    const both = readRequestProcessingInput({
+      meetingId,
+      omitParticipantIds: [],
+      processAvailableParticipantIds: ids,
+      requestId: 'finalize-1',
+    });
+    expect(both?.processAvailableParticipantIds).toEqual(ids);
+    expect(both?.processAvailableParticipantIds).not.toBe(ids);
   });
 });
 
@@ -598,6 +621,7 @@ describe('preload bridge', () => {
     await bridge.requestProcessing({
       meetingId,
       omitParticipantIds: [],
+      processAvailableParticipantIds: [],
       requestId: 'finalize-1',
     });
     await bridge.getMeetingResults(meetingId);
@@ -630,7 +654,12 @@ describe('preload bridge', () => {
       [bridgeModule.getLatestProcessingJobChannel, meetingId],
       [
         bridgeModule.requestProcessingChannel,
-        { meetingId, omitParticipantIds: [], requestId: 'finalize-1' },
+        {
+          meetingId,
+          omitParticipantIds: [],
+          processAvailableParticipantIds: [],
+          requestId: 'finalize-1',
+        },
       ],
       [bridgeModule.getMeetingResultsChannel, meetingId],
       [

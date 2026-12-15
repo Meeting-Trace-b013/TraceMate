@@ -154,10 +154,64 @@
   list-style: none;
 }
 
-.finalize-leave-out {
+/* The three choices for an outstanding participant (FIX-04). Waiting is the
+   default; the other two are explicit and confirmed before processing. */
+.finalize-choice {
+  display: grid;
   grid-column: 2;
   grid-row: 1 / span 2;
   align-self: center;
+  gap: var(--space-1);
+  min-inline-size: 0;
+  max-inline-size: 18rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.finalize-choice-option {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-block-size: var(--control-compact);
+  padding-inline: var(--space-3);
+  border: var(--border-width) solid var(--border-control);
+  border-radius: var(--radius-control);
+  background: var(--surface-panel);
+  color: var(--text-primary);
+  font: var(--weight-medium) var(--type-control) var(--font-ui);
+  cursor: pointer;
+  transition: background-color var(--motion-fast) var(--motion-ease);
+}
+
+.finalize-choice-option:hover {
+  background: var(--surface-raised);
+}
+
+.finalize-choice-option:has(input:checked) {
+  border-color: var(--action-primary);
+  background: var(--surface-selected);
+}
+
+.finalize-choice-option:has(input:focus-visible) {
+  outline: var(--focus-width) solid var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+.finalize-choice-option input {
+  margin: 0;
+  accent-color: var(--action-primary);
+}
+
+.finalize-choice-option[data-unavailable],
+.finalize-choice:disabled .finalize-choice-option {
+  color: var(--text-disabled);
+  cursor: default;
+}
+
+.finalize-choice-option[data-unavailable]:hover,
+.finalize-choice:disabled .finalize-choice-option:hover {
+  background: var(--surface-panel);
 }
 
 @container (max-width: 30rem) {
@@ -165,9 +219,10 @@
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .finalize-leave-out {
+  .finalize-choice {
     grid-column: 1;
     grid-row: auto;
+    max-inline-size: none;
   }
 }
 
@@ -208,6 +263,21 @@
   align-items: baseline;
   gap: var(--space-1) var(--space-3);
   font-weight: var(--weight-semibold);
+}
+
+.finalize-dialog-heading {
+  margin: 0 0 var(--space-2);
+  color: var(--text-primary);
+  font: var(--weight-semibold) var(--type-body) var(--font-ui);
+}
+
+.finalize-warnings {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0 0 var(--space-3);
+  padding-inline-start: var(--space-4);
+  color: var(--text-secondary);
+  font: var(--weight-normal) var(--type-body) var(--font-ui);
 }
 
 .finalize-dialog-error {
@@ -309,6 +379,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .finalize-choice-option,
   .finalize-progress progress::-webkit-progress-value {
     transition: none;
   }

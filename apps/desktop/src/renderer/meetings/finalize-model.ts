@@ -1,6 +1,8 @@
 import type {
   MeetingRecordingCoverage,
+  MissingAudioInterval,
   ProcessingJob,
+  ProcessingPartialInput,
   ProcessingStage,
   RecordingSessionCoverage,
   SequenceRange,
@@ -27,21 +29,30 @@ export type Readiness =
   | { kind: 'not-ended' }
   /** Nobody granted consent, so there is nothing to process. */
   | { kind: 'nobody-expected' }
-  /** No expected participant is complete, so even a partial job is refused. */
+  /** No expected participant has usable audio, so even a partial job is refused. */
   | { kind: 'no-complete' }
-  /** Some missing or incomplete participants are neither in nor left out. */
+  /** Some missing or incomplete participants have no choice yet: they wait. */
   | { kind: 'blocked'; undecided: string[] }
+  /** Every outstanding participant is left out, so nothing would be processed. */
+  | { kind: 'nothing-included' }
   /** Every expected recording is in. */
   | { kind: 'ready-complete' }
-  /** Every outstanding participant is named to leave out. */
-  | { kind: 'ready-partial'; omitted: string[] }
+  /** Every outstanding participant is left out or processed with what arrived. */
+  | { kind: 'ready-partial'; omitted: string[]; available: string[] }
   /** Coverage is complete but the server says Finalize is not available. */
   | { kind: 'unavailable' };
 
+/**
+ * What the leader chose for one outstanding participant (FIX-04). Waiting for
+ * the remaining uploads is the default, so it is never stored.
+ */
+export type ParticipantChoice = 'wait' | 'available' | 'omit';
+
+/** The choices that are not "wait", keyed by lower-case participant ID. */
+export type FinalizeChoices = ReadonlyMap<string, 'available' | 'omit'>;
+
 /** A name that is not on the participant list still gets a row. */
 export const unnamedParticipant = 'Participant';
-
-const sameId = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 export function coverageRows(
   coverage: MeetingRecordingCoverage,
@@ -74,46 +85,166 @@ export function outstandingIds(coverage: MeetingRecordingCoverage): string[] {
 }
 
 /**
- * Keeps only the chosen IDs that are still outstanding. After a refresh, a
- * participant whose upload completed drops out of the choice by itself.
+ * A session the server can process with the chunks it has (FIX-04): some audio
+ * arrived and it was not recorded under an earlier consent decision. The
+ * server rechecks consent and quarantine, and its answer wins.
  */
-export function effectiveOmissions(
-  coverage: MeetingRecordingCoverage,
-  selected: ReadonlySet<string>,
-): string[] {
-  const chosen = [...selected];
-  return outstandingIds(coverage).filter((id) =>
-    chosen.some((pick) => sameId(pick, id)),
+export function isUsableSession(session: RecordingSessionCoverage): boolean {
+  if (session.receivedChunkCount === 0) return false;
+  return !(
+    session.uploadStatus === 'incomplete' &&
+    session.expectedChunkCount !== null &&
+    session.missingSequenceRanges.length === 0
   );
+}
+
+/** An outstanding participant with at least one session worth processing. */
+export function hasUsableAudio(
+  entry: Pick<CoverageRow, 'uploadStatus' | 'sessions'>,
+): boolean {
+  return (
+    entry.uploadStatus === 'incomplete' &&
+    (entry.sessions as RecordingSessionCoverage[]).some(isUsableSession)
+  );
+}
+
+/** The stored choice for a participant, in any letter case. */
+export function choiceOf(
+  choices: FinalizeChoices,
+  participantId: string,
+): ParticipantChoice {
+  return choices.get(participantId.toLowerCase()) ?? 'wait';
+}
+
+/**
+ * Keeps only the choices that still apply, in coverage order. After a refresh,
+ * a participant whose upload completed drops out of the choice by itself, and
+ * "process available audio" is kept only while some audio can be used.
+ */
+export function effectiveChoices(
+  coverage: MeetingRecordingCoverage,
+  choices: FinalizeChoices,
+): { omitted: string[]; available: string[] } {
+  const omitted: string[] = [];
+  const available: string[] = [];
+  for (const entry of coverage.expectedParticipants) {
+    if (entry.uploadStatus === 'complete') continue;
+    const choice = choiceOf(choices, entry.participantId);
+    if (choice === 'omit') omitted.push(entry.participantId);
+    else if (choice === 'available' && hasUsableAudio(entry))
+      available.push(entry.participantId);
+  }
+  return { omitted, available };
 }
 
 export function assessFinalization(
   coverage: MeetingRecordingCoverage,
-  selected: ReadonlySet<string>,
+  choices: FinalizeChoices,
 ): Readiness {
   if (coverage.meetingStatus !== 'ended') return { kind: 'not-ended' };
   const expected = coverage.expectedParticipants;
   if (expected.length === 0) return { kind: 'nobody-expected' };
-  if (!expected.some((entry) => entry.uploadStatus === 'complete'))
+  const complete = expected.some((entry) => entry.uploadStatus === 'complete');
+  if (!complete && !expected.some(hasUsableAudio))
     return { kind: 'no-complete' };
   const outstanding = outstandingIds(coverage);
   if (outstanding.length === 0)
     return coverage.eligibleForFinalization
       ? { kind: 'ready-complete' }
       : { kind: 'unavailable' };
-  const omitted = effectiveOmissions(coverage, selected);
-  const undecided = outstanding.filter((id) => !omitted.includes(id));
-  return undecided.length
-    ? { kind: 'blocked', undecided }
-    : { kind: 'ready-partial', omitted };
+  const { omitted, available } = effectiveChoices(coverage, choices);
+  const undecided = outstanding.filter(
+    (id) => !omitted.includes(id) && !available.includes(id),
+  );
+  if (undecided.length) return { kind: 'blocked', undecided };
+  if (!complete && available.length === 0) return { kind: 'nothing-included' };
+  return { kind: 'ready-partial', omitted, available };
 }
 
-/** The key for one choice of omissions, so a changed choice gets a new key. */
-export function omissionChoiceKey(omitted: readonly string[]): string {
-  return omitted
-    .map((id) => id.toLowerCase())
-    .sort()
-    .join(',');
+/** The key for one choice, so a changed choice gets a new key. */
+export function finalizeChoiceKey(
+  omitted: readonly string[],
+  available: readonly string[],
+): string {
+  const key = (ids: readonly string[]) =>
+    ids
+      .map((id) => id.toLowerCase())
+      .sort()
+      .join(',');
+  return `omit:${key(omitted)};available:${key(available)}`;
+}
+
+/** How many chunks a session is known to miss, or null while it is unsealed. */
+export function missingChunkCount(
+  session: RecordingSessionCoverage,
+): number | null {
+  if (session.expectedChunkCount === null) return null;
+  return Math.max(session.expectedChunkCount - session.receivedChunkCount, 0);
+}
+
+/**
+ * What processing with the received audio means for one participant, from
+ * their usable sessions: "7 of 10 chunks received · 3 missing".
+ */
+export function availableAudioDetail(row: CoverageRow): string {
+  const usable = row.sessions.filter(isUsableSession);
+  const received = usable.reduce((sum, s) => sum + s.receivedChunkCount, 0);
+  if (usable.some((session) => session.expectedChunkCount === null))
+    return `${received} ${received === 1 ? 'chunk' : 'chunks'} received · total not known yet`;
+  const expected = usable.reduce((sum, s) => sum + s.expectedChunkCount!, 0);
+  const missing = usable.reduce((sum, s) => sum + missingChunkCount(s)!, 0);
+  return `${received} of ${expected} chunks received · ${missing} missing`;
+}
+
+/** A time on the recording's own clock, from its first chunk: m:ss or h:mm:ss. */
+export function recordingTime(offsetMs: number): string {
+  const total = Math.max(Math.floor(offsetMs / 1000), 0);
+  const seconds = String(total % 60).padStart(2, '0');
+  const minutes = Math.floor(total / 60) % 60;
+  const hours = Math.floor(total / 3600);
+  return hours
+    ? `${hours}:${String(minutes).padStart(2, '0')}:${seconds}`
+    : `${minutes}:${seconds}`;
+}
+
+function intervalText({ startOffsetMs, endOffsetMs }: MissingAudioInterval) {
+  return endOffsetMs === null
+    ? `from ${recordingTime(startOffsetMs)} to the end`
+    : `${recordingTime(startOffsetMs)}–${recordingTime(endOffsetMs)}`;
+}
+
+/** What a job lacks of one session it processed with missing audio. */
+export function partialInputDetail(input: ProcessingPartialInput): string {
+  const included = input.includedChunkCount;
+  const counted =
+    input.expectedChunkCount === null
+      ? `${included} ${included === 1 ? 'chunk' : 'chunks'} processed`
+      : `${included} of ${input.expectedChunkCount} chunks processed`;
+  const gaps = input.missingIntervals.map(intervalText);
+  if (gaps.length) return `${counted} · no audio ${gaps.join(', ')}`;
+  return input.expectedChunkCount === null
+    ? `${counted} · the end of the recording may be missing`
+    : counted;
+}
+
+/** Partial inputs grouped by participant, in the job's order. */
+export function groupPartialInputs(
+  job: Pick<ProcessingJob, 'partialInputs'>,
+): { participantId: string; details: string[] }[] {
+  const groups = new Map<
+    string,
+    { participantId: string; details: string[] }
+  >();
+  for (const input of job.partialInputs) {
+    const key = input.participantId.toLowerCase();
+    const group = groups.get(key) ?? {
+      participantId: input.participantId,
+      details: [],
+    };
+    group.details.push(partialInputDetail(input));
+    groups.set(key, group);
+  }
+  return [...groups.values()];
 }
 
 function rangeText({ first, last }: SequenceRange): string {

@@ -175,6 +175,7 @@ export function processingJob(
     status: 'queued',
     inputCoverage: 'complete',
     omissions: [],
+    partialInputs: [],
     createdAt: '2026-12-06T12:30:00.000Z',
     progressPercent: 0,
     failure: null,

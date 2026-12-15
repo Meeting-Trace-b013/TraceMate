@@ -170,6 +170,11 @@ export interface RequestProcessingInput {
   meetingId: string;
   /** The participants the leader chose to leave out, up to 50 distinct IDs. */
   omitParticipantIds: string[];
+  /**
+   * The incomplete participants to process with the audio the server has
+   * (FIX-04), up to 50 distinct IDs, none of them also left out.
+   */
+  processAvailableParticipantIds: string[];
   /** Reused for retries of the same choice (Idempotency-Key). */
   requestId: string;
 }

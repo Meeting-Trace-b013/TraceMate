@@ -96,7 +96,7 @@ export function readinessText(
       return {
         tone: 'warning',
         title: 'No complete recording yet',
-        text: 'At least one complete recording is needed. Wait for the uploads to finish, then refresh.',
+        text: 'At least one recording with audio on the server is needed. Wait for the uploads to finish, then refresh.',
       };
     case 'blocked': {
       const parts = [
@@ -112,21 +112,43 @@ export function readinessText(
       return {
         tone: 'warning',
         title: `${parts.join(' and ')}`,
-        text: 'Wait for the uploads to finish and refresh, or leave those participants out of processing. Nobody is left out unless you choose them.',
+        text: 'Wait for the uploads to finish and refresh, process the audio that arrived, or leave those participants out. Nobody is processed with missing audio or left out unless you choose it.',
       };
     }
+    case 'nothing-included':
+      return {
+        tone: 'warning',
+        title: 'No recording would be processed',
+        text: 'Process the audio that arrived for at least one participant, or wait for the uploads to finish.',
+      };
     case 'ready-complete':
       return {
         tone: 'success',
         title: 'All expected recordings are in',
         text: 'The meeting is ready to process.',
       };
-    case 'ready-partial':
+    case 'ready-partial': {
+      const { omitted, available } = readiness;
+      const without = `without ${plural(omitted.length, 'participant', 'participants')}`;
+      const incomplete = plural(
+        available.length,
+        'incomplete recording',
+        'incomplete recordings',
+      );
+      if (!available.length)
+        return {
+          tone: 'warning',
+          title: `Ready ${without}`,
+          text: 'Their recordings will not be processed. You will confirm this before processing starts.',
+        };
       return {
         tone: 'warning',
-        title: `Ready without ${plural(readiness.omitted.length, 'participant', 'participants')}`,
-        text: 'Their recordings will not be processed. You will confirm this before processing starts.',
+        title: omitted.length
+          ? `Ready with ${incomplete} and ${without}`
+          : `Ready with ${incomplete}`,
+        text: 'Only the audio that reached the server is processed, and the missing parts stay missing. You will confirm this before processing starts.',
       };
+    }
     case 'unavailable':
       return {
         tone: 'warning',

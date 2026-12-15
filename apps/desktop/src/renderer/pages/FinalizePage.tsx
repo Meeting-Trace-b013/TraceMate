@@ -26,14 +26,20 @@ import {
 } from '../meetings/finalize-labels';
 import {
   assessFinalization,
+  availableAudioDetail,
+  choiceOf,
   coverageRows,
+  finalizeChoiceKey,
   groupOmissions,
+  groupPartialInputs,
+  hasUsableAudio,
   isFinished,
-  omissionChoiceKey,
   sessionDetail,
   stageSteps,
   unnamedParticipant,
   type CoverageRow,
+  type FinalizeChoices,
+  type ParticipantChoice,
 } from '../meetings/finalize-model';
 import { canManageMeetings } from '../meetings/meeting-fields';
 import { runProjectRequest } from '../projects/project-requests';
@@ -221,7 +227,7 @@ function CoverageView({
   onRequested: (job: ProcessingJob) => void;
 }) {
   const { coverage, names } = overview;
-  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  const [choices, setChoices] = useState<FinalizeChoices>(new Map());
   const [confirming, setConfirming] = useState(false);
   const [acknowledged, setAcknowledged] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -233,27 +239,33 @@ function CoverageView({
   const confirmButton = useRef<HTMLButtonElement>(null);
 
   const rows = useMemo(() => coverageRows(coverage, names), [coverage, names]);
-  const readiness = assessFinalization(coverage, selected);
+  const readiness = assessFinalization(coverage, choices);
   const counts = {
     complete: rows.filter((row) => row.uploadStatus === 'complete').length,
     incomplete: rows.filter((row) => row.uploadStatus === 'incomplete').length,
     missing: rows.filter((row) => row.uploadStatus === 'missing').length,
   };
   const notice = readinessText(readiness, counts.missing, counts.incomplete);
-  const canChoose = coverage.meetingStatus === 'ended' && counts.complete > 0;
+  const canChoose =
+    coverage.meetingStatus === 'ended' &&
+    (counts.complete > 0 || rows.some(hasUsableAudio));
   const ready =
     readiness.kind === 'ready-complete' || readiness.kind === 'ready-partial';
   const omitted = readiness.kind === 'ready-partial' ? readiness.omitted : [];
-  const omittedRows = rows.filter((row) =>
-    omitted.some((id) => id === row.participantId),
+  const available =
+    readiness.kind === 'ready-partial' ? readiness.available : [];
+  const partial = omitted.length + available.length > 0;
+  const omittedRows = rows.filter((row) => omitted.includes(row.participantId));
+  const availableRows = rows.filter((row) =>
+    available.includes(row.participantId),
   );
 
-  function toggle(id: string, leaveOut: boolean) {
+  function choose(id: string, choice: ParticipantChoice) {
     setError(null);
-    setSelected((previous) => {
-      const next = new Set(previous);
-      if (leaveOut) next.add(id);
-      else next.delete(id);
+    setChoices((previous) => {
+      const next = new Map(previous);
+      if (choice === 'wait') next.delete(id.toLowerCase());
+      else next.set(id.toLowerCase(), choice);
       return next;
     });
   }
@@ -267,18 +279,19 @@ function CoverageView({
 
   async function submit() {
     if (inFlight.current || !ready) return;
-    if (omitted.length && !acknowledged) return;
+    if (partial && !acknowledged) return;
     inFlight.current = true;
     setSubmitting(true);
     setError(null);
     // The same choice keeps its key, so a retry cannot start a second job.
-    const choice = omissionChoiceKey(omitted);
+    const choice = finalizeChoiceKey(omitted, available);
     if (request.current?.choice !== choice)
       request.current = { choice, id: newRequestId() };
     const result = await runProjectRequest(controller, (bridge) =>
       bridge.requestProcessing({
         meetingId,
         omitParticipantIds: omitted,
+        processAvailableParticipantIds: available,
         requestId: request.current!.id,
       }),
     );
@@ -330,9 +343,9 @@ function CoverageView({
                 key={row.participantId}
                 row={row}
                 choosable={canChoose && row.uploadStatus !== 'complete'}
-                leftOut={selected.has(row.participantId)}
+                choice={choiceOf(choices, row.participantId)}
                 disabled={submitting}
-                onToggle={(leaveOut) => toggle(row.participantId, leaveOut)}
+                onChoose={(choice) => choose(row.participantId, choice)}
               />
             ))}
           </ul>
@@ -358,15 +371,17 @@ function CoverageView({
             aria-describedby={hintId}
             onClick={openConfirm}
           >
-            {omitted.length
-              ? `Process without ${omitted.length} ${omitted.length === 1 ? 'participant' : 'participants'}`
-              : 'Finalize & process'}
+            {available.length
+              ? 'Review and process'
+              : omitted.length
+                ? `Process without ${omitted.length} ${omitted.length === 1 ? 'participant' : 'participants'}`
+                : 'Finalize & process'}
           </Button>
           <p id={hintId} className="finalize-hint">
             {ready
               ? 'You confirm before processing starts. It can be requested once per meeting.'
               : readiness.kind === 'blocked'
-                ? `Decide about ${readiness.undecided.length} more ${readiness.undecided.length === 1 ? 'participant' : 'participants'}: wait for their upload or leave them out.`
+                ? `Decide about ${readiness.undecided.length} more ${readiness.undecided.length === 1 ? 'participant' : 'participants'}: wait for their upload, process the audio that arrived, or leave them out.`
                 : notice.text}
           </p>
         </div>
@@ -375,40 +390,76 @@ function CoverageView({
       <Dialog
         open={confirming}
         title={
-          omitted.length
-            ? `Process without ${omitted.length} ${omitted.length === 1 ? 'participant' : 'participants'}?`
-            : 'Start processing?'
+          available.length
+            ? 'Process incomplete recordings?'
+            : omitted.length
+              ? `Process without ${omitted.length} ${omitted.length === 1 ? 'participant' : 'participants'}?`
+              : 'Start processing?'
         }
         description={
-          omitted.length
-            ? 'The recordings of the people below will not be processed. Recordings that arrive later cannot be added to this job.'
-            : `All ${counts.complete} expected recordings will be transcribed and analysed. Processing can be requested once for this meeting.`
+          available.length
+            ? 'Only the audio that reached the server is processed for the people below. Recordings that arrive later cannot be added to this job.'
+            : omitted.length
+              ? 'The recordings of the people below will not be processed. Recordings that arrive later cannot be added to this job.'
+              : `All ${counts.complete} expected recordings will be transcribed and analysed. Processing can be requested once for this meeting.`
         }
-        // Leaving people out cannot be undone, so it starts on the safe choice.
-        initialFocus={omitted.length ? cancelButton : confirmButton}
+        // A partial job cannot be undone, so it starts on the safe choice.
+        initialFocus={partial ? cancelButton : confirmButton}
         dismissDisabled={submitting}
         onDismiss={() => setConfirming(false)}
       >
-        {omittedRows.length > 0 && (
-          <ul className="finalize-omitted">
-            {omittedRows.map((row) => (
-              <li key={row.participantId}>
-                <bdi dir="auto">{row.name}</bdi>
-                <span className="finalize-sub">
-                  {uploadStateLabels[row.uploadStatus]}
-                </span>
+        {availableRows.length > 0 && (
+          <>
+            <h3 className="finalize-dialog-heading">
+              Processed with the audio received
+            </h3>
+            <ul className="finalize-omitted">
+              {availableRows.map((row) => (
+                <li key={row.participantId}>
+                  <bdi dir="auto">{row.name}</bdi>
+                  <span className="finalize-sub">
+                    {availableAudioDetail(row)}
+                  </span>
+                </li>
+              ))}
+            </ul>
+            <ul className="finalize-warnings">
+              <li>
+                The missing parts stay missing: nothing they said there is
+                transcribed, and audio on each side of a gap is never joined.
               </li>
-            ))}
-          </ul>
+              <li>The results will show that coverage is incomplete.</li>
+            </ul>
+          </>
         )}
-        {omitted.length > 0 && (
+        {omittedRows.length > 0 && (
+          <>
+            {availableRows.length > 0 && (
+              <h3 className="finalize-dialog-heading">Left out</h3>
+            )}
+            <ul className="finalize-omitted">
+              {omittedRows.map((row) => (
+                <li key={row.participantId}>
+                  <bdi dir="auto">{row.name}</bdi>
+                  <span className="finalize-sub">
+                    {uploadStateLabels[row.uploadStatus]}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+        {partial && (
           <Checkbox
             checked={acknowledged}
             disabled={submitting}
             onChange={(event) => setAcknowledged(event.currentTarget.checked)}
           >
-            I understand their recordings will not be processed for this
-            meeting.
+            {available.length
+              ? omitted.length
+                ? 'I understand that only the audio received so far is processed, and that the people left out are not processed for this meeting.'
+                : 'I understand that only the audio received so far is processed for this meeting.'
+              : 'I understand their recordings will not be processed for this meeting.'}
           </Checkbox>
         )}
         {error && confirming && (
@@ -428,14 +479,16 @@ function CoverageView({
             ref={confirmButton}
             variant="primary"
             loading={submitting}
-            disabled={omitted.length > 0 && !acknowledged}
+            disabled={partial && !acknowledged}
             onClick={() => void submit()}
           >
             {error && isTransient(error)
               ? 'Try again'
-              : omitted.length
-                ? 'Process without them'
-                : 'Start processing'}
+              : available.length
+                ? 'Process available audio'
+                : omitted.length
+                  ? 'Process without them'
+                  : 'Start processing'}
           </Button>
         </div>
       </Dialog>
@@ -443,19 +496,28 @@ function CoverageView({
   );
 }
 
+const choiceLabels: Record<ParticipantChoice, string> = {
+  wait: 'Wait for remaining uploads',
+  available: 'Process available audio',
+  omit: 'Leave out of processing',
+};
+
 function ParticipantRow({
   row,
   choosable,
-  leftOut,
+  choice,
   disabled,
-  onToggle,
+  onChoose,
 }: {
   row: CoverageRow;
   choosable: boolean;
-  leftOut: boolean;
+  choice: ParticipantChoice;
   disabled: boolean;
-  onToggle: (leaveOut: boolean) => void;
+  onChoose: (choice: ParticipantChoice) => void;
 }) {
+  const group = useId();
+  const noAudioId = useId();
+  const usable = hasUsableAudio(row);
   return (
     <li className="finalize-row" data-upload={row.uploadStatus}>
       <div className="finalize-row-main">
@@ -479,15 +541,39 @@ function ParticipantRow({
         )}
       </ul>
       {choosable && (
-        <Checkbox
-          className="finalize-leave-out"
-          checked={leftOut}
+        <fieldset
+          className="finalize-choice"
           disabled={disabled}
-          aria-label={`Leave out of processing: ${row.name}`}
-          onChange={(event) => onToggle(event.currentTarget.checked)}
+          aria-label={`What to do with ${row.name}`}
         >
-          Leave out of processing
-        </Checkbox>
+          {(['wait', 'available', 'omit'] as const).map((option) => {
+            const unavailable = option === 'available' && !usable;
+            return (
+              <label
+                key={option}
+                className="finalize-choice-option"
+                data-unavailable={unavailable || undefined}
+              >
+                <input
+                  type="radio"
+                  name={group}
+                  value={option}
+                  checked={choice === option}
+                  disabled={unavailable}
+                  aria-label={`${choiceLabels[option]}: ${row.name}`}
+                  aria-describedby={unavailable ? noAudioId : undefined}
+                  onChange={() => onChoose(option)}
+                />
+                {choiceLabels[option]}
+              </label>
+            );
+          })}
+          {!usable && (
+            <p id={noAudioId} className="finalize-sub">
+              No usable audio has reached the server to process.
+            </p>
+          )}
+        </fieldset>
       )}
     </li>
   );
@@ -514,6 +600,9 @@ function ProcessingView({
   if (!job) return null;
   const steps = stageSteps(job);
   const omissions = groupOmissions(job);
+  const partialInputs = groupPartialInputs(job);
+  const nameOf = (participantId: string) =>
+    names[participantId.toLowerCase()] ?? unnamedParticipant;
   const finished = isFinished(job.status);
 
   return (
@@ -593,22 +682,41 @@ function ProcessingView({
           </p>
         ) : (
           <>
-            <p className="finalize-footnote">
-              Processed without the participants below.
-            </p>
-            <ul className="finalize-omitted">
-              {omissions.map((group) => (
-                <li key={group.participantId}>
-                  <bdi dir="auto">
-                    {names[group.participantId.toLowerCase()] ??
-                      unnamedParticipant}
-                  </bdi>
-                  <span className="finalize-sub">
-                    {group.reasons.map(omissionReasonLabel).join(', ')}
-                  </span>
-                </li>
-              ))}
-            </ul>
+            {partialInputs.length > 0 && (
+              <>
+                <p className="finalize-footnote">
+                  Processed with missing audio. Nothing said in the missing
+                  parts is in the results.
+                </p>
+                <ul className="finalize-omitted">
+                  {partialInputs.map((group) => (
+                    <li key={group.participantId}>
+                      <bdi dir="auto">{nameOf(group.participantId)}</bdi>
+                      <span className="finalize-sub">
+                        {group.details.join('; ')}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+            {omissions.length > 0 && (
+              <>
+                <p className="finalize-footnote">
+                  Processed without the participants below.
+                </p>
+                <ul className="finalize-omitted">
+                  {omissions.map((group) => (
+                    <li key={group.participantId}>
+                      <bdi dir="auto">{nameOf(group.participantId)}</bdi>
+                      <span className="finalize-sub">
+                        {group.reasons.map(omissionReasonLabel).join(', ')}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
           </>
         )}
       </section>
