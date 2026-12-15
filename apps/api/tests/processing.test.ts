@@ -174,6 +174,7 @@ describe('toJob', () => {
     supersededAt: null,
     transcriptSealedAt: new Date('2026-12-11T09:20:00.000Z'),
     transcriptLineCount: 3,
+    itemsSealedAt: null,
     createdAt: new Date('2026-12-11T09:00:00.000Z'),
     updatedAt: new Date('2026-12-11T09:30:00.000Z'),
   };

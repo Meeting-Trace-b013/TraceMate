@@ -524,6 +524,12 @@ export const processingJobs = pgTable(
       withTimezone: true,
     }),
     transcriptLineCount: integer('transcript_line_count'),
+    /**
+     * Set once when the extracting stage completes (ADR 035, E3). Before it the
+     * job's published items are staging, replaced whole by a worker retry and
+     * hidden from review. After it they are fixed and reviewable.
+     */
+    itemsSealedAt: timestamp('items_sealed_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
       .default(sql`clock_timestamp()`),
@@ -886,9 +892,34 @@ export const extractedItems = pgTable(
       .notNull()
       .default('pending'),
     revision: bigint({ mode: 'number' }).notNull().default(1),
+    /**
+     * The 1-based place in the worker's item list (ADR 035). Unique per job, so
+     * a retry replaces rather than adds. Null on fixture rows from before 0012.
+     */
+    position: integer(),
+    /** The fencing token of the claim that published the item. */
+    publishedEpoch: bigint('published_epoch', { mode: 'number' }),
+    /**
+     * A suggested duplicate (ADR 035, E5 and E6): an open task of the same
+     * project that this item seems to repeat. A reviewer decides at approval.
+     */
+    duplicateOfTaskId: uuid('duplicate_of_task_id').references(
+      (): AnyPgColumn => tasks.id,
+    ),
   },
   (table) => [
     unique('extracted_items_job_id_id_key').on(table.jobId, table.id),
+    unique('extracted_items_job_position_key').on(table.jobId, table.position),
+    check(
+      'extracted_items_publication_valid',
+      sql`(${table.position} IS NULL) = (${table.publishedEpoch} IS NULL)
+        AND (${table.position} IS NULL OR (${table.position} >= 1 AND ${table.publishedEpoch} >= 1))`,
+    ),
+    check(
+      'extracted_items_duplicate_valid',
+      sql`${table.duplicateOfTaskId} IS NULL OR ${table.typeKey} = 'task'`,
+    ),
+    index('extracted_items_duplicate_idx').on(table.duplicateOfTaskId),
     check(
       'extracted_items_type_valid',
       sql`${table.typeKey} IN ('task', 'decision', 'agreement', 'problem', 'question', 'progress')`,
@@ -1011,6 +1042,28 @@ export const tasks = pgTable(
       table.id,
     ),
   ],
+);
+
+/**
+ * Every approved item a task came from (ADR 035, E7). The first source is also
+ * `tasks.source_item_id`; a duplicate linked at review adds a row here. Each
+ * item keeps its own same-job evidence, so a task shows every meeting's.
+ */
+export const taskSourceItems = pgTable(
+  'task_source_items',
+  {
+    taskId: uuid('task_id')
+      .notNull()
+      .references(() => tasks.id),
+    itemId: uuid('item_id')
+      .notNull()
+      .unique()
+      .references(() => extractedItems.id),
+    linkedAt: timestamp('linked_at', { withTimezone: true })
+      .notNull()
+      .default(sql`clock_timestamp()`),
+  },
+  (table) => [primaryKey({ columns: [table.taskId, table.itemId] })],
 );
 
 /** Durable in-app assignment record. Delivery and read routes belong to notifications. */

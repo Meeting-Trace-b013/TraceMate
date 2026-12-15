@@ -1349,7 +1349,8 @@ paths:
         pending, records an optional note, and preserves the AI original. Validate
         evidence, owner and dates and recompute warnings. Approval requires valid
         evidence. Approval of a task creates one official task and a task-assignment
-        notification. A progress suggestion cannot silently change a task.
+        notification, unless the reviewer links a suggested duplicate to its
+        existing task (ADR 035). A progress suggestion cannot silently change a task.
       x-tracemate-status: implemented
       x-authorization: Project owner, leader or reviewer
       parameters:
@@ -3299,6 +3300,14 @@ components:
           uniqueItems: true
           items:
             '$ref': '#/components/schemas/ItemWarning'
+        duplicateOfTaskId:
+          oneOf:
+            - '$ref': '#/components/schemas/EntityId'
+            - type: 'null'
+          description: >-
+            An open task of the same owner that this task item seems to repeat,
+            suggested at extraction (ADR 035, E5 and E6). The reviewer decides at
+            approval.
       allOf:
         - if:
             properties:
@@ -3370,6 +3379,17 @@ components:
         reason:
           type: string
           minLength: 1
+        duplicate:
+          type: string
+          enum:
+            - link
+            - separate
+          description: >-
+            Required when the item has a duplicateOfTaskId (ADR 035, E6), or the
+            answer is 422 duplicate_choice_required. link adds the item as a source
+            of that task and creates no task (409 duplicate_task_closed when the task
+            is done or cancelled). separate creates a new task. link on an item with
+            no suggestion is 422 no_duplicate_suggestion.
     ReviewReject:
       type: object
       additionalProperties: false

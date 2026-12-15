@@ -24,6 +24,7 @@ import {
   reviews,
   taskAssignmentNotifications,
   tasks,
+  taskSourceItems,
   transcriptSegments,
   users,
 } from '../src/db/schema.js';
@@ -237,11 +238,13 @@ describe('reviews over HTTP and PostgreSQL', { timeout: 30_000 }, () => {
       evidenceSegmentIds = [],
       details = {},
       forJob = jobId,
+      duplicateOfTaskId = null,
     }: {
       typeKey?: ExtractedItem['typeKey'];
       evidenceSegmentIds?: string[];
       details?: ExtractedItem['details'];
       forJob?: string;
+      duplicateOfTaskId?: string | null;
     } = {}) {
       const id = randomUUID();
       await db()
@@ -254,6 +257,7 @@ describe('reviews over HTTP and PostgreSQL', { timeout: 30_000 }, () => {
           details,
           original: { title: originalTitle, details, evidenceSegmentIds },
           warnings: evidenceSegmentIds.length ? [] : ['missing_evidence'],
+          duplicateOfTaskId,
         });
       if (evidenceSegmentIds.length)
         await db()
@@ -398,6 +402,12 @@ describe('reviews over HTTP and PostgreSQL', { timeout: 30_000 }, () => {
     expect(
       await db()
         .select()
+        .from(taskSourceItems)
+        .where(eq(taskSourceItems.taskId, result.task.id)),
+    ).toMatchObject([{ itemId: id }]);
+    expect(
+      await db()
+        .select()
         .from(taskAssignmentNotifications)
         .where(eq(taskAssignmentNotifications.taskId, result.task.id)),
     ).toMatchObject([{ recipientId: f.member.id }]);
@@ -447,6 +457,120 @@ describe('reviews over HTTP and PostgreSQL', { timeout: 30_000 }, () => {
       'Final title',
       'Final title',
     ]);
+  });
+
+  it('lets the reviewer link a suggested duplicate to its task or keep it separate (Task 3.17)', async () => {
+    const f = await fixture();
+    const details = { assigneeId: f.member.id };
+    // The first meeting's task, approved from its own item.
+    const firstEvidence = await f.segment();
+    const first = await f.item({
+      details,
+      evidenceSegmentIds: [firstEvidence],
+    });
+    const approved = await post(first, f.reviewer.token, approve);
+    expect(approved.statusCode).toBe(201);
+    const taskId: string = approved.json().task.id;
+
+    // A later meeting repeats it.
+    const laterJob = randomUUID();
+    await f.succeededJob(laterJob);
+    const laterEvidence = await f.segment(laterJob);
+    const repeat = await f.item({
+      details,
+      evidenceSegmentIds: [laterEvidence],
+      forJob: laterJob,
+      duplicateOfTaskId: taskId,
+    });
+    const unchosen = await post(repeat, f.reviewer.token, approve);
+    expect(unchosen.statusCode).toBe(422);
+    expect(unchosen.json().code).toBe('duplicate_choice_required');
+    const invalid = await app.inject({
+      method: 'POST',
+      url: `/api/v1/extracted-items/${repeat}/reviews`,
+      headers: {
+        authorization: `Bearer ${f.reviewer.token}`,
+        'idempotency-key': randomUUID(),
+      },
+      payload: { ...approve, duplicate: 'merge' },
+    });
+    expect(invalid.statusCode).toBe(400);
+
+    const linked = await post(repeat, f.reviewer.token, {
+      ...approve,
+      duplicate: 'link',
+    });
+    expect(linked.statusCode).toBe(201);
+    expect(linked.json()).toMatchObject({
+      item: { reviewStatus: 'approved', duplicateOfTaskId: taskId },
+      task: { id: taskId, sourceItemId: first },
+    });
+    expect(linked.json().task.evidenceSegmentIds.sort()).toEqual(
+      [firstEvidence, laterEvidence].sort(),
+    );
+    expect(
+      await db().select().from(tasks).where(eq(tasks.projectId, f.projectId)),
+    ).toHaveLength(1);
+    expect(
+      (
+        await db()
+          .select({ itemId: taskSourceItems.itemId })
+          .from(taskSourceItems)
+          .where(eq(taskSourceItems.taskId, taskId))
+      )
+        .map((row) => row.itemId)
+        .sort(),
+    ).toEqual([first, repeat].sort());
+    expect(
+      await db()
+        .select()
+        .from(taskAssignmentNotifications)
+        .where(eq(taskAssignmentNotifications.taskId, taskId)),
+    ).toHaveLength(1);
+
+    // Separate keeps the old behavior: a new task with its own source.
+    const third = await f.item({
+      details,
+      evidenceSegmentIds: [laterEvidence],
+      forJob: laterJob,
+      duplicateOfTaskId: taskId,
+    });
+    const separate = await post(third, f.reviewer.token, {
+      ...approve,
+      duplicate: 'separate',
+    });
+    expect(separate.statusCode).toBe(201);
+    expect(separate.json().task.id).not.toBe(taskId);
+    expect(separate.json().task.sourceItemId).toBe(third);
+
+    // A closed task cannot take a link, and an unlinked item has nothing to link.
+    await db()
+      .update(tasks)
+      .set({ status: 'done', revision: 2 })
+      .where(eq(tasks.id, taskId));
+    const late = await f.item({
+      details,
+      evidenceSegmentIds: [laterEvidence],
+      forJob: laterJob,
+      duplicateOfTaskId: taskId,
+    });
+    const closed = await post(late, f.reviewer.token, {
+      ...approve,
+      duplicate: 'link',
+    });
+    expect(closed.statusCode).toBe(409);
+    expect(closed.json().code).toBe('duplicate_task_closed');
+    const plain = await f.item({
+      details,
+      evidenceSegmentIds: [laterEvidence],
+      forJob: laterJob,
+    });
+    const nothing = await post(plain, f.reviewer.token, {
+      ...approve,
+      duplicate: 'link',
+    });
+    expect(nothing.statusCode).toBe(422);
+    expect(nothing.json().code).toBe('no_duplicate_suggestion');
   });
 
   it('enforces authentication and project role on history, writes and replay', async () => {

@@ -14,6 +14,7 @@ import {
   readChunkForJob,
   type AudioReadHooks,
 } from './audio-read.js';
+import { publishItems, readItems } from './extraction-publish.js';
 import { isRetryableLockError, isStatementTimeout } from './store.js';
 import { isProcessingStage } from './state.js';
 import {
@@ -25,6 +26,7 @@ import {
   maxCheckpointBytes,
   readCheckpoints,
   readManifest,
+  readTranscript,
   reportProgress,
   saveCheckpoint,
   startStage,
@@ -328,6 +330,39 @@ export function buildWorkerApi(
       await readCheckpoints(database, target.jobId, target.lease, clock()),
     );
   });
+
+  // The sealed transcript for the analysis stages (ADR 035, E1).
+  app.get(`${workerPrefix}/jobs/:jobId/transcript`, async (request, reply) => {
+    const target = leased(request, reply);
+    if (!target) return;
+    return send(
+      reply,
+      await readTranscript(database, target.jobId, target.lease, clock()),
+    );
+  });
+
+  // The items of the extracting stage (ADR 035, E2 to E4). A retry replaces
+  // the job's staging items whole, until the stage completes and seals them.
+  app.put(
+    `${workerPrefix}/jobs/:jobId/stages/extracting/items`,
+    { bodyLimit: 512 * 1024 },
+    async (request, reply) => {
+      const target = leased(request, reply);
+      if (!target) return;
+      const read = readItems(request.body);
+      if (!read.ok) return invalid(reply, read.message);
+      return send(
+        reply,
+        await publishItems(
+          database,
+          target.jobId,
+          target.lease,
+          clock(),
+          read.items,
+        ),
+      );
+    },
+  );
 
   app.post(
     `${workerPrefix}/jobs/:jobId/stages/:stage/start`,

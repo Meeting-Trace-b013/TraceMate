@@ -4,6 +4,7 @@ tm-extract validate <set>/manifest.json
 tm-extract extract  <transcript.json> --meeting-date 2026-12-07 --members "Sara, Omar" [--language ar] --out items.json
 tm-extract run      <set>/manifest.json --runs <folder> [--chain groq:openai/gpt-oss-120b] [--label name]
 tm-extract score    <set>/manifest.json --predictions <folder> [--out results/] [--details]
+tm-extract stage    --api http://127.0.0.1:3001 --job <id> --worker-id <name> --fencing-token <n>
 
 Item files contain transcript-derived titles: keep real ones outside Git. Score results are numbers only.
 """
@@ -24,6 +25,7 @@ from .evaluation.run import default_label, run_dataset
 from .evaluation.score import load_predictions, markdown_tables, match_items, score_dataset, write_results
 from .extract import CHUNK_CHARS, Extractor
 from .meeting import LANGUAGES, DatasetError, Meeting, load_manifest, load_transcript, parse_date, read_json
+from .pipeline import ApiError, LeaseLost, WorkerApi, run_extracting_stage
 from .validate import check_labels
 
 
@@ -156,6 +158,35 @@ def _cmd_date(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_stage(args: argparse.Namespace) -> int:
+    token = os.environ.get("WORKER_API_TOKEN", "")
+    if len(token) < 32:
+        print("error: set WORKER_API_TOKEN (at least 32 characters) in the environment or the .env file.")
+        return 2
+    api = WorkerApi(args.api, token, args.worker_id, args.fencing_token)
+    day = parse_date(args.meeting_date, "--meeting-date") if args.meeting_date else None
+    try:
+        outcome = run_extracting_stage(
+            api, args.job, Extractor(build_chain(args.chain), _chunk_chars()), meeting_date=day, language=args.language
+        )
+    except LeaseLost as e:
+        print(f"{args.job}: stopped, this worker no longer holds the job ({e.code}).")
+        return 3
+    except ApiError as e:
+        print(f"{args.job}: the worker API refused the stage ({e.status} {e.code}).")
+        return 1
+    if outcome.status == "failed":
+        print(f"{args.job}: no extraction model answered. The job was failed with extraction_unavailable.")
+        return 1
+    if outcome.status == "already_complete":
+        print(f"{args.job}: the extracting stage is already complete. Nothing to do.")
+        return 0
+    counts = ", ".join(f"{k} {v}" for k, v in (outcome.summary or {}).items() if k != "jobId")
+    reused = " from the saved checkpoint" if outcome.reused_checkpoint else ""
+    print(f"{args.job}: published {outcome.item_count} items{reused} ({counts}). The stage is complete.")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="tm-extract", description=__doc__.split("\n\n")[0])
     parser.add_argument("--env-file", default=str(DEFAULT_ENV_FILE), help="KEY=VALUE file (default: worker .env)")
@@ -191,6 +222,16 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--out", help="folder for numbers-only result files")
     p.add_argument("--details", action="store_true", help="print missed, extra and partly wrong items")
     p.set_defaults(func=_cmd_score)
+
+    p = sub.add_parser("stage", help="run the extracting stage of one claimed job through the worker API")
+    p.add_argument("--api", required=True, help="private worker API origin, e.g. http://127.0.0.1:3001")
+    p.add_argument("--job", required=True, help="processing job ID")
+    p.add_argument("--worker-id", required=True, help="the worker name used for the claim")
+    p.add_argument("--fencing-token", required=True, type=int, help="the fencing token of the claim")
+    p.add_argument("--meeting-date", help="local meeting date (default: date of the first recording session)")
+    p.add_argument("--language", default="mixed", choices=LANGUAGES, help="language of the titles")
+    p.add_argument("--chain", help="model specs, best first (default: TM_LLM_CHAIN or the standard chain)")
+    p.set_defaults(func=_cmd_stage)
 
     p = sub.add_parser("date", help="show how deadline words resolve, e.g. tm-extract date بكرة --meeting-date ...")
     p.add_argument("words")

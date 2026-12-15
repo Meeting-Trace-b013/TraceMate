@@ -28,9 +28,14 @@ import { readApiConfig } from '../src/config/environment.js';
 import { applyMigrations } from '../src/db/migrations.js';
 import {
   audioChunks,
+  extractedItems,
+  itemEvidence,
   jobInputs,
+  meetings,
   processingJobs,
   recordingSessions,
+  tasks,
+  transcriptSegments,
 } from '../src/db/schema.js';
 import { findWithdrawalsSinceFreeze } from '../src/modules/processing/withdrawals.js';
 import { buildServer, type ServerOptions } from '../src/server.js';
@@ -1150,6 +1155,387 @@ describe(
         expect((await row(jobId)).internalWithdrawals).toEqual([
           { participantId: t.a.participantId, at: expect.any(String) },
         ]);
+      });
+    });
+
+    // ---------------------------------------------------------------------
+    describe('the sealed transcript and extracted items (ADR 035)', () => {
+      type Transcript = {
+        jobId: string;
+        lines: { line: number; speaker: string; text: string }[];
+        withheldLineCount: number;
+      };
+
+      /** Stores lines as the speech stage would, then seals them. */
+      async function sealTranscript(
+        jobId: string,
+        fencingToken: number,
+        lines: {
+          line: number;
+          sessionId: string;
+          speaker: string;
+          duplicateOf?: number;
+        }[],
+      ) {
+        for (const l of lines)
+          await db()
+            .insert(transcriptSegments)
+            .values({
+              jobId,
+              sessionId: l.sessionId,
+              lineNumber: l.line,
+              startMs: l.line * 1000,
+              endMs: l.line * 1000 + 900,
+              clockUncertaintyMs: 40,
+              mediaStartMs: l.line * 1000,
+              mediaEndMs: l.line * 1000 + 900,
+              speakerName: l.speaker,
+              languageTag: 'en',
+              originalText: `Synthetic line ${l.line}`,
+              text: `Synthetic line ${l.line}`,
+              qualityFlags: l.duplicateOf ? ['echo'] : [],
+              duplicateOfLine: l.duplicateOf ?? null,
+              publishedEpoch: fencingToken,
+            });
+        await db()
+          .update(processingJobs)
+          .set({
+            transcriptSealedAt: now,
+            transcriptLineCount: lines.length,
+          })
+          .where(eq(processingJobs.id, jobId));
+      }
+
+      it('answers 409 before the seal and needs the current lease', async () => {
+        await finalized();
+        const { lease, jobId } = await claimed();
+        const early = await worker('GET', `/jobs/${jobId}/transcript`, {
+          lease,
+        });
+        expect(early.status).toBe(409);
+        expect(early.body).toMatchObject({ code: 'transcript_not_sealed' });
+        const stale = await worker('GET', `/jobs/${jobId}/transcript`, {
+          lease: { ...lease, fencingToken: lease.fencingToken + 1 },
+        });
+        expect(stale.status).toBe(409);
+        expect(stale.body).toMatchObject({ code: 'lease_lost' });
+        const unauthorized = await worker('GET', `/jobs/${jobId}/transcript`, {
+          lease,
+          token: null,
+        });
+        expect(unauthorized.status).toBe(401);
+      });
+
+      it('lists sealed lines in order without suppressed duplicates', async () => {
+        const t = await finalized();
+        const { lease, jobId } = await claimed();
+        await sealTranscript(jobId, lease.fencingToken, [
+          { line: 1, sessionId: t.a.sessionId, speaker: 'Owner' },
+          { line: 2, sessionId: t.b.sessionId, speaker: 'Leader' },
+          {
+            line: 3,
+            sessionId: t.a.sessionId,
+            speaker: 'Owner',
+            duplicateOf: 2,
+          },
+        ]);
+        const transcript = await worker<Transcript>(
+          'GET',
+          `/jobs/${jobId}/transcript`,
+          { lease },
+        );
+        expect(transcript.status).toBe(200);
+        expect(transcript.body).toEqual({
+          jobId,
+          lines: [
+            { line: 1, speaker: 'Owner', text: 'Synthetic line 1' },
+            { line: 2, speaker: 'Leader', text: 'Synthetic line 2' },
+          ],
+          withheldLineCount: 0,
+        });
+      });
+
+      it('withholds the lines of a participant who withdrew after the seal and says only how many', async () => {
+        const t = await finalized();
+        const { lease, jobId } = await claimed();
+        await sealTranscript(jobId, lease.fencingToken, [
+          { line: 1, sessionId: t.a.sessionId, speaker: 'Owner' },
+          { line: 2, sessionId: t.b.sessionId, speaker: 'Leader' },
+          { line: 3, sessionId: t.b.sessionId, speaker: 'Leader' },
+        ]);
+        expect((await withdraw(t.b.participantId, t.leader.token)).status).toBe(
+          201,
+        );
+        const transcript = await worker<Transcript>(
+          'GET',
+          `/jobs/${jobId}/transcript`,
+          { lease },
+        );
+        expect(transcript.status).toBe(200);
+        expect(transcript.body.lines).toEqual([
+          { line: 1, speaker: 'Owner', text: 'Synthetic line 1' },
+        ]);
+        expect(transcript.body.withheldLineCount).toBe(2);
+        expect(JSON.stringify(transcript.body)).not.toMatch(
+          new RegExp(t.b.participantId, 'i'),
+        );
+      });
+
+      const item = (values: Record<string, unknown> = {}) => ({
+        type: 'task',
+        title: 'Send the synthetic report',
+        owner: null,
+        ownerMention: null,
+        deadline: null,
+        deadlineText: null,
+        severity: null,
+        confidence: 0.8,
+        evidenceLines: [1],
+        status: 'proposed',
+        flags: [],
+        aiOriginal: [{ ignored: true }],
+        ...values,
+      });
+      const publish = (jobId: string, lease: Lease, items: unknown[]) =>
+        worker<Record<string, unknown>>(
+          'PUT',
+          `/jobs/${jobId}/stages/extracting/items`,
+          { lease, body: { items } },
+        );
+
+      /** A claimed job in the extracting stage over a sealed three-line transcript. */
+      async function extracting() {
+        const t = await finalized();
+        const { lease, jobId } = await claimed();
+        await runStages(jobId, lease, 3);
+        await sealTranscript(jobId, lease.fencingToken, [
+          { line: 1, sessionId: t.a.sessionId, speaker: 'Owner' },
+          { line: 2, sessionId: t.b.sessionId, speaker: 'Leader' },
+          {
+            line: 3,
+            sessionId: t.a.sessionId,
+            speaker: 'Owner',
+            duplicateOf: 2,
+          },
+        ]);
+        expect(
+          (await stageCall(jobId, lease, 'extracting', 'start')).status,
+        ).toBe(200);
+        return { t, lease, jobId };
+      }
+
+      const storedItems = (jobId: string) =>
+        db()
+          .select()
+          .from(extractedItems)
+          .where(eq(extractedItems.jobId, jobId))
+          .orderBy(extractedItems.position);
+
+      it('stores items with mapped evidence, owners and warnings', async () => {
+        const { t, lease, jobId } = await extracting();
+        const published = await publish(jobId, lease, [
+          item({
+            owner: 'owner',
+            evidenceLines: [1, 3, 99],
+            deadline: '2026-12-22',
+          }),
+          item({
+            type: 'decision',
+            title: 'Use the synthetic plan',
+            evidenceLines: [],
+          }),
+          item({
+            owner: 'Nobody Known',
+            ownerMention: 'Nobody',
+            evidenceLines: [2],
+          }),
+        ]);
+        expect(published.status).toBe(200);
+        expect(published.body).toEqual({
+          jobId,
+          itemCount: 3,
+          itemsWithoutEvidence: 1,
+          droppedEvidenceLines: 2,
+          unresolvedOwners: 1,
+          linkedDuplicates: 0,
+        });
+        const items = await storedItems(jobId);
+        expect(
+          items.map(
+            ({ position, typeKey, warnings, reviewStatus, revision }) => ({
+              position,
+              typeKey,
+              warnings,
+              reviewStatus,
+              revision,
+            }),
+          ),
+        ).toEqual([
+          {
+            position: 1,
+            typeKey: 'task',
+            warnings: [],
+            reviewStatus: 'pending',
+            revision: 1,
+          },
+          {
+            position: 2,
+            typeKey: 'decision',
+            warnings: ['missing_evidence'],
+            reviewStatus: 'pending',
+            revision: 1,
+          },
+          {
+            position: 3,
+            typeKey: 'task',
+            warnings: ['unclear_owner'],
+            reviewStatus: 'pending',
+            revision: 1,
+          },
+        ]);
+        expect(items[0]!.details).toEqual({
+          assigneeId: t.owner.id,
+          deadline: '2026-12-22',
+          confidence: 0.8,
+        });
+        expect(items[2]!.details).toMatchObject({ ownerMention: 'Nobody' });
+        expect(JSON.stringify(items)).not.toMatch(/ignored/);
+        const evidence = await db()
+          .select()
+          .from(itemEvidence)
+          .where(eq(itemEvidence.jobId, jobId));
+        expect(evidence).toHaveLength(2);
+        expect(items[0]!.original.evidenceSegmentIds).toHaveLength(1);
+      });
+
+      it('links a task item to an open task of the same owner as a suggested duplicate (Task 3.17)', async () => {
+        const { t, lease, jobId } = await extracting();
+        const [meeting] = await db()
+          .select({ projectId: meetings.projectId })
+          .from(meetings)
+          .where(eq(meetings.id, t.meetingId));
+        const projectId = meeting!.projectId;
+        const [open, done, leaders] = await db()
+          .insert(tasks)
+          .values([
+            {
+              projectId,
+              title: 'Send the synthetic report',
+              assigneeId: t.owner.id,
+            },
+            {
+              projectId,
+              title: 'Book the synthetic room',
+              assigneeId: t.owner.id,
+              status: 'done',
+            },
+            {
+              projectId,
+              title: 'Review the synthetic plan',
+              assigneeId: t.leader.id,
+            },
+          ])
+          .returning({ id: tasks.id });
+        const published = await publish(jobId, lease, [
+          item({ owner: 'Owner', title: 'send the synthetic report.' }),
+          item({ owner: 'Owner', title: 'Book the synthetic room' }),
+          item({ owner: 'Owner', title: 'Review the synthetic plan' }),
+          item({ title: 'Send the synthetic report' }),
+          item({
+            type: 'decision',
+            owner: 'Owner',
+            title: 'Send the synthetic report',
+          }),
+        ]);
+        expect(published.status).toBe(200);
+        expect(published.body).toMatchObject({ linkedDuplicates: 1 });
+        const items = await storedItems(jobId);
+        expect(items.map((stored) => stored.duplicateOfTaskId)).toEqual([
+          open!.id,
+          null,
+          null,
+          null,
+          null,
+        ]);
+        expect([done!.id, leaders!.id]).not.toContain(
+          items[0]!.duplicateOfTaskId,
+        );
+        // The existing task is not changed by the suggestion.
+        const [kept] = await db()
+          .select()
+          .from(tasks)
+          .where(eq(tasks.id, open!.id));
+        expect(kept).toMatchObject({
+          title: 'Send the synthetic report',
+          revision: 1,
+        });
+      });
+
+      it('replaces staging items on a retry and refuses a stale lease', async () => {
+        const { lease, jobId } = await extracting();
+        await publish(jobId, lease, [item(), item({ title: 'Second item' })]);
+        const retried = await publish(jobId, lease, [
+          item({ title: 'Only item' }),
+        ]);
+        expect(retried.status).toBe(200);
+        const items = await storedItems(jobId);
+        expect(
+          items.map(({ title, position }) => ({ title, position })),
+        ).toEqual([{ title: 'Only item', position: 1 }]);
+        const stale = await publish(
+          jobId,
+          { ...lease, fencingToken: lease.fencingToken + 1 },
+          [item()],
+        );
+        expect(stale.status).toBe(409);
+        expect(stale.body).toMatchObject({ code: 'lease_lost' });
+      });
+
+      it('seals the items when the extracting stage completes', async () => {
+        const { t, lease, jobId } = await extracting();
+        await publish(jobId, lease, [item()]);
+        const [staged] = await storedItems(jobId);
+        const history = () =>
+          request(
+            'GET',
+            `/api/v1/extracted-items/${staged!.id}/reviews`,
+            t.reviewer.token,
+          );
+        // Review cannot see an item before the seal (ADR 035, E3).
+        expect((await history()).status).toBe(404);
+        expect(
+          (await stageCall(jobId, lease, 'extracting', 'complete')).status,
+        ).toBe(200);
+        expect((await row(jobId)).itemsSealedAt).not.toBeNull();
+        expect((await history()).status).toBe(200);
+        const late = await publish(jobId, lease, [item()]);
+        expect(late.status).toBe(409);
+        expect(late.body).toMatchObject({ code: 'items_sealed' });
+        expect(await storedItems(jobId)).toHaveLength(1);
+      });
+
+      it('refuses items outside the extracting stage and bodies it cannot read', async () => {
+        await finalized();
+        const { lease, jobId } = await claimed();
+        const early = await publish(jobId, lease, [item()]);
+        expect(early.status).toBe(409);
+        expect(early.body).toMatchObject({ code: 'stage_not_running' });
+        for (const bad of [
+          { items: 'none' },
+          { items: [item({ type: 'wish' })] },
+          { items: [item({ title: '' })] },
+          { items: [item({ deadline: 'next week' })] },
+          { items: [item({ evidenceLines: [0] })] },
+          { items: Array.from({ length: 201 }, () => item()) },
+        ]) {
+          const refused = await worker(
+            'PUT',
+            `/jobs/${jobId}/stages/extracting/items`,
+            { lease, body: bad },
+          );
+          expect(refused.status).toBe(400);
+          expect(refused.body).toMatchObject({ code: 'invalid_input' });
+        }
       });
     });
 

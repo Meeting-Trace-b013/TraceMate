@@ -63,10 +63,20 @@ export function readReviewWrite(value: unknown): ReviewWrite | undefined {
     ...(reason === undefined ? {} : { reason }),
   };
   const common = ['action', 'expectedRevision', 'reason'];
-  if (action === 'approve' || action === 'reject') {
+  if (action === 'reject') {
     if (Object.keys(value).every((key) => common.includes(key)))
       return { action, ...base };
     return;
+  }
+  if (action === 'approve') {
+    const { duplicate } = value;
+    if (
+      !Object.keys(value).every((key) => [...common, 'duplicate'].includes(key))
+    )
+      return;
+    if (duplicate === undefined) return { action, ...base };
+    if (duplicate !== 'link' && duplicate !== 'separate') return;
+    return { action, ...base, duplicate };
   }
   if (
     action !== 'edit' ||

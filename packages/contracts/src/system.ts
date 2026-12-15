@@ -435,6 +435,8 @@ interface ExtractedItemFields {
   title: string;
   details: { [key: string]: JsonValue };
   revision: number;
+  /** An open task this item seems to repeat, suggested at extraction (ADR 035, E6). */
+  duplicateOfTaskId?: EntityId | null;
 }
 
 export type ApprovedItem = ExtractedItemFields & {
@@ -488,7 +490,15 @@ export type ReviewWrite = {
       details: ExtractedItem['details'];
       evidenceSegmentIds?: EntityId[];
     }
-  | { action: 'approve' | 'reject' }
+  | {
+      action: 'approve';
+      /**
+       * Required when the item has a suggested duplicate (ADR 035, E6): `link`
+       * adds the item to that task, `separate` creates a new task.
+       */
+      duplicate?: 'link' | 'separate';
+    }
+  | { action: 'reject' }
 );
 
 export interface ReviewPage {
