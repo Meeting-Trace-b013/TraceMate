@@ -109,6 +109,7 @@ export async function getOwnAttendance(
   const [row] = await database
     .select({
       meetingStatus: meetings.status,
+      meetingEndedAt: meetings.endedAt,
       participant: participants,
       displayName: users.displayName,
       presence: recorderPresence,
@@ -131,6 +132,7 @@ export async function getOwnAttendance(
   if (!row) return undefined;
   return {
     meetingStatus: row.meetingStatus,
+    meetingEndedAt: row.meetingEndedAt?.toISOString() ?? null,
     participant:
       row.participant && row.displayName !== null
         ? toParticipant(row.participant, row.displayName, row.presence, nowMs)

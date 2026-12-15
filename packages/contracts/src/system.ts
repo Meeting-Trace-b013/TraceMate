@@ -139,6 +139,12 @@ export interface MeetingParticipant {
 
 export interface OwnAttendance {
   meetingStatus: Meeting['status'];
+  /**
+   * The authoritative meeting end, null until the meeting has ended. A
+   * recorder keeps only audio captured before it (FIX-03). Servers older than
+   * FIX-03 omit it, so a client treats absence as an unknown end.
+   */
+  meetingEndedAt?: UtcTimestamp | null;
   participant: MeetingParticipant | null;
 }
 
