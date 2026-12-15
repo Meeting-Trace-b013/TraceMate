@@ -297,6 +297,7 @@ describe('projects', () => {
     const member = (id: string, roleKey: string) => ({
       projectId,
       userId: id,
+      displayName: 'Mona Adel',
       roleKey,
       joinedAt: '2026-12-01T09:00:00.000Z',
     });
@@ -371,6 +372,7 @@ describe('projects', () => {
     const member = {
       projectId,
       userId: otherUserId,
+      displayName: 'سارة أحمد',
       roleKey: 'member',
       joinedAt: project().createdAt,
     };
@@ -430,6 +432,7 @@ describe('projects', () => {
           {
             projectId: otherUserId,
             userId,
+            displayName: 'Mona Adel',
             roleKey: 'member',
             joinedAt: project().createdAt,
           },

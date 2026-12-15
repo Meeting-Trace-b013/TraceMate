@@ -130,6 +130,7 @@ const examples = {
   ProjectMember: {
     projectId: id,
     userId: id,
+    displayName: 'سارة أحمد',
     roleKey: 'member',
     joinedAt: now,
   } satisfies ProjectMember,
@@ -160,7 +161,15 @@ const examples = {
     nextCursor: null,
   } satisfies ProjectPage,
   ProjectMemberPage: {
-    items: [{ projectId: id, userId: id, roleKey: 'member', joinedAt: now }],
+    items: [
+      {
+        projectId: id,
+        userId: id,
+        displayName: 'Mona Adel',
+        roleKey: 'member',
+        joinedAt: now,
+      },
+    ],
     nextCursor: 'opaque-cursor',
   } satisfies ProjectMemberPage,
   Meeting: {

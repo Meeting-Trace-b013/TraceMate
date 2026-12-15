@@ -2475,6 +2475,7 @@ components:
       required:
         - projectId
         - userId
+        - displayName
         - roleKey
         - joinedAt
       properties:
@@ -2482,6 +2483,12 @@ components:
           '$ref': '#/components/schemas/EntityId'
         userId:
           '$ref': '#/components/schemas/EntityId'
+        displayName:
+          type: string
+          description: >-
+            The account's current display name, read at response time. It is
+            not unique, so clients identify members by userId. The account
+            email is never returned.
         roleKey:
           '$ref': '#/components/schemas/ProjectRoleKey'
         joinedAt:

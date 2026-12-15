@@ -32,12 +32,14 @@ const second = project({
 const owner: ProjectMember = {
   projectId,
   userId: user.id,
+  displayName: user.displayName,
   roleKey: 'owner',
   joinedAt: first.createdAt,
 };
 const member: ProjectMember = {
   ...owner,
   userId: otherUserId,
+  displayName: 'سارة أحمد',
   roleKey: 'member',
 };
 
@@ -69,7 +71,7 @@ function makeBridge(
       ok({ project: second, role: 'owner' }),
     ),
     addProjectMember: vi.fn<AccountBridge['addProjectMember']>(async () =>
-      ok({ ...member, userId: second.id }),
+      ok({ ...member, userId: second.id, displayName: 'Added Person' }),
     ),
     updateProjectMemberRole: vi.fn<AccountBridge['updateProjectMemberRole']>(
       async (_projectId, _userId, roleKey) => ok({ ...member, roleKey }),
@@ -189,6 +191,66 @@ describe('project workspace', () => {
     },
   );
 
+  it('shows member names instead of account IDs, including Arabic, long and shared names (FIX-01)', async () => {
+    const longName = 'Abdelrahman Mohamed Abdelaziz Elsayed '.repeat(3).trim();
+    const twinA: ProjectMember = {
+      ...member,
+      userId: '22222222-2222-4222-8222-222222222222',
+      displayName: 'Omar Ali',
+      roleKey: 'reviewer',
+    };
+    const twinB: ProjectMember = {
+      ...member,
+      userId: '33333333-3333-4333-8333-333333333333',
+      displayName: ' omar ali ',
+      roleKey: 'leader',
+    };
+    const long: ProjectMember = {
+      ...member,
+      userId: '44444444-4444-4444-8444-444444444444',
+      displayName: longName,
+    };
+    const bridge = makeBridge();
+    bridge.listProjectMembers.mockResolvedValueOnce(
+      page([owner, member, twinA, twinB, long]),
+    );
+    await start(bridge);
+    await open();
+    await click('Members', nav());
+    const roster = section().textContent ?? '';
+    for (const shown of [member, twinA, long]) {
+      expect(roster).toContain(shown.displayName);
+      expect(roster).not.toContain(shown.userId);
+    }
+    expect(roster).not.toContain(twinB.userId);
+    const arabic = [...section().querySelectorAll('bdi')].find(
+      (node) => node.textContent === member.displayName,
+    );
+    expect(arabic?.getAttribute('dir')).toBe('auto');
+    expect(
+      roster.match(/Another member has the same name/g) ?? [],
+    ).toHaveLength(2);
+    const labels = [
+      ...main().querySelectorAll('button[aria-label^="Change role for"]'),
+    ].map((node) => node.getAttribute('aria-label'));
+    expect(labels).toContain(`Change role for ${member.displayName}`);
+    expect(labels).toContain(`Change role for ${longName}`);
+    const twins = labels.filter((label) => /omar ali/i.test(label ?? ''));
+    expect(twins).toHaveLength(2);
+    expect(new Set(twins).size).toBe(2);
+    expect(twins.join(' ')).toContain('Reviewer');
+    expect(twins.join(' ')).toContain('Leader');
+
+    await act(() =>
+      main()
+        .querySelector<HTMLButtonElement>(`button[aria-label="${twins[0]}"]`)!
+        .click(),
+    );
+    expect(dialog().textContent).toMatch(/omar ali/i);
+    expect(dialog().textContent).not.toContain(twinA.userId);
+    expect(dialog().textContent).not.toContain(twinB.userId);
+  });
+
   it('adds by registered email, keeps retries idempotent and changes an assignable role', async () => {
     const bridge = makeBridge();
     bridge.addProjectMember
@@ -231,7 +293,9 @@ describe('project workspace', () => {
     expect(text()).toContain('Member added.');
     expect(document.activeElement).toBe(button('Add member', main()));
 
-    await click(`Change role for account ${member.userId}`);
+    await click(`Change role for ${member.displayName}`);
+    expect(dialog().textContent).toContain(member.displayName);
+    expect(dialog().textContent).not.toContain(member.userId);
     expect(
       [...dialog().querySelectorAll('option')].map((option) => option.value),
     ).toEqual(['member', 'leader', 'reviewer']);
@@ -288,7 +352,7 @@ describe('project workspace', () => {
     await open();
     await click('Members', nav());
     await click('Load more members');
-    expect(section().textContent).not.toContain(member.userId);
+    expect(section().textContent).not.toContain(member.displayName);
     expect(section().textContent).toContain('Project unavailable.');
     expect(main().textContent).not.toContain('Add member');
     await click('Try again');
@@ -342,7 +406,7 @@ describe('project workspace', () => {
     await open(second.name);
     await click('Members', nav());
     await act(() => late.resolve(page([owner, member])));
-    expect(section().textContent).not.toContain(member.userId);
+    expect(section().textContent).not.toContain(member.displayName);
     expect(section().textContent).toContain('Member');
     await click('Load more members');
     expect(section().textContent).toContain('Roster page unavailable.');

@@ -46,7 +46,8 @@ export interface ProjectAiSettings {
 
 export interface ProjectMember {
   projectId: EntityId;
-  userId: EntityId;
+  userId: EntityId; // Internal identity; never shown in place of the name
+  displayName: string; // Read from the account at response time; not unique
   roleKey: ProjectRoleKey;
   joinedAt: UtcTimestamp;
 }

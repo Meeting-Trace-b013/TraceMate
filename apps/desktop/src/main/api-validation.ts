@@ -158,6 +158,7 @@ export function isProjectMember(value: unknown): value is ProjectMember {
     isObject(value) &&
     isText(value.projectId) &&
     isText(value.userId) &&
+    isString(value.displayName) &&
     isOneOf(projectRoles, value.roleKey) &&
     isTimestamp(value.joinedAt)
   );
