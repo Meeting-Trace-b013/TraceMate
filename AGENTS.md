@@ -28,9 +28,10 @@ Node 24, npm 11. Run: `npm run infra:up`, then `npm run dev`.
 
 - Sources of truth: `docs/requirements/TraceMate-Features-2026-11-30.pdf`, `SRS.md`, `TRACEABILITY.md`, `docs/architecture/`, `docs/decisions/`. Keep the Node.js API and separate Python workers.
 - Each consenting desktop records only its own participant's mic as a separate 16 kHz mono FLAC track. No meeting bot. Journal sessions, chunks and pause/resume events in local SQLite. Preserve participant identity and timing through transcription.
-- Smart Mute uses OS, desktop-app and browser observations in Default and Strict. Manual Pause, Resume and Stop supplement it. Consent and manual inhibit always win over automatic resume.
+- Recording is leader-orchestrated (ADR 034, delivered in steps; until a step lands, the code and the ADRs it amends describe what exists). Starting a meeting requests recording. Capture starts automatically only after server-confirmed acceptance and stops when the meeting ends. There are no manual Start, Pause, Resume or Stop controls. Never record before acceptance, never open the mic in the background, and keep consent, attendance and recording status separate.
+- Smart Mute uses OS, desktop-app and browser observations. Detected or unknown mute pauses in Strict (the default) and Compatibility. Only Compatibility allows the participant's ADR 025 override. Consent, withdrawal and the privacy-stop hold always win over automatic start, resume and the override.
 - AI output is a suggestion until an owner, leader or reviewer approves it. Use the SRS's four roles, six extraction types and five task statuses. Chat uses only project-scoped evidence and approved items.
-- Protected routes use the ADR 012 auth hook. Project routes use `requireProjectCapability`; add new capabilities to the ADR 014 table. Meetings, attendance and consent follow ADR 015.
+- Protected routes use the ADR 012 auth hook. Project routes use `requireProjectCapability`; add new capabilities to the ADR 014 table. Meetings, attendance and consent follow ADR 015 and ADR 034. Account policy acceptance never replaces meeting consent.
 - Electron: context isolation and sandbox on, no Node in the renderer. Privileged work goes through small typed preload methods. Validate IPC senders; grant only approved permissions.
 - Strict types at boundaries, validate external data, handle failure paths. Runtime settings come from the environment.
 - Never commit or log secrets, `.env` files, audio or transcripts.

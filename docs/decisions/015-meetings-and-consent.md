@@ -1,6 +1,6 @@
 # ADR 015 · Meeting lifecycle and participant consent
 
-**Status** Task 2.4 implementation of the approved lifecycle and consent requirements. The open decisions below remain pending team agreement. [Features pp. 2–3](../requirements/TraceMate-Features-2026-11-30.pdf#page=3), [SRS FR-005–008](../requirements/SRS.md#fr-005) and [ADR 001](001-participant-recording.md)
+**Status** Task 2.4 implementation of the approved lifecycle and consent requirements. The open decisions below remain pending team agreement. [ADR 034](034-leader-orchestrated-recording.md) amends it on 2026-12-15 ([below](#amended-by-adr-034)). [Features pp. 2–3](../requirements/TraceMate-Features-2026-11-30.pdf#page=3), [SRS FR-005–008](../requirements/SRS.md#fr-005) and [ADR 001](001-participant-recording.md)
 
 ## Project access and lifecycle
 
@@ -29,5 +29,14 @@ The own-attendance read uses the existing `meetings.join` capability and exposes
 - Pre-meeting attendance and broader visibility of attendance or decision history require an explicit role policy.
 - Re-grant after withdrawal, applying a changed notice to an existing recording, and any future grant precondition protocol require agreement.
 - Client notice presentation, microphone choice, capture gating, and offline delivery have separate acceptance work. [ADR 018](018-audio-chunk-intake.md) defines server-side upload enforcement and quarantine. Withdrawal and deletion of prior artifacts remain governed by the open policies in [ADR 005](005-upload-coverage.md) and [ADR 007](007-retention-deletion.md).
+
+## Amended by ADR 034
+
+- **Recording request.** Starting a meeting issues the recording request to every current project member. There is no separate request action. A member's Pending consent is the open request. Members who have not joined count as Pending, with attendance shown separately.
+- **Consent semantics are unchanged.** Decisions stay append-only and explicit. Withdrawal stays terminal for the meeting. There is no re-grant protocol. A grant now also requires the account's current policy acceptance, checked when consent is granted.
+- **Visibility.** Owners and leaders will read every current member's attendance and consent through a new roster capability. Withdrawn is shown separately from Declined.
+- **Client presentation.** Notice presentation, microphone choice and capture gating, listed above as open, are decided: one request card, then automatic capture after server-confirmed acceptance.
+
+[ADR 034](034-leader-orchestrated-recording.md) has the details and delivery steps.
 
 [OpenAPI](../api/openapi.yaml) and [live HTTP suite](../../apps/api/tests/meetings.integration.ts)

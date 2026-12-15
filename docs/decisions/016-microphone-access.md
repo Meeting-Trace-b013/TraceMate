@@ -1,6 +1,6 @@
 # ADR 016 · Desktop microphone access
 
-**Status** Proposed for Task 2.8 on 2026-12-06. The Task 2.8 brief specifies the narrowest grant described here. Team acceptance follows review of the Task 2.8 PR. [FR-006](../requirements/SRS.md#fr-006), [FR-009](../requirements/SRS.md#fr-009), [FR-038](../requirements/SRS.md#fr-038) and [NFR-001](../requirements/SRS.md#nfr-001) apply. [ADR 001](001-participant-recording.md) limits capture to the participant's own microphone.
+**Status** Proposed for Task 2.8 on 2026-12-06. [ADR 034](034-leader-orchestrated-recording.md) amends it on 2026-12-15 ([below](#amended-by-adr-034)). The Task 2.8 brief specifies the narrowest grant described here. Team acceptance follows review of the Task 2.8 PR. [FR-006](../requirements/SRS.md#fr-006), [FR-009](../requirements/SRS.md#fr-009), [FR-038](../requirements/SRS.md#fr-038) and [NFR-001](../requirements/SRS.md#nfr-001) apply. [ADR 001](001-participant-recording.md) limits capture to the participant's own microphone.
 
 ## Problem
 
@@ -24,3 +24,7 @@ Granting all media from the app origin is simpler, but it would also allow camer
 - Windows reports the global microphone privacy setting. Other blocks, such as a device disabled by a driver, appear as a failed open with a generic explanation.
 - [ADR 022](022-recorder-core.md) records the Task 2.9 capture constraints. The metering constraints above are not a capture decision.
 - Accessibility access for FR-038 belongs to the Smart Mute adapters and remains planned.
+
+## Amended by ADR 034
+
+The permission grant rules above do not change. Under [ADR 034](034-leader-orchestrated-recording.md#automatic-start-stop-and-recovery), main asks for operating-system microphone access when an accepted participant's recording is due to start, not when a button is pressed. A denial shows its state with **Open settings**, and recording starts once access is granted. The microphone is opened only while a TraceMate window shows the meeting's recording notice, never from a hidden app. A microphone change starts a new recording session after fresh authorization.

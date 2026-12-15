@@ -1,6 +1,6 @@
 # ADR 012 · Account sessions and administrator password reset
 
-**Status** Accepted for Task 2.2 on 2026-12-05. Task 2.2 authorizes a server-side reset and secure revocable sessions. The [Features specification, pp. 2 and 9](../requirements/TraceMate-Features-2026-11-30.pdf#page=2) requires bcrypt, a 24-hour JWT and a securely persisted fallback signing secret. [FR-003](../requirements/SRS.md#fr-003) and [FR-038](../requirements/SRS.md#fr-038)
+**Status** Accepted for Task 2.2 on 2026-12-05. [ADR 034](034-leader-orchestrated-recording.md) amends it on 2026-12-15 ([below](#amended-by-adr-034)). Task 2.2 authorizes a server-side reset and secure revocable sessions. The [Features specification, pp. 2 and 9](../requirements/TraceMate-Features-2026-11-30.pdf#page=2) requires bcrypt, a 24-hour JWT and a securely persisted fallback signing secret. [FR-003](../requirements/SRS.md#fr-003) and [FR-038](../requirements/SRS.md#fr-038)
 
 ## Credentials and identity
 
@@ -17,5 +17,9 @@ Ordinary sign-out removes the presented session. The server administrator can re
 Supply at least 32 cryptographically random bytes encoded as base64url through the server environment, or let the server generate a key once and persist it in a private file. Share the same secret securely across API instances that must accept the same sessions. Keep the key outside the repository. A key replacement invalidates all earlier token signatures and requires sign-in again. Use HTTPS for credentials and bearer tokens outside loopback development.
 
 PostgreSQL availability is required for account operations. Expiry is enforced on each request. Scheduled cleanup of expired session rows and public endpoint rate limiting are follow-up work. Desktop sign-in, project permissions and managed account recovery remain outside Task 2.2.
+
+## Amended by ADR 034
+
+Registration will also require explicit acceptance of the current versioned recording and AI processing policy. Existing accounts accept it at their next sign-in, and the server refuses a recording-consent grant until they do. Acceptance history is append-only and is kept apart from the credential and session rules above, which do not change. It never replaces meeting consent ([ADR 034](034-leader-orchestrated-recording.md#policy-acceptance), delivery steps 2 and 3).
 
 [Database design](../architecture/DATABASE_DESIGN.md), [API contract](../api/CONTRACT_NOTES.md#accounts-and-sessions), [administrator runbook](../development/README.md#administrator-password-reset)

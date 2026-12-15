@@ -1,6 +1,6 @@
 # ADR 025 · Unknown mute notice and participant override
 
-**Status** Implemented for Task 2.14 on 2026-12-09. The rules within the accepted [ADR 003](003-unknown-mute.md) policy are implementation choices. The rules in [Proposed, needs team approval](#proposed-needs-team-approval) are not yet agreed. [FR-022](../requirements/SRS.md#fr-022), [FR-024](../requirements/SRS.md#fr-024), [FR-025](../requirements/SRS.md#fr-025), [NFR-001](../requirements/SRS.md#nfr-001) and [NFR-003](../requirements/SRS.md#nfr-003) apply. The functional source is Features section 4.4 (Mute detection and privacy).
+**Status** Implemented for Task 2.14 on 2026-12-09. [ADR 034](034-leader-orchestrated-recording.md) amends it on 2026-12-15 ([below](#amended-by-adr-034)). The rules within the accepted [ADR 003](003-unknown-mute.md) policy are implementation choices. The rules in [Proposed, needs team approval](#proposed-needs-team-approval) are not yet agreed. [FR-022](../requirements/SRS.md#fr-022), [FR-024](../requirements/SRS.md#fr-024), [FR-025](../requirements/SRS.md#fr-025), [NFR-001](../requirements/SRS.md#nfr-001) and [NFR-003](../requirements/SRS.md#nfr-003) apply. The functional source is Features section 4.4 (Mute detection and privacy).
 
 ## Behavior
 
@@ -72,5 +72,9 @@ The notice reads the policy snapshot that main already broadcasts. In Strict it 
 ## Risks
 
 An override relies on the participant's own statement that they are unmuted. If the statement is wrong, speech muted in the meeting can be captured and saved on the participant's computer. The persistent indicator, the automatic end on any detected mute and the local journal limit that exposure. The override gives no server-visible audit yet, so a reviewer cannot see it.
+
+## Amended by ADR 034
+
+The override exists only in the new **Compatibility** mode, offered after a clear warning. **Strict**, now the default, offers no override. All scope and end rules above stay. An override additionally never bypasses a privacy hold. This settles proposal 6: the Features wording and the SRS now agree that the default pauses on unknown. **Stay paused** leaves recording paused without creating a manual pause, because manual Pause is removed ([ADR 034](034-leader-orchestrated-recording.md#recording-modes), delivery step 7).
 
 [Traceability](../requirements/TRACEABILITY.md#task-214--unknown-mute-notice-and-override) · [Test evidence](../TEST_STRATEGY.md#unknown-mute-notice-and-override-task-214)

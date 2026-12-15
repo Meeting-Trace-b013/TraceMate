@@ -1,6 +1,6 @@
 # ADR 024 · Recording lifecycle and crash recovery
 
-**Status** Proposed for Task 2.11 on 2026-12-09. [FR-008](../requirements/SRS.md#fr-008), [FR-009](../requirements/SRS.md#fr-009), [FR-021](../requirements/SRS.md#fr-021), [FR-022](../requirements/SRS.md#fr-022), [FR-024](../requirements/SRS.md#fr-024) and [NFR-001](../requirements/SRS.md#nfr-001) apply. [ADR 003](003-unknown-mute.md) defines mute policy and [ADR 004](004-local-recovery.md) defines the recovery behavior.
+**Status** Proposed for Task 2.11 on 2026-12-09. [ADR 034](034-leader-orchestrated-recording.md) amends it on 2026-12-15 ([below](#amended-by-adr-034)). [FR-008](../requirements/SRS.md#fr-008), [FR-009](../requirements/SRS.md#fr-009), [FR-021](../requirements/SRS.md#fr-021), [FR-022](../requirements/SRS.md#fr-022), [FR-024](../requirements/SRS.md#fr-024) and [NFR-001](../requirements/SRS.md#nfr-001) apply. [ADR 003](003-unknown-mute.md) defines mute policy and [ADR 004](004-local-recovery.md) defines the recovery behavior.
 
 ## State and authority
 
@@ -51,5 +51,16 @@ The Electron main log uses `[recording-authorization]` followed by structured fi
 5. Withdrawal, rejected or changed authentication, meeting termination, lease expiry, Stop and scope disposal are terminal. Invalidate in-flight work so a late response cannot reopen capture or overwrite a newer session. Treat local withdrawal and Stop as synchronous cancellation. A manual Pause during recovery sets the existing manual inhibit and leaves the session paused after re-verification until an explicit authorized Resume.
 
 The desktop-only `authorization_unavailable` reason is stored by SQLite v3. The upgrade copies every existing event in the same transaction, with original session IDs and sequences. Cloudflare, pooling, API contracts, and chunk wire formats use their existing settings. [Verification cases](../TEST_STRATEGY.md#transient-recovery-acceptance)
+
+## Amended by ADR 034
+
+[ADR 034](034-leader-orchestrated-recording.md#automatic-start-stop-and-recovery) changes the state table above, in delivery steps 1, 8 and 9:
+
+- **Idle → Recording** follows server-confirmed acceptance automatically. "A new recording always requires a new explicit Start" no longer holds. A new session needs a fresh authorization check, current consent, a live meeting, microphone permission, a visible recording notice and no privacy hold.
+- **Manual Pause, Resume and Stop are removed.** The privacy stop ends the session like Stop and sets a durable local hold. Only the participant's explicit release, followed by fresh authorization, lifts it. The main-process manual inhibit stays as the mechanism behind the hold.
+- **Meeting end** stops with a non-error reason instead of `authorization-lost`.
+- **After a terminal stop the participant did not choose** (device loss or change, lost authorization after the retry budget, a restart that left a session Interrupted), a new session starts automatically once the start conditions hold again. Recovery still marks the old session Interrupted, and no session is ever resumed.
+
+The lease, the transient recovery rules, capture generations, the journal and the timing rules are unchanged. The FE-03 rule that keeps a recording participant in the meeting room still applies.
 
 [Manual acceptance](../TEST_STRATEGY.md#recording-lifecycle-manual-check), [macOS physical microphone results](../TEST_STRATEGY.md#macos-physical-microphone-acceptance) and [traceability](../requirements/TRACEABILITY.md#task-211--recording-lifecycle-and-crash-recovery)
