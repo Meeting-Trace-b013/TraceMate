@@ -431,6 +431,8 @@ describe('v1 design contracts', () => {
       'requestProcessing',
       'getProcessingJob',
       'getLatestProcessingJob',
+      'listTranscriptSegments',
+      'getMeetingSummary',
       'rerunProcessing',
       'sampleServerTime',
       'listReviews',

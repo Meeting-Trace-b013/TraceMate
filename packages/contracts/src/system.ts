@@ -430,7 +430,7 @@ export interface TranscriptSegment {
   revision: number;
 }
 
-/** Proposed: the read route is not implemented yet (OpenAPI `proposed`). */
+/** One page of a job's sealed transcript (ADR 033). */
 export interface TranscriptSegmentPage {
   items: TranscriptSegment[];
   nextCursor: string | null;
@@ -439,8 +439,7 @@ export interface TranscriptSegmentPage {
 /**
  * Proposed meeting summary (FR-017, FR-028). Each topic and next step cites
  * the transcript segments that support it, as the summary step's line
- * evidence does. The read route is not implemented yet.
- */
+ * evidence does. */
 export interface SummaryTopic {
   title: string;
   summary: string;

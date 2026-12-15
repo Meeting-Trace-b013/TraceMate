@@ -17,6 +17,7 @@ export default defineConfig({
       'apps/api/tests/processing.integration.ts',
       'apps/api/tests/reviews.integration.ts',
       'apps/api/tests/results-schema.integration.ts',
+      'apps/api/tests/results-read.integration.ts',
       'apps/api/tests/worker-api.integration.ts',
       'apps/api/tests/worker-audio.integration.ts',
     ],

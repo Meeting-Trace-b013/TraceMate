@@ -3584,11 +3584,26 @@ Run them against disposable PostgreSQL as in [development](development/README.md
 
 **Deferred.** Hosted CI (**TraceMate CI**), when the Actions quota returns, under the [temporary policy](development/GIT_WORKFLOW.md#temporary-local-verification-while-hosted-ci-is-unavailable). R13, the summary policy after a withdrawal, has no evidence here: worker summary publishing implements it.
 
+## Results read routes (unassigned)
+
+`GET /api/v1/processing-jobs/{jobId}/transcript-segments` and `GET /api/v1/processing-jobs/{jobId}/summary` serve a job's sealed results to every project member ([ADR 033](decisions/033-results-persistence.md) R1, [ADR 014](decisions/014-project-authorization.md)), for [FR-013](requirements/SRS.md#fr-013) and [FR-017](requirements/SRS.md#fr-017). Status: **implemented with automated PostgreSQL checks.** No worker publishes a summary yet, so against a real job the summary read answers 409. All text in the tests is synthetic.
+
+### Automated checks
+
+| File                                                                         | New tests | Covers                                                                                                                                                                                                                                                    |
+| ---------------------------------------------------------------------------- | --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [results-read.integration.ts](../apps/api/tests/results-read.integration.ts) | 7         | Sealed lines in line order without suppressed duplicates, with meeting, job and participant. 409 before the seal, 404 for an outsider, 400 for a bad cursor. 409 without a sealed summary, and a sealed summary with its topics, next steps and evidence. |
+| [openapi.test.ts](../apps/api/tests/openapi.test.ts)                         | 0         | Both reads are marked implemented.                                                                                                                                                                                                                        |
+
+Run it against disposable PostgreSQL as in [development](development/README.md): `npx vitest run --config vitest.database.config.ts apps/api/tests/results-read.integration.ts`.
+
+**Deferred.** Hosted CI (**TraceMate CI**), under the [temporary policy](development/GIT_WORKFLOW.md#temporary-local-verification-while-hosted-ci-is-unavailable).
+
 ## Meeting results screen (unassigned)
 
 The desktop side of [FR-013](requirements/SRS.md#fr-013) (transcript lines with speakers and timestamps) and [FR-017](requirements/SRS.md#fr-017) (meeting summary with coverage gaps). Status: **implemented against a proposed contract, with automated checks.** The verification record is in [PR #78](https://github.com/Meeting-Trace-b013/TraceMate/pull/78).
 
-**Integration blocker.** The API implements only the latest-job read. `GET /api/v1/processing-jobs/{jobId}/transcript-segments` and `GET /api/v1/processing-jobs/{jobId}/summary` are `proposed` in [OpenAPI](api/openapi.yaml) and have no route. No worker API route stores segments or a summary. Against the real API a finished job shows **This server does not provide meeting results yet**. Main recognizes this from the unknown-route 404, which carries no API error code. All transcript and summary content in the tests is synthetic (`apps/desktop/tests/fakes/results.ts`). Testing against real results needs those reads, the worker handoff and a real processing run.
+**Integration blocker.** The API implements only the latest-job read. `GET /api/v1/processing-jobs/{jobId}/transcript-segments` and `GET /api/v1/processing-jobs/{jobId}/summary` were proposed when this screen landed. They are now [implemented](#results-read-routes-unassigned). No worker API route stores segments or a summary. Against the real API a finished job shows **This server does not provide meeting results yet**. Main recognizes this from the unknown-route 404, which carries no API error code. All transcript and summary content in the tests is synthetic (`apps/desktop/tests/fakes/results.ts`). Testing against real results needs those reads, the worker handoff and a real processing run.
 
 ### Automated checks
 

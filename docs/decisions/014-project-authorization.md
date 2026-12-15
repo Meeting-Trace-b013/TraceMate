@@ -69,7 +69,13 @@ Task 3.2 adds three capabilities ([ADR 030](030-processing-jobs.md)). `recording
 
 Task 3.5 resolves the project through the extracted item, processing job and meeting. Review routes use the current project role, including before replaying a write receipt. An outsider and an unknown item return the same 404.
 
-| Capability      | OWNER | LEADER | REVIEWER | MEMBER |
-| --------------- | ----- | ------ | -------- | ------ |
-| `reviews.read`  | Yes   | Yes    | Yes      | No     |
-| `reviews.write` | Yes   | Yes    | Yes      | No     |
+| Capability                                                                                                                                                                                                                                                                                                                             | OWNER | LEADER | REVIEWER | MEMBER |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- | ------ | -------- | ------ |
+| `reviews.read`                                                                                                                                                                                                                                                                                                                         | Yes   | Yes    | Yes      | No     |
+| `reviews.write`                                                                                                                                                                                                                                                                                                                        | Yes   | Yes    | Yes      | No     |
+| The results read routes ([ADR 033](033-results-persistence.md) R1) add two capabilities for all four roles. `transcripts.read` reads a job's sealed transcript lines and `summaries.read` its sealed summary. They resolve the project through the processing job and meeting, and an outsider and an unknown job return the same 404. |
+
+| Capability         | OWNER | LEADER | REVIEWER | MEMBER |
+| ------------------ | ----- | ------ | -------- | ------ |
+| `transcripts.read` | Yes   | Yes    | Yes      | Yes    |
+| `summaries.read`   | Yes   | Yes    | Yes      | Yes    |
