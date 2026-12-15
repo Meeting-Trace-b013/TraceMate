@@ -223,6 +223,8 @@ class TimelineLine:
     confidence: float | None = None
     engine: str = ""
     rms: float | None = None
+    media_start_ms: float = 0.0  # offset in the session's own audio (ADR 033: ties a line to its chunks)
+    media_end_ms: float = 0.0
     line: int = 0
     flags: list[str] = field(default_factory=list)
     duplicate_of: int | None = None
@@ -266,6 +268,8 @@ class Timeline:
                     "endMs": round(x.end_ms - self.origin_ms),
                     "at": iso(x.start_ms),
                     "uncertaintyMs": round(x.uncertainty_ms),
+                    "mediaStartMs": round(x.media_start_ms),
+                    "mediaEndMs": round(x.media_end_ms),
                     "text": x.text,
                     "language": x.language,
                     "confidence": x.confidence,
@@ -306,8 +310,9 @@ def build_timeline(sessions: Sequence[Session], segments: Mapping[str, Iterable[
             end_s = _optional_float(seg.get("end_s"))
             if start_s is None or end_s is None or end_s < start_s or start_s < 0:
                 raise TimelineError(f"session {order + 1} segment {k} needs start_s <= end_s")
-            start, bound_a = session.clock.at(session.track.offset_ms(start_s))
-            end, bound_b = session.clock.at(session.track.offset_ms(end_s))
+            media_start, media_end = session.track.offset_ms(start_s), session.track.offset_ms(end_s)
+            start, bound_a = session.clock.at(media_start)
+            end, bound_b = session.clock.at(media_end)
             lines.append(
                 TimelineLine(
                     session_id=session.session_id,
@@ -320,6 +325,8 @@ def build_timeline(sessions: Sequence[Session], segments: Mapping[str, Iterable[
                     confidence=_optional_float(seg.get("confidence")),
                     engine=str(seg.get("engine") or ""),
                     rms=_optional_float(seg.get("rms")),
+                    media_start_ms=media_start,
+                    media_end_ms=max(media_end, media_start),
                     _tokens=tokens(text),
                 )
             )
