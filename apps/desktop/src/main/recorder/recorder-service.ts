@@ -75,6 +75,51 @@ export interface RecorderServiceOptions {
    * API session with the assumed one.
    */
   measuredStartWaitMs?: number;
+  /**
+   * Keep each completed chunk in memory until `confirmCapture` reports an
+   * authorization check that began after its last sample (FIX-03). A chunk
+   * captured after the meeting ended can then still be cut at the end before
+   * it is written. Off by default: chunks are written as soon as they fill.
+   */
+  confirmBeforeWrite?: boolean;
+  /** One line of safe metadata per closed session (FIX-03). */
+  onCaptureEnded?: (report: CaptureEndReport) => void;
+}
+
+/**
+ * What the server says about the meeting end, for audio still waiting when
+ * capture stops (FIX-03). `live` comes from a check that began after capture
+ * stopped, so everything waiting was captured before any end.
+ */
+export type MeetingEndResolution =
+  { kind: 'ended'; endedAt: string } | { kind: 'live' } | { kind: 'unknown' };
+
+/** Resolves the meeting end when a stop needs it. Never throws to the caller. */
+export type MeetingEndSource = () => Promise<MeetingEndResolution>;
+
+/**
+ * Safe metadata about how a session's capture ended: counts, sequence
+ * numbers and timings. No audio, identifiers, paths or server text.
+ */
+export interface CaptureEndReport {
+  stopReason: RecorderStopReason;
+  meetingEnd: MeetingEndResolution['kind'] | 'not_checked';
+  /** How the cut was placed: from a server clock sample, or the start bound. */
+  cutBasis: 'measured' | 'nominal' | null;
+  /** How far before the server end the cut lies, for clock uncertainty. */
+  cutMarginMs: number | null;
+  /** Chunks waiting for confirmation at the stop, the final partial included. */
+  waitingChunks: number;
+  trimmedChunks: number;
+  droppedChunks: number;
+  /** Captured audio left out because it may follow the meeting end. */
+  removedMs: number;
+  finalSequence: number | null;
+  finalDurationMs: number | null;
+  /** Time spent learning the meeting end. */
+  resolveMs: number;
+  /** From the stop request until the session was closed in the journal. */
+  stopLatencyMs: number;
 }
 
 /** The part of the clock sync the recorder reads. Never awaits the network. */
@@ -109,6 +154,11 @@ export interface RecorderService {
   clockPending(localSessionId: string): number | null;
   subscribe(listener: (snapshot: RecorderSnapshot) => void): () => void;
   onChunkSaved(listener: (chunk: SavedRecordingChunk) => void): () => void;
+  /**
+   * An authorization check that began at `checkBeganAt` (monotonic) found the
+   * meeting live and consent granted. Writes the chunks completed before it.
+   */
+  confirmCapture(identity: RecordingIdentity, checkBeganAt: number): void;
   /** Opens a session for a participant whose consent main has seen granted. */
   start(input: StartRecordingInput): Promise<DesktopResult<RecordingStarted>>;
   /**
@@ -122,12 +172,14 @@ export interface RecorderService {
   ): boolean;
   /**
    * Seals the partial chunk, waits for every write and closes the session.
-   * With a session ID, only that session is stopped.
+   * With a session ID, only that session is stopped. With `meetingEnd`, audio
+   * still waiting for confirmation is cut at the meeting end it resolves.
    */
   stop(
     reason: RecorderStopReason,
     sessionId?: string,
     captureGeneration?: number,
+    meetingEnd?: MeetingEndSource,
   ): Promise<RecorderSnapshot>;
 }
 
@@ -197,6 +249,13 @@ function describeStorageFailure(
       : storageError;
 }
 
+interface HeldChunk {
+  chunk: PcmChunk;
+  elapsedMs: number;
+  /** Monotonic time by which every sample of the chunk had been accepted. */
+  completedAt: number;
+}
+
 interface ActiveSession {
   id: string;
   identity: RecordingIdentity;
@@ -231,6 +290,9 @@ interface ActiveSession {
   lastClockOffsetMs: number;
   unsubscribeClock: () => void;
   chunksSaved: number;
+  /** Completed chunks waiting for an authorization check (FIX-03). */
+  held: HeldChunk[];
+  lastWritten: { sequence: number; durationMs: number } | null;
   writes: Promise<void>;
   error: RecorderError | null;
 }
@@ -261,6 +323,8 @@ export function createRecorderService({
   clock,
   assumedClockUncertaintyMs = 1_000,
   measuredStartWaitMs = 60_000,
+  confirmBeforeWrite = false,
+  onCaptureEnded,
 }: RecorderServiceOptions): RecorderService {
   const listeners = new Set<(snapshot: RecorderSnapshot) => void>();
   const chunkListeners = new Set<(chunk: SavedRecordingChunk) => void>();
@@ -334,6 +398,113 @@ export function createRecorderService({
     const elapsedMs = active.stoppedElapsedMs ?? elapsed(active);
     active.nextSequence = chunk.sequence + 1;
     active.nextOffsetMs = chunk.startOffsetMs + chunk.durationMs;
+    if (confirmBeforeWrite) {
+      active.held.push({ chunk, elapsedMs, completedAt: monotonicNow() });
+      return;
+    }
+    write(active, chunk, elapsedMs);
+  }
+
+  /** Writes the waiting chunks completed by `through`, in sequence order. */
+  function release(active: ActiveSession, through: number): void {
+    while (active.held.length && active.held[0]!.completedAt <= through) {
+      const { chunk, elapsedMs } = active.held.shift()!;
+      write(active, chunk, elapsedMs);
+    }
+  }
+
+  /**
+   * The last media offset (ms) that is verifiably before the server's meeting
+   * end, on the timeline the API checks: the session start plus the offset.
+   * With a server clock sample the end is also mapped onto the monotonic
+   * timeline and the current bound is subtracted. Without one, the start's
+   * own bound is subtracted (ADR 010). Null when the session has no audio.
+   */
+  function endCut(active: ActiveSession, endedAtMs: number) {
+    const { startedAt, clockUncertaintyMs, firstSampleAt } = active;
+    if (
+      startedAt === null ||
+      clockUncertaintyMs === null ||
+      firstSampleAt === null ||
+      !Number.isFinite(endedAtMs)
+    )
+      return null;
+    // The API refuses a chunk whose nominal end passes the meeting end.
+    const nominal = endedAtMs - Date.parse(startedAt);
+    if (!Number.isFinite(nominal)) return null;
+    const time = monotonicNow();
+    const estimate = clock?.estimate(time);
+    const cutMs = estimate
+      ? Math.min(
+          nominal,
+          time -
+            (estimate.serverTimeMs - endedAtMs) -
+            firstSampleAt -
+            (estimate.uncertaintyMs + deliveryLatencyMs / 2),
+        )
+      : nominal - clockUncertaintyMs;
+    const offsetMs = Math.floor(cutMs);
+    return {
+      offsetMs,
+      basis: estimate ? ('measured' as const) : ('nominal' as const),
+      marginMs: Math.max(0, Math.ceil(nominal - offsetMs)),
+    };
+  }
+
+  /**
+   * Cuts the waiting chunks at `cutMs`. A chunk that starts at or after it is
+   * dropped; one that crosses it keeps only its earlier samples, on the
+   * millisecond grid the API's duration rule needs. Chunks are in sequence
+   * order, so only trailing sequences are dropped and none is skipped.
+   */
+  function cutHeld(active: ActiveSession, cutMs: number) {
+    let trimmed = 0;
+    let dropped = 0;
+    let removedSamples = 0;
+    const kept: HeldChunk[] = [];
+    for (const held of active.held) {
+      const { chunk } = held;
+      if (chunk.startOffsetMs + chunk.durationMs <= cutMs) {
+        kept.push(held);
+        continue;
+      }
+      const keepMs = Math.max(0, cutMs - chunk.startOffsetMs);
+      const keepSamples = Math.min(
+        chunk.samples.length,
+        keepMs * samplesPerMillisecond,
+      );
+      removedSamples += chunk.samples.length - keepSamples;
+      if (keepSamples === 0) {
+        dropped += 1;
+        continue;
+      }
+      trimmed += 1;
+      kept.push({
+        ...held,
+        chunk: {
+          ...chunk,
+          durationMs: keepMs,
+          samples: chunk.samples.slice(0, keepSamples),
+        },
+      });
+    }
+    active.held = kept;
+    active.capturedSamples = Math.max(
+      0,
+      active.capturedSamples - removedSamples,
+    );
+    return {
+      trimmed,
+      dropped,
+      removedMs: Math.ceil(removedSamples / samplesPerMillisecond),
+    };
+  }
+
+  function write(
+    active: ActiveSession,
+    chunk: PcmChunk,
+    elapsedMs: number,
+  ): void {
     active.writes = active.writes
       .then(async () => {
         if (active.error) return;
@@ -359,6 +530,10 @@ export function createRecorderService({
           bytes,
         );
         active.chunksSaved += 1;
+        active.lastWritten = {
+          sequence: chunk.sequence,
+          durationMs: chunk.durationMs,
+        };
         const event: SavedRecordingChunk = {
           sessionId: active.id,
           sequence: chunk.sequence,
@@ -596,7 +771,9 @@ export function createRecorderService({
   async function finish(
     active: ActiveSession,
     reason: RecorderStopReason,
+    meetingEnd?: MeetingEndSource,
   ): Promise<RecorderSnapshot> {
+    const stopRequestedAt = monotonicNow();
     status = 'stopping';
     stoppingReason = reason;
     active.stoppedElapsedMs = elapsed(active);
@@ -612,16 +789,42 @@ export function createRecorderService({
     onPolicyChanged?.(policySnapshot);
     emit();
     sealSegment(active);
+    const waitingChunks = active.held.length;
+    // Capture has stopped. Audio still waiting for confirmation is kept only
+    // up to the meeting end, when the server has one (FIX-03).
+    let resolution: CaptureEndReport['meetingEnd'] = 'not_checked';
+    let cut: ReturnType<typeof endCut> = null;
+    let cutResult = { trimmed: 0, dropped: 0, removedMs: 0 };
+    const resolveStarted = monotonicNow();
+    if (meetingEnd && active.firstSampleAt !== null) {
+      const resolved = await meetingEnd().catch((): MeetingEndResolution => ({
+        kind: 'unknown',
+      }));
+      resolution = resolved.kind;
+      if (resolved.kind === 'ended') {
+        cut = endCut(active, Date.parse(resolved.endedAt));
+        if (cut) cutResult = cutHeld(active, cut.offsetMs);
+        else resolution = 'unknown';
+      }
+    }
+    const resolveMs = Math.round(monotonicNow() - resolveStarted);
+    // Anything left is written as captured. When the end is unknown the API
+    // still refuses audio after it, and coverage stays incomplete.
+    release(active, Number.POSITIVE_INFINITY);
     await Promise.all([active.writes, policyStopped]);
     let finalReason = active.error ? ('storage-failed' as const) : reason;
     // The end is on the same clock as the start, so the manifest can measure
-    // a trailing pause from it even when the laptop's clock is wrong.
+    // a trailing pause from it even when the laptop's clock is wrong. After a
+    // cut at the meeting end, the session ends there too.
     const endTime = active.openedAt + active.stoppedElapsedMs;
     const endedAt =
       active.startedAt !== null && active.firstSampleAt !== null
         ? new Date(
             Date.parse(active.startedAt) +
-              Math.round(endTime - active.firstSampleAt),
+              Math.min(
+                Math.round(endTime - active.firstSampleAt),
+                cut ? Math.max(0, cut.offsetMs) : Number.POSITIVE_INFINITY,
+              ),
           ).toISOString()
         : wallTime(active, endTime);
     try {
@@ -646,6 +849,24 @@ export function createRecorderService({
     session = null;
     stoppingReason = null;
     status = 'idle';
+    try {
+      onCaptureEnded?.({
+        stopReason: finalReason,
+        meetingEnd: resolution,
+        cutBasis: cut?.basis ?? null,
+        cutMarginMs: cut?.marginMs ?? null,
+        waitingChunks,
+        trimmedChunks: cutResult.trimmed,
+        droppedChunks: cutResult.dropped,
+        removedMs: cutResult.removedMs,
+        finalSequence: active.lastWritten?.sequence ?? null,
+        finalDurationMs: active.lastWritten?.durationMs ?? null,
+        resolveMs,
+        stopLatencyMs: Math.round(monotonicNow() - stopRequestedAt),
+      });
+    } catch {
+      // A failed log write must not affect the stop.
+    }
     emit();
     return snapshot();
   }
@@ -743,6 +964,8 @@ export function createRecorderService({
       lastClockOffsetMs: Number.NEGATIVE_INFINITY,
       unsubscribeClock: () => undefined,
       chunksSaved: 0,
+      held: [],
+      lastWritten: null,
       writes: Promise.resolve(),
       error: null,
     };
@@ -783,6 +1006,7 @@ export function createRecorderService({
     reason: RecorderStopReason,
     sessionId?: string,
     captureGeneration?: number,
+    meetingEnd?: MeetingEndSource,
   ): Promise<RecorderSnapshot> {
     if (status === 'starting') {
       if (sessionId !== undefined) return snapshot();
@@ -799,7 +1023,7 @@ export function createRecorderService({
     )
       return snapshot();
     if (stopping || status === 'stopping') return stopping ?? snapshot();
-    stopping = finish(active, reason).finally(() => {
+    stopping = finish(active, reason, meetingEnd).finally(() => {
       stopping = null;
     });
     return stopping;
@@ -874,6 +1098,17 @@ export function createRecorderService({
         applyPolicy(active, policy);
         if (policy.decision.state === 'recording') emit();
       };
+    },
+    confirmCapture(identity, checkBeganAt) {
+      const active = session;
+      if (
+        !active ||
+        active.identity !== identity ||
+        status === 'stopping' ||
+        status === 'starting'
+      )
+        return;
+      release(active, checkBeganAt);
     },
     clockPending(localSessionId) {
       const active = session;

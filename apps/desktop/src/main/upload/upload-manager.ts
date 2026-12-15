@@ -82,8 +82,17 @@ export interface UploadLogEvent {
   apiSequence?: number;
   httpStatus?: number;
   reason?: UploadReason;
+  /** The API's error code, when it is a plain code label (FIX-03). */
+  code?: string;
   attempts?: number;
   delayMs?: number;
+}
+
+/** Only fixed lowercase code labels reach the log, never server text. */
+function safeErrorCode(code: unknown): { code?: string } {
+  return typeof code === 'string' && /^[a-z][a-z0-9_]{0,63}$/u.test(code)
+    ? { code }
+    : {};
 }
 
 export interface UploadManagerOptions {
@@ -1060,12 +1069,21 @@ export function createUploadManager(
       return 'transient';
     }
     const code = response.error?.code;
+    const logged = safeErrorCode(code);
     if (
       response.status === 422 &&
       code === 'invalid_recording_timing' &&
       head.attempts + 1 < timingAttempts
     ) {
-      failTransient(state, head, 'server_busy', false, null, response.status);
+      failTransient(
+        state,
+        head,
+        'server_busy',
+        false,
+        null,
+        response.status,
+        logged,
+      );
       return 'transient';
     }
     const result =
@@ -1081,6 +1099,7 @@ export function createUploadManager(
           false,
           parseRetryAfter(response.retryAfter, now()),
           response.status,
+          logged,
         );
         return 'transient';
       case 'sign-in':
@@ -1096,6 +1115,7 @@ export function createUploadManager(
           event: 'session_blocked',
           reason: result.reason,
           httpStatus: response.status,
+          ...logged,
         });
         emit(state);
         return 'session';
@@ -1115,6 +1135,7 @@ export function createUploadManager(
           apiSequence: head.apiSequence,
           httpStatus: response.status,
           reason: result.reason,
+          ...logged,
         });
         emit(state);
         return 'chunk';
@@ -1130,6 +1151,7 @@ export function createUploadManager(
     offline: boolean,
     retryAfterMs: number | null,
     httpStatus?: number,
+    logged: { code?: string } = {},
   ) {
     const journal = journalRef;
     if (!journal) return;
@@ -1147,6 +1169,7 @@ export function createUploadManager(
       attempts: failures,
       delayMs: delay,
       ...(httpStatus ? { httpStatus } : {}),
+      ...logged,
     });
     emit(state);
   }

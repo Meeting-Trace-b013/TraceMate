@@ -72,7 +72,9 @@ import { readChunkDurationMs } from './recorder/config';
 import {
   authorizationCheckIntervalMs,
   createRecordingAuthorization,
+  type AuthorizationLoss,
 } from './recorder/consent-gate';
+import { meetingEndSource } from './recorder/meeting-end';
 import {
   createRecorderHandlers,
   createRendererBroadcaster,
@@ -81,6 +83,7 @@ import {
 import { createRecordingLibraryHandlers } from './recorder/recording-library-ipc';
 import {
   createRecorderService,
+  type CaptureEndReport,
   type RecorderService,
 } from './recorder/recorder-service';
 import { createRecordingStore } from './recorder/recording-store';
@@ -202,6 +205,24 @@ function logClockSync(event: ClockLogEvent): void {
   }
 }
 
+/**
+ * Meeting-end logs (FIX-03) carry fixed labels, counts, sequence numbers and
+ * rounded timings only: no identifiers, origins, tokens, audio or server text.
+ */
+function logRecordingEnd(
+  event:
+    | ({ event: 'capture_ended' } & CaptureEndReport)
+    | {
+        event: 'meeting_end_observed';
+        source: 'poll' | 'own_end';
+        /** Server time now minus the server's meeting end, when measurable. */
+        observationLatencyMs: number | null;
+        clockUncertaintyMs: number | null;
+      },
+): void {
+  console.info('[recording-end]', JSON.stringify(event));
+}
+
 /** Live status logs carry outcome classes and status codes only. */
 function logLiveStatus(event: LiveStatusLogEvent): void {
   if (event.event === 'failed') {
@@ -283,14 +304,43 @@ async function launch(): Promise<void> {
     () => BrowserWindow.getAllWindows().map((window) => window.webContents),
     rendererUrl,
   );
+  // Set while this desktop ends its own meeting, for the log's source only.
+  let endingOwnMeeting = false;
+  function observeMeetingEnd(loss: AuthorizationLoss): void {
+    if (loss.reason !== 'meeting_ended') return;
+    const endedAt = loss.meetingEndedAt ? Date.parse(loss.meetingEndedAt) : NaN;
+    const estimate = clockSync.estimate(performance.now());
+    logRecordingEnd({
+      event: 'meeting_end_observed',
+      source: endingOwnMeeting ? 'own_end' : 'poll',
+      observationLatencyMs:
+        estimate && Number.isFinite(endedAt)
+          ? Math.round(estimate.serverTimeMs - endedAt)
+          : null,
+      clockUncertaintyMs: estimate ? Math.ceil(estimate.uncertaintyMs) : null,
+    });
+  }
   const authorization = createRecordingAuthorization(
     signedInAccounts,
     apiOrigin?.origin ?? null,
-    (message) => {
+    (message, loss) => {
       broadcast(microphoneAuthorizationLostChannel, message);
       presence.stop();
+      observeMeetingEnd(loss);
       clockSync.deactivate();
-      void recorder.stop('authorization-lost');
+      // Capture stops now. Audio still waiting for confirmation is cut at
+      // the meeting end when the server has one (FIX-03).
+      void recorder.stop(
+        'authorization-lost',
+        undefined,
+        undefined,
+        meetingEndSource(loss, (meetingId, timeoutMs, signal) =>
+          signedInAccounts.getOwnAttendance(meetingId, undefined, {
+            timeoutMs,
+            signal,
+          }),
+        ),
+      );
     },
     undefined,
     (event) => {
@@ -307,6 +357,8 @@ async function launch(): Promise<void> {
     {
       suspend: (identity) => recorder.suspendAuthorization(identity),
       prepareRetry: (identity) => recorder.prepareAuthorizationRetry(identity),
+      confirmed: (identity, checkBeganAt) =>
+        recorder.confirmCapture(identity, checkBeganAt),
     },
   );
   const store = createRecordingStore({
@@ -410,6 +462,11 @@ async function launch(): Promise<void> {
       rendererUrl,
     ),
     clock: clockSync,
+    // A chunk is written once a check that began after it still finds the
+    // meeting live, so audio after the end never reaches a chunk (FIX-03).
+    confirmBeforeWrite: true,
+    onCaptureEnded: (report) =>
+      logRecordingEnd({ event: 'capture_ended', ...report }),
   });
 
   // The upload queue (Task 3.6, ADR 027). It reads saved chunks from the
@@ -435,11 +492,13 @@ async function launch(): Promise<void> {
       if (
         event.event === 'uploaded' ||
         event.event === 'replayed' ||
-        event.event === 'session_opened' ||
-        event.event === 'sealed'
+        event.event === 'session_opened'
       ) {
         if (process.env.TRACEMATE_UPLOAD_DIAGNOSTICS === '1')
           console.info('[upload]', JSON.stringify(event));
+      } else if (event.event === 'sealed') {
+        // Once per session: the sealed count and gaps (FIX-03).
+        console.info('[upload]', JSON.stringify(event));
       } else {
         console.warn('[upload]', JSON.stringify(event));
       }
@@ -552,6 +611,26 @@ async function launch(): Promise<void> {
       },
       ...createAccountHandlers({
         ...signedInAccounts,
+        async transitionMeeting(meetingId, status) {
+          const result = await signedInAccounts.transitionMeeting(
+            meetingId,
+            status,
+          );
+          // The leader's own recorder stops at once with the server's end,
+          // instead of at its next poll (FIX-03).
+          if (result.ok && result.value.status === 'ended') {
+            const { endedAt } = result.value;
+            if (endedAt) {
+              endingOwnMeeting = true;
+              try {
+                authorization.meetingEnded(meetingId, endedAt);
+              } finally {
+                endingOwnMeeting = false;
+              }
+            }
+          }
+          return result;
+        },
         async signIn(input) {
           // Uploads stop before the old session is revoked, and the queue is
           // rebuilt for whoever is signed in afterwards.

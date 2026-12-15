@@ -127,6 +127,7 @@ describe('microphone authorization', () => {
       if (scenario === 'network')
         expect(onLost).toHaveBeenCalledWith(
           expect.stringContaining('could not reach the server'),
+          expect.anything(),
         );
       const reasons = {
         network: 'transport_failure',
@@ -134,6 +135,13 @@ describe('microphone authorization', () => {
         withdrawal: 'consent_withdrawn',
         account: 'authentication_changed',
       };
+      // The recorder learns why the lease ended. Only a meeting end can cut
+      // audio, and this server sent no end time (FIX-03).
+      expect(onLost).toHaveBeenCalledWith(expect.any(String), {
+        reason: reasons[scenario],
+        scope,
+        meetingEndedAt: null,
+      });
       expect(diagnostic).toHaveBeenLastCalledWith(
         expect.objectContaining({ event: 'lost', reason: reasons[scenario] }),
       );
@@ -165,6 +173,7 @@ describe('microphone authorization', () => {
     expect((await check).ok).toBe(false);
     expect(onLost).toHaveBeenCalledWith(
       expect.stringContaining('check expired'),
+      { reason: 'lease_expired', scope, meetingEndedAt: null },
     );
     const reopening = authorization.enable(scope);
     expect(authorization.disable(scope)).toBe(true);
@@ -390,5 +399,106 @@ describe('conferencing app for the mute checks (Task 2.15)', () => {
 
     authorization.disable(scope);
     expect(authorization.conferenceApp(participantId)).toBeNull();
+  });
+
+  describe('meeting end (FIX-03)', () => {
+    const endedAt = '2026-12-15T13:05:24.503Z';
+
+    it('passes the server meeting end to the recorder with the loss', async () => {
+      vi.useFakeTimers({ now: 0 });
+      const { authorization, getOwnAttendance, onLost } = setup(Date.now);
+      await authorization.enable(scope);
+      getOwnAttendance.mockResolvedValue({
+        ok: true,
+        value: {
+          meetingStatus: 'ended',
+          meetingEndedAt: endedAt,
+          participant: participant({ consentState: 'granted' }),
+        },
+      });
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(onLost).toHaveBeenCalledOnce();
+      expect(onLost).toHaveBeenCalledWith(expect.any(String), {
+        reason: 'meeting_ended',
+        scope,
+        meetingEndedAt: endedAt,
+      });
+      // A repeated end changes nothing: the lease is already gone.
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(authorization.meetingEnded(meetingId, endedAt)).toBe(false);
+      expect(onLost).toHaveBeenCalledOnce();
+    });
+
+    it('confirms captured audio only after a full successful check', async () => {
+      let time = 0;
+      const account = authSession();
+      const getOwnAttendance = vi
+        .fn<() => Promise<DesktopResult<OwnAttendance>>>()
+        .mockResolvedValue(granted);
+      const confirmed = vi.fn();
+      const authorization = createRecordingAuthorization(
+        {
+          getRecordingAccount: async () => ({
+            userId: account.user.id,
+            isCurrent: () => true,
+            isExpired: () => false,
+          }),
+          getOwnAttendance,
+        },
+        apiOrigin,
+        vi.fn(),
+        () => time,
+        undefined,
+        {
+          suspend: () => true,
+          prepareRetry: () => () => undefined,
+          confirmed,
+        },
+      );
+      await authorization.enable(scope);
+      const identity = authorization.currentIdentity(participantId);
+      expect(confirmed).toHaveBeenLastCalledWith(identity, 0);
+      time = 700;
+      // The check began at 700 ms; its answer arrives later.
+      const pending = deferred<DesktopResult<OwnAttendance>>();
+      getOwnAttendance.mockReturnValueOnce(pending.promise);
+      const check = authorization.refresh(participantId, 'resume');
+      time = 900;
+      pending.resolve(granted);
+      await check;
+      expect(confirmed).toHaveBeenLastCalledWith(identity, 700);
+      // A refused check confirms nothing.
+      confirmed.mockClear();
+      getOwnAttendance.mockResolvedValueOnce({
+        ok: true,
+        value: {
+          meetingStatus: 'in_progress',
+          participant: participant({ consentState: 'withdrawn' }),
+        },
+      });
+      await authorization.refresh(participantId);
+      expect(confirmed).not.toHaveBeenCalled();
+    });
+
+    it('ends the lease at once when this desktop ends its own meeting', async () => {
+      const { authorization, onLost } = setup();
+      await authorization.enable(scope);
+      expect(
+        authorization.meetingEnded(
+          '99999999-9999-4999-8999-999999999999',
+          endedAt,
+        ),
+      ).toBe(false);
+      expect(authorization.valid()).toBe(true);
+      expect(authorization.meetingEnded(meetingId.toUpperCase(), endedAt)).toBe(
+        true,
+      );
+      expect(authorization.valid()).toBe(false);
+      expect(onLost).toHaveBeenCalledWith(expect.any(String), {
+        reason: 'meeting_ended',
+        scope,
+        meetingEndedAt: endedAt,
+      });
+    });
   });
 });
