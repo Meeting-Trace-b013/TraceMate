@@ -3641,6 +3641,58 @@ The worker transcript read, item publishing, the items seal, duplicate-task link
 
 **Deferred.** Hosted CI (**TraceMate CI**), when the Actions quota returns, under the [temporary policy](development/GIT_WORKFLOW.md#temporary-local-verification-while-hosted-ci-is-unavailable). A real-meeting run waits for Task 3.11, and the 0.8 threshold is measured on real meetings in Task 4.23.
 
+## Remote stop at meeting end (FIX-03)
+
+[ADR 024](decisions/024-recording-lifecycle.md#meeting-end-and-the-final-chunk-fix-03) records the design. Status: **Implemented, not Verified on two physical devices.** The scripted real-API measurement below ran on macOS only.
+
+### Root cause evidence (2026-12-15 cross-network run)
+
+The staging API log and database were read only, and nothing was changed. Meeting `a4a0d667` ended at 13:05:24.504 (server time). The leader's last chunk ended 60 ms before that. The remote's poll at 24.499 still found the meeting live. Its next poll, at 25.537, reported the end, 1.03 s late. The remote's sequence 3 began at 13:05:18.185 with a 10 s chunk duration, so it ended after the meeting end. The API answered `422` five times, the queue's `timingAttempts` limit for `invalid_recording_timing`, and the queue then gave up on the chunk. The manifest sealed 4 chunks with sequence 3 missing. Meeting `a388e7fb` (12:47) shows the same pattern for sequence 12. The final chunk was rejected, not delayed or lost before upload. The desktop logged the refusals as `server_busy`, so the upload log now also carries the API's code label.
+
+### Automated checks
+
+| File                                                                                             | Covers                                                                                                                                                                                                                                                 |
+| ------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| [recorder-meeting-end.test.ts](../apps/desktop/tests/recorder-meeting-end.test.ts)               | A chunk is written only after a check that began after it. Cuts at an end seen 500 ms, 1 s or 2 s late in mid-chunk, at a chunk boundary, inside the bound and without a clock sample. Unknown or live ends, withdrawal, repeated ends, journaled end. |
+| [recorder-meeting-end-source.test.ts](../apps/desktop/tests/recorder-meeting-end-source.test.ts) | Which losses count as a meeting end, the extra check after a network failure with one retry, and older servers without the field.                                                                                                                      |
+| [upload-meeting-end.test.ts](../apps/desktop/tests/upload-meeting-end.test.ts)                   | The real recorder, journal and queue against a fake API that applies the end rule. It replays the field failure, has no missing sequence for ends seen 500 ms, 1 s or 2 s late or at a boundary, and covers a failed and a replayed final upload.      |
+| [recording-authorization.test.ts](../apps/desktop/tests/recording-authorization.test.ts)         | The loss carries the reason and the end. Only a full successful check confirms audio. The leader's own End ends the lease at once.                                                                                                                     |
+| [meetings.integration.ts](../apps/api/tests/meetings.integration.ts)                             | `meetingEndedAt` is null while the meeting is live and equals the meeting's `endedAt` after it ends (PostgreSQL).                                                                                                                                      |
+
+### Real-API measurement (macOS, 2026-12-15)
+
+This is not a physical two-device run. A disposable stack built from this branch (`scripts/acceptance/server.mjs`) ran on macOS 26.7.3 (arm64) with Docker 29.6.1 and Node 24.21. Two in-process desktops, the leader and the remote, used the real account service, HTTP transport, clock sync, authorization lease, recorder, SQLite journal and upload queue, wired as `index.ts` wires them. Audio was synthetic and fed in real time, with 10 s chunks. The leader ended the meeting about 25 s in (mid-chunk). The remote learned of the end from its own poll, with the first response that reported the end delayed or dropped where shown. The script and results stay outside Git. Coverage comes from the API's `recording-coverage`.
+
+| Remote                      | End seen after (ms) | How                                     | Stop (ms) | Cut (ms)   | Remote chunks | Refusals | Coverage (leader, remote) |
+| --------------------------- | ------------------- | --------------------------------------- | --------- | ---------- | ------------- | -------- | ------------------------- |
+| Before the fix              | 992                 | poll                                    | 29        | 0          | 2 of 3        | 5        | complete, **incomplete**  |
+| Fixed                       | 10 and 986          | poll (two runs)                         | 32, 28    | 0, 689     | 3 of 3        | 0        | complete, complete        |
+| Fixed, end response +500 ms | 995 and 1,494       | poll (two runs)                         | 32, 24    | 794, 1,192 | 3 of 3        | 0        | complete, complete        |
+| Fixed, end response +1 s    | 1,018 and 1,998     | poll (two runs)                         | 29, 32    | 799, 1,699 | 3 of 3        | 0        | complete, complete        |
+| Fixed, end response +2 s    | lease expired       | the extra check (8 ms)                  | 35        | 1,201      | 3 of 3        | 0        | complete, complete        |
+| Fixed, two reads dropped    | transport failure   | the extra check, after its 200 ms retry | 236       | 0          | 3 of 3        | 0        | complete, complete        |
+
+"End seen after" is the remote's server-clock estimate minus `meetingEndedAt`. In the first run of each delayed trial, the harness's own attendance read absorbed the injected delay, so that run measured the plain poll. The second run measured the delay. "Stop" runs from the lost lease to the closed session. "Cut" is the audio removed: the post-end part plus the 55 to 57 ms clock margin. The leader's own End was observed within 1 to 5 ms and stopped within 25 to 52 ms, with nothing cut. Without injection, the remote's observation delay is one poll at most (10 to 1,018 ms here, 1.03 s in the field run).
+
+### Manual acceptance on macOS and Windows
+
+Prepare as in the [two-laptop run sheet](development/TWO_LAPTOP_ACCEPTANCE.md): use the same commit on both laptops, a disposable server, the relay, and `TRACEMATE_RECORDER_CHUNK_MS=10000`. The macOS owner leads. The Windows member is the remote. Save each laptop's terminal output, which holds the main-process log, to a private file.
+
+1. Both join, grant consent and start recording. Speak continuously.
+2. When the remote's recorded time is about 25 s (mid-chunk), the leader selects **End meeting**.
+3. From the remote's log, record `[recording-end]` `meeting_end_observed.observationLatencyMs`, `capture_ended.stopLatencyMs`, `removedMs`, `trimmedChunks`, `droppedChunks` and `finalSequence`, and the `[upload]` `sealed` count. There must be no `code` of `invalid_recording_timing`.
+4. The leader opens **Finalize**. Both participants show **Complete** with N of N chunks. Record both counts.
+5. Repeat with the end near a 10 s boundary (about 30 s), and with the remote's network turned off just before the end and turned back on after 10 s. With the network off, the result is either a cut (the extra check reached the server) or **Incomplete** with refusals. Audio after the end is never accepted.
+6. Withdraw on the remote while recording. `capture_ended.meetingEnd` is `not_checked`, nothing is cut, and the session is quarantined as before.
+
+Pass when, at every end, all saved pre-end chunks upload, no chunk ends after the meeting end, and coverage matches the counts.
+
+#### Deferred verification
+
+- The manual acceptance above on a macOS leader and a Windows remote over LAN and Tailscale, when both laptops are available. The physical observation and stop latencies are still unmeasured.
+- The platform-sensitive desktop checks on Windows (`npm test`, `npm run build`, `npm run test:package -w @tracemate/desktop`, the acceptance runner's Electron UI check), when a Windows machine is available.
+- Hosted CI (TraceMate CI), when the Actions quota returns.
+
 ## Smart Mute platform verification
 
 Use the [ADR 002 coverage matrix](decisions/002-mute-observations.md#required-platform-coverage) as the per-combination tracker. Run Zoom Desktop, Microsoft Teams Desktop and Discord Desktop on Windows and macOS. Run Google Meet, Microsoft Teams Web, Zoom Web and Discord Web on Chrome and Edge on each OS. The four Google Meet cells are **Implemented** since [Task 2.15](#browser-extension-task-215). The other 18 combinations are **Planned**.
