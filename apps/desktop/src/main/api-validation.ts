@@ -76,6 +76,16 @@ function isNullableTimestamp(value: unknown): value is string | null {
   return value === null || isTimestamp(value);
 }
 
+/**
+ * The meeting end on an attendance read. Absent from servers older than
+ * FIX-03, which a reader treats as an unknown end.
+ */
+export function isOptionalMeetingEnd(
+  value: unknown,
+): value is string | null | undefined {
+  return value === undefined || isNullableTimestamp(value);
+}
+
 function isOneOf<T extends string>(
   values: readonly T[],
   value: unknown,

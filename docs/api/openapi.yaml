@@ -2617,6 +2617,14 @@ components:
         meetingStatus:
           type: string
           enum: [scheduled, in_progress, ended]
+        meetingEndedAt:
+          description: >-
+            The authoritative meeting end, null until the meeting has ended.
+            Sent by every server since FIX-03; clients treat absence as an
+            unknown end.
+          oneOf:
+            - '$ref': '#/components/schemas/UtcTimestamp'
+            - type: 'null'
         participant:
           oneOf:
             - '$ref': '#/components/schemas/MeetingParticipant'

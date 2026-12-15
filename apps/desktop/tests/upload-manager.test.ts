@@ -216,6 +216,9 @@ describe('upload manager', () => {
         'apiSequence',
         'httpStatus',
         'reason',
+        // The API's code label, which tells a timing refusal from a busy
+        // server in the field (FIX-03).
+        'code',
         'attempts',
         'delayMs',
       ]);
@@ -223,10 +226,27 @@ describe('upload manager', () => {
         for (const key of Object.keys(event))
           expect(allowed.has(key)).toBe(true);
       }
+      expect(h.logs).toContainEqual(
+        expect.objectContaining({
+          event: 'retry',
+          httpStatus: 503,
+          code: 'audio_storage_unavailable',
+        }),
+      );
       const text = JSON.stringify(h.logs);
       expect(text).not.toContain(token);
       expect(text).not.toContain('recordings');
       expect(text).not.toContain('server says');
+    });
+
+    it('leaves out an error code that is not a plain code label', async () => {
+      h.api.scriptWhen(isPut, err(503, 'Server says: disk /var/audio full'));
+      await start(1);
+      await drainAll(2);
+      const retries = h.logs.filter((event) => event.event === 'retry');
+      expect(retries.length).toBeGreaterThan(0);
+      for (const event of retries) expect(event).not.toHaveProperty('code');
+      expect(JSON.stringify(h.logs)).not.toContain('/var/audio');
     });
   });
 

@@ -34,6 +34,7 @@ import {
   isMeetingParticipant,
   isMeetingRecordingCoverage,
   isMeetingSummaryFor,
+  isOptionalMeetingEnd,
   isProcessingJob,
   isProject,
   isProjectAiSettings,
@@ -481,11 +482,13 @@ export function createAccountService({
       },
       (value): value is OwnAttendance => {
         if (!value || typeof value !== 'object') return false;
-        const { meetingStatus, participant } = value as Partial<OwnAttendance>;
+        const { meetingStatus, meetingEndedAt, participant } =
+          value as Partial<OwnAttendance>;
         return (
           (meetingStatus === 'scheduled' ||
             meetingStatus === 'in_progress' ||
             meetingStatus === 'ended') &&
+          isOptionalMeetingEnd(meetingEndedAt) &&
           (participant === null ||
             (isMeetingParticipant(participant) &&
               participant.meetingId === meetingId.toLowerCase()))

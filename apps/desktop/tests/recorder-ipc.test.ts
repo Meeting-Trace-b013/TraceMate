@@ -42,6 +42,7 @@ function fakeRecorder() {
   const recorder: RecorderService = {
     checkCaptureGap: vi.fn(),
     clockPending: vi.fn(() => null),
+    confirmCapture: vi.fn(),
     policySnapshot: vi.fn(),
     applyIntent: vi.fn(),
     applyOverride: vi.fn(),

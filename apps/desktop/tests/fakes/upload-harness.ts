@@ -95,6 +95,13 @@ export class FakeApi {
     [];
   /** Commit the request on the server, then lose the response. */
   loseResponses = 0;
+  /**
+   * The authoritative meeting end. When set, a chunk whose nominal end
+   * (session start + offset + duration) passes it is refused with 422
+   * `invalid_recording_timing`, as the API's intake does (ADR 018).
+   */
+  meetingEndedAtMs: number | null = null;
+  private sessionStarts = new Map<string, number>();
 
   script(...responses: Scripted[]) {
     this.queue.push(...responses);
@@ -156,6 +163,10 @@ export class FakeApi {
       }
       const id = randomUUID();
       this.sessions.set(id, { id, participantId: participant });
+      this.sessionStarts.set(
+        id,
+        Date.parse(String((request.body as { startedAt?: unknown }).startedAt)),
+      );
       this.byKey.set(key, id);
       return ok(this.sessionBody(id, request), 201);
     }
@@ -182,6 +193,13 @@ export class FakeApi {
       const sealed = this.manifests.get(sessionId);
       if (sealed && Number(sequence) >= JSON.parse(sealed).expectedChunkCount)
         return apiError(409, 'outside_recording_manifest');
+      const sessionStart = this.sessionStarts.get(sessionId);
+      if (
+        this.meetingEndedAtMs !== null &&
+        sessionStart !== undefined &&
+        sessionStart + startOffsetMs + durationMs > this.meetingEndedAtMs
+      )
+        return apiError(422, 'invalid_recording_timing');
       const existing = this.chunks.get(key);
       if (existing) {
         if (

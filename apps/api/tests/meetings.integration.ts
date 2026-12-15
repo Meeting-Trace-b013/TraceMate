@@ -200,7 +200,11 @@ describe('meeting and consent HTTP API', () => {
     const own = path + '/participants/me';
     expect(await request('GET', own, member.token)).toMatchObject({
       status: 200,
-      body: { meetingStatus: 'scheduled', participant: null },
+      body: {
+        meetingStatus: 'scheduled',
+        meetingEndedAt: null,
+        participant: null,
+      },
       cache: 'no-store',
     });
     expect((await request('GET', own, outsider.token)).status).toBe(404);
@@ -211,6 +215,7 @@ describe('meeting and consent HTTP API', () => {
     expect((await attend(path, owner.token)).status).toBe(201);
     expect((await request('GET', own, member.token)).body).toEqual({
       meetingStatus: 'in_progress',
+      meetingEndedAt: null,
       participant: null,
     });
     const joined = await attend(path, member.token);
@@ -233,7 +238,13 @@ describe('meeting and consent HTTP API', () => {
     expect((await request('GET', own, member.token)).body).toMatchObject({
       participant: { id: joined.body.id, consentState: 'granted' },
     });
-    expect((await transition(path, owner.token, 'ended')).status).toBe(200);
+    const ended = await transition(path, owner.token, 'ended');
+    expect(ended.status).toBe(200);
+    // The recorder trims its final chunk to this authoritative end (FIX-03).
+    expect((await request('GET', own, member.token)).body).toMatchObject({
+      meetingStatus: 'ended',
+      meetingEndedAt: ended.body.endedAt,
+    });
     expect(
       (
         await consent(

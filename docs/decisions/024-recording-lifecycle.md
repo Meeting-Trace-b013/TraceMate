@@ -52,6 +52,22 @@ The Electron main log uses `[recording-authorization]` followed by structured fi
 
 The desktop-only `authorization_unavailable` reason is stored by SQLite v3. The upgrade copies every existing event in the same transaction, with original session IDs and sequences. Cloudflare, pooling, API contracts, and chunk wire formats use their existing settings. [Verification cases](../TEST_STRATEGY.md#transient-recovery-acceptance)
 
+### Meeting end and the final chunk (FIX-03)
+
+**Status** Implemented for FIX-03 on 2026-12-15, not Verified on two physical devices. [FR-010](../requirements/SRS.md#fr-010), [FR-011](../requirements/SRS.md#fr-011), [FR-022](../requirements/SRS.md#fr-022) and [FR-026](../requirements/SRS.md#fr-026) apply. [Evidence](../TEST_STRATEGY.md#remote-stop-at-meeting-end-fix-03)
+
+**Problem.** A remote desktop learns of the end from its 1 s attendance poll, so it records up to a poll past the server's `ended_at`. Its last chunk then ends after the meeting end. The API refuses that whole chunk with `422 invalid_recording_timing` ([ADR 018](018-audio-chunk-intake.md)), and the upload queue gives up after its five timing attempts ([ADR 027](027-upload-queue.md)). The chunk's pre-end audio is lost, and the participant's coverage is incomplete. The 2026-12-15 cross-network run measured this: the remote saw the end 1.03 s late and lost sequence 3 of 4.
+
+**Decision.** The API rule is unchanged. The desktop stops producing chunks that cross the end:
+
+1. The own-attendance read carries `meetingEndedAt`, so the poll that reports the end also reports its time ([contract notes](../api/CONTRACT_NOTES.md#meetings-and-consent)). The leader's own End uses the time from its `PATCH` response and stops its recorder at once.
+2. A completed chunk stays in memory until an authorization check that began after its last sample finds the meeting live and consent granted. Main then writes it. This is normally about one poll, and never longer than the lease.
+3. At a known end, the waiting chunks and the partial chunk are cut at the end minus the clock bound. The cut uses the current server-clock estimate when there is one, and otherwise the session start's own bound ([ADR 010](010-clock-alignment.md)). A waiting chunk that starts after the cut is dropped. Sequences stay contiguous, and the journaled session ends at the cut.
+4. If a loss says nothing about the meeting (a timeout, a transport or HTTP failure, an expired lease), main asks once more and retries once after 200 ms. If the end is still unknown, the audio is written as captured. The API still refuses any part that falls after an end it has, so coverage stays incomplete rather than wrong.
+5. Withdrawal, a decline, a sign-in loss and an identity change are never treated as a meeting end. Nothing is cut, and the hold and quarantine paths are unchanged.
+
+**Trade-offs.** A crash loses the waiting audio as well as the partial chunk, at most about one more poll interval. About one clock bound (typically 50 to 70 ms) of pre-end audio is cut, so nothing after the end can be admitted. Polling is kept rather than a push channel: the measured observation delay is one poll plus the round trip, and the cut makes that delay harmless.
+
 ## Amended by ADR 034
 
 [ADR 034](034-leader-orchestrated-recording.md#automatic-start-stop-and-recovery) changes the state table above, in delivery steps 1, 8 and 9:

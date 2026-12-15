@@ -25,10 +25,12 @@ const consentRequired =
   'Recording requires current consent for this live meeting.';
 const signIn =
   'Your sign-in could no longer be verified. Sign in again to record.';
+const meetingEndedMessage =
+  'The meeting is no longer live. The microphone was turned off.';
 
 type RefreshTrigger = 'start' | 'resume' | 'microphone';
 type CheckTrigger = 'enable' | 'poll' | 'recovery' | RefreshTrigger;
-type LossReason =
+export type LossReason =
   | Exclude<AttendanceObservation['outcome'], 'valid_response'>
   | 'lease_expired'
   | 'authentication_expired'
@@ -82,9 +84,26 @@ interface Lease {
   } | null;
 }
 
+/** Why the lease ended, for the recorder's end of capture (FIX-03). */
+export interface AuthorizationLoss {
+  reason: LossReason;
+  scope: RecordingScope;
+  /**
+   * The server's meeting end when the loss is a meeting end that carried one.
+   * Null for every other loss, and for a server that does not send it.
+   */
+  meetingEndedAt: string | null;
+}
+
 interface RecoveryHandlers {
   suspend(identity: RecordingIdentity): boolean;
   prepareRetry(identity: RecordingIdentity): () => void;
+  /**
+   * A full verification succeeded. Every sample the recorder accepted before
+   * `checkBeganAt` (monotonic) was captured while the server still showed
+   * the meeting live and consent granted, so it may be written (FIX-03).
+   */
+  confirmed?(identity: RecordingIdentity, checkBeganAt: number): void;
 }
 
 const transientTransportCodes = new Set([
@@ -120,7 +139,7 @@ export function createRecordingAuthorization(
     'getOwnAttendance' | 'getRecordingAccount'
   >,
   apiOrigin: string | null,
-  onLost: (message: string) => void,
+  onLost: (message: string, loss: AuthorizationLoss) => void,
   now = () => performance.now(),
   diagnostic?: (event: AuthorizationDiagnostic) => void,
   recoveryHandlers?: RecoveryHandlers,
@@ -183,11 +202,12 @@ export function createRecordingAuthorization(
     target: Lease,
     reason: LossReason,
     message: string,
+    meetingEndedAt: string | null = null,
   ): DesktopResult<never> {
     if (lease === target) {
       clear();
       report(target, 'lost', reason);
-      onLost(message);
+      onLost(message, { reason, scope: target.scope, meetingEndedAt });
     }
     return refusal(message);
   }
@@ -323,12 +343,13 @@ export function createRecordingAuthorization(
       report(target, 'reconnecting', reason);
       return refusal(message);
     }
-    const { participant, meetingStatus } = result.value;
+    const { participant, meetingStatus, meetingEndedAt } = result.value;
     if (meetingStatus !== 'in_progress') {
       return lose(
         target,
         meetingStatus === 'ended' ? 'meeting_ended' : 'meeting_not_live',
-        'The meeting is no longer live. The microphone was turned off.',
+        meetingEndedMessage,
+        meetingStatus === 'ended' ? (meetingEndedAt ?? null) : null,
       );
     }
     if (
@@ -364,6 +385,11 @@ export function createRecordingAuthorization(
     clearRecovery(target);
     report(target, recovery ? 'recovered' : 'verified', null);
     onRecovered?.();
+    try {
+      recoveryHandlers?.confirmed?.(target.identity, check.beganAt);
+    } catch {
+      // Releasing saved audio must not change the authorization decision.
+    }
     return { ok: true, value: target.identity };
   }
 
@@ -489,6 +515,16 @@ export function createRecordingAuthorization(
         : null;
     },
     valid: () => currentIdentity() !== null,
+    /**
+     * This desktop ended the meeting itself and has the server's end, so the
+     * lease ends now instead of at the next poll (FIX-03).
+     */
+    meetingEnded(meetingId: string, endedAt: string): boolean {
+      const target = lease;
+      if (target?.scope.meetingId !== meetingId.toLowerCase()) return false;
+      lose(target, 'meeting_ended', meetingEndedMessage, endedAt);
+      return true;
+    },
     revokeConsent(decision: 'declined' | 'withdrawn'): void {
       if (lease)
         lose(
