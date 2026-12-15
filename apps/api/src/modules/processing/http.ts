@@ -13,7 +13,7 @@ import { requireKey, sendIdempotent } from '../projects/http.js';
 import { decodeCursor } from '../projects/inputs.js';
 import { readFinalizeRequest } from './omissions.js';
 import { isRerunMode, requestRerun } from './rerun.js';
-import { readTranscriptPage } from './results-read.js';
+import { readSummary, readTranscriptPage } from './results-read.js';
 import {
   getCoverage,
   getJob,
@@ -282,6 +282,7 @@ export function registerProcessing(
         return job;
       },
     );
+
     routes.get<{
       Params: { jobId: string };
       Querystring: { cursor?: unknown };
@@ -323,6 +324,31 @@ export function registerProcessing(
             'The cursor is invalid for this job.',
           );
         return { items: read.items, nextCursor: read.nextCursor };
+      },
+    );
+
+    routes.get<{ Params: { jobId: string } }>(
+      '/api/v1/processing-jobs/:jobId/summary',
+      {
+        onRequest: [
+          app.authenticate,
+          scoped('jobId', 'summaries.read', jobMissing),
+        ],
+      },
+      async (request, reply) => {
+        if (!database) return unavailable(reply);
+        const read = await readSummary(
+          database,
+          request.params.jobId.toLowerCase(),
+        );
+        if (read.kind === 'not_ready')
+          return sendError(
+            reply,
+            409,
+            'summary_not_ready',
+            'The summary is not ready yet.',
+          );
+        return read.summary;
       },
     );
     done();

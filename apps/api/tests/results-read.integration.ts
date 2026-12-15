@@ -12,12 +12,15 @@ import {
   consentRecords,
   jobInputs,
   jobInputSessions,
+  meetingSummaries,
   meetings,
   participants,
   processingJobs,
   projectMembers,
   projects,
   recordingSessions,
+  summaryEntries,
+  summaryEvidence,
   transcriptSegments,
   users,
 } from '../src/db/schema.js';
@@ -25,9 +28,9 @@ import { sessionDurationSeconds } from '../src/modules/auth/store.js';
 import { buildServer } from '../src/server.js';
 
 /**
- * The transcript read route (ADR 033 R1, R4) over HTTP and disposable
- * PostgreSQL. Rows are seeded directly, as in reviews.integration.ts. All
- * text is synthetic.
+ * The transcript and summary read routes (ADR 033 R1, R4) over HTTP and
+ * disposable PostgreSQL. Rows are seeded directly, as in
+ * reviews.integration.ts. All text is synthetic.
  */
 const databaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseUrl)
@@ -270,5 +273,89 @@ describe('transcript read route', { timeout: 30_000 }, () => {
     const response = await read(f.jobId, f.member.token, 'not-a-cursor');
     expect(response.status).toBe(400);
     expect(response.body).toMatchObject({ code: 'invalid_cursor' });
+  });
+
+  async function readSummary(jobId: string, token: string) {
+    const response = await app.inject({
+      method: 'GET',
+      url: `/api/v1/processing-jobs/${jobId}/summary`,
+      headers: { authorization: `Bearer ${token}` },
+    });
+    return { status: response.statusCode, body: response.json() };
+  }
+
+  it('answers 409 when the job has no sealed summary', async () => {
+    const f = await fixture();
+    await f.seal(0);
+    const response = await readSummary(f.jobId, f.member.token);
+    expect(response.status).toBe(409);
+    expect(response.body).toMatchObject({ code: 'summary_not_ready' });
+  });
+
+  it('returns a sealed summary with its topics, next steps and evidence', async () => {
+    const f = await fixture();
+    const first = await f.line(1);
+    const second = await f.line(2);
+    await f.seal(2);
+    // Written by claim 1 over the sealed transcript, then sealed.
+    await db().insert(meetingSummaries).values({
+      jobId: f.jobId,
+      overview: 'Fixture overview',
+      languageTag: 'en',
+      publishedEpoch: 1,
+    });
+    await db()
+      .insert(summaryEntries)
+      .values([
+        {
+          jobId: f.jobId,
+          kind: 'topic',
+          position: 1,
+          title: 'Fixture topic',
+          body: 'Fixture topic text',
+        },
+        {
+          jobId: f.jobId,
+          kind: 'next_step',
+          position: 1,
+          body: 'Fixture next step',
+        },
+      ]);
+    await db()
+      .insert(summaryEvidence)
+      .values([
+        { jobId: f.jobId, kind: 'topic', position: 1, segmentId: first },
+        { jobId: f.jobId, kind: 'next_step', position: 1, segmentId: second },
+      ]);
+    await db()
+      .update(meetingSummaries)
+      .set({ sealedAt: new Date() })
+      .where(eq(meetingSummaries.jobId, f.jobId));
+
+    const response = await readSummary(f.jobId, f.member.token);
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({
+      meetingId: f.meetingId,
+      processingJobId: f.jobId,
+      inputCoverage: 'complete',
+      omissions: [],
+      approvedItemCount: 0,
+      summary: 'Fixture overview',
+      topics: [
+        {
+          title: 'Fixture topic',
+          summary: 'Fixture topic text',
+          evidenceSegmentIds: [first],
+        },
+      ],
+      nextSteps: [{ text: 'Fixture next step', evidenceSegmentIds: [second] }],
+      languageTag: 'en',
+    });
+  });
+
+  it('answers 404 to an outsider asking for the summary', async () => {
+    const f = await fixture();
+    await f.seal(0);
+    expect((await readSummary(f.jobId, f.outsider.token)).status).toBe(404);
   });
 });
