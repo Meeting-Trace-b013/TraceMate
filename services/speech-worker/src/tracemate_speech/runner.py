@@ -2,8 +2,10 @@
 
 preparing      read the manifest and download every chunk into the private scratch directory,
                checking each against the manifest. A participant who withdrew is skipped.
-transcribing   join each session's chunks in sequence order and run the speech stage on the track
-               with the fallback chain (FR-027). A session is transcribed once per process.
+transcribing   join each run of consecutive chunks of a session in sequence order and run the
+               speech stage on it with the fallback chain (FR-027). A job that processes the
+               audio a participant has (FIX-04) can miss chunks: audio is never joined across a
+               missing chunk, so no line spans it. A session is transcribed once per process.
 synchronizing  merge the tracks into one numbered timeline with the guards (Tasks 3.13, 3.14),
                publish the lines and complete the stage, which seals the transcript (ADR 033).
 extracting     run ``tm-extract stage`` for the same claim (ADR 035).
@@ -195,9 +197,11 @@ class JobRunner:
             if path is None:
                 state.withdrawn.add(session)
                 for kept in state.files.pop(session, []):
-                    kept.unlink(missing_ok=True)
+                    kept.path.unlink(missing_ok=True)
                 continue
-            state.files.setdefault(session, []).append(path)
+            state.files.setdefault(session, []).append(
+                _Piece(path, int(chunk["sequence"]), float(chunk.get("durationMs") or 0))
+            )
             if state.progress_stage == "preparing" and done % 10 == 0:
                 self.api.progress(state.job, "preparing", done / total)
         state.downloaded = True
@@ -206,15 +210,23 @@ class JobRunner:
         if state.segments is not None:
             return
         self._download(state)
-        sessions = [s["sessionId"] for s in state.manifest.get("sessions") or []]
+        sessions = [s for s in state.manifest.get("sessions") or [] if isinstance(s, dict)]
         segments: dict[str, list[dict]] = {}
-        for index, session in enumerate(sessions, 1):
+        for index, info in enumerate(sessions, 1):
             self._check(state)
+            session = info.get("sessionId")
             files = state.files.get(session)
             if not files:
                 continue  # no audio, or a withdrawn participant
-            track = np.concatenate([self.load_audio(f) for f in files])
-            segments[session] = self.transcribe(track)
+            runs = _runs(files)
+            # A partial session (FIX-04) holds every run's times inside the run: audio can be
+            # missing after any of them, the last one included. A complete one is as before.
+            partial = len(runs) > 1 or bool(info.get("missingIntervals")) or info.get("expectedChunkCount") is None
+            segments[session] = [
+                _placed(seg, start_s, length_s if partial else None)
+                for start_s, length_s, run in runs
+                for seg in self.transcribe(np.concatenate([self.load_audio(p.path) for p in run]))
+            ]
             if state.progress_stage == "transcribing":
                 self.api.progress(state.job, "transcribing", index / len(sessions))
         state.segments = segments
@@ -269,13 +281,62 @@ class JobRunner:
         self.api.complete_stage(state.job, "validating", {"published": False})
 
 
+# How far inside a run a time before a missing chunk is held: well under the API's tolerance.
+_EDGE_S = 0.001
+
+
+@dataclass(frozen=True)
+class _Piece:
+    """One downloaded chunk: its file, sequence number and manifest duration."""
+
+    path: Path
+    sequence: int
+    duration_ms: float
+
+
+def _runs(pieces: Sequence[_Piece]) -> list[tuple[float, float, list[_Piece]]]:
+    """A session's chunks split at each missing sequence number: each run's start and length in
+    seconds on the session's track, and its chunks. The track is the manifest's chunks joined in
+    sequence order, as ``TrackMap`` reads it, so a segment of a run shifted by that start maps to
+    the run's own media offsets. A complete session is one run that starts at 0."""
+    runs: list[tuple[float, float, list[_Piece]]] = []
+    position_ms = 0.0
+    previous: int | None = None
+    for piece in sorted(pieces, key=lambda p: p.sequence):
+        if previous is None or piece.sequence != previous + 1:
+            runs.append((position_ms / 1000.0, 0.0, []))
+        start_s, length_s, run = runs[-1]
+        run.append(piece)
+        runs[-1] = (start_s, length_s + piece.duration_ms / 1000.0, run)
+        position_ms += piece.duration_ms
+        previous = piece.sequence
+    return runs
+
+
+def _placed(segment: dict, start_s: float, limit_s: float | None) -> dict:
+    """A run's segment on the session's track. In a partial session (``limit_s`` set) its times
+    are held inside the run, so a decoder's rounding past the run's end cannot reach a missing
+    interval. A complete session keeps its times as they are."""
+    times = (segment.get("start_s"), segment.get("end_s"))
+    if not all(isinstance(t, (int, float)) and not isinstance(t, bool) for t in times):
+        return segment  # build_timeline reports a malformed segment
+    if start_s == 0 and limit_s is None:
+        return segment
+    start, end = times
+    if limit_s is not None:
+        # The run's end itself is the next chunk's start on the track, past the missing interval.
+        inside = max(limit_s - _EDGE_S, 0.0)
+        start, end = min(start, inside), min(end, inside)
+    return {**segment, "start_s": start + start_s, "end_s": end + start_s}
+
+
 @dataclass
 class _JobState:
     job: Job
     scratch: Path
     beat: Heartbeat | None = None
     manifest: dict = field(default_factory=dict)
-    files: dict[str, list[Path]] = field(default_factory=dict)
+    files: dict[str, list[_Piece]] = field(default_factory=dict)
     withdrawn: set[str] = field(default_factory=set)
     downloaded: bool = False
     segments: dict[str, list[dict]] | None = None

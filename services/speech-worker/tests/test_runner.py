@@ -301,3 +301,53 @@ def test_api_lines_give_every_line_a_positive_length():
         "flags",
         "duplicateOf",
     }
+
+
+def holed_manifest(received: list[int], expected: int) -> tuple[dict, dict[tuple[str, int], bytes]]:
+    """Session A received only ``received`` of ``expected`` 1 s chunks (FIX-04); B is complete."""
+    manifest, audio = make_manifest(chunks_a=expected, chunks_b=1)
+    manifest["inputCoverage"] = "partial"
+    manifest["chunks"] = [c for c in manifest["chunks"] if c["sessionId"] != S_A or c["sequence"] in received]
+    missing = [s for s in range(expected) if s not in received]
+    manifest["sessions"][0]["missingIntervals"] = [
+        {"startOffsetMs": s * 1000, "endOffsetMs": None if s == expected - 1 else (s + 1) * 1000} for s in missing
+    ]
+    return manifest, audio
+
+
+@pytest.mark.parametrize(
+    ("received", "expected", "runs"),
+    [
+        ([1, 2], 3, [(0.0, 2.0)]),  # the first chunk is missing
+        ([0, 2], 3, [(0.0, 1.0), (1.0, 1.0)]),  # a middle chunk
+        ([0, 1], 3, [(0.0, 2.0)]),  # the final chunk
+        ([0], 2, [(0.0, 1.0)]),  # a segment longer than the audio before the missing final chunk
+        ([0, 2, 3, 5], 7, [(0.0, 1.0), (1.0, 2.0), (3.0, 1.0)]),  # several
+    ],
+)
+def test_never_joins_audio_across_a_missing_chunk(tmp_path, received, expected, runs):
+    manifest, audio = holed_manifest(received, expected)
+    api = FakeApi(manifest, audio)
+    transcriber = Transcriber()
+    outcome = runner(api, tmp_path, transcriber).run(job())
+    assert outcome.status == "succeeded"
+    # One track per run of consecutive chunks, then session B's.
+    assert transcriber.lengths == pytest.approx([length for _, length in runs] + [1.0], abs=0.01)
+    lines = [x for x in api.published if x["sessionId"] == S_A]
+    by_sequence = {c["sequence"]: c for c in manifest["chunks"] if c["sessionId"] == S_A}
+    for line, (track_start, length) in zip(lines, runs, strict=True):
+        # The segment says 0.2 s to 1.5 s of its run, held inside the run.
+        first = sorted(by_sequence)[round(track_start)]
+        start = by_sequence[first]["startOffsetMs"]
+        assert line["mediaStartMs"] == pytest.approx(start + 200, abs=1)
+        assert line["mediaEndMs"] <= start + length * 1000 + 1
+        # No line covers a sequence that is missing.
+        covered = range(int(line["mediaStartMs"] // 1000), int((line["mediaEndMs"] - 1) // 1000) + 1)
+        assert set(covered) <= set(received)
+
+
+def test_a_complete_session_is_still_one_track(tmp_path):
+    manifest, audio = make_manifest(chunks_a=3, chunks_b=1)
+    transcriber = Transcriber()
+    assert runner(FakeApi(manifest, audio), tmp_path, transcriber).run(job()).status == "succeeded"
+    assert transcriber.lengths == pytest.approx([3.0, 1.0], abs=0.01)
