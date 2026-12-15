@@ -28,7 +28,6 @@ assert(
         project === 'tracemate-server')),
   'Backup smoke needs a disposable server project and a loopback origin.',
 );
-const root = mkdtempSync(join(tmpdir(), 'tracemate-backup-smoke-'));
 const tool = fileURLToPath(new URL('./backup.mjs', import.meta.url));
 const config = { ...process.env, TRACEMATE_BACKUP_PROJECT: project };
 const label = `label=com.docker.compose.project=${project}`;
@@ -83,6 +82,7 @@ function run(args, env = config) {
   return result;
 }
 
+const root = mkdtempSync(join(tmpdir(), 'tracemate-backup-smoke-'));
 try {
   const email = `backup-smoke-${randomUUID()}@example.test`;
   const password = randomBytes(24).toString('base64url');

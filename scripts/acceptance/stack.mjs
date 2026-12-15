@@ -2,8 +2,9 @@
 import { randomBytes } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { once } from 'node:events';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, isIPv4 } from 'node:net';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
@@ -151,6 +152,27 @@ export function loadStack(directory) {
       ]),
     stop: () => compose(['down', '--volumes']),
   };
+}
+
+export async function withBackupStack(smoke) {
+  const directory = mkdtempSync(join(tmpdir(), 'tracemate-acceptance-backup-'));
+  try {
+    // Backup stops and starts the API, so its host port must stay fixed.
+    const stack = createStack(
+      directory,
+      'backup-test',
+      '127.0.0.1',
+      await loopbackPort(),
+    );
+    try {
+      stack.startApi();
+      return await smoke(stack.apiOrigin(), stack.project);
+    } finally {
+      stack.stop();
+    }
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 }
 
 export async function requireHealth(origin) {
