@@ -1,5 +1,6 @@
 import type { MeetingParticipant } from '@tracemate/contracts';
-import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { DesktopResult } from '../../bridge';
 import type { PickerStatus } from '../audio/microphone-picker';
 import { useBrowserExtension } from '../hooks/useBrowserExtension';
 import { useMicrophonePicker } from '../hooks/useMicrophonePicker';
@@ -13,11 +14,21 @@ import { microphoneSetup, muteModeCopy } from './recorder-copy';
 import { RecorderClocks } from './RecorderClocks';
 import { RecorderControls } from './RecorderControls';
 import { SmartMutePanel } from './SmartMutePanel';
+import { useStickyConsole } from './sticky-console';
 import { UnknownMuteNotice } from './UnknownMuteNotice';
 import { UploadStatusPanel } from './UploadStatusPanel';
 import './recorder.css';
 
-function MicrophonePreview({
+// Their props do not change with the recorder snapshot, which main sends with
+// every 100 ms audio batch, so they skip those renders (FIX-02).
+const UploadStatusSection = memo(UploadStatusPanel);
+const BrowserExtensionSection = memo(BrowserExtensionPanel);
+
+/**
+ * Memoized: it re-renders for its own level readings, not for every recorder
+ * snapshot main sends with each audio batch (FIX-02).
+ */
+const MicrophonePreview = memo(function MicrophonePreview({
   participantId,
   locked,
   onDeviceChange,
@@ -53,30 +64,19 @@ function MicrophonePreview({
       )}
     </MicrophonePanel>
   );
-}
+});
 
-/**
- * Publishes the sticky console's height as `--recorder-sticky-size` on the
- * panel, so controls that receive focus below it scroll clear of it.
- */
-function useStickySize(
-  panel: RefObject<HTMLElement | null>,
-  sticky: RefObject<HTMLElement | null>,
-) {
-  useEffect(() => {
-    const host = panel.current;
-    const target = sticky.current;
-    if (!host || !target || typeof ResizeObserver === 'undefined')
-      return undefined;
-    const observer = new ResizeObserver(() => {
-      host.style.setProperty(
-        '--recorder-sticky-size',
-        `${Math.ceil(target.getBoundingClientRect().height)}px`,
-      );
-    });
-    observer.observe(target);
-    return () => observer.disconnect();
-  }, [panel, sticky]);
+function copyPairingCode(): Promise<DesktopResult<null>> {
+  return (
+    window.traceMate?.copyExtensionPairingCode() ??
+    Promise.resolve({
+      ok: false as const,
+      error: {
+        kind: 'configuration' as const,
+        message: 'TraceMate could not copy the pairing code.',
+      },
+    })
+  );
 }
 
 /** Shown while main has released the microphone during a pause. */
@@ -127,8 +127,9 @@ export function RecordingPanel({
   const generation = useRef(0);
   const hasStarted = useRef(false);
   const panelRef = useRef<HTMLElement>(null);
+  const headRef = useRef<HTMLDivElement>(null);
   const stickyRef = useRef<HTMLDivElement>(null);
-  useStickySize(panelRef, stickyRef);
+  useStickyConsole(panelRef, headRef, stickyRef, phase !== 'idle');
   const ownSession = snapshot.session?.participantId === participant.id;
   const sessionActive =
     ownSession &&
@@ -180,10 +181,10 @@ export function RecordingPanel({
       );
   }
 
-  function disable() {
+  const disable = useCallback(() => {
     setPreview(false);
     void window.traceMate?.disableMicrophone(scope).catch(() => undefined);
-  }
+  }, [scope]);
 
   const microphone = microphoneSetup({
     preview,
@@ -212,7 +213,7 @@ export function RecordingPanel({
       data-recorder-phase={phase}
       data-capture={phase === 'idle' ? undefined : 'open'}
     >
-      <div className="recorder-panel-head">
+      <div ref={headRef} className="recorder-panel-head">
         <h2>Local recording</h2>
         {policy && (
           <p className="recorder-panel-mode">
@@ -286,25 +287,13 @@ export function RecordingPanel({
         }
       />
 
-      <UploadStatusPanel
+      <UploadStatusSection
         meetingId={participant.meetingId}
         participantId={participant.id}
       />
 
       {usesMeet && (
-        <BrowserExtensionPanel
-          status={extension}
-          onCopy={() =>
-            window.traceMate?.copyExtensionPairingCode() ??
-            Promise.resolve({
-              ok: false as const,
-              error: {
-                kind: 'configuration' as const,
-                message: 'TraceMate could not copy the pairing code.',
-              },
-            })
-          }
-        />
+        <BrowserExtensionSection status={extension} onCopy={copyPairingCode} />
       )}
     </section>
   );

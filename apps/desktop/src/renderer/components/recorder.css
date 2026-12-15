@@ -220,56 +220,62 @@
     position: sticky;
     inset-block-start: 0;
     z-index: 1;
-    container-type: scroll-state;
   }
 
-  /* Stuck, the console keeps the state, the controls and the clocks, and
+  /* Compact, the console keeps the state, the controls and the clocks, and
      moves the explanations off screen. They stay in the accessibility tree,
-     so nothing is announced again when the console sticks or unsticks. */
-  @container scroll-state(stuck: top) {
+     so nothing is announced again when the console compacts or expands.
+     `useStickyConsole` sets the attribute with hysteresis: following the
+     stuck state directly made the size change and scroll anchoring flip it
+     on every frame (FIX-02). */
+  .recorder-panel[data-capture='open'][data-console='compact']
     .recorder-console {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: var(--space-2) var(--space-5);
-      padding-block: var(--space-3);
-      border-start-start-radius: 0;
-      border-start-end-radius: 0;
-      box-shadow: var(--shadow-overlay);
-    }
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2) var(--space-5);
+    padding-block: var(--space-3);
+    border-start-start-radius: 0;
+    border-start-end-radius: 0;
+    box-shadow: var(--shadow-overlay);
+  }
 
-    .recorder-state,
-    .recorder-problem {
-      flex: 1 0 100%;
-    }
+  .recorder-panel[data-capture='open'][data-console='compact']
+    :is(.recorder-state, .recorder-problem) {
+    flex: 1 0 100%;
+  }
 
+  .recorder-panel[data-capture='open'][data-console='compact']
     .recorder-readouts {
-      padding: 0;
-      border: 0;
-    }
+    padding: 0;
+    border: 0;
+  }
 
-    .recorder-actions .recording-folder {
-      margin-inline-start: 0;
-    }
+  .recorder-panel[data-capture='open'][data-console='compact']
+    .recorder-actions
+    .recording-folder {
+    margin-inline-start: 0;
+  }
 
+  .recorder-panel[data-capture='open'][data-console='compact']
     .recorder-clock-value {
-      font-size: 1.125rem;
-      line-height: 1.5rem;
-    }
+    font-size: 1.125rem;
+    line-height: 1.5rem;
+  }
 
+  .recorder-panel[data-capture='open'][data-console='compact']
     :is(
       .recorder-state-detail,
       .recorder-clock-note,
       .recorder-saved,
       .recorder-hint
     ) {
-      position: absolute;
-      inline-size: 1px;
-      block-size: 1px;
-      overflow: hidden;
-      clip-path: inset(50%);
-      white-space: nowrap;
-    }
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 
   .recorder-panel[data-capture='open']
