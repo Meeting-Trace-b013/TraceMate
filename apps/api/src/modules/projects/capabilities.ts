@@ -29,6 +29,8 @@ export const capabilityMatrix = {
   'processing.request': ['owner', 'leader'],
   'processing.rerun': ['owner', 'leader'],
   'processing.read': everyRole,
+  'transcripts.read': everyRole,
+  'summaries.read': everyRole,
   'reviews.read': ['owner', 'leader', 'reviewer'],
   'reviews.write': ['owner', 'leader', 'reviewer'],
 } as const satisfies Record<string, readonly ProjectRoleKey[]>;

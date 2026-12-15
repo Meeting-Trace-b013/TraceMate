@@ -1,0 +1,274 @@
+import { randomBytes, randomUUID } from 'node:crypto';
+import type { TranscriptSegmentPage } from '@tracemate/contracts';
+import { eq } from 'drizzle-orm';
+import { Client } from 'pg';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { readApiConfig } from '../src/config/environment.js';
+import { applyMigrations } from '../src/db/migrations.js';
+import {
+  audioChunks,
+  authSessions,
+  consentNotices,
+  consentRecords,
+  jobInputs,
+  jobInputSessions,
+  meetings,
+  participants,
+  processingJobs,
+  projectMembers,
+  projects,
+  recordingSessions,
+  transcriptSegments,
+  users,
+} from '../src/db/schema.js';
+import { sessionDurationSeconds } from '../src/modules/auth/store.js';
+import { buildServer } from '../src/server.js';
+
+/**
+ * The transcript read route (ADR 033 R1, R4) over HTTP and disposable
+ * PostgreSQL. Rows are seeded directly, as in reviews.integration.ts. All
+ * text is synthetic.
+ */
+const databaseUrl = process.env.TEST_DATABASE_URL;
+if (!databaseUrl)
+  throw new Error('TEST_DATABASE_URL must point to disposable PostgreSQL.');
+const admin = new Client({ connectionString: databaseUrl });
+const databaseName = `tracemate_results_read_${randomUUID().replaceAll('-', '')}`;
+const url = new URL(databaseUrl);
+url.pathname = `/${databaseName}`;
+const config = readApiConfig({
+  DATABASE_URL: url.href,
+  API_LOG_LEVEL: 'silent',
+  JWT_SECRET: randomBytes(32).toString('base64url'),
+});
+
+describe('transcript read route', { timeout: 30_000 }, () => {
+  let app: ReturnType<typeof buildServer>;
+  const db = () => app.database!;
+  const now = new Date();
+  const noticeVersion = 'results-read-fixture-notice';
+
+  beforeAll(async () => {
+    await admin.connect();
+    await admin.query(`CREATE DATABASE "${databaseName}"`);
+    await applyMigrations(config.database!);
+    app = buildServer(config);
+    await app.ready();
+    await db()
+      .insert(consentNotices)
+      .values({ version: noticeVersion, text: 'Fixture notice' });
+  });
+
+  afterAll(async () => {
+    try {
+      await app?.close();
+      await admin.query(
+        `DROP DATABASE IF EXISTS "${databaseName}" WITH (FORCE)`,
+      );
+    } finally {
+      await admin.end();
+    }
+  });
+
+  /** A signed-in account, without going through the auth routes. */
+  async function account(label: string) {
+    const id = randomUUID();
+    const session = randomUUID();
+    const iat = Math.floor(Date.now() / 1000);
+    const exp = iat + sessionDurationSeconds;
+    await db()
+      .insert(users)
+      .values({
+        id,
+        email: `${id}@example.test`,
+        displayName: label,
+        passwordHash: 'unused',
+      });
+    await db()
+      .insert(authSessions)
+      .values({ id: session, userId: id, expiresAt: new Date(exp * 1000) });
+    return { id, token: app.jwt.sign({ sub: id, jti: session, iat, exp }) };
+  }
+
+  /** A project with an owner, a member, an outsider and one job with one input session. */
+  async function fixture() {
+    const owner = await account('owner');
+    const member = await account('member');
+    const outsider = await account('outsider');
+    const projectId = randomUUID();
+    const meetingId = randomUUID();
+    const participantId = randomUUID();
+    const consentId = randomUUID();
+    const sessionId = randomUUID();
+    const jobId = randomUUID();
+    // A project needs its owner in the same transaction.
+    await db().transaction(async (tx) => {
+      await tx.insert(projects).values({ id: projectId, name: 'Fixture' });
+      await tx.insert(projectMembers).values([
+        { projectId, userId: owner.id, roleKey: 'owner' },
+        { projectId, userId: member.id, roleKey: 'member' },
+      ]);
+    });
+    await db().insert(meetings).values({
+      id: meetingId,
+      projectId,
+      title: 'Fixture meeting',
+      startsAt: now,
+      status: 'ended',
+      startedAt: now,
+      endedAt: now,
+    });
+    await db().insert(participants).values({
+      id: participantId,
+      meetingId,
+      projectId,
+      userId: member.id,
+      conferenceApp: 'other',
+      consentState: 'granted',
+      consentEventNumber: 1,
+    });
+    await db().insert(consentRecords).values({
+      id: consentId,
+      participantId,
+      eventNumber: 1,
+      decision: 'granted',
+      noticeVersion,
+    });
+    await db().insert(recordingSessions).values({
+      id: sessionId,
+      participantId,
+      consentId,
+      startedAt: now,
+      clockUncertaintyMs: 0,
+      muteMode: 'default',
+      status: 'finalized',
+      expectedChunkCount: 1,
+    });
+    // One stored audio chunk, frozen into the job as its input.
+    const chunk = {
+      sessionId,
+      sequence: 0,
+      startOffsetMs: 0,
+      durationMs: 500,
+      byteLength: 16,
+      sha256: 'a'.repeat(64),
+    };
+    await db()
+      .insert(audioChunks)
+      .values({ ...chunk, storageKey: randomUUID() });
+    // A job needs its frozen input in the same transaction. leaseEpoch 1
+    // stands for the worker claim that publishes the lines.
+    await db().transaction(async (tx) => {
+      await tx.insert(processingJobs).values({
+        id: jobId,
+        meetingId,
+        requestedBy: owner.id,
+        status: 'succeeded',
+        leaseEpoch: 1,
+      });
+      await tx.insert(jobInputSessions).values({
+        jobId,
+        sessionId,
+        participantId,
+        startedAt: now,
+        clockUncertaintyMs: 0,
+        expectedChunkCount: 1,
+        captureGaps: [],
+        clockSamples: [],
+      });
+      await tx.insert(jobInputs).values({ ...chunk, jobId });
+    });
+
+    /** Stores line `lineNumber`, written by claim 1, optionally as an echo. */
+    async function line(lineNumber: number, echoOfLine?: number) {
+      const id = randomUUID();
+      const startMs = lineNumber * 1000;
+      await db()
+        .insert(transcriptSegments)
+        .values({
+          id,
+          jobId,
+          sessionId,
+          lineNumber,
+          startMs,
+          endMs: startMs + 500,
+          mediaStartMs: startMs,
+          mediaEndMs: startMs + 500,
+          clockUncertaintyMs: 0,
+          speakerName: 'Fixture speaker',
+          originalText: `Fixture line ${lineNumber}`,
+          text: `Fixture line ${lineNumber}`,
+          publishedEpoch: 1,
+          ...(echoOfLine === undefined
+            ? {}
+            : { qualityFlags: ['echo'], duplicateOfLine: echoOfLine }),
+        });
+      return id;
+    }
+
+    /** Seals the transcript with every stored line, as the worker does. */
+    async function seal(lineCount: number) {
+      await db()
+        .update(processingJobs)
+        .set({ transcriptSealedAt: new Date(), transcriptLineCount: lineCount })
+        .where(eq(processingJobs.id, jobId));
+    }
+
+    return { member, outsider, meetingId, participantId, jobId, line, seal };
+  }
+
+  async function read(jobId: string, token: string, cursor?: string) {
+    const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : '';
+    const response = await app.inject({
+      method: 'GET',
+      url: `/api/v1/processing-jobs/${jobId}/transcript-segments${query}`,
+      headers: { authorization: `Bearer ${token}` },
+    });
+    return { status: response.statusCode, body: response.json() };
+  }
+
+  it('returns sealed lines in line order without suppressed duplicates', async () => {
+    const f = await fixture();
+    const first = await f.line(1);
+    await f.line(2, 1); // an echo of line 1
+    const third = await f.line(3);
+    await f.seal(3);
+
+    const response = await read(f.jobId, f.member.token);
+    expect(response.status).toBe(200);
+    const page = response.body as TranscriptSegmentPage;
+    expect(page.items.map((item) => item.id)).toEqual([first, third]);
+    expect(page.nextCursor).toBeNull();
+    expect(page.items[0]).toMatchObject({
+      meetingId: f.meetingId,
+      processingJobId: f.jobId,
+      participantId: f.participantId,
+      startMs: 1000,
+      endMs: 1500,
+      text: 'Fixture line 1',
+      revision: 1,
+    });
+  });
+
+  it('answers 409 while the transcript is not sealed', async () => {
+    const f = await fixture();
+    await f.line(1);
+    const response = await read(f.jobId, f.member.token);
+    expect(response.status).toBe(409);
+    expect(response.body).toMatchObject({ code: 'transcript_not_ready' });
+  });
+
+  it('answers 404 to someone outside the project', async () => {
+    const f = await fixture();
+    await f.seal(0);
+    expect((await read(f.jobId, f.outsider.token)).status).toBe(404);
+  });
+
+  it('refuses a cursor that is not valid', async () => {
+    const f = await fixture();
+    await f.seal(0);
+    const response = await read(f.jobId, f.member.token, 'not-a-cursor');
+    expect(response.status).toBe(400);
+    expect(response.body).toMatchObject({ code: 'invalid_cursor' });
+  });
+});

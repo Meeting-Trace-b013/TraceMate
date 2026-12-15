@@ -10,8 +10,10 @@ import {
 } from '../projects/authorization.js';
 import type { Capability } from '../projects/capabilities.js';
 import { requireKey, sendIdempotent } from '../projects/http.js';
+import { decodeCursor } from '../projects/inputs.js';
 import { readFinalizeRequest } from './omissions.js';
 import { isRerunMode, requestRerun } from './rerun.js';
+import { readTranscriptPage } from './results-read.js';
 import {
   getCoverage,
   getJob,
@@ -278,6 +280,49 @@ export function registerProcessing(
         if (!job)
           return sendError(reply, 404, jobMissing.code, jobMissing.message);
         return job;
+      },
+    );
+    routes.get<{
+      Params: { jobId: string };
+      Querystring: { cursor?: unknown };
+    }>(
+      '/api/v1/processing-jobs/:jobId/transcript-segments',
+      {
+        onRequest: [
+          app.authenticate,
+          scoped('jobId', 'transcripts.read', jobMissing),
+        ],
+      },
+      async (request, reply) => {
+        if (!database) return unavailable(reply);
+        const after = decodeCursor(request.query.cursor);
+        if (after === undefined)
+          return sendError(
+            reply,
+            400,
+            'invalid_cursor',
+            'The cursor is invalid.',
+          );
+        const read = await readTranscriptPage(
+          database,
+          request.params.jobId.toLowerCase(),
+          after,
+        );
+        if (read.kind === 'not_ready')
+          return sendError(
+            reply,
+            409,
+            'transcript_not_ready',
+            'The transcript is not ready yet.',
+          );
+        if (read.kind === 'invalid_cursor')
+          return sendError(
+            reply,
+            400,
+            'invalid_cursor',
+            'The cursor is invalid for this job.',
+          );
+        return { items: read.items, nextCursor: read.nextCursor };
       },
     );
     done();
