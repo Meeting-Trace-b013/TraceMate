@@ -46,6 +46,22 @@ def test_cohere_sends_temperature_only_on_retries_and_handles_empty_text():
     assert "temperature" not in dict(post.calls[0]["data"]) and dict(post.calls[1]["data"])["temperature"] == "0.3"
 
 
+@pytest.mark.parametrize("failure", [ConnectionError("dropped"), TimeoutError("slow"), Response(503), Response(500)])
+def test_cohere_resends_a_chunk_after_a_network_error_or_server_error(failure):
+    waited = []
+    post = FakePost(failure, Response(200, {"text": "ok"}))
+    out = cohere(post, sleep=waited.append).transcribe(np.zeros(100, dtype=np.float32), language="ar", prompt=None)
+    assert out.segments[0].text == "ok" and waited == [5.0] and len(post.calls) == 2
+
+
+def test_cohere_gives_up_after_two_resends():
+    waited = []
+    post = FakePost(ConnectionError("a"), Response(502), ConnectionError("c"))
+    with pytest.raises(EngineUnavailable, match="network error") as err:
+        cohere(post, sleep=waited.append).transcribe(np.zeros(100, dtype=np.float32), language="ar", prompt=None)
+    assert waited == [5.0, 15.0] and len(post.calls) == 3 and err.value.retry_after == 30
+
+
 def test_cohere_waits_on_a_short_rate_limit():
     waited = []
     post = FakePost(Response(429), Response(200, {"text": "ok"}))
@@ -67,8 +83,11 @@ def test_cohere_waits_on_a_short_rate_limit():
     ],
 )
 def test_cohere_failures_become_engine_unavailable(response, retry_after, provider_wide):
+    # Network errors and 5xx answers are resent twice before the engine gives up.
     with pytest.raises(EngineUnavailable) as err:
-        cohere(FakePost(response)).transcribe(np.zeros(100, dtype=np.float32), language="ar", prompt=None)
+        cohere(FakePost(response, response, response)).transcribe(
+            np.zeros(100, dtype=np.float32), language="ar", prompt=None
+        )
     assert err.value.retry_after == retry_after
     assert err.value.provider_wide is provider_wide
     assert "test-key" not in str(err.value)
