@@ -867,14 +867,15 @@ export function createAccountService({
             );
           const named = lower(body.omissions.map((e) => e.participantId));
           const partial = lower(body.partialInputs.map((e) => e.participantId));
-          // Everyone left out is named; a participant processed with their
-          // audio has a partial session and may have unusable ones omitted.
+          // Everyone left out is named. A participant processed with their
+          // audio is incomplete, so a session of theirs is partial or, when it
+          // could not be used, omitted; a complete one is frozen whole.
           return (
             body.inputCoverage === 'partial' &&
             [...omitted].every((id) => named.has(id)) &&
             [...named].every((id) => omitted.has(id) || available.has(id)) &&
-            partial.size === available.size &&
-            [...partial].every((id) => available.has(id))
+            [...partial].every((id) => available.has(id)) &&
+            [...available].every((id) => partial.has(id) || named.has(id))
           );
         },
       );

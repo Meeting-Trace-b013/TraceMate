@@ -14,6 +14,7 @@ import {
   groupPartialInputs,
   hasUsableAudio,
   isUsableSession,
+  leftOutGroups,
   partialInputDetail,
   recordingTime,
   sessionDetail,
@@ -282,6 +283,30 @@ describe('partial audio (FIX-04)', () => {
         participantId: otherParticipantId,
         details: [partialInputDetail(input), partialInputDetail(input)],
       },
+    ]);
+    // An unusable session of the same person is noted, not listed as left out.
+    const mixed = processingJob({
+      inputCoverage: 'partial',
+      partialInputs: [input],
+      omissions: [
+        {
+          participantId: otherParticipantId.toUpperCase(),
+          sessionId,
+          reason: 'participant_omitted',
+        },
+        {
+          participantId: thirdParticipantId,
+          sessionId: null,
+          reason: 'no_audio',
+        },
+      ],
+    });
+    expect(groupPartialInputs(mixed)[0]?.details).toEqual([
+      partialInputDetail(input),
+      '1 other session could not be used',
+    ]);
+    expect(leftOutGroups(mixed)).toEqual([
+      { participantId: thirdParticipantId, reasons: ['no_audio'] },
     ]);
   });
 });

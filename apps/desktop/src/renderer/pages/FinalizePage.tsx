@@ -30,10 +30,10 @@ import {
   choiceOf,
   coverageRows,
   finalizeChoiceKey,
-  groupOmissions,
   groupPartialInputs,
   hasUsableAudio,
   isFinished,
+  leftOutGroups,
   sessionDetail,
   stageSteps,
   unnamedParticipant,
@@ -599,7 +599,7 @@ function ProcessingView({
   );
   if (!job) return null;
   const steps = stageSteps(job);
-  const omissions = groupOmissions(job);
+  const omissions = leftOutGroups(job);
   const partialInputs = groupPartialInputs(job);
   const nameOf = (participantId: string) =>
     names[participantId.toLowerCase()] ?? unnamedParticipant;

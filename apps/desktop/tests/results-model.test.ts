@@ -111,6 +111,20 @@ describe('meeting results model', () => {
     ).toBe(
       'Processed without 1 participant, and with missing audio for 1 participant',
     );
+    // A person with a gap and a left-out session counts once.
+    expect(
+      coverageWarning({
+        inputCoverage: 'partial',
+        omissions: [
+          {
+            participantId: otherParticipantId,
+            sessionId: 'first',
+            reason: 'participant_omitted',
+          },
+        ],
+        partialInputs: [gap],
+      })?.title,
+    ).toBe('Audio is missing for 1 participant');
   });
 
   it('explains a missing part by the job state', () => {

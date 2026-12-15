@@ -102,13 +102,19 @@ export function coverageWarning(
   job: Pick<ProcessingJob, 'inputCoverage' | 'omissions' | 'partialInputs'>,
 ): { title: string; text: string } | null {
   if (job.inputCoverage === 'complete') return null;
-  const count = (ids: { participantId: string }[]) =>
-    new Set(ids.map((entry) => entry.participantId.toLowerCase())).size;
+  const ids = (entries: { participantId: string }[]) =>
+    new Set(entries.map((entry) => entry.participantId.toLowerCase()));
   const people = (n: number) =>
     `${n} ${n === 1 ? 'participant' : 'participants'}`;
-  const left = count(job.omissions);
-  const gapped = count(job.partialInputs);
-  const reasons = [...new Set(job.omissions.map((entry) => entry.reason))].map(
+  // Someone processed with missing audio may also have a session left out:
+  // they count once, as processed with missing audio.
+  const partial = ids(job.partialInputs);
+  const leftOut = job.omissions.filter(
+    (entry) => !partial.has(entry.participantId.toLowerCase()),
+  );
+  const left = ids(leftOut).size;
+  const gapped = partial.size;
+  const reasons = [...new Set(leftOut.map((entry) => entry.reason))].map(
     omissionReasonLabel,
   );
   const leftText =

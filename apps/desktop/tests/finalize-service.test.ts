@@ -282,6 +282,27 @@ describe('requesting Finalize & process', () => {
     ],
   };
 
+  it('accepts a participant whose usable session was complete and other session left out (FIX-04)', async () => {
+    const job = processingJob({
+      inputCoverage: 'partial',
+      omissions: [
+        {
+          participantId: otherParticipantId,
+          sessionId: otherSessionId,
+          reason: 'participant_omitted',
+        },
+      ],
+    });
+    const { accounts } = await signedIn({ [finalizePath]: ok(job, 202) });
+    const result = await accounts.requestProcessing({
+      meetingId,
+      omitParticipantIds: [],
+      processAvailableParticipantIds: [otherParticipantId],
+      requestId: 'finalize-5',
+    });
+    expect(result.ok).toBe(true);
+  });
+
   it('names the participants to process with their audio and checks the gaps (FIX-04)', async () => {
     const partial = processingJob({
       inputCoverage: 'partial',

@@ -227,9 +227,13 @@ export function partialInputDetail(input: ProcessingPartialInput): string {
     : counted;
 }
 
-/** Partial inputs grouped by participant, in the job's order. */
+/**
+ * Partial inputs grouped by participant, in the job's order. A participant
+ * processed with missing audio may also have a session that could not be
+ * used, which the job lists as an omission: it is noted here instead.
+ */
 export function groupPartialInputs(
-  job: Pick<ProcessingJob, 'partialInputs'>,
+  job: Pick<ProcessingJob, 'partialInputs' | 'omissions'>,
 ): { participantId: string; details: string[] }[] {
   const groups = new Map<
     string,
@@ -244,7 +248,28 @@ export function groupPartialInputs(
     group.details.push(partialInputDetail(input));
     groups.set(key, group);
   }
+  for (const [key, group] of groups) {
+    const unused = job.omissions.filter(
+      (entry) => entry.participantId.toLowerCase() === key,
+    ).length;
+    if (unused)
+      group.details.push(
+        `${unused} other ${unused === 1 ? 'session' : 'sessions'} could not be used`,
+      );
+  }
   return [...groups.values()];
+}
+
+/** Omissions grouped by participant, without those processed with missing audio. */
+export function leftOutGroups(
+  job: ProcessingJob,
+): { participantId: string; reasons: string[] }[] {
+  const partial = new Set(
+    job.partialInputs.map((input) => input.participantId.toLowerCase()),
+  );
+  return groupOmissions(job).filter(
+    (group) => !partial.has(group.participantId.toLowerCase()),
+  );
 }
 
 function rangeText({ first, last }: SequenceRange): string {

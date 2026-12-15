@@ -2025,6 +2025,35 @@ describe(
         expect(await frozenChunks(created.body.id, t.b.sessionId)).toEqual([]);
       });
 
+      it('reads two full lists sent as indented JSON', async () => {
+        const t = await partialMeeting([0, 2], 3);
+        const ids = () => Array.from({ length: 50 }, () => randomUUID());
+        const body = JSON.stringify(
+          { omitParticipantIds: ids(), processAvailableParticipantIds: ids() },
+          null,
+          2,
+        );
+        expect(body.length).toBeGreaterThan(4096);
+        const response = await fetch(
+          `${origin}/api/v1/meetings/${t.meetingId}/processing-jobs`,
+          {
+            method: 'POST',
+            signal: AbortSignal.timeout(15_000),
+            headers: {
+              authorization: `Bearer ${t.owner.token}`,
+              'content-type': 'application/json',
+              'idempotency-key': randomUUID(),
+            },
+            body,
+          },
+        );
+        // The body is read; the strangers in it are refused as a choice.
+        expect(response.status).toBe(409);
+        expect(((await response.json()) as { code: string }).code).toBe(
+          'invalid_omission',
+        );
+      });
+
       it('replays a repeated request and refuses a different one', async () => {
         const t = await team();
         await recorded(t.meetingId, t.owner, 3);

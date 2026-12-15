@@ -231,7 +231,7 @@ The first cross-network acceptance test lost chunks of a participant who had rec
 
 ### The request
 
-Finalize also takes `processAvailableParticipantIds`, with the same limits as `omitParticipantIds` (up to 50 distinct IDs). The two lists may not share an ID (`400 invalid_input`). Under the meeting lock, in order:
+Finalize also takes `processAvailableParticipantIds`, with the same limits as `omitParticipantIds` (up to 50 distinct IDs). The two lists may not share an ID (`400 invalid_input`). The body limit rose from 4 KiB to 8 KiB so that two full lists fit. Under the meeting lock, in order:
 
 1. Every named ID must be expected and not complete, and each participant in the new list needs a **usable session**: not quarantined, opened under their current consent grant, with at least one verified chunk. Otherwise `409 invalid_omission`, the same single answer as before.
 2. Every participant who is not complete and not named still blocks with `409 recordings_incomplete`.
