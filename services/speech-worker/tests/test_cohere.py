@@ -83,8 +83,8 @@ def test_build_engines_adds_cohere_only_with_a_key():
     spec = "cohere,groq:whisper-large-v3,local:small"
     assert [e.name for e in build_engines(spec, {"GROQ_API_KEY": "g"})] == ["groq:whisper-large-v3", "local:small"]
     engines = build_engines(spec, {"GROQ_API_KEY": "g", "COHERE_API_KEY": "c"})
-    assert [e.name for e in engines] == [f"cohere:{MODEL}", "groq:whisper-large-v3", "local:small"]
-    assert build_engines("cohere:cohere-transcribe-2.0", {"COHERE_API_KEY": "c"})[0].model == "cohere-transcribe-2.0"
+    assert [e.name for e in engines] == ["cohere:cohere-transcribe-2.0", "groq:whisper-large-v3", "local:small"]
+    assert build_engines(f"cohere:{MODEL}", {"COHERE_API_KEY": "c"})[0].model == MODEL
     with pytest.raises(ValueError, match="no usable"):
         build_engines("cohere", {})
 
@@ -204,3 +204,18 @@ def test_stage_falls_back_to_groq_when_cohere_fails_mid_window():
     assert len(first.calls) == 2 and len(groq.calls) == 1  # the whole window moves to the next engine
     assert {s.engine for s in out.segments} == {"groq:whisper-large-v3"}
     assert groq.calls[0]["prompt"] is not None  # Whisper still gets the style prompt
+
+
+def test_default_chain_is_cohere_then_groq_then_local():
+    """ADR 032 as measured in Task 2.17: Cohere 2.0, Groq turbo, Groq large-v3, then local Whisper."""
+    env = {"GROQ_API_KEY": "g", "COHERE_API_KEY": "c", "TM_LOCAL_MODELS": "small"}
+    assert [e.name for e in build_engines(env=env)] == [
+        "cohere:cohere-transcribe-2.0",
+        "groq:whisper-large-v3-turbo",
+        "groq:whisper-large-v3",
+        "local:small",
+    ]
+    # Without a Cohere key the chain starts with Groq; without any key only the local model is left.
+    del env["COHERE_API_KEY"]
+    assert [e.name for e in build_engines(env=env)][0] == "groq:whisper-large-v3-turbo"
+    assert [e.name for e in build_engines(env={"TM_LOCAL_MODELS": "small"})] == ["local:small"]

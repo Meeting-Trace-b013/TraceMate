@@ -30,7 +30,7 @@ Without `local`, the stage uses an energy-based speech detector and only the Gro
 
 ## Run the speech stage
 
-1. Copy `.env.example` to `.env` in this folder and put your Groq key (and, for Cohere, `COHERE_API_KEY`) in it. `.env` is ignored by Git. Never paste keys into issues, pull requests or chat.
+1. Copy `.env.example` to `.env` in this folder and put your Cohere key (`COHERE_API_KEY`) and Groq key (`GROQ_API_KEY`) in it. `.env` is ignored by Git. Never paste keys into issues, pull requests or chat.
 2. Transcribe recordings:
 
    ```sh
@@ -45,22 +45,22 @@ Each recording produces `<name>.txt`, which `tm-speech-eval score` reads, and `<
 | ----------------------------- | -------------------------------------------------------------------------------------------- |
 | `groq:whisper-large-v3`       | Groq cloud Whisper (needs `GROQ_API_KEY`). Skipped with a warning when the key is not set    |
 | `groq:whisper-large-v3-turbo` | Faster Groq model with its own rate limits                                                   |
-| `cohere` or `cohere:<model>`  | Cohere Transcribe, default `cohere-transcribe-arabic-07-2026` (needs `COHERE_API_KEY`)       |
+| `cohere` or `cohere:<model>`  | Cohere Transcribe, default `cohere-transcribe-2.0` (needs `COHERE_API_KEY`)                  |
 | `local`                       | Best already-downloaded model of `TM_LOCAL_MODELS` (large-v3-turbo, large-v3, medium, small) |
 | `local:<model>`               | One Faster-Whisper model, downloaded if missing                                              |
 | `placeholder`                 | No model: writes `[speech 3.2s]` for every speech window                                     |
 
-The default chain is `groq:whisper-large-v3,groq:whisper-large-v3-turbo,local`. See `src/tracemate_speech/config.py` for all variables.
+The default chain is `cohere:cohere-transcribe-2.0,groq:whisper-large-v3-turbo,groq:whisper-large-v3,local` ([ADR 032](../../docs/decisions/032-cohere-speech-engine.md)). An engine whose key is not set is skipped with a warning, so a machine with only a Groq key starts with Groq. See `src/tracemate_speech/config.py` for all variables.
 
-### Cohere Transcribe (proposed first engine)
+### Cohere Transcribe (first engine)
 
-[ADR 032](../../docs/decisions/032-cohere-speech-engine.md) proposes Cohere's Arabic model first, with Groq as the fallback:
+[ADR 032](../../docs/decisions/032-cohere-speech-engine.md) puts Cohere's general model `cohere-transcribe-2.0` first, with Groq as the fallback. It had the lowest error rate in the Task 2.17 benchmark. The Arabic model `cohere-transcribe-arabic-07-2026` wrote English words in Arabic letters and scored worse. To run Cohere alone:
 
 ```sh
-tm-speech transcribe <recording.flac> --out <runs>/cohere --language ar --engines cohere:cohere-transcribe-arabic-07-2026,groq:whisper-large-v3,local
+tm-speech transcribe <recording.flac> --out <runs>/cohere --language ar --engines cohere:cohere-transcribe-2.0
 ```
 
-The model returns text without timestamps, so the stage joins neighbouring speech regions into requests of at most 30 s and each line gets its chunk's times. Tiny or very quiet chunks are not sent, and noise output (`@@` markers, `<hesitation>`-style tags, emoji, one letter repeated) is removed. With `--language ar` everything is sent as Arabic, and the model handles English terms inside it. With `--language mixed` or `auto` (needs the `local` extra for the language detector), English stretches are sent as `en`. It takes no prompt, so `--vocabulary` has no effect on it. A trial key allows 20 requests a minute and 1,000 a month. Only use recordings of team members who know about it, or synthetic content, until the consent notice names Cohere ([ADR 030, D7](../../docs/decisions/030-processing-jobs.md#provider-consent-d7)).
+The engine reads only the text of the answer text without timestamps, so the stage joins neighbouring speech regions into requests of at most 30 s and each line gets its chunk's times. Tiny or very quiet chunks are not sent, and noise output (`@@` markers, `<hesitation>`-style tags, emoji, one letter repeated) is removed. With `--language ar` everything is sent as Arabic, and the model handles English terms inside it. With `--language mixed` or `auto` (needs the `local` extra for the language detector), English stretches are sent as `en`. It takes no prompt, so `--vocabulary` has no effect on it. A trial key allows 20 requests a minute and 1,000 a month. Only use recordings of team members who know about it, or synthetic content, until the consent notice names Cohere ([ADR 030, D7](../../docs/decisions/030-processing-jobs.md#provider-consent-d7)).
 
 ## Merge a meeting's tracks (Tasks 3.13 and 3.14)
 
@@ -89,16 +89,19 @@ tm-speech timeline <job>/manifest.json --tracks <job>/tracks --out <job>/timelin
 
 ## Benchmark speech models (Task 2.17)
 
-`tm-speech-eval transcribe` runs each engine on its own, with no fallback, over every recording of a labelled set. Every configuration goes through the same speech stage: the same VAD, windows and guards. The shortlist from Task 1.10, in Arabic mode:
+`tm-speech-eval transcribe` runs each engine on its own, with no fallback, over every recording of a labelled set. Every configuration goes through the same speech stage: the same VAD, windows and guards. The shortlist from Task 1.10, in Arabic mode, then the Cohere models of Task 3.1:
 
 ```sh
 tm-speech-eval transcribe <set>/manifest.json --runs <runs> --language ar --engine groq:whisper-large-v3 groq:whisper-large-v3-turbo local:large-v3-turbo local:small
+tm-speech-eval transcribe <set>/manifest.json --runs <runs> --language ar --engine cohere:cohere-transcribe-2.0 cohere:cohere-transcribe-arabic-07-2026
 tm-speech-eval score <set>/manifest.json --hypotheses <runs> --out <results> --confusions 20
 ```
 
 Each configuration gets a folder named after the engine, language and vocabulary, for example `groq-whisper-large-v3@ar` or `groq-whisper-large-v3@mixed+vocab`. The folder holds the `.txt` and `.json` transcripts and a numbers-only `run.json` with the engine, settings, audio and processing seconds per recording and any failure. Finished recordings are skipped when the command runs again, so a Groq quota or a closed laptop costs only the recordings that are left. A rate limit shorter than `--max-wait` (default 300 s) is waited out. A longer one stops the configuration and marks the remaining recordings as not attempted. `--redo` transcribes everything again.
 
 The score table then adds **Speed × real time**: audio seconds processed per second of work, so 30 means one hour of audio in two minutes. Speed depends on the computer and the network, so record both with the results.
+
+Whisper engines lose English words in Arabic mode, so also run them with `--language auto --vocabulary "..."` ([ADR 031](../../docs/decisions/031-speech-language-approach.md)). The first results with Cohere are in [ADR 032](../../docs/decisions/032-cohere-speech-engine.md#task-217-benchmark).
 
 Benchmark protocol:
 

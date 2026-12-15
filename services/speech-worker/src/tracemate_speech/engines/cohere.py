@@ -1,11 +1,12 @@
 """Cohere Transcribe (Task 3.1, ADR 032).
 
 POST {base}/audio/transcriptions with multipart fields model, language and file. The answer is
-JSON with one field, ``text``. The Arabic model (cohere-transcribe-arabic-07-2026) handles Arabic
-with English code-switching, needs a language code, takes no prompt and returns no timestamps.
-So this engine declares ``timestamps = False`` and ``prompts = False``: the stage sends it chunks
-of neighbouring speech regions and gives each line its chunk's times (stage.py). Noise output
-(markers, emoji, one letter repeated) is removed by guards.clean_text_only.
+JSON with one field, ``text``. The default model (cohere-transcribe-2.0) and the Arabic model
+(cohere-transcribe-arabic-07-2026) need a language code and take no prompt; the engine reads only
+the text, without timestamps. So this engine declares ``timestamps = False`` and
+``prompts = False``: the stage sends it chunks of neighbouring speech regions and gives each line
+its chunk's times (stage.py). Noise output (markers, emoji, one letter repeated) is removed by
+guards.clean_text_only.
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ from ..guards import clean_text_only
 from .base import EngineResult, EngineSegment, EngineUnavailable
 
 DEFAULT_BASE_URL = "https://api.cohere.com/v2"
-DEFAULT_MODEL = "cohere-transcribe-arabic-07-2026"
+DEFAULT_MODEL = "cohere-transcribe-2.0"  # best measured model (Task 2.17, ADR 032)
 LANGUAGES = ("ar", "en")
 MAX_FILE_BYTES = 25 * 1024 * 1024  # Cohere's documented limit per request
 SHORT_WAIT_S = 20.0
