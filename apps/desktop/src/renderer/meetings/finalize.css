@@ -162,8 +162,10 @@
   grid-row: 1 / span 2;
   align-self: center;
   gap: var(--space-1);
+  /* One width for every row, so the choices line up as a column. */
+  inline-size: 18rem;
   min-inline-size: 0;
-  max-inline-size: 18rem;
+  max-inline-size: 100%;
   margin: 0;
   padding: 0;
   border: 0;
@@ -222,7 +224,7 @@
   .finalize-choice {
     grid-column: 1;
     grid-row: auto;
-    max-inline-size: none;
+    inline-size: auto;
   }
 }
 
