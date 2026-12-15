@@ -405,6 +405,37 @@ describe('meeting results screen', () => {
     expect(segments()).toHaveLength(3);
   });
 
+  it('shows incomplete coverage when audio was missing (FIX-04)', async () => {
+    await show(
+      fakeBridge(
+        ok(
+          ready({
+            job: processingJob({
+              status: 'succeeded',
+              progressPercent: 100,
+              inputCoverage: 'partial',
+              partialInputs: [
+                {
+                  participantId: otherParticipantId,
+                  sessionId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+                  includedChunkCount: 3,
+                  expectedChunkCount: 4,
+                  missingSequenceRanges: [{ first: 1, last: 1 }],
+                  missingIntervals: [
+                    { startOffsetMs: 10_000, endOffsetMs: 20_000 },
+                  ],
+                },
+              ],
+            }),
+          }),
+        ),
+      ),
+    );
+    expect(text()).toContain('Audio is missing for 1 participant');
+    expect(text()).toContain('Parts of their audio never reached the server');
+    expect(segments()).toHaveLength(3);
+  });
+
   it('shows an empty transcript and an empty summary as such', async () => {
     await show(
       fakeBridge(

@@ -113,11 +113,11 @@ const conflictMessages: Record<string, string> = {
     'This request was already sent with different details. Try again.',
   meeting_not_ended: 'End the meeting before you finalize it.',
   recordings_incomplete:
-    'Some expected recordings are still missing or incomplete. Check the updated list, wait for the uploads or leave those participants out.',
+    'Some expected recordings are still missing or incomplete. Check the updated list, wait for the uploads, process the audio that arrived or leave those participants out.',
   invalid_omission:
-    'Someone you chose to leave out is no longer missing or incomplete. Check the updated list and choose again.',
+    'Someone you chose to leave out or process with the audio they have can no longer be chosen that way. Check the updated list and choose again.',
   no_recordings_to_process:
-    'At least one complete recording is needed to process this meeting.',
+    'At least one complete recording, or audio that arrived for someone, is needed to process this meeting.',
   processing_already_requested:
     'Processing was already requested for this meeting.',
 };
@@ -833,30 +833,49 @@ export function createAccountService({
       return latestJob(meetingId);
     },
 
-    requestProcessing({ meetingId, omitParticipantIds, requestId }) {
-      const omitted = new Set(omitParticipantIds.map((id) => id.toLowerCase()));
+    requestProcessing({
+      meetingId,
+      omitParticipantIds,
+      processAvailableParticipantIds,
+      requestId,
+    }) {
+      const lower = (ids: readonly string[]) =>
+        new Set(ids.map((id) => id.toLowerCase()));
+      const omitted = lower(omitParticipantIds);
+      const available = lower(processAvailableParticipantIds);
       return projectRequest(
         {
           method: 'POST',
           path: `${meetingPath(meetingId)}/processing-jobs`,
-          body: omitParticipantIds.length ? { omitParticipantIds } : {},
+          body: {
+            ...(omitParticipantIds.length ? { omitParticipantIds } : {}),
+            ...(processAvailableParticipantIds.length
+              ? { processAvailableParticipantIds }
+              : {}),
+          },
           idempotencyKey: requestId,
         },
         // A replayed key returns the original job, which had the same choice.
         (body): body is ProcessingJob => {
           if (!isProcessingJob(body) || !matchesId(body.meetingId, meetingId))
             return false;
-          if (!omitted.size)
+          if (!omitted.size && !available.size)
             return (
-              body.inputCoverage === 'complete' && body.omissions.length === 0
+              body.inputCoverage === 'complete' &&
+              body.omissions.length === 0 &&
+              body.partialInputs.length === 0
             );
-          const named = new Set(
-            body.omissions.map((entry) => entry.participantId.toLowerCase()),
-          );
+          const named = lower(body.omissions.map((e) => e.participantId));
+          const partial = lower(body.partialInputs.map((e) => e.participantId));
+          // Everyone left out is named. A participant processed with their
+          // audio is incomplete, so a session of theirs is partial or, when it
+          // could not be used, omitted; a complete one is frozen whole.
           return (
             body.inputCoverage === 'partial' &&
-            named.size === omitted.size &&
-            [...named].every((id) => omitted.has(id))
+            [...omitted].every((id) => named.has(id)) &&
+            [...named].every((id) => omitted.has(id) || available.has(id)) &&
+            [...partial].every((id) => available.has(id)) &&
+            [...available].every((id) => partial.has(id) || named.has(id))
           );
         },
       );

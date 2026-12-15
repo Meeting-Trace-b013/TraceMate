@@ -158,6 +158,7 @@ export function isProjectMember(value: unknown): value is ProjectMember {
     isObject(value) &&
     isText(value.projectId) &&
     isText(value.userId) &&
+    isString(value.displayName) &&
     isOneOf(projectRoles, value.roleKey) &&
     isTimestamp(value.joinedAt)
   );
@@ -409,6 +410,7 @@ const rerunModes = [
   'resume_from_checkpoint',
   'from_start',
   'analysis_only',
+  'include_late_audio',
 ] as const satisfies readonly ProcessingRerunMode[];
 
 function isOmission(value: unknown): boolean {
@@ -418,6 +420,31 @@ function isOmission(value: unknown): boolean {
     isNullableText(value.sessionId) &&
     // The renderer reads a reason it does not know as "left out".
     isCode(value.reason)
+  );
+}
+
+function isMissingInterval(value: unknown): boolean {
+  return (
+    isObject(value) &&
+    isCount(value.startOffsetMs) &&
+    (value.endOffsetMs === null ||
+      (isCount(value.endOffsetMs) && value.endOffsetMs > value.startOffsetMs))
+  );
+}
+
+/** A session a job processed with missing audio (FIX-04). */
+function isPartialInput(value: unknown): boolean {
+  return (
+    isObject(value) &&
+    isText(value.participantId) &&
+    isText(value.sessionId) &&
+    isCount(value.includedChunkCount) &&
+    value.includedChunkCount > 0 &&
+    (value.expectedChunkCount === null || isCount(value.expectedChunkCount)) &&
+    Array.isArray(value.missingSequenceRanges) &&
+    value.missingSequenceRanges.every(isSequenceRange) &&
+    Array.isArray(value.missingIntervals) &&
+    value.missingIntervals.every(isMissingInterval)
   );
 }
 
@@ -441,6 +468,9 @@ export function isProcessingJob(value: unknown): value is ProcessingJob {
     isOneOf(['complete', 'partial'] as const, value.inputCoverage) &&
     Array.isArray(value.omissions) &&
     value.omissions.every(isOmission) &&
+    Array.isArray(value.partialInputs) &&
+    value.partialInputs.every(isPartialInput) &&
+    (value.partialInputs.length === 0 || value.inputCoverage === 'partial') &&
     isTimestamp(value.createdAt) &&
     (value.progressPercent === null ||
       (isCount(value.progressPercent) && value.progressPercent <= 100)) &&

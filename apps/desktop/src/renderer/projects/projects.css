@@ -90,8 +90,9 @@ button.project-open:focus-visible {
   overflow-wrap: anywhere;
 }
 
-.project-identity .project-account-id {
-  font: var(--weight-medium) var(--type-meta) var(--font-ui);
+.project-member-name {
+  overflow-wrap: anywhere;
+  unicode-bidi: isolate;
 }
 
 .project-role {

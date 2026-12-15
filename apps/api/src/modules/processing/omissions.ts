@@ -5,6 +5,7 @@ import type {
   RecordingSessionCoverage,
 } from '@tracemate/contracts';
 import { isUuid } from '../projects/authorization.js';
+import type { FinalizeChoice } from './partial-inputs.js';
 
 /**
  * Partial finalize (Task 3.4, ADR 030 D9). The leader names whom to leave out.
@@ -13,26 +14,44 @@ import { isUuid } from '../projects/authorization.js';
 
 export const maxOmittedParticipants = 50;
 
-/**
- * Reads the optional Finalize body. Returns the named participant IDs in
- * lowercase and sorted, an empty list for complete coverage (no body, `{}` or
- * an empty list), or undefined when the body is malformed. The sorted form
- * makes the same choice in another order the same idempotent request.
- */
-export function readFinalizeRequest(body: unknown): string[] | undefined {
-  if (body === undefined) return [];
-  if (typeof body !== 'object' || body === null || Array.isArray(body))
-    return undefined;
-  const fields = Object.keys(body);
-  if (fields.length === 0) return [];
-  if (fields.length !== 1 || fields[0] !== 'omitParticipantIds')
-    return undefined;
-  const value = (body as { omitParticipantIds: unknown }).omitParticipantIds;
+/** Reads one list of participant IDs: lowercase, sorted, distinct, at most 50. */
+function readIds(value: unknown): string[] | undefined {
   if (!Array.isArray(value) || value.length > maxOmittedParticipants)
     return undefined;
   if (!value.every(isUuid)) return undefined;
   const ids = value.map((id) => id.toLowerCase());
   return new Set(ids).size === ids.length ? ids.sort() : undefined;
+}
+
+const choiceFields = new Set([
+  'omitParticipantIds',
+  'processAvailableParticipantIds',
+]);
+
+/**
+ * Reads the optional Finalize body. Returns the participants to leave out and
+ * those to process with the audio they have (FIX-04), each in lowercase and
+ * sorted, or undefined when the body is malformed. No body, `{}` and empty
+ * lists ask for complete coverage. The sorted form makes the same choice in
+ * another order the same idempotent request. A participant cannot be in both
+ * lists.
+ */
+export function readFinalizeRequest(body: unknown): FinalizeChoice | undefined {
+  if (body === undefined) return { omit: [], available: [] };
+  if (typeof body !== 'object' || body === null || Array.isArray(body))
+    return undefined;
+  const fields = Object.keys(body);
+  if (!fields.every((field) => choiceFields.has(field))) return undefined;
+  const values = body as Record<string, unknown>;
+  const omit =
+    'omitParticipantIds' in values ? readIds(values.omitParticipantIds) : [];
+  const available =
+    'processAvailableParticipantIds' in values
+      ? readIds(values.processAvailableParticipantIds)
+      : [];
+  if (!omit || !available) return undefined;
+  if (available.some((id) => omit.includes(id))) return undefined;
+  return { omit, available };
 }
 
 /**
@@ -61,51 +80,4 @@ export function omissionsFor(
     sessionId: session.sessionId,
     reason: omissionReason(session),
   }));
-}
-
-export type OmissionPlan =
-  | { kind: 'invalid_omission' }
-  | { kind: 'recordings_incomplete' }
-  | { kind: 'no_recordings_to_process' }
-  | {
-      kind: 'freeze';
-      sessionIds: string[];
-      omissions: ProcessingOmission[];
-    };
-
-/**
- * Decides what Finalize does with the expected set it read under the meeting
- * lock. `omitted` comes from `readFinalizeRequest`, so it has no duplicates.
- */
-export function planOmissions(
-  expected: readonly ExpectedRecordingParticipant[],
-  omitted: readonly string[],
-): OmissionPlan {
-  const incomplete = new Set(
-    expected
-      .filter(({ uploadStatus }) => uploadStatus !== 'complete')
-      .map(({ participantId }) => participantId),
-  );
-  // One answer for a complete, unknown, foreign, declined, pending or withdrawn
-  // ID, so a refusal says nothing about anyone's consent.
-  if (!omitted.every((id) => incomplete.has(id)))
-    return { kind: 'invalid_omission' };
-  // Everyone who is not complete has to be named.
-  if (incomplete.size > omitted.length)
-    return { kind: 'recordings_incomplete' };
-  if (expected.length === incomplete.size)
-    // With nobody named this is the empty expected set, answered as before.
-    return omitted.length
-      ? { kind: 'no_recordings_to_process' }
-      : { kind: 'recordings_incomplete' };
-  const named = new Set(omitted);
-  return {
-    kind: 'freeze',
-    sessionIds: expected
-      .filter(({ participantId }) => !named.has(participantId))
-      .flatMap(({ sessions }) => sessions.map(({ sessionId }) => sessionId)),
-    omissions: expected
-      .filter(({ participantId }) => named.has(participantId))
-      .flatMap(omissionsFor),
-  };
 }

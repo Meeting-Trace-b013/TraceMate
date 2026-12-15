@@ -1,6 +1,6 @@
 # ADR 030 · Processing jobs, Finalize & process and the PostgreSQL job queue
 
-**Status** Parts 1, 2 and 3 of Task 3.2 are implemented on 2026-12-11 and 2026-12-12. Part 1: the job tables, manifest sealing, the coverage read, Finalize & process and job reads ([evidence](../TEST_STRATEGY.md#processing-jobs-and-finalize-task-32)). Part 2: the private worker API, leases, the state machine, checkpoints, the lease sweep, the withdrawal record and the three reruns, tested with a development fake worker ([evidence](../TEST_STRATEGY.md#private-worker-api-leases-and-reruns-task-32-part-2)). Part 3: the checked audio read for workers, tested over live HTTP with a real audio volume ([evidence](../TEST_STRATEGY.md#checked-audio-read-task-32-part-3)). Task 3.4 adds partial finalize on 2026-12-12 ([below](#partial-finalize-task-34), [evidence](../TEST_STRATEGY.md#partial-finalize-task-34)). Nothing here is marked Verified: **no real worker has run against the API**, the desktop never seals a manifest, no two-laptop run exists and hosted CI has not run. The execution design for workers (D1 to D4) was decided by the team leader on 2026-12-11. **Decisions D6, the capture-gap rule, the lock numbers, the lease numbers, the progress weights, the rerun rules and the response shapes are proposed and need team approval.** [FR-011](../requirements/SRS.md#fr-011), [FR-012](../requirements/SRS.md#fr-012), [NFR-003](../requirements/SRS.md#nfr-003) and [NFR-005](../requirements/SRS.md#nfr-005) apply. It builds on [ADR 005](005-upload-coverage.md), [ADR 014](014-project-authorization.md), [ADR 015](015-meetings-and-consent.md) and [ADR 018](018-audio-chunk-intake.md).
+**Status** Parts 1, 2 and 3 of Task 3.2 are implemented on 2026-12-11 and 2026-12-12. Part 1: the job tables, manifest sealing, the coverage read, Finalize & process and job reads ([evidence](../TEST_STRATEGY.md#processing-jobs-and-finalize-task-32)). Part 2: the private worker API, leases, the state machine, checkpoints, the lease sweep, the withdrawal record and the three reruns, tested with a development fake worker ([evidence](../TEST_STRATEGY.md#private-worker-api-leases-and-reruns-task-32-part-2)). Part 3: the checked audio read for workers, tested over live HTTP with a real audio volume ([evidence](../TEST_STRATEGY.md#checked-audio-read-task-32-part-3)). Task 3.4 adds partial finalize on 2026-12-12 ([below](#partial-finalize-task-34), [evidence](../TEST_STRATEGY.md#partial-finalize-task-34)). FIX-04 adds processing the audio a participant has on 2026-12-15 ([below](#processing-the-audio-a-participant-has-fix-04)). Nothing here is marked Verified: **no real worker has run against the API**, the desktop never seals a manifest, no two-laptop run exists and hosted CI has not run. The execution design for workers (D1 to D4) was decided by the team leader on 2026-12-11. **Decisions D6, the capture-gap rule, the lock numbers, the lease numbers, the progress weights, the rerun rules and the response shapes are proposed and need team approval.** [FR-011](../requirements/SRS.md#fr-011), [FR-012](../requirements/SRS.md#fr-012), [NFR-003](../requirements/SRS.md#nfr-003) and [NFR-005](../requirements/SRS.md#nfr-005) apply. It builds on [ADR 005](005-upload-coverage.md), [ADR 014](014-project-authorization.md), [ADR 015](015-meetings-and-consent.md) and [ADR 018](018-audio-chunk-intake.md).
 
 ## Decisions
 
@@ -198,7 +198,7 @@ The leader accepted this for now on 2026-12-12. It stays an **open privacy follo
 
 ### Known limits
 
-- **Recordings cannot be added after Finalize.** A left-out participant can still finish uploading, and the server keeps the audio, but no job or rerun reads it. A follow-up could let an owner or leader create a new job over fresh coverage; that needs rules for results already reviewed and is not built.
+- **Recordings of a left-out participant cannot be added after Finalize.** They can still finish uploading, and the server keeps the audio, but no job or rerun reads it. A follow-up could let an owner or leader create a new job over fresh coverage; that needs rules for results already reviewed and is not built. Chunks of a session processed with the audio it had can be added by the [`include_late_audio` rerun](#late-audio-only-through-a-rerun) (FIX-04).
 - At most 50 participants can be left out of one meeting.
 
 ### Accepting the notice again (Task 3.22)
@@ -223,13 +223,46 @@ The schema already allowed a partial job. `processing_jobs_coverage_valid` accep
 
 ### Desktop Finalize screen (Task 3.21)
 
-Owners and leaders open **Finalize & process** from an ended meeting. Electron main reads the coverage, the latest job and the participant list, and returns names for the expected participants only, so the screen names nobody the coverage does not. Nothing is left out by default. Each missing or incomplete participant has an explicit **Leave out of processing** choice. The request stays unavailable until every outstanding participant is chosen and one complete recording remains. A dialog names the people left out and needs an acknowledgement. One idempotency key covers one choice: a network or `503 processing_busy` retry reuses it, and a changed choice gets a new one. Any coverage refusal re-reads the coverage, which is authoritative. After the request the screen reads `latest` every 3 s, backs off while offline, shows the six stages, the percent and the failure, and stops when the job finishes. Reruns are not on this screen. [Evidence](../TEST_STRATEGY.md#leader-finalize--process-screen-task-321)
+Owners and leaders open **Finalize & process** from an ended meeting. Electron main reads the coverage, the latest job and the participant list, and returns names for the expected participants only, so the screen names nobody the coverage does not. Nothing is left out by default. Since FIX-04 each missing or incomplete participant has three choices: **Wait for remaining uploads** (the default), **Process available audio** (offered only when usable audio reached the server) and **Leave out of processing**. The request stays unavailable until no outstanding participant is waiting and someone is processed. A dialog names the people left out and those processed with missing audio, with their received and missing chunk counts, and needs an acknowledgement. One idempotency key covers one choice: a network or `503 processing_busy` retry reuses it, and a changed choice gets a new one. Any coverage refusal re-reads the coverage, which is authoritative. After the request the screen reads `latest` every 3 s, backs off while offline, shows the six stages, the percent and the failure, and stops when the job finishes. Reruns are not on this screen. [Evidence](../TEST_STRATEGY.md#leader-finalize--process-screen-task-321)
+
+## Processing the audio a participant has (FIX-04)
+
+The first cross-network acceptance test lost chunks of a participant who had recorded most of a meeting. Task 3.4 could only leave that participant out. FIX-04, requested by the maintainer on 2026-12-15, adds a third choice beside waiting and leaving out. The rules below that the request did not state are **proposed and need team approval**.
+
+### The request
+
+Finalize also takes `processAvailableParticipantIds`, with the same limits as `omitParticipantIds` (up to 50 distinct IDs). The two lists may not share an ID (`400 invalid_input`). The body limit rose from 4 KiB to 8 KiB so that two full lists fit. Under the meeting lock, in order:
+
+1. Every named ID must be expected and not complete, and each participant in the new list needs a **usable session**: not quarantined, opened under their current consent grant, with at least one verified chunk. Otherwise `409 invalid_omission`, the same single answer as before.
+2. Every participant who is not complete and not named still blocks with `409 recordings_incomplete`.
+3. Someone must be processed. A meeting where nobody is complete can be processed with available audio alone. When everyone is left out, the answer is `409 no_recordings_to_process`.
+
+The idempotency digest covers both lists, sorted and lowercased. A request that only leaves people out keeps the Task 3.4 digest, so stored keys still replay.
+
+### What the job freezes
+
+A usable session is frozen with the chunks it has, at their own sequence numbers and offsets, through the same `job_inputs` rows as any chunk. **Nothing is renumbered, moved or joined.** Its `job_input_sessions` row adds `missing_sequence_ranges` and `missing_intervals` (migration 0013). A sealed session counts against its manifest. An unsealed session has a `null` expected count and can only show the holes before and between its chunks. A session of the same participant that cannot be used is added to `omissions` with its Task 3.4 reason. A session that turns out complete is frozen whole.
+
+The job's `partial_inputs` lists each session frozen with missing audio. Every job read returns it as `partialInputs`, and the job has `inputCoverage` `partial`. A check requires `partial` whenever the list is not empty, and the identity trigger refuses any change to it, as it does for the rerun link.
+
+A missing interval runs from the end of the chunk before it (or `0`) to the start of the chunk after it (or `null`, to the end). Workers get both lists in the manifest. The transcript route refuses, with `409 line_spans_missing_audio`, a line whose media range overlaps a missing interval by more than 20 ms, so no published line spans audio that was never received. The 20 ms tolerance absorbs rounding at the edge of a chunk.
+
+The speech worker transcribes each run of consecutive chunks separately since FIX-04 and keeps a partial session's segment times inside their run. A complete session is transcribed as before. This changes `runner.py` from Task 3.11; the AI team should review it.
+
+### Late audio only through a rerun
+
+Chunks that arrive after Finalize are stored as usual and change no job. `include_late_audio` is a fourth rerun mode. It refreezes the sessions in `partialInputs` with every chunk they have now, recomputes the missing ranges, and copies all other inputs and the omissions. It starts at `preparing`, like `from_start`, and follows the same rules: newest finished job only, and `rerun_blocked_by_withdrawal` when any input participant withdrew after the freeze, or a partial session is no longer usable. It is `409 rerun_requires_partial_inputs` for a job without partial inputs and `409 no_late_audio` when no chunk arrived. The desktop has no rerun screen, so this is API-only for now.
+
+### Migration 0013
+
+0013 adds the three columns with empty defaults, so earlier jobs read as before. It lets `job_input_sessions.expected_chunk_count` be null, widens the rerun-mode check, adds the partial-inputs check, and replaces the 0008 identity trigger function with the same checks plus `partial_inputs`. Nothing is dropped.
 
 ## Planned, not implemented
 
 - The summary stage's publishing. Task 3.11 runs the speech, synchronizing and extracting stages through the worker API ([ADR 036](036-worker-job-loop.md)) and publishes transcript lines.
 - Publishing the summary through the worker API. The storage and its database rules are in [ADR 033](033-results-persistence.md) (migrations 0010 and 0011). Since 0011 the database refuses a line that is not a rerun copy once its participant has withdrawn or its session is quarantined, which backs D5 without trusting worker timestamps. The transcript route exists since Task 3.11; the summary route is planned.
-- Adding recordings that arrive after Finalize to a job ([known limit](#known-limits)).
+- Adding the recordings of a left-out participant that arrive after Finalize to a job ([known limit](#known-limits)).
+- A desktop screen for reruns, including `include_late_audio`.
 
 ## Provider consent (D7)
 
@@ -248,6 +281,7 @@ Owners and leaders open **Finalize & process** from an ended meeting. Electron m
 - Privacy follow-up, accepted for now by the leader: decide whether only the owner and leader should see the entries in a partial job's `omissions` (a contract change).
 - Decide what earlier recordings should count after a newer notice version or a decline followed by an agreement, and whether a stored offline decline should outlive a later agreement ([accepting the notice again](#accepting-the-notice-again-task-322)).
 - Decide whether late recordings need a follow-up that creates a new job.
+- Approve the FIX-04 details: the usable-session rule, a meeting processed with no complete participant, the `partialInputs` shape, the 20 ms tolerance and `line_spans_missing_audio`, and the `include_late_audio` mode with its codes `rerun_requires_partial_inputs` and `no_late_audio`.
 - Approve the notice follow-up for Task 3.11. Task 3.11 adds only a worker-side guard: `tm-speech work` refuses Groq or Cohere unless the operator passes `--allow-providers` ([ADR 036](036-worker-job-loop.md), W9). The notice version and the API-side refusal are not built.
 - Decide whether a worker-reported failure should ever requeue (today it does not).
 - Approve the part 3 numbers and rules: `WORKER_API_READ_SLOTS` 4, a second consent check before the first byte (and no lock held while sending), `consent_withdrawn` for any consent that is not currently granted, and one `blocked` log outcome for both a withdrawal and a quarantine.

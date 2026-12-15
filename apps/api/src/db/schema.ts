@@ -5,9 +5,12 @@ import type {
   ItemOriginal,
   ItemWarning,
   JsonValue,
+  MissingAudioInterval,
+  ProcessingPartialInput,
   RecordingClockSample,
   Review,
   ReviewStatus,
+  SequenceRange,
   Task,
 } from '@tracemate/contracts';
 import { sql } from 'drizzle-orm';
@@ -449,6 +452,7 @@ const rerunModes = [
   'resume_from_checkpoint',
   'from_start',
   'analysis_only',
+  'include_late_audio',
 ] as const;
 const jobStages = [
   'preparing',
@@ -486,6 +490,14 @@ export const processingJobs = pgTable(
           reason: string;
         }[]
       >()
+      .notNull()
+      .default(sql`'[]'::jsonb`),
+    /**
+     * Sessions processed with the chunks they had, as the leader chose
+     * (FIX-04). Written with the job and never changed (migration 0013).
+     */
+    partialInputs: jsonb('partial_inputs')
+      .$type<ProcessingPartialInput[]>()
       .notNull()
       .default(sql`'[]'::jsonb`),
     progressPercent: smallint('progress_percent').default(0),
@@ -595,7 +607,13 @@ export const processingJobs = pgTable(
     check(
       'processing_jobs_rerun_valid',
       sql`(${table.previousJobId} IS NULL) = (${table.rerunMode} IS NULL)
-        AND (${table.rerunMode} IS NULL OR ${table.rerunMode} IN ('resume_from_checkpoint', 'from_start', 'analysis_only'))`,
+        AND (${table.rerunMode} IS NULL OR ${table.rerunMode} IN ('resume_from_checkpoint', 'from_start', 'analysis_only', 'include_late_audio'))`,
+    ),
+    // A job with partial sessions reports partial coverage (FIX-04).
+    check(
+      'processing_jobs_partial_inputs_valid',
+      sql`jsonb_typeof(${table.partialInputs}) = 'array'
+        AND (jsonb_array_length(${table.partialInputs}) = 0 OR ${table.inputCoverage} = 'partial')`,
     ),
     // Only a finished job is superseded.
     check(
@@ -631,13 +649,27 @@ export const jobInputSessions = pgTable(
     clockUncertaintyMs: bigint('clock_uncertainty_ms', {
       mode: 'number',
     }).notNull(),
+    /** Null only for a session processed before it was sealed (FIX-04). */
     expectedChunkCount: bigint('expected_chunk_count', {
       mode: 'number',
-    }).notNull(),
+    }),
     captureGaps: jsonb('capture_gaps').$type<CaptureGap[]>().notNull(),
     clockSamples: jsonb('clock_samples')
       .$type<RecordingClockSample[]>()
       .notNull(),
+    /**
+     * What the job does not have of this session (FIX-04): the sequence
+     * ranges, and the stretches of the session's own timeline they cover.
+     * Empty for a complete session.
+     */
+    missingSequenceRanges: jsonb('missing_sequence_ranges')
+      .$type<SequenceRange[]>()
+      .notNull()
+      .default(sql`'[]'::jsonb`),
+    missingIntervals: jsonb('missing_intervals')
+      .$type<MissingAudioInterval[]>()
+      .notNull()
+      .default(sql`'[]'::jsonb`),
   },
   (table) => [
     primaryKey({ columns: [table.jobId, table.sessionId] }),

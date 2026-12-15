@@ -15,6 +15,7 @@ import type {
   PickerStatus,
 } from '../src/renderer/audio/microphone-picker';
 import type { RecorderViewState } from '../src/renderer/audio/recorder-controller';
+import { formatRecordedTime } from '../src/renderer/audio/recording-timer';
 import { RecordingPanel } from '../src/renderer/components/RecordingPanel';
 import { RecordingActivityContext } from '../src/renderer/shell/recording-activity';
 import { deferred } from './fakes/deferred';
@@ -30,6 +31,8 @@ const mocks = vi.hoisted(() => ({
   view: null as RecorderViewState | null,
   policy: null as RecordingPolicySnapshot | null,
   picker: 'live' as PickerStatus,
+  uploadRenders: 0,
+  pickerRenders: 0,
   start: vi.fn(),
   pause: vi.fn(),
   resume: vi.fn(),
@@ -56,10 +59,14 @@ vi.mock('../src/renderer/hooks/useBrowserExtension', () => ({
   useBrowserExtension: () => null,
 }));
 vi.mock('../src/renderer/components/UploadStatusPanel', () => ({
-  UploadStatusPanel: () => <section className="upload-status" />,
+  UploadStatusPanel: () => {
+    mocks.uploadRenders += 1;
+    return <section className="upload-status" />;
+  },
 }));
 vi.mock('../src/renderer/hooks/useMicrophonePicker', () => ({
   useMicrophonePicker: () => {
+    mocks.pickerRenders += 1;
     const state: PickerState = {
       status: mocks.picker,
       access: { status: 'granted', canRequest: false, canOpenSettings: true },
@@ -323,6 +330,34 @@ describe('recording panel (FE-07)', () => {
 
     act(() => main().click());
     expect(mocks.stop).toHaveBeenCalledTimes(1);
+  });
+
+  it('re-renders only the console for the snapshot sent with each audio batch (FIX-02)', async () => {
+    render();
+    await enableMicrophone();
+    mocks.view = capture('recording', { status: 'recording', chunksSaved: 1 });
+    render();
+    const uploads = mocks.uploadRenders;
+    const pickers = mocks.pickerRenders;
+    expect(container.querySelector('#microphone-title')).not.toBeNull();
+
+    // Main sends a snapshot with every 100 ms batch: 30 of them is 3 s.
+    for (let batch = 1; batch <= 30; batch += 1) {
+      mocks.view = capture('recording', {
+        status: 'recording',
+        chunksSaved: 1,
+        recordedMs: batch * 100,
+        elapsedMs: batch * 100,
+      });
+      render();
+    }
+    expect(mocks.uploadRenders).toBe(uploads);
+    expect(mocks.pickerRenders).toBe(pickers);
+    // The clocks still follow every report.
+    expect(container.querySelector('.recorder-clocks')?.textContent).toContain(
+      formatRecordedTime(3_000),
+    );
+    expect(main().textContent).toBe('Stop recording');
   });
 
   it('says the microphone is off while paused', async () => {

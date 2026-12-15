@@ -1,3 +1,4 @@
+import type { ProcessingJob } from '@tracemate/contracts';
 import { describe, expect, it } from 'vitest';
 import {
   createAccountService,
@@ -223,6 +224,7 @@ describe('requesting Finalize & process', () => {
     const result = await accounts.requestProcessing({
       meetingId,
       omitParticipantIds: [],
+      processAvailableParticipantIds: [],
       requestId: 'finalize-1',
     });
     expect(result.ok && result.value.status).toBe('queued');
@@ -256,6 +258,7 @@ describe('requesting Finalize & process', () => {
     const result = await accounts.requestProcessing({
       meetingId,
       omitParticipantIds: [otherParticipantId, thirdParticipantId],
+      processAvailableParticipantIds: [],
       requestId: 'finalize-2',
     });
     expect(result.ok && result.value.inputCoverage).toBe('partial');
@@ -264,8 +267,80 @@ describe('requesting Finalize & process', () => {
     });
   });
 
+  const partialInput = {
+    participantId: otherParticipantId,
+    sessionId: otherSessionId,
+    includedChunkCount: 7,
+    expectedChunkCount: 10,
+    missingSequenceRanges: [
+      { first: 3, last: 4 },
+      { first: 9, last: 9 },
+    ],
+    missingIntervals: [
+      { startOffsetMs: 30_000, endOffsetMs: 50_000 },
+      { startOffsetMs: 90_000, endOffsetMs: null },
+    ],
+  };
+
+  it('accepts a participant whose usable session was complete and other session left out (FIX-04)', async () => {
+    const job = processingJob({
+      inputCoverage: 'partial',
+      omissions: [
+        {
+          participantId: otherParticipantId,
+          sessionId: otherSessionId,
+          reason: 'participant_omitted',
+        },
+      ],
+    });
+    const { accounts } = await signedIn({ [finalizePath]: ok(job, 202) });
+    const result = await accounts.requestProcessing({
+      meetingId,
+      omitParticipantIds: [],
+      processAvailableParticipantIds: [otherParticipantId],
+      requestId: 'finalize-5',
+    });
+    expect(result.ok).toBe(true);
+  });
+
+  it('names the participants to process with their audio and checks the gaps (FIX-04)', async () => {
+    const partial = processingJob({
+      inputCoverage: 'partial',
+      omissions: [
+        {
+          participantId: thirdParticipantId,
+          sessionId: null,
+          reason: 'no_audio',
+        },
+      ],
+      partialInputs: [partialInput],
+    });
+    const { accounts, requests } = await signedIn({
+      [finalizePath]: ok(partial, 202),
+    });
+    const result = await accounts.requestProcessing({
+      meetingId,
+      omitParticipantIds: [thirdParticipantId],
+      processAvailableParticipantIds: [otherParticipantId],
+      requestId: 'finalize-4',
+    });
+    expect(result.ok && result.value.partialInputs).toEqual([partialInput]);
+    expect(requests[0]).toMatchObject({
+      body: {
+        omitParticipantIds: [thirdParticipantId],
+        processAvailableParticipantIds: [otherParticipantId],
+      },
+      idempotencyKey: 'finalize-4',
+    });
+  });
+
   it('refuses a job that does not match the choice sent', async () => {
-    const cases: [string[], unknown][] = [
+    const partialOf = (inputs: unknown[]) =>
+      processingJob({
+        inputCoverage: 'partial',
+        partialInputs: inputs as ProcessingJob['partialInputs'],
+      });
+    const cases: [string[], unknown, string[]?][] = [
       [[], processingJob({ inputCoverage: 'partial' })],
       [[otherParticipantId], processingJob()],
       [
@@ -283,12 +358,43 @@ describe('requesting Finalize & process', () => {
       ],
       [[], processingJob({ meetingId: otherMeetingId })],
       [[], { ...processingJob(), progressPercent: 101 }],
+      // FIX-04: a job without the chosen audio, with someone else's, with
+      // malformed gaps, or a complete job that claims gaps.
+      [[], processingJob(), [otherParticipantId]],
+      [
+        [],
+        partialOf([{ ...partialInput, participantId: thirdParticipantId }]),
+        [otherParticipantId],
+      ],
+      [[], partialOf([partialInput]), []],
+      [
+        [],
+        partialOf([
+          {
+            ...partialInput,
+            missingIntervals: [{ startOffsetMs: 5, endOffsetMs: 5 }],
+          },
+        ]),
+        [otherParticipantId],
+      ],
+      [
+        [],
+        partialOf([{ ...partialInput, includedChunkCount: 0 }]),
+        [otherParticipantId],
+      ],
+      [
+        [],
+        { ...processingJob(), partialInputs: [partialInput] },
+        [otherParticipantId],
+      ],
+      [[], { ...processingJob(), partialInputs: undefined }],
     ];
-    for (const [omitParticipantIds, body] of cases) {
+    for (const [omitParticipantIds, body, available = []] of cases) {
       const { accounts } = await signedIn({ [finalizePath]: ok(body, 202) });
       const result = await accounts.requestProcessing({
         meetingId,
         omitParticipantIds,
+        processAvailableParticipantIds: available,
         requestId: 'finalize-3',
       });
       expect(!result.ok && result.error.kind).toBe('invalid-response');
@@ -312,7 +418,7 @@ describe('requesting Finalize & process', () => {
       [
         apiError(409, 'no_recordings_to_process'),
         'conflict',
-        /At least one complete/u,
+        /At least one complete recording, or audio that arrived/u,
       ],
       [apiError(503, 'processing_busy'), 'server-unavailable', /busy/u],
       [apiError(403, 'forbidden'), 'forbidden', /role/u],

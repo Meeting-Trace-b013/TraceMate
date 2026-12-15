@@ -756,6 +756,98 @@ describe('projects, membership and roles', () => {
     });
   });
 
+  describe('member identity (FIX-01)', () => {
+    it('returns display names to every role without exposing emails', async () => {
+      const { owner, leader, reviewer, member, project } =
+        await projectWithAllRoles();
+      const arabic = 'سارة أحمد عبد الرحمن';
+      const long = 'ل'.repeat(100);
+      await database
+        .update(users)
+        .set({ displayName: arabic })
+        .where(eq(users.id, reviewer.id));
+      await database
+        .update(users)
+        .set({ displayName: long })
+        .where(eq(users.id, member.id));
+      // Display names are not unique; the roster keeps both accounts apart.
+      await database
+        .update(users)
+        .set({ displayName: 'leader' })
+        .where(eq(users.id, owner.id));
+      const expected = new Map([
+        [owner.id, 'leader'],
+        [leader.id, 'leader'],
+        [reviewer.id, arabic],
+        [member.id, long],
+      ]);
+      const emails = [owner, leader, reviewer, member].map((a) => a.email);
+
+      for (const actor of [owner, leader, reviewer, member]) {
+        const response = await call(
+          actor,
+          'GET',
+          projectUrl(project, '/members'),
+        );
+        expect(response.statusCode).toBe(200);
+        const body = response.json<ProjectMemberPage>();
+        expect(
+          new Map(body.items.map((item) => [item.userId, item.displayName])),
+        ).toEqual(expected);
+        for (const item of body.items) {
+          expect(Object.keys(item).sort()).toEqual([
+            'displayName',
+            'joinedAt',
+            'projectId',
+            'roleKey',
+            'userId',
+          ]);
+        }
+        for (const email of emails) expect(response.body).not.toContain(email);
+      }
+
+      const added = await createActor('added');
+      await database
+        .update(users)
+        .set({ displayName: 'Added Person' })
+        .where(eq(users.id, added.id));
+      const addResponse = await call(
+        owner,
+        'POST',
+        projectUrl(project, '/members'),
+        { email: added.email, roleKey: 'member' },
+        withKey(),
+      );
+      expect(addResponse.statusCode).toBe(201);
+      expect(addResponse.json<ProjectMember>().displayName).toBe(
+        'Added Person',
+      );
+      expect(addResponse.body).not.toContain(added.email);
+
+      const changed = await call(
+        owner,
+        'PUT',
+        projectUrl(project, `/members/${reviewer.id}`),
+        { roleKey: 'leader' },
+      );
+      expect(changed.statusCode).toBe(200);
+      expect(changed.json<ProjectMember>()).toMatchObject({
+        userId: reviewer.id,
+        displayName: arabic,
+        roleKey: 'leader',
+      });
+
+      const outsider = await createActor('outsider');
+      const hidden = await call(
+        outsider,
+        'GET',
+        projectUrl(project, '/members'),
+      );
+      expect(hidden.statusCode).toBe(404);
+      expect(hidden.body).not.toContain(arabic);
+    });
+  });
+
   describe('authentication and cross-project isolation', () => {
     it('requires a valid session for every operation', async () => {
       const { project, owner } = await projectWithAllRoles();
@@ -1068,6 +1160,7 @@ describe('projects, membership and roles', () => {
       expect(added.json<ProjectMember>()).toEqual({
         projectId: project.id,
         userId: guest.id,
+        displayName: 'guest',
         roleKey: 'reviewer',
         joinedAt: expect.stringMatching(/Z$/u),
       });
@@ -1476,7 +1569,7 @@ describe('projects, membership and roles', () => {
              (select count(*)::int from drizzle.__drizzle_migrations) as migrations`,
         );
         expect(counts.rows).toEqual([
-          { users: 1, sessions: 1, projects: 0, members: 0, migrations: 13 },
+          { users: 1, sessions: 1, projects: 0, members: 0, migrations: 14 },
         ]);
       } finally {
         await client.end();

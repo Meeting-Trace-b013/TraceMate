@@ -130,6 +130,7 @@ const examples = {
   ProjectMember: {
     projectId: id,
     userId: id,
+    displayName: 'سارة أحمد',
     roleKey: 'member',
     joinedAt: now,
   } satisfies ProjectMember,
@@ -160,7 +161,15 @@ const examples = {
     nextCursor: null,
   } satisfies ProjectPage,
   ProjectMemberPage: {
-    items: [{ projectId: id, userId: id, roleKey: 'member', joinedAt: now }],
+    items: [
+      {
+        projectId: id,
+        userId: id,
+        displayName: 'Mona Adel',
+        roleKey: 'member',
+        joinedAt: now,
+      },
+    ],
     nextCursor: 'opaque-cursor',
   } satisfies ProjectMemberPage,
   Meeting: {
@@ -211,6 +220,22 @@ const examples = {
     status: 'synchronizing',
     inputCoverage: 'complete',
     omissions: [],
+    partialInputs: [
+      {
+        participantId: id,
+        sessionId: id,
+        includedChunkCount: 8,
+        expectedChunkCount: 10,
+        missingSequenceRanges: [
+          { first: 0, last: 0 },
+          { first: 9, last: 9 },
+        ],
+        missingIntervals: [
+          { startOffsetMs: 0, endOffsetMs: 30000 },
+          { startOffsetMs: 270000, endOffsetMs: null },
+        ],
+      },
+    ],
     createdAt: now,
     progressPercent: null,
     failure: null,

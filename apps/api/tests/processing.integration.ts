@@ -681,6 +681,7 @@ describe(
           status: 'queued',
           inputCoverage: 'complete',
           omissions: [],
+          partialInputs: [],
           createdAt: expect.any(String),
           progressPercent: 0,
           failure: null,
@@ -964,7 +965,7 @@ describe(
         error: 'Conflict',
         code: 'invalid_omission',
         message:
-          'A named participant cannot be left out. Read the recording coverage again.',
+          'A named participant cannot be left out or processed with the audio they have. Read the recording coverage again.',
       };
 
       /** The job's frozen sessions and the sessions that have frozen chunks. */
@@ -1691,6 +1692,524 @@ describe(
       });
     });
 
+    describe('partial audio finalization (FIX-04)', () => {
+      type Team = Awaited<ReturnType<typeof team>>;
+      const at = (sequence: number) => sequence * 10_000;
+
+      /** An open session with receipts at `sequences` only, as uploads with holes leave it. */
+      async function seedSequences(
+        participantId: string,
+        consentId: string,
+        sequences: number[],
+      ) {
+        const sessionId = await seedSession(participantId, consentId, 0);
+        for (const sequence of sequences) await addChunk(sessionId, sequence);
+        return sessionId;
+      }
+
+      const addChunk = (sessionId: string, sequence: number) =>
+        db()
+          .insert(audioChunks)
+          .values({
+            sessionId,
+            sequence,
+            startOffsetMs: at(sequence),
+            durationMs: 10_000,
+            byteLength: 1_000 + sequence,
+            sha256: randomBytes(32).toString('hex'),
+            storageKey: randomUUID(),
+          });
+
+      /** A participant whose session received `sequences` and, when sealed, expected `expected`. */
+      async function holed(
+        t: Team,
+        person: Person,
+        sequences: number[],
+        expected: number | null,
+      ) {
+        const { participantId, consentId } = await join(t.meetingId, person);
+        const sessionId = await seedSequences(
+          participantId,
+          consentId!,
+          sequences,
+        );
+        if (expected !== null)
+          expect(
+            (await seal(sessionId, person.token, manifest(expected))).status,
+          ).toBe(200);
+        return { participantId, consentId: consentId!, sessionId };
+      }
+
+      /** The owner recorded 3 complete chunks; the leader has `sequences`. */
+      async function partialMeeting(
+        sequences: number[],
+        expected: number | null,
+      ) {
+        const t = await team();
+        const a = await recorded(t.meetingId, t.owner, 3);
+        const b = await holed(t, t.leader, sequences, expected);
+        expect((await endMeeting(t.meetingId, t.owner.token)).status).toBe(200);
+        return { ...t, a, b };
+      }
+
+      const choose = (
+        t: Team,
+        available: string[],
+        omitted: string[] = [],
+        key: string = randomUUID(),
+      ) =>
+        finalize(t.meetingId, t.owner.token, key, {
+          ...(omitted.length ? { omitParticipantIds: omitted } : {}),
+          processAvailableParticipantIds: available,
+        });
+
+      /** The frozen receipts of one session in one job, by sequence. */
+      async function frozenChunks(jobId: string, sessionId: string) {
+        const rows = await db()
+          .select()
+          .from(jobInputs)
+          .where(
+            and(eq(jobInputs.jobId, jobId), eq(jobInputs.sessionId, sessionId)),
+          );
+        return rows
+          .map(({ sequence, startOffsetMs }) => ({ sequence, startOffsetMs }))
+          .sort((x, y) => x.sequence - y.sequence);
+      }
+
+      async function frozenSession(jobId: string, sessionId: string) {
+        const [row] = await db()
+          .select()
+          .from(jobInputSessions)
+          .where(
+            and(
+              eq(jobInputSessions.jobId, jobId),
+              eq(jobInputSessions.sessionId, sessionId),
+            ),
+          );
+        return row;
+      }
+
+      const rerun = (jobId: string, token: string, key = randomUUID()) =>
+        request<ProcessingJob & ProcessingBlocked>(
+          'POST',
+          `/api/v1/processing-jobs/${jobId}/reruns`,
+          token,
+          { mode: 'include_late_audio' },
+          key,
+        );
+
+      const succeed = (jobId: string) =>
+        db()
+          .update(processingJobs)
+          .set({
+            status: 'succeeded',
+            currentStage: 'validating',
+            progressPercent: 100,
+          })
+          .where(eq(processingJobs.id, jobId));
+
+      it.each([
+        {
+          name: 'the first chunk',
+          sequences: [1, 2, 3],
+          expected: 4,
+          ranges: [{ first: 0, last: 0 }],
+          intervals: [{ startOffsetMs: 0, endOffsetMs: at(1) }],
+        },
+        {
+          name: 'a middle chunk',
+          sequences: [0, 2, 3],
+          expected: 4,
+          ranges: [{ first: 1, last: 1 }],
+          intervals: [{ startOffsetMs: at(1), endOffsetMs: at(2) }],
+        },
+        {
+          name: 'the final chunk',
+          sequences: [0, 1, 2],
+          expected: 4,
+          ranges: [{ first: 3, last: 3 }],
+          intervals: [{ startOffsetMs: at(3), endOffsetMs: null }],
+        },
+        {
+          name: 'several chunks',
+          sequences: [0, 2, 5],
+          expected: 7,
+          ranges: [
+            { first: 1, last: 1 },
+            { first: 3, last: 4 },
+            { first: 6, last: 6 },
+          ],
+          intervals: [
+            { startOffsetMs: at(1), endOffsetMs: at(2) },
+            { startOffsetMs: at(3), endOffsetMs: at(5) },
+            { startOffsetMs: at(6), endOffsetMs: null },
+          ],
+        },
+      ])(
+        'processes the audio that arrived when $name is missing and freezes the gaps',
+        async ({ sequences, expected, ranges, intervals }) => {
+          const t = await partialMeeting(sequences, expected);
+          const created = await choose(t, [t.b.participantId]);
+          expect(created.status).toBe(202);
+          const partialInputs = [
+            {
+              participantId: t.b.participantId,
+              sessionId: t.b.sessionId,
+              includedChunkCount: sequences.length,
+              expectedChunkCount: expected,
+              missingSequenceRanges: ranges,
+              missingIntervals: intervals,
+            },
+          ];
+          expect(created.body).toMatchObject({
+            inputCoverage: 'partial',
+            omissions: [],
+            partialInputs,
+          });
+          // Exactly the received chunks, at their own offsets: nothing is
+          // renumbered or moved to close a gap.
+          expect(await frozenChunks(created.body.id, t.b.sessionId)).toEqual(
+            sequences.map((sequence) => ({
+              sequence,
+              startOffsetMs: at(sequence),
+            })),
+          );
+          expect(await frozenChunks(created.body.id, t.a.sessionId)).toEqual(
+            [0, 1, 2].map((sequence) => ({
+              sequence,
+              startOffsetMs: at(sequence),
+            })),
+          );
+          expect(
+            await frozenSession(created.body.id, t.b.sessionId),
+          ).toMatchObject({
+            expectedChunkCount: expected,
+            missingSequenceRanges: ranges,
+            missingIntervals: intervals,
+          });
+          for (const path of [
+            `/api/v1/processing-jobs/${created.body.id}`,
+            `/api/v1/meetings/${t.meetingId}/processing-jobs/latest`,
+          ]) {
+            const read = await request<ProcessingJob>(
+              'GET',
+              path,
+              t.member.token,
+            );
+            expect(read.status).toBe(200);
+            expect(read.body).toMatchObject({
+              inputCoverage: 'partial',
+              partialInputs,
+            });
+          }
+        },
+      );
+
+      it('processes an unfinished session and leaves its expected count unknown', async () => {
+        const t = await team();
+        const a = await recorded(t.meetingId, t.owner, 3);
+        const b = await holed(t, t.leader, [0, 2], null);
+        const c = await holed(t, t.reviewer, [0, 1], null);
+        expect((await endMeeting(t.meetingId, t.owner.token)).status).toBe(200);
+        const created = await choose(t, [b.participantId, c.participantId]);
+        expect(created.status).toBe(202);
+        const bySession = [...created.body.partialInputs].sort((x, y) =>
+          x.sessionId.localeCompare(y.sessionId),
+        );
+        expect(bySession).toEqual(
+          [
+            {
+              participantId: b.participantId,
+              sessionId: b.sessionId,
+              includedChunkCount: 2,
+              expectedChunkCount: null,
+              missingSequenceRanges: [{ first: 1, last: 1 }],
+              missingIntervals: [{ startOffsetMs: at(1), endOffsetMs: at(2) }],
+            },
+            {
+              // No hole is known, but the end of the recording may be missing.
+              participantId: c.participantId,
+              sessionId: c.sessionId,
+              includedChunkCount: 2,
+              expectedChunkCount: null,
+              missingSequenceRanges: [],
+              missingIntervals: [],
+            },
+          ].sort((x, y) => x.sessionId.localeCompare(y.sessionId)),
+        );
+        expect(await frozenChunks(created.body.id, a.sessionId)).toHaveLength(
+          3,
+        );
+        expect(await frozenSession(created.body.id, b.sessionId)).toMatchObject(
+          { expectedChunkCount: null },
+        );
+      });
+
+      it('mixes the three choices in one request', async () => {
+        const t = await team();
+        await recorded(t.meetingId, t.owner, 3);
+        const b = await holed(t, t.leader, [0, 2], 3);
+        const c = await holed(t, t.reviewer, [1], 2);
+        expect((await endMeeting(t.meetingId, t.owner.token)).status).toBe(200);
+        const created = await choose(t, [b.participantId], [c.participantId]);
+        expect(created.status).toBe(202);
+        expect(created.body.inputCoverage).toBe('partial');
+        expect(created.body.omissions).toEqual([
+          {
+            participantId: c.participantId,
+            sessionId: c.sessionId,
+            reason: 'missing_chunks',
+          },
+        ]);
+        expect(created.body.partialInputs.map((p) => p.sessionId)).toEqual([
+          b.sessionId,
+        ]);
+        expect(await frozenChunks(created.body.id, c.sessionId)).toEqual([]);
+        expect(await frozenSession(created.body.id, c.sessionId)).toBe(
+          undefined,
+        );
+      });
+
+      it('refuses choices that do not match the coverage', async () => {
+        const t = await team();
+        const a = await recorded(t.meetingId, t.owner, 3);
+        const b = await holed(t, t.leader, [0, 2], 3);
+        const silent = await join(t.meetingId, t.reviewer);
+        expect((await endMeeting(t.meetingId, t.owner.token)).status).toBe(200);
+        const invalid = {
+          error: 'Conflict',
+          code: 'invalid_omission',
+          message:
+            'A named participant cannot be left out or processed with the audio they have. Read the recording coverage again.',
+        };
+        // A complete recording, a participant with no audio and a stranger.
+        for (const available of [
+          [a.participantId, b.participantId],
+          [b.participantId, silent.participantId],
+          [b.participantId, randomUUID()],
+        ]) {
+          const refused = await choose(t, available);
+          expect(refused.status).toBe(409);
+          expect(refused.body).toEqual(invalid);
+        }
+        // The same participant in both lists.
+        const both = await choose(t, [b.participantId], [b.participantId]);
+        expect(both.status).toBe(400);
+        expect(both.body.code).toBe('invalid_input');
+        // Another incomplete participant left unnamed blocks Finalize.
+        const unnamed = await choose(t, [b.participantId], []);
+        expect(unnamed.status).toBe(409);
+        expect(unnamed.body.code).toBe('recordings_incomplete');
+        expect(await db().select().from(processingJobs)).toEqual([]);
+        // The participant with no audio can still be left out.
+        const created = await choose(
+          t,
+          [b.participantId],
+          [silent.participantId],
+        );
+        expect(created.status).toBe(202);
+      });
+
+      it('refuses audio whose consent was withdrawn', async () => {
+        const t = await partialMeeting([0, 2], 3);
+        expect((await withdraw(t.b.participantId, t.leader.token)).status).toBe(
+          201,
+        );
+        const refused = await choose(t, [t.b.participantId]);
+        expect(refused.status).toBe(409);
+        expect(refused.body.code).toBe('invalid_omission');
+        // A withdrawal already excludes the participant without a choice.
+        const created = await finalize(t.meetingId, t.owner.token);
+        expect(created.status).toBe(202);
+        expect(created.body.partialInputs).toEqual([]);
+        expect(await frozenChunks(created.body.id, t.b.sessionId)).toEqual([]);
+      });
+
+      it('reads two full lists sent as indented JSON', async () => {
+        const t = await partialMeeting([0, 2], 3);
+        const ids = () => Array.from({ length: 50 }, () => randomUUID());
+        const body = JSON.stringify(
+          { omitParticipantIds: ids(), processAvailableParticipantIds: ids() },
+          null,
+          2,
+        );
+        expect(body.length).toBeGreaterThan(4096);
+        const response = await fetch(
+          `${origin}/api/v1/meetings/${t.meetingId}/processing-jobs`,
+          {
+            method: 'POST',
+            signal: AbortSignal.timeout(15_000),
+            headers: {
+              authorization: `Bearer ${t.owner.token}`,
+              'content-type': 'application/json',
+              'idempotency-key': randomUUID(),
+            },
+            body,
+          },
+        );
+        // The body is read; the strangers in it are refused as a choice.
+        expect(response.status).toBe(409);
+        expect(((await response.json()) as { code: string }).code).toBe(
+          'invalid_omission',
+        );
+      });
+
+      it('replays a repeated request and refuses a different one', async () => {
+        const t = await team();
+        await recorded(t.meetingId, t.owner, 3);
+        const b = await holed(t, t.leader, [0, 2], 3);
+        const c = await holed(t, t.reviewer, [1], 2);
+        expect((await endMeeting(t.meetingId, t.owner.token)).status).toBe(200);
+        const key = randomUUID();
+        const ids = [b.participantId, c.participantId];
+        const created = await choose(t, ids, [], key);
+        expect(created.status).toBe(202);
+        const replay = await choose(t, [...ids].reverse(), [], key);
+        expect(replay).toMatchObject({ status: 202, body: created.body });
+        const changed = await choose(
+          t,
+          [b.participantId],
+          [c.participantId],
+          key,
+        );
+        expect(changed.status).toBe(409);
+        expect(changed.body.code).toBe('idempotency_key_conflict');
+        const again = await choose(t, ids);
+        expect(again.status).toBe(409);
+        expect(again.body.code).toBe('processing_already_requested');
+        expect(await db().select().from(processingJobs)).toHaveLength(1);
+      });
+
+      it('keeps a frozen job as it was when the missing audio arrives later', async () => {
+        const t = await partialMeeting([0, 2], 4);
+        const created = await choose(t, [t.b.participantId]);
+        expect(created.status).toBe(202);
+        const before = {
+          chunks: await frozenChunks(created.body.id, t.b.sessionId),
+          session: await frozenSession(created.body.id, t.b.sessionId),
+        };
+        await addChunk(t.b.sessionId, 1);
+        await addChunk(t.b.sessionId, 3);
+        expect(await frozenChunks(created.body.id, t.b.sessionId)).toEqual(
+          before.chunks,
+        );
+        expect(await frozenSession(created.body.id, t.b.sessionId)).toEqual(
+          before.session,
+        );
+        const read = await request<ProcessingJob>(
+          'GET',
+          `/api/v1/processing-jobs/${created.body.id}`,
+          t.member.token,
+        );
+        expect(read.body.partialInputs).toEqual(created.body.partialInputs);
+        // The frozen record cannot be rewritten either.
+        await rejectsWith(
+          db()
+            .update(processingJobs)
+            .set({ partialInputs: [] })
+            .where(eq(processingJobs.id, created.body.id)),
+          /keeps the partial inputs/,
+        );
+      });
+
+      it('includes late audio only through an explicit rerun', async () => {
+        const t = await partialMeeting([0, 3], 5);
+        const first = await choose(t, [t.b.participantId]);
+        expect(first.status).toBe(202);
+        await succeed(first.body.id);
+        // Nothing new arrived yet.
+        const early = await rerun(first.body.id, t.owner.token);
+        expect(early.status).toBe(409);
+        expect(early.body.code).toBe('no_late_audio');
+
+        // One of the two holes is filled: the rerun is still partial.
+        await addChunk(t.b.sessionId, 1);
+        await addChunk(t.b.sessionId, 2);
+        const second = await rerun(first.body.id, t.owner.token);
+        expect(second.status).toBe(202);
+        expect(second.body).toMatchObject({
+          previousJobId: first.body.id,
+          rerunMode: 'include_late_audio',
+          inputCoverage: 'partial',
+          partialInputs: [
+            {
+              sessionId: t.b.sessionId,
+              includedChunkCount: 4,
+              expectedChunkCount: 5,
+              missingSequenceRanges: [{ first: 4, last: 4 }],
+              missingIntervals: [{ startOffsetMs: at(4), endOffsetMs: null }],
+            },
+          ],
+        });
+        expect(
+          (await frozenChunks(second.body.id, t.b.sessionId)).map(
+            (c) => c.sequence,
+          ),
+        ).toEqual([0, 1, 2, 3]);
+        expect(await frozenChunks(second.body.id, t.a.sessionId)).toHaveLength(
+          3,
+        );
+        // The first job keeps its own snapshot.
+        expect(
+          (await frozenChunks(first.body.id, t.b.sessionId)).map(
+            (c) => c.sequence,
+          ),
+        ).toEqual([0, 3]);
+        const [old] = await db()
+          .select()
+          .from(processingJobs)
+          .where(eq(processingJobs.id, first.body.id));
+        expect(old?.supersededAt).not.toBeNull();
+
+        // The last chunk arrives: the next rerun is complete.
+        await succeed(second.body.id);
+        await addChunk(t.b.sessionId, 4);
+        const third = await rerun(second.body.id, t.owner.token);
+        expect(third.status).toBe(202);
+        expect(third.body).toMatchObject({
+          inputCoverage: 'complete',
+          omissions: [],
+          partialInputs: [],
+        });
+        expect(await frozenSession(third.body.id, t.b.sessionId)).toMatchObject(
+          {
+            expectedChunkCount: 5,
+            missingSequenceRanges: [],
+            missingIntervals: [],
+          },
+        );
+        expect(await frozenChunks(third.body.id, t.b.sessionId)).toHaveLength(
+          5,
+        );
+      });
+
+      it('refuses the late audio rerun without partial inputs or after a withdrawal', async () => {
+        const complete = await ready(3, 2);
+        const whole = await finalize(complete.meetingId, complete.owner.token);
+        await succeed(whole.body.id);
+        const refused = await rerun(whole.body.id, complete.owner.token);
+        expect(refused.status).toBe(409);
+        expect(refused.body.code).toBe('rerun_requires_partial_inputs');
+
+        const t = await partialMeeting([0, 2], 3);
+        const created = await choose(t, [t.b.participantId]);
+        await succeed(created.body.id);
+        await addChunk(t.b.sessionId, 1);
+        expect((await withdraw(t.b.participantId, t.leader.token)).status).toBe(
+          201,
+        );
+        const blocked = await rerun(created.body.id, t.owner.token);
+        expect(blocked.status).toBe(409);
+        expect(blocked.body.code).toBe('rerun_blocked_by_withdrawal');
+        expect(
+          await db()
+            .select()
+            .from(processingJobs)
+            .where(eq(processingJobs.meetingId, t.meetingId)),
+        ).toHaveLength(1);
+      });
+    });
+
     describe('reading jobs', () => {
       it('lets any project member read, and nobody else', async () => {
         const t = await ready();
@@ -1775,6 +2294,7 @@ describe(
           status: 'failed',
           inputCoverage: 'complete',
           omissions: [],
+          partialInputs: [],
           createdAt: created.body.createdAt,
           progressPercent: 55,
           failure: {

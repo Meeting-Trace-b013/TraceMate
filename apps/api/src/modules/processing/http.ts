@@ -150,8 +150,9 @@ export function registerProcessing(
     routes.post<{ Params: { meetingId: string } }>(
       '/api/v1/meetings/:meetingId/processing-jobs',
       {
-        // Room for 50 participant IDs, also when a client indents its JSON.
-        bodyLimit: 4096,
+        // Room for two lists of 50 participant IDs (FIX-04), also when a
+        // client indents its JSON.
+        bodyLimit: 8192,
         onRequest: [
           app.authenticate,
           scoped('meetingId', 'processing.request', meetingMissing),
@@ -161,13 +162,13 @@ export function registerProcessing(
         if (!database || !request.projectAccess) return unavailable(reply);
         const key = requireKey(request, reply);
         if (!key) return;
-        const omitted = readFinalizeRequest(request.body);
-        if (!omitted)
+        const choice = readFinalizeRequest(request.body);
+        if (!choice)
           return sendError(
             reply,
             400,
             'invalid_input',
-            'Send no body, {} or {"omitParticipantIds": [...]} with up to 50 distinct participant IDs.',
+            'Send no body, {} or {"omitParticipantIds": [...], "processAvailableParticipantIds": [...]} with up to 50 distinct participant IDs in each list and none in both.',
           );
         try {
           return sendIdempotent(
@@ -177,7 +178,7 @@ export function registerProcessing(
               request.params.meetingId.toLowerCase(),
               request.projectAccess,
               key,
-              omitted,
+              choice,
             ),
           );
         } catch (error) {
@@ -216,7 +217,7 @@ export function registerProcessing(
             reply,
             400,
             'invalid_input',
-            'Send {"mode": "resume_from_checkpoint" | "from_start" | "analysis_only"}.',
+            'Send {"mode": "resume_from_checkpoint" | "from_start" | "analysis_only" | "include_late_audio"}.',
           );
         try {
           return sendIdempotent(

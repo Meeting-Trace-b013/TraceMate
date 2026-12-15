@@ -78,7 +78,8 @@ function fakeBridge(initial: FinalizeOverview = overview()) {
         input: RequestProcessingInput,
       ): Promise<DesktopResult<ProcessingJob>> =>
         ok(
-          input.omitParticipantIds.length
+          input.omitParticipantIds.length ||
+            input.processAvailableParticipantIds.length
             ? processingJob({
                 inputCoverage: 'partial',
                 omissions: input.omitParticipantIds.map((id) => ({
@@ -86,6 +87,22 @@ function fakeBridge(initial: FinalizeOverview = overview()) {
                   sessionId: null,
                   reason: 'no_audio' as const,
                 })),
+                partialInputs: input.processAvailableParticipantIds.map(
+                  (id) => ({
+                    participantId: id,
+                    sessionId: otherSessionId,
+                    includedChunkCount: 7,
+                    expectedChunkCount: 10,
+                    missingSequenceRanges: [
+                      { first: 3, last: 4 },
+                      { first: 9, last: 9 },
+                    ],
+                    missingIntervals: [
+                      { startOffsetMs: 30_000, endOffsetMs: 50_000 },
+                      { startOffsetMs: 90_000, endOffsetMs: null },
+                    ],
+                  }),
+                ),
               })
             : processingJob(),
         ),
@@ -150,13 +167,17 @@ describe('Finalize & process screen (Task 3.21)', () => {
     return found;
   }
 
-  function leaveOut(name: string) {
-    const box = container.querySelector<HTMLInputElement>(
-      `input[aria-label="Leave out of processing: ${name}"]`,
+  function choice(label: string, name: string) {
+    const radio = container.querySelector<HTMLInputElement>(
+      `input[aria-label="${label}: ${name}"]`,
     );
-    if (!box) throw new Error(`No leave-out choice for ${name}`);
-    return box;
+    if (!radio) throw new Error(`No "${label}" choice for ${name}`);
+    return radio;
   }
+  const leaveOut = (name: string) => choice('Leave out of processing', name);
+  const processAvailable = (name: string) =>
+    choice('Process available audio', name);
+  const wait = (name: string) => choice('Wait for remaining uploads', name);
 
   const primary = () => button('Finalize & process');
 
@@ -246,9 +267,79 @@ describe('Finalize & process screen (Task 3.21)', () => {
     expect(fake.requestProcessing).toHaveBeenCalledWith({
       meetingId: ended.id,
       omitParticipantIds: [],
+      processAvailableParticipantIds: [],
       requestId: expect.any(String),
     });
     expect(text()).toContain('Every expected recording is included.');
+  });
+
+  it('offers three choices to each outstanding participant and waits by default (FIX-04)', async () => {
+    await show(fakeBridge());
+    for (const name of ['Omar', 'سارة']) {
+      expect(wait(name).checked).toBe(true);
+      expect(processAvailable(name).checked).toBe(false);
+      expect(leaveOut(name).checked).toBe(false);
+      expect(wait(name).type).toBe('radio');
+    }
+    // Omar has 7 of 10 chunks; nothing of سارة's reached the server.
+    expect(processAvailable('Omar').disabled).toBe(false);
+    const none = processAvailable('سارة');
+    expect(none.disabled).toBe(true);
+    expect(
+      document.getElementById(none.getAttribute('aria-describedby')!)
+        ?.textContent,
+    ).toBe('No usable audio has reached the server to process.');
+    expect(
+      container.querySelector('.finalize-row[data-upload="complete"] input'),
+    ).toBeNull();
+
+    await click(processAvailable('Omar'));
+    expect(text()).toContain('Decide about 1 more participant');
+    // Back to waiting undoes the choice.
+    await click(wait('Omar'));
+    expect(text()).toContain('Decide about 2 more participants');
+  });
+
+  it('confirms processing the audio that arrived with counts and warnings (FIX-04)', async () => {
+    const fake = fakeBridge();
+    await show(fake);
+    await click(processAvailable('Omar'));
+    await click(leaveOut('سارة'));
+    expect(notice()).toContain(
+      'Ready with 1 incomplete recording and without 1 participant',
+    );
+
+    await click(button('Review and process'));
+    const shown = dialog()!;
+    expect(shown.textContent).toContain('Process incomplete recordings?');
+    expect(shown.textContent).toContain('Processed with the audio received');
+    expect(shown.textContent).toContain('7 of 10 chunks received · 3 missing');
+    expect(shown.textContent).toContain('The missing parts stay missing');
+    expect(shown.textContent).toContain('never joined');
+    expect(shown.textContent).toContain(
+      'Recordings that arrive later cannot be added to this job.',
+    );
+    expect(shown.textContent).toContain('Left out');
+    expect(shown.textContent).toContain('سارة');
+    expect(document.activeElement?.textContent).toBe('Cancel');
+    const confirm = button('Process available audio', shown);
+    expect(confirm.disabled).toBe(true);
+    await click(
+      shown.querySelector<HTMLInputElement>('input[type="checkbox"]')!,
+    );
+    await click(confirm);
+
+    expect(fake.requestProcessing).toHaveBeenCalledTimes(1);
+    expect(fake.requestProcessing.mock.calls[0]![0]).toMatchObject({
+      omitParticipantIds: [thirdParticipantId],
+      processAvailableParticipantIds: [otherParticipantId],
+    });
+    // The job says what it lacks.
+    expect(text()).toContain('Processed with missing audio.');
+    expect(text()).toContain(
+      '7 of 10 chunks processed · no audio 0:30–0:50, from 1:30 to the end',
+    );
+    expect(text()).toContain('Processed without the participants below.');
   });
 
   it('sends one request for repeated clicks and reuses the key after a network failure', async () => {

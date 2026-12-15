@@ -46,7 +46,8 @@ export interface ProjectAiSettings {
 
 export interface ProjectMember {
   projectId: EntityId;
-  userId: EntityId;
+  userId: EntityId; // Internal identity; never shown in place of the name
+  displayName: string; // Read from the account at response time; not unique
   roleKey: ProjectRoleKey;
   joinedAt: UtcTimestamp;
 }
@@ -318,8 +319,15 @@ export type ProcessingStage =
   | 'summarizing'
   | 'validating';
 
+/**
+ * `include_late_audio` (FIX-04) starts over with the partial sessions frozen
+ * again from the chunks received since, and copies every other input.
+ */
 export type ProcessingRerunMode =
-  'resume_from_checkpoint' | 'from_start' | 'analysis_only';
+  | 'resume_from_checkpoint'
+  | 'from_start'
+  | 'analysis_only'
+  | 'include_late_audio';
 
 /** The body of the rerun request (Task 3.2, ADR 030). */
 export interface ProcessingRerun {
@@ -336,6 +344,36 @@ export interface ProcessingRequest {
    * expected and missing or incomplete at the moment of the write.
    */
   omitParticipantIds?: EntityId[];
+  /**
+   * The participants whose verified chunks are processed although some are
+   * missing (FIX-04), up to 50 without duplicates and none also left out. Each
+   * must be expected, missing chunks or unfinished, and have a chunk to use.
+   */
+  processAvailableParticipantIds?: EntityId[];
+}
+
+/**
+ * Where a frozen session has no audio, as offsets from the session start
+ * (FIX-04). `endOffsetMs` is null when the gap runs to the unknown end of the
+ * session, after its last received chunk.
+ */
+export interface MissingAudioInterval {
+  startOffsetMs: number;
+  endOffsetMs: number | null;
+}
+
+/**
+ * A session processed with the chunks it had when the job was frozen, as the
+ * leader chose (FIX-04). Immutable. `expectedChunkCount` is null when the
+ * recording was never closed, so chunks after the last one may be missing too.
+ */
+export interface ProcessingPartialInput {
+  participantId: EntityId;
+  sessionId: EntityId;
+  includedChunkCount: number;
+  expectedChunkCount: number | null;
+  missingSequenceRanges: SequenceRange[];
+  missingIntervals: MissingAudioInterval[];
 }
 
 /**
@@ -364,6 +402,8 @@ export interface ProcessingJob {
   status: 'queued' | ProcessingStage | 'succeeded' | 'failed' | 'cancelled';
   inputCoverage: 'complete' | 'partial';
   omissions: ProcessingOmission[];
+  /** Sessions processed with missing audio (FIX-04); empty when none. */
+  partialInputs: ProcessingPartialInput[];
   createdAt: UtcTimestamp;
   progressPercent: number | null;
   failure: { stage: ProcessingStage; code: string; message: string } | null;

@@ -34,6 +34,33 @@ import {
 
 type Operation = { type: 'add' } | { type: 'edit'; member: ProjectMember };
 const identify = (member: ProjectMember) => member.userId;
+const unnamedMember = 'Unnamed member';
+
+/** The visible name. The account ID stays internal and is never shown. */
+export function memberName(member: Pick<ProjectMember, 'displayName'>) {
+  return member.displayName.trim() || unnamedMember;
+}
+
+const nameKey = (member: ProjectMember) =>
+  memberName(member).normalize('NFC').toLocaleLowerCase();
+
+/** Names that more than one member shares, so the roster can tell them apart. */
+export function sharedNames(members: readonly ProjectMember[]) {
+  const counts = new Map<string, number>();
+  for (const member of members) {
+    const key = nameKey(member);
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return new Set([...counts].filter(([, n]) => n > 1).map(([key]) => key));
+}
+
+/** A label that stays distinct when two members share a display name. */
+function memberLabel(member: ProjectMember, shared: ReadonlySet<string>) {
+  const name = memberName(member);
+  return shared.has(nameKey(member))
+    ? `${name}, ${roleLabels[member.roleKey]}, joined ${formatProjectDate(member.joinedAt)}`
+    : name;
+}
 
 export function MembersPage({
   controller,
@@ -63,6 +90,7 @@ export function MembersPage({
   const members = page?.items.toSorted(
     (a, b) => Number(b.roleKey === 'owner') - Number(a.roleKey === 'owner'),
   );
+  const shared = sharedNames(page?.items ?? []);
 
   function openOperation(next: Operation) {
     setSuccess(undefined);
@@ -137,12 +165,16 @@ export function MembersPage({
                           </bdi>
                         </>
                       ) : (
-                        <strong className="project-account-id">
-                          <span className="workspace-visually-hidden">
-                            Account ID{' '}
-                          </span>
-                          <bdi dir="ltr">{member.userId}</bdi>
-                        </strong>
+                        <>
+                          <strong className="project-member-name">
+                            <bdi dir="auto">{memberName(member)}</bdi>
+                          </strong>
+                          {shared.has(nameKey(member)) && (
+                            <span className="project-account-value">
+                              Another member has the same name
+                            </span>
+                          )}
+                        </>
                       )}
                       <time dateTime={member.joinedAt}>
                         Joined {formatProjectDate(member.joinedAt)}
@@ -155,7 +187,7 @@ export function MembersPage({
                       <Button
                         disabled={!!pending}
                         onClick={() => openOperation({ type: 'edit', member })}
-                        aria-label={`Change role for account ${member.userId}`}
+                        aria-label={`Change role for ${memberLabel(member, shared)}`}
                       >
                         Change role
                       </Button>
@@ -170,6 +202,11 @@ export function MembersPage({
       {operation && (
         <MemberDialog
           operation={operation}
+          editingLabel={
+            operation.type === 'edit'
+              ? memberLabel(operation.member, shared)
+              : undefined
+          }
           addKey={(body) => {
             addAttempt.current = submissionKey(addAttempt.current, body);
             return addAttempt.current.key;
@@ -199,6 +236,7 @@ export function MembersPage({
 
 function MemberDialog({
   operation,
+  editingLabel,
   projectId,
   controller,
   addKey,
@@ -208,6 +246,7 @@ function MemberDialog({
   onAccessLost,
 }: {
   operation: Operation;
+  editingLabel?: string;
   projectId: string;
   controller: AuthController;
   addKey: (body: string) => string;
@@ -285,10 +324,11 @@ function MemberDialog({
       description={
         editing ? (
           <>
-            Account{' '}
-            <bdi className="project-account-value" dir="ltr">
-              {editing.userId}
+            Choose a new role for{' '}
+            <bdi className="project-member-name" dir="auto">
+              {editingLabel ?? memberName(editing)}
             </bdi>
+            .
           </>
         ) : (
           'Enter the email address the person used to register with TraceMate.'

@@ -114,6 +114,8 @@ A `200` answers with the **job view**. Every state-changing route returns the sa
       "startedAt": "2026-12-20T17:00:00.000Z",
       "clockUncertaintyMs": 40,
       "expectedChunkCount": 3,
+      "missingSequenceRanges": [],
+      "missingIntervals": [],
       "captureGaps": [
         { "startOffsetMs": 100, "endOffsetMs": 200, "kind": "paused" }
       ],
@@ -139,7 +141,9 @@ A `200` answers with the **job view**. Every state-changing route returns the sa
 }
 ```
 
-`inputCoverage` is `partial` when the leader left participants out (Task 3.4). Their sessions and chunks are not in the manifest, and reading one is `404 audio_chunk_not_found`. A worker needs no special handling and is not told who was left out.
+`inputCoverage` is `partial` when the leader left participants out (Task 3.4) or chose to process the audio a participant has (FIX-04). Left-out sessions and chunks are not in the manifest, and reading one is `404 audio_chunk_not_found`. A worker is not told who was left out.
+
+A session processed with the audio it has lists only the chunks that arrived, with their own `sequence` and `startOffsetMs`. Nothing is renumbered or moved to close a gap. `missingSequenceRanges` names the sequence numbers the job does not have, and `missingIntervals` the stretches of the session's audio they cover, as `{ "startOffsetMs", "endOffsetMs" }` from the end of the chunk before to the start of the chunk after. A missing first chunk starts at `0`. A missing final chunk has `"endOffsetMs": null`. `expectedChunkCount` is `null` for a session that was never sealed, and then audio after its last chunk may be missing too. Both lists are empty for a complete session. **Never join audio across a missing chunk**: transcribe each run of consecutive chunks on its own (the speech worker does this since FIX-04).
 
 `participantId` is the identity every transcript segment must keep. Timing is the session start plus a chunk's `startOffsetMs`, with `clockUncertaintyMs` as the error bar. A capture gap is a stretch with no audio (a pause or an interruption), not an error. The audio of a chunk is read through the [checked audio route](#reading-audio). Its `sha256` and `byteLength` are what the worker must verify.
 
@@ -255,8 +259,9 @@ A project owner or leader can start a rerun of a **finished** job. A rerun is a 
 | `resume_from_checkpoint` | The stage that failed | Checkpoints of the stages before it   |
 | `from_start`             | `preparing`           | Nothing                               |
 | `analysis_only`          | `extracting`          | The transcript stages and checkpoints |
+| `include_late_audio`     | `preparing`           | Nothing                               |
 
-Read `/checkpoints` to get what the earlier job saved. Rules for the project side are in the [contract notes](CONTRACT_NOTES.md#processing-jobs-and-finalize).
+`include_late_audio` (FIX-04) refreezes the sessions the earlier job processed with missing audio, with every chunk that has arrived since, and copies the other inputs. Its manifest can therefore have more chunks, or fewer missing ranges, than the earlier job's. Read `/checkpoints` to get what the earlier job saved. Rules for the project side are in the [contract notes](CONTRACT_NOTES.md#processing-jobs-and-finalize).
 
 ## Withdrawal during a job
 
@@ -266,21 +271,21 @@ A participant can withdraw consent while a job runs. The job **never** fails or 
 
 Every error is `{ "error", "message", "code" }`.
 
-| Status | `code`                                                                                    | Meaning and what to do                                                                                       |
-| -----: | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-|    400 | `invalid_input`                                                                           | A bad ID, stage, body or missing lease header. Fix the request.                                              |
-|    401 | `worker_unauthorized`                                                                     | No valid worker token.                                                                                       |
-|    404 | `processing_job_not_found`, `not_found`                                                   | An unknown job, or a route that does not exist.                                                              |
-|    404 | `audio_chunk_not_found`                                                                   | The session or sequence is not one of this job's inputs. Use the IDs from the manifest.                      |
-|    409 | `consent_withdrawn`                                                                       | The participant withdrew or the session is quarantined. Skip that audio and carry on. The job is not failed. |
-|    429 | `audio_read_busy`                                                                         | Every audio read slot is taken. Retry after `Retry-After`.                                                   |
-|    503 | `audio_chunk_unavailable`, `audio_storage_unavailable`                                    | The stored chunk could not be verified, or there is no audio volume. See [Reading audio](#reading-audio).    |
-|    409 | `lease_lost`                                                                              | You no longer hold the job. Stop, discard, claim again.                                                      |
-|    409 | `job_finished`                                                                            | The job is final. Nothing more to write.                                                                     |
-|    409 | `transcript_sealed`, `transcript_stale`, `unknown_session`, `transcript_line_taken`       | Transcript publishing: sealed, lines of an earlier claim, a session outside the job, or a rerun copy's line. |
-|    409 | `stage_out_of_order`, `stage_already_completed`, `stage_not_running`, `stages_incomplete` | The call does not fit the stage order. Reread the job view.                                                  |
-|    413 | `checkpoint_too_large`, `payload_too_large`                                               | The checkpoint or body is too big.                                                                           |
-|    503 | `processing_unavailable`                                                                  | The database is busy or down. Retry the same call after the `Retry-After` seconds, or after a short delay.   |
+| Status | `code`                                                                                                          | Meaning and what to do                                                                                                                    |
+| -----: | --------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+|    400 | `invalid_input`                                                                                                 | A bad ID, stage, body or missing lease header. Fix the request.                                                                           |
+|    401 | `worker_unauthorized`                                                                                           | No valid worker token.                                                                                                                    |
+|    404 | `processing_job_not_found`, `not_found`                                                                         | An unknown job, or a route that does not exist.                                                                                           |
+|    404 | `audio_chunk_not_found`                                                                                         | The session or sequence is not one of this job's inputs. Use the IDs from the manifest.                                                   |
+|    409 | `consent_withdrawn`                                                                                             | The participant withdrew or the session is quarantined. Skip that audio and carry on. The job is not failed.                              |
+|    429 | `audio_read_busy`                                                                                               | Every audio read slot is taken. Retry after `Retry-After`.                                                                                |
+|    503 | `audio_chunk_unavailable`, `audio_storage_unavailable`                                                          | The stored chunk could not be verified, or there is no audio volume. See [Reading audio](#reading-audio).                                 |
+|    409 | `lease_lost`                                                                                                    | You no longer hold the job. Stop, discard, claim again.                                                                                   |
+|    409 | `job_finished`                                                                                                  | The job is final. Nothing more to write.                                                                                                  |
+|    409 | `transcript_sealed`, `transcript_stale`, `unknown_session`, `transcript_line_taken`, `line_spans_missing_audio` | Transcript publishing: sealed, lines of an earlier claim, a session outside the job, a rerun copy's line, or a line across missing audio. |
+|    409 | `stage_out_of_order`, `stage_already_completed`, `stage_not_running`, `stages_incomplete`                       | The call does not fit the stage order. Reread the job view.                                                                               |
+|    413 | `checkpoint_too_large`, `payload_too_large`                                                                     | The checkpoint or body is too big.                                                                                                        |
+|    503 | `processing_unavailable`                                                                                        | The database is busy or down. Retry the same call after the `Retry-After` seconds, or after a short delay.                                |
 
 ## Idempotency (NFR-005)
 
@@ -407,7 +412,7 @@ if claim.status_code == 200:
 - The synchronizing stage must be running for the current lease (`409 stage_not_running`). After the seal the answer is `409 transcript_sealed`.
 - `startMs` and `endMs` are milliseconds from the timeline start. `mediaStartMs` and `mediaEndMs` are the line's place in its session's own audio. Every end is after its start. Line numbers are unique, start at 1 and follow timeline order: a start never falls as the number rises. Gaps are allowed.
 - `flags` are among `echo`, `possible_echo`, `repeat`, `implausible_rate` and `overlap`. `duplicateOf` is set only on a line flagged `echo` or `repeat`, and names another line of the same request that is not itself a duplicate.
-- A line from a session outside the job is `409 unknown_session`. Anything else malformed is `400 invalid_input`. At most 5,000 lines, each of 1 to 4,000 characters, in at most 8 MiB.
+- A line from a session outside the job is `409 unknown_session`. A line whose `mediaStartMs` to `mediaEndMs` overlaps one of its session's `missingIntervals` by more than 20 ms is `409 line_spans_missing_audio`, and nothing is stored. Anything else malformed is `400 invalid_input`. At most 5,000 lines, each of 1 to 4,000 characters, in at most 8 MiB.
 - Every call **replaces** the job's earlier staging lines whole, so a retry is safe. The speaker name comes from the session's participant, never from the worker.
 - A line whose participant's consent is not granted now, or whose session is quarantined, is withheld. So is a duplicate of a withheld line. The answer is counts only: `{"jobId", "lineCount", "withheldLineCount"}`.
 - **Completing the synchronizing stage seals the transcript** with the stored lines, or an empty transcript when nothing was published. Lines published by an earlier claim cannot be sealed: the completion answers `409 transcript_stale` until this claim publishes again.

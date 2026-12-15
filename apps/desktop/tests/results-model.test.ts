@@ -52,7 +52,11 @@ describe('meeting results model', () => {
 
   it('warns about partial coverage with distinct people and reasons', () => {
     expect(
-      coverageWarning({ inputCoverage: 'complete', omissions: [] }),
+      coverageWarning({
+        inputCoverage: 'complete',
+        omissions: [],
+        partialInputs: [],
+      }),
     ).toBeNull();
     expect(
       coverageWarning({
@@ -70,11 +74,57 @@ describe('meeting results model', () => {
             reason: 'participant_omitted',
           },
         ],
+        partialInputs: [],
       }),
     ).toEqual({
       title: 'Processed without 2 participants',
       text: 'Reason: no recording received, left out by choice. What they said is not in this transcript or summary.',
     });
+  });
+
+  it('says how many people have missing audio, never who (FIX-04)', () => {
+    const gap = {
+      participantId: otherParticipantId,
+      sessionId: 'session',
+      includedChunkCount: 3,
+      expectedChunkCount: 4,
+      missingSequenceRanges: [{ first: 1, last: 1 }],
+      missingIntervals: [{ startOffsetMs: 10_000, endOffsetMs: 20_000 }],
+    };
+    const gapsOnly = coverageWarning({
+      inputCoverage: 'partial',
+      omissions: [],
+      // Two sessions of one participant count once.
+      partialInputs: [gap, { ...gap, sessionId: 'second' }],
+    });
+    expect(gapsOnly).toEqual({
+      title: 'Audio is missing for 1 participant',
+      text: 'Parts of their audio never reached the server, so nothing they said in those parts is in this transcript or summary.',
+    });
+    expect(JSON.stringify(gapsOnly)).not.toContain(otherParticipantId);
+    expect(
+      coverageWarning({
+        inputCoverage: 'partial',
+        omissions: [{ participantId, sessionId: null, reason: 'no_audio' }],
+        partialInputs: [gap],
+      })?.title,
+    ).toBe(
+      'Processed without 1 participant, and with missing audio for 1 participant',
+    );
+    // A person with a gap and a left-out session counts once.
+    expect(
+      coverageWarning({
+        inputCoverage: 'partial',
+        omissions: [
+          {
+            participantId: otherParticipantId,
+            sessionId: 'first',
+            reason: 'participant_omitted',
+          },
+        ],
+        partialInputs: [gap],
+      })?.title,
+    ).toBe('Audio is missing for 1 participant');
   });
 
   it('explains a missing part by the job state', () => {

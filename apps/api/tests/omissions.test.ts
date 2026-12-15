@@ -8,9 +8,15 @@ import {
   maxOmittedParticipants,
   omissionReason,
   omissionsFor,
-  planOmissions,
   readFinalizeRequest,
 } from '../src/modules/processing/omissions.js';
+import { planFinalize } from '../src/modules/processing/partial-inputs.js';
+
+/** Leave-out only, as before FIX-04 added processing available audio. */
+const planOmissions = (
+  expected: ExpectedRecordingParticipant[],
+  omit: string[],
+) => planFinalize(expected, { omit, available: [] }, new Map());
 
 const complete = (chunks = 3) =>
   ({
@@ -63,15 +69,29 @@ describe('readFinalizeRequest', () => {
   const b = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 
   it('treats no body, an empty object and an empty list as complete coverage', () => {
-    for (const body of [undefined, {}, { omitParticipantIds: [] }])
-      expect(readFinalizeRequest(body)).toEqual([]);
+    for (const body of [
+      undefined,
+      {},
+      { omitParticipantIds: [] },
+      { processAvailableParticipantIds: [] },
+    ])
+      expect(readFinalizeRequest(body)).toEqual({ omit: [], available: [] });
   });
 
   it('returns the IDs in lowercase and in one order', () => {
     expect(
       readFinalizeRequest({ omitParticipantIds: [b.toUpperCase(), a] }),
-    ).toEqual([a, b]);
-    expect(readFinalizeRequest({ omitParticipantIds: [a, b] })).toEqual([a, b]);
+    ).toEqual({ omit: [a, b], available: [] });
+    expect(readFinalizeRequest({ omitParticipantIds: [a, b] })).toEqual({
+      omit: [a, b],
+      available: [],
+    });
+    expect(
+      readFinalizeRequest({
+        omitParticipantIds: [b],
+        processAvailableParticipantIds: [a.toUpperCase()],
+      }),
+    ).toEqual({ omit: [b], available: [a] });
   });
 
   it('accepts 50 IDs and refuses 51', () => {
@@ -79,9 +99,16 @@ describe('readFinalizeRequest', () => {
       randomUUID(),
     );
     expect(maxOmittedParticipants).toBe(50);
-    expect(readFinalizeRequest({ omitParticipantIds: ids })).toHaveLength(50);
+    expect(readFinalizeRequest({ omitParticipantIds: ids })?.omit).toHaveLength(
+      50,
+    );
     expect(
       readFinalizeRequest({ omitParticipantIds: [...ids, randomUUID()] }),
+    ).toBeUndefined();
+    expect(
+      readFinalizeRequest({
+        processAvailableParticipantIds: [...ids, randomUUID()],
+      }),
     ).toBeUndefined();
   });
 
@@ -103,6 +130,15 @@ describe('readFinalizeRequest', () => {
       { omitParticipantIds: [a, a] },
       // The same ID in another case is still a duplicate.
       { omitParticipantIds: [a, a.toUpperCase()] },
+      { processAvailableParticipantIds: a },
+      { processAvailableParticipantIds: [a, a] },
+      { processAvailableParticipantIds: ['not-a-uuid'] },
+      // One participant cannot be both left out and processed (FIX-04).
+      { omitParticipantIds: [a], processAvailableParticipantIds: [a] },
+      {
+        omitParticipantIds: [a],
+        processAvailableParticipantIds: [a.toUpperCase()],
+      },
     ])
       expect(readFinalizeRequest(body), JSON.stringify(body)).toBeUndefined();
   });
@@ -163,13 +199,14 @@ describe('omission reasons', () => {
   });
 });
 
-describe('planOmissions', () => {
+describe('planFinalize with participants left out', () => {
   it('freezes every session when nobody is named and everybody is complete', () => {
     const a = done(complete(), complete());
     const b = done();
     expect(planOmissions([a, b], [])).toEqual({
       kind: 'freeze',
       sessionIds: [...a.sessions, ...b.sessions].map((s) => s.sessionId),
+      partial: [],
       omissions: [],
     });
   });
@@ -188,6 +225,7 @@ describe('planOmissions', () => {
     ).toEqual({
       kind: 'freeze',
       sessionIds: [kept.sessions[0].sessionId],
+      partial: [],
       omissions: [...omissionsFor(left), ...omissionsFor(gone)],
     });
   });

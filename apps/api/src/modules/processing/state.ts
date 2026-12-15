@@ -305,6 +305,7 @@ export function carriedStages(
 ): ProcessingStage[] | undefined {
   switch (mode) {
     case 'from_start':
+    case 'include_late_audio':
       return [];
     case 'resume_from_checkpoint': {
       // Stages before the failed one are reused. The failed stage restarts.

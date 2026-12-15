@@ -35,13 +35,18 @@ export function toProject(row: ProjectRow): Project {
   };
 }
 
-function toMember(row: MemberRow): ProjectMember {
+/**
+ * The display name is read from the account at response time. Only callers
+ * with `members.read` or `members.manage` see it, and the email stays private.
+ */
+function toMember(row: MemberRow, displayName: string): ProjectMember {
   if (!isProjectRole(row.roleKey)) {
     throw new Error('Stored project role is not supported.');
   }
   return {
     projectId: row.projectId,
     userId: row.userId,
+    displayName,
     roleKey: row.roleKey,
     joinedAt: row.joinedAt.toISOString(),
   };
@@ -138,8 +143,9 @@ export async function listMembers(
   after: string | null,
 ) {
   const rows = await database
-    .select()
+    .select({ member: projectMembers, displayName: users.displayName })
     .from(projectMembers)
+    .innerJoin(users, eq(users.id, projectMembers.userId))
     .where(
       and(
         eq(projectMembers.projectId, projectId),
@@ -148,7 +154,9 @@ export async function listMembers(
     )
     .orderBy(asc(projectMembers.userId))
     .limit(pageSize + 1);
-  const page = rows.slice(0, pageSize).map(toMember);
+  const page = rows
+    .slice(0, pageSize)
+    .map((row) => toMember(row.member, row.displayName));
   const last = page.at(-1);
   return {
     items: page,
@@ -181,7 +189,7 @@ export function addMemberByEmail(
     },
     async (transaction) => {
       const [account] = await transaction
-        .select({ id: users.id })
+        .select({ id: users.id, displayName: users.displayName })
         .from(users)
         .where(eq(users.email, input.email));
       if (!account) return accountNotFound();
@@ -198,7 +206,11 @@ export function addMemberByEmail(
         })
         .returning();
       if (!created) return alreadyMember();
-      return { kind: 'success', status: 201, body: toMember(created) };
+      return {
+        kind: 'success',
+        status: 201,
+        body: toMember(created, account.displayName),
+      };
     },
   );
 }
@@ -215,10 +227,11 @@ export function setMembership(
 ): Promise<Outcome<ProjectMember>> {
   return database.transaction(async (transaction) => {
     const [account] = await transaction
-      .select({ id: users.id })
+      .select({ id: users.id, displayName: users.displayName })
       .from(users)
       .where(eq(users.id, userId));
     if (!account) return accountNotFound();
+    const member = (row: MemberRow) => toMember(row, account.displayName);
 
     if (roleKey === 'owner') {
       const [current] = await transaction
@@ -231,7 +244,7 @@ export function setMembership(
           ),
         );
       if (current?.roleKey === 'owner') {
-        return { kind: 'success', status: 200, body: toMember(current) };
+        return { kind: 'success', status: 200, body: member(current) };
       }
       return failure(
         422,
@@ -248,7 +261,7 @@ export function setMembership(
       })
       .returning();
     if (created) {
-      return { kind: 'success', status: 201, body: toMember(created) };
+      return { kind: 'success', status: 201, body: member(created) };
     }
 
     const [current] = await transaction
@@ -263,7 +276,7 @@ export function setMembership(
       .for('update');
     if (!current) return alreadyMember();
     if (current.roleKey === roleKey) {
-      return { kind: 'success', status: 200, body: toMember(current) };
+      return { kind: 'success', status: 200, body: member(current) };
     }
     if (current.roleKey === 'owner') {
       return failure(
@@ -283,7 +296,7 @@ export function setMembership(
       )
       .returning();
     if (!updated) return alreadyMember();
-    return { kind: 'success', status: 200, body: toMember(updated) };
+    return { kind: 'success', status: 200, body: member(updated) };
   });
 }
 

@@ -143,7 +143,7 @@ describe('PostgreSQL persistence', () => {
       .values(accountRow)
       .returning();
     expect(accounts).toEqual([{ ...accountRow, id: expect.any(String) }]);
-    expect((await knownMigrations()).rowCount).toBe(13);
+    expect((await knownMigrations()).rowCount).toBe(14);
 
     await expect(
       database.insert(users).values(accountRow),
@@ -165,7 +165,7 @@ describe('PostgreSQL persistence', () => {
       .returning();
     await applyMigrations(config);
     expect(await database.select().from(users)).toEqual([original]);
-    expect((await knownMigrations()).rowCount).toBe(13);
+    expect((await knownMigrations()).rowCount).toBe(14);
   });
 
   it('upgrades the Task 2.1 schema without modifying existing accounts', async () => {
@@ -198,7 +198,7 @@ describe('PostgreSQL persistence', () => {
       await applyMigrations(config);
       expect(await database.select().from(users)).toEqual([original]);
       expect(await database.select().from(authSessions)).toEqual([]);
-      expect((await knownMigrations()).rowCount).toBe(13);
+      expect((await knownMigrations()).rowCount).toBe(14);
     } finally {
       await rm(folder, { recursive: true, force: true });
     }
@@ -229,7 +229,7 @@ describe('PostgreSQL persistence', () => {
         .returning();
 
       await applyMigrations(config);
-      expect((await knownMigrations()).rowCount).toBe(13);
+      expect((await knownMigrations()).rowCount).toBe(14);
       expect(await database.select().from(users)).toEqual([original]);
       const tables = await database.execute(
         sql`select table_name from information_schema.tables
@@ -284,7 +284,7 @@ describe('PostgreSQL persistence', () => {
       await client.query('RESET session_replication_role');
 
       await applyMigrations(config);
-      expect((await knownMigrations()).rowCount).toBe(13);
+      expect((await knownMigrations()).rowCount).toBe(14);
       const { rows } = await client.query(
         `SELECT status, lease_epoch, previous_job_id, rerun_mode, superseded_at
          FROM processing_jobs WHERE id = $1`,
@@ -383,7 +383,7 @@ describe('PostgreSQL persistence', () => {
       await client.query('RESET session_replication_role');
 
       await applyMigrations(config);
-      expect((await knownMigrations()).rowCount).toBe(13);
+      expect((await knownMigrations()).rowCount).toBe(14);
       const { rows } = await client.query(
         `SELECT job_id = $1 AS first, text, line_number, clock_uncertainty_ms, quality_flags,
                 published_epoch, source_segment_id, media_start_ms, duplicate_of_line
@@ -484,7 +484,7 @@ describe('PostgreSQL persistence', () => {
       await client.query('RESET session_replication_role');
 
       await applyMigrations(config);
-      expect((await knownMigrations()).rowCount).toBe(13);
+      expect((await knownMigrations()).rowCount).toBe(14);
       const { rows } = await client.query(
         `SELECT id, line_number, duplicate_of_line FROM transcript_segments ORDER BY line_number`,
       );
@@ -553,7 +553,7 @@ describe('PostgreSQL persistence', () => {
       await client.query('RESET session_replication_role');
 
       await applyMigrations(config);
-      expect((await knownMigrations()).rowCount).toBe(13);
+      expect((await knownMigrations()).rowCount).toBe(14);
       const sources = await client.query(
         `SELECT task_id, item_id FROM task_source_items`,
       );
@@ -570,6 +570,105 @@ describe('PostgreSQL persistence', () => {
         { table_name: 'extracted_items', column_name: 'published_epoch' },
         { table_name: 'processing_jobs', column_name: 'items_sealed_at' },
       ]);
+    } finally {
+      await client.end().catch(() => undefined);
+      await rm(folder, { recursive: true, force: true });
+    }
+  });
+
+  it('upgrades the extraction schema (0012) to partial audio inputs and keeps an existing job (FIX-04)', async () => {
+    const folder = await mkdtemp(
+      join(tmpdir(), 'tracemate-pre-partial-audio-'),
+    );
+    const client = new Client({ connectionString: config.connectionString });
+    try {
+      await mkdir(join(folder, 'meta'));
+      const journal = JSON.parse(
+        await readFile(join(migrationsFolder, 'meta', '_journal.json'), 'utf8'),
+      ) as { entries: { tag: string }[] };
+      const previous = journal.entries.slice(0, 13);
+      expect(previous.at(-1)?.tag).toBe('0012_extraction_publishing');
+      await writeFile(
+        join(folder, 'meta', '_journal.json'),
+        JSON.stringify({ ...journal, entries: previous }),
+      );
+      for (const { tag } of previous)
+        await copyFile(
+          join(migrationsFolder, `${tag}.sql`),
+          join(folder, `${tag}.sql`),
+        );
+      await applyMigrations(config, folder);
+      expect((await knownMigrations()).rowCount).toBe(13);
+
+      // A job and its frozen session from the previous release, standing alone.
+      const [jobId, sessionId] = [randomUUID(), randomUUID()];
+      await client.connect();
+      await client.query('SET session_replication_role = replica');
+      await client.query(
+        `INSERT INTO processing_jobs (id, meeting_id, requested_by, status, progress_percent, current_stage, attempt_count)
+         VALUES ($1, $2, $3, 'queued', 0, NULL, 0)`,
+        [jobId, randomUUID(), randomUUID()],
+      );
+      await client.query(
+        `INSERT INTO job_input_sessions (job_id, session_id, participant_id, started_at, clock_uncertainty_ms, expected_chunk_count, capture_gaps, clock_samples)
+         VALUES ($1, $2, $3, now(), 40, 3, '[]', '[]')`,
+        [jobId, sessionId, randomUUID()],
+      );
+      await client.query('RESET session_replication_role');
+
+      await applyMigrations(config);
+      expect((await knownMigrations()).rowCount).toBe(14);
+      const job = await client.query(
+        `SELECT input_coverage, partial_inputs FROM processing_jobs WHERE id = $1`,
+        [jobId],
+      );
+      expect(job.rows).toEqual([
+        { input_coverage: 'complete', partial_inputs: [] },
+      ]);
+      const session = await client.query(
+        `SELECT expected_chunk_count, missing_sequence_ranges, missing_intervals
+         FROM job_input_sessions WHERE job_id = $1`,
+        [jobId],
+      );
+      expect(session.rows).toEqual([
+        {
+          expected_chunk_count: '3',
+          missing_sequence_ranges: [],
+          missing_intervals: [],
+        },
+      ]);
+      const partial = JSON.stringify([
+        {
+          participantId: randomUUID(),
+          sessionId,
+          includedChunkCount: 2,
+          expectedChunkCount: 3,
+          missingSequenceRanges: [{ first: 1, last: 1 }],
+          missingIntervals: [{ startOffsetMs: 10000, endOffsetMs: 20000 }],
+        },
+      ]);
+      // Partial inputs need partial coverage, and the trigger keeps them fixed.
+      await client.query('SET session_replication_role = replica');
+      await expect(
+        client.query(
+          `INSERT INTO processing_jobs (id, meeting_id, requested_by, status, progress_percent, current_stage, attempt_count, partial_inputs)
+           VALUES ($1, $2, $3, 'queued', 0, NULL, 0, $4::jsonb)`,
+          [randomUUID(), randomUUID(), randomUUID(), partial],
+        ),
+      ).rejects.toMatchObject({ code: '23514' });
+      await client.query('RESET session_replication_role');
+      await expect(
+        client.query(
+          `UPDATE processing_jobs SET input_coverage = 'partial', partial_inputs = $2::jsonb WHERE id = $1`,
+          [jobId, partial],
+        ),
+      ).rejects.toMatchObject({ code: '23000' });
+      await expect(
+        client.query(
+          `UPDATE processing_jobs SET rerun_mode = 'include_late_audio' WHERE id = $1`,
+          [jobId],
+        ),
+      ).rejects.toMatchObject({ code: '23000' });
     } finally {
       await client.end().catch(() => undefined);
       await rm(folder, { recursive: true, force: true });
@@ -621,7 +720,7 @@ describe('PostgreSQL persistence', () => {
     }
 
     await applyMigrations(migrationConfig);
-    expect((await knownMigrations()).rowCount).toBe(13);
+    expect((await knownMigrations()).rowCount).toBe(14);
   }, 15_000);
 
   it('rolls back a failed migration and allows the checked-in migration to run afterward', async () => {
@@ -659,7 +758,7 @@ describe('PostgreSQL persistence', () => {
       expect((await knownMigrations()).rowCount).toBe(0);
 
       await applyMigrations(config);
-      expect((await knownMigrations()).rowCount).toBe(13);
+      expect((await knownMigrations()).rowCount).toBe(14);
     } finally {
       await rm(folder, { recursive: true, force: true });
     }

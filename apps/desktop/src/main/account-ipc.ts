@@ -355,33 +355,47 @@ export function readTranscriptPageInput(
     : undefined;
 }
 
-/** The API's limit on the participants one Finalize request leaves out. */
+/** The API's limit on the participants in each list of one Finalize request. */
 export const maxOmittedParticipants = 50;
 
+/** Up to 50 participant IDs, or undefined for anything else. */
+function participantList(value: unknown): string[] | undefined {
+  if (!Array.isArray(value) || value.length > maxOmittedParticipants) return;
+  const ids: unknown[] = value;
+  return ids.every(isEntityId) ? [...ids] : undefined;
+}
+
 /**
- * Finalize & process input (Task 3.21). The API rejects a list longer than 50
- * or with a duplicate in any letter case, so main refuses it first.
+ * Finalize & process input (Task 3.21, FIX-04). The API rejects a list longer
+ * than 50, a duplicate in any letter case, and a participant in both lists, so
+ * main refuses them first.
  */
 export function readRequestProcessingInput(
   value: unknown,
 ): RequestProcessingInput | undefined {
-  const input = fields(value, ['meetingId', 'omitParticipantIds', 'requestId']);
+  const input = fields(value, [
+    'meetingId',
+    'omitParticipantIds',
+    'processAvailableParticipantIds',
+    'requestId',
+  ]);
   if (
     !input ||
     !isEntityId(input.meetingId) ||
     typeof input.requestId !== 'string' ||
-    !requestId.test(input.requestId) ||
-    !Array.isArray(input.omitParticipantIds) ||
-    input.omitParticipantIds.length > maxOmittedParticipants
+    !requestId.test(input.requestId)
   )
     return undefined;
-  const ids: unknown[] = input.omitParticipantIds;
-  if (!ids.every(isEntityId)) return undefined;
-  const distinct = new Set(ids.map((id) => id.toLowerCase()));
-  if (distinct.size !== ids.length) return undefined;
+  const omitted = participantList(input.omitParticipantIds);
+  const available = participantList(input.processAvailableParticipantIds);
+  if (!omitted || !available) return undefined;
+  const all = [...omitted, ...available];
+  if (new Set(all.map((id) => id.toLowerCase())).size !== all.length)
+    return undefined;
   return {
     meetingId: input.meetingId,
-    omitParticipantIds: [...ids],
+    omitParticipantIds: omitted,
+    processAvailableParticipantIds: available,
     requestId: input.requestId,
   };
 }

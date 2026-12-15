@@ -308,6 +308,7 @@ describe('response validation', () => {
           {
             projectId,
             userId,
+            displayName: 'سارة أحمد',
             roleKey: 'reviewer',
             joinedAt: '2026-12-01T00:00:00.000Z',
           },
@@ -337,7 +338,21 @@ describe('response validation', () => {
           {
             projectId,
             userId,
+            displayName: 'Mona Adel',
             roleKey: 'admin',
+            joinedAt: '2026-12-01T00:00:00Z',
+          },
+        ],
+        nextCursor: null,
+      }),
+    ).toBe(false);
+    expect(
+      isProjectMemberPage({
+        items: [
+          {
+            projectId,
+            userId,
+            roleKey: 'member',
             joinedAt: '2026-12-01T00:00:00Z',
           },
         ],

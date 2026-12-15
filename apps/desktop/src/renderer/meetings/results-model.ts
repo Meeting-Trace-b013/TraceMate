@@ -93,26 +93,48 @@ export function languageName(tag: string): string {
   return languageNames[tag.split('-')[0]!.toLowerCase()] ?? tag;
 }
 
-/** The coverage warning for a partial job, or null when it is complete. */
+/**
+ * The coverage warning for a partial job, or null when it is complete. It
+ * names how many people were left out and how many were processed with
+ * missing audio (FIX-04), never who.
+ */
 export function coverageWarning(
-  job: Pick<ProcessingJob, 'inputCoverage' | 'omissions'>,
+  job: Pick<ProcessingJob, 'inputCoverage' | 'omissions' | 'partialInputs'>,
 ): { title: string; text: string } | null {
   if (job.inputCoverage === 'complete') return null;
-  const people = new Set(
-    job.omissions.map((entry) => entry.participantId.toLowerCase()),
-  ).size;
-  const reasons = [...new Set(job.omissions.map((entry) => entry.reason))].map(
+  const ids = (entries: { participantId: string }[]) =>
+    new Set(entries.map((entry) => entry.participantId.toLowerCase()));
+  const people = (n: number) =>
+    `${n} ${n === 1 ? 'participant' : 'participants'}`;
+  // Someone processed with missing audio may also have a session left out:
+  // they count once, as processed with missing audio.
+  const partial = ids(job.partialInputs);
+  const leftOut = job.omissions.filter(
+    (entry) => !partial.has(entry.participantId.toLowerCase()),
+  );
+  const left = ids(leftOut).size;
+  const gapped = partial.size;
+  const reasons = [...new Set(leftOut.map((entry) => entry.reason))].map(
     omissionReasonLabel,
   );
-  const who =
-    people === 0
-      ? 'some recordings'
-      : `${people} ${people === 1 ? 'participant' : 'participants'}`;
+  const leftText =
+    (reasons.length ? `Reason: ${reasons.join(', ')}. ` : '') +
+    'What they said is not in this transcript or summary.';
+  const gappedText =
+    'Parts of their audio never reached the server, so nothing they said in those parts is in this transcript or summary.';
+  if (gapped === 0)
+    return {
+      title: `Processed without ${left === 0 ? 'some recordings' : people(left)}`,
+      text: leftText,
+    };
+  if (left === 0)
+    return {
+      title: `Audio is missing for ${people(gapped)}`,
+      text: gappedText,
+    };
   return {
-    title: `Processed without ${who}`,
-    text:
-      (reasons.length ? `Reason: ${reasons.join(', ')}. ` : '') +
-      'What they said is not in this transcript or summary.',
+    title: `Processed without ${people(left)}, and with missing audio for ${people(gapped)}`,
+    text: `${leftText} ${gappedText}`,
   };
 }
 
