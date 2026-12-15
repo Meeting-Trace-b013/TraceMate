@@ -245,9 +245,21 @@ describe('recording and FLAC intake over HTTP and PostgreSQL', () => {
       keyed(),
     );
     expect(result.status).toBe(201);
+    // Only a leader starts a meeting (FIX-05).
+    const leader = await account();
     expect(
       (
-        await request('PATCH', '/meetings/' + result.body.id, token, {
+        await request(
+          'PUT',
+          `/projects/${project.body.id}/members/${leader.userId}`,
+          token,
+          { roleKey: 'leader' },
+        )
+      ).status,
+    ).toBe(201);
+    expect(
+      (
+        await request('PATCH', '/meetings/' + result.body.id, leader.token, {
           status: 'in_progress',
         })
       ).status,

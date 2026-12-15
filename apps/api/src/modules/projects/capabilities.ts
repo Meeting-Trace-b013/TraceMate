@@ -21,6 +21,9 @@ export const capabilityMatrix = {
   'settings.manage': ['owner'],
   'meetings.read': everyRole,
   'meetings.manage': ['owner', 'leader'],
+  // Only the leader starts a meeting (Features p. 1, FIX-05). Owners and
+  // leaders still schedule and end meetings through `meetings.manage`.
+  'meetings.start': ['leader'],
   'meetings.join': everyRole,
   'attendance.read': ['owner', 'leader'],
   'recordings.writeOwn': everyRole,

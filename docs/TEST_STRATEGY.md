@@ -973,10 +973,11 @@ Written for Windows PowerShell 5.1, and the API steps (2 to 5) ran as written on
    ```powershell
    $stamp = Get-Date -Format "HHmmss"
    $pw = "Disposable presence password"
-   foreach ($n in "leader", "member", "other", "outsider") {
+   foreach ($n in "leader", "starter", "member", "other", "outsider") {
      Call POST "/api/v1/auth/accounts" $null @{ email = "$n$stamp@example.test"; password = $pw; displayName = $n } | Out-Null
    }
    $LT = (Call POST "/api/v1/auth/sessions" $null @{ email = "leader$stamp@example.test"; password = $pw }).accessToken
+   $ST = (Call POST "/api/v1/auth/sessions" $null @{ email = "starter$stamp@example.test"; password = $pw }).accessToken
    $MT = (Call POST "/api/v1/auth/sessions" $null @{ email = "member$stamp@example.test"; password = $pw }).accessToken
    $OT = (Call POST "/api/v1/auth/sessions" $null @{ email = "other$stamp@example.test"; password = $pw }).accessToken
    $XT = (Call POST "/api/v1/auth/sessions" $null @{ email = "outsider$stamp@example.test"; password = $pw }).accessToken
@@ -984,8 +985,10 @@ Written for Windows PowerShell 5.1, and the API steps (2 to 5) ran as written on
    foreach ($n in "member", "other") {
      Call POST "/api/v1/projects/$P/members" $LT @{ email = "$n$stamp@example.test"; roleKey = "member" } (NewKey) | Out-Null
    }
+   # Only a leader starts a meeting (FIX-05), so "starter" is added as the leader.
+   Call POST "/api/v1/projects/$P/members" $LT @{ email = "starter$stamp@example.test"; roleKey = "leader" } (NewKey) | Out-Null
    $M = (Call POST "/api/v1/projects/$P/meetings" $LT @{ title = "Presence meeting"; startsAt = [DateTime]::UtcNow.ToString("o") } (NewKey)).id
-   Call PATCH "/api/v1/meetings/$M" $LT @{ status = "in_progress" } | Format-List status
+   Call PATCH "/api/v1/meetings/$M" $ST @{ status = "in_progress" } | Format-List status
    $notice = (Call GET "/api/v1/meetings/$M/consent-notice" $MT).version
    $memberPart = Call PUT "/api/v1/meetings/$M/participants/me" $MT @{ conferenceApp = "zoom" }
    $otherPart = Call PUT "/api/v1/meetings/$M/participants/me" $OT @{ conferenceApp = "zoom" }
@@ -993,7 +996,7 @@ Written for Windows PowerShell 5.1, and the API steps (2 to 5) ran as written on
    $Beat = "/api/v1/meetings/$M/participants/me/recording-presence"
    ```
 
-   **Expect:** `status : in_progress` and `decision : granted`. The leader (the project owner) and the member have a token, `other` has joined without consent (pending), and `outsider` is not in the project.
+   **Expect:** `status : in_progress` and `decision : granted`. The leader (the project owner) and the member have a token, `starter` holds the leader role and starts meetings (FIX-05), `other` has joined without consent (pending), and `outsider` is not in the project.
 
 3. **Send heartbeats and read them as the leader.**
 
@@ -1056,7 +1059,7 @@ Written for Windows PowerShell 5.1, and the API steps (2 to 5) ran as written on
 
    ```powershell
    $M = (Call POST "/api/v1/projects/$P/meetings" $LT @{ title = "Desktop presence"; startsAt = [DateTime]::UtcNow.ToString("o") } (NewKey)).id
-   Call PATCH "/api/v1/meetings/$M" $LT @{ status = "in_progress" } | Format-List status
+   Call PATCH "/api/v1/meetings/$M" $ST @{ status = "in_progress" } | Format-List status
    "member email: member$stamp@example.test   password: $pw"
    while ($true) { Clear-Host; Get-Date -Format T; Show; Start-Sleep -Seconds 2 }
    ```
@@ -3211,10 +3214,15 @@ Run every block in one PowerShell 5.1 window opened in the repository root. You 
    $Password = [guid]::NewGuid().ToString("N")
    $null = Call POST "/api/v1/auth/accounts" $null @{ email = $Email; password = $Password; displayName = "Seal Check" }
    $Token = (Call POST "/api/v1/auth/sessions" $null @{ email = $Email; password = $Password }).accessToken
+   # Only a leader starts a meeting (FIX-05). This account is added to each project as its leader.
+   $LeaderEmail = "seal-leader-$([guid]::NewGuid().ToString('N'))@example.test"
+   $null = Call POST "/api/v1/auth/accounts" $null @{ email = $LeaderEmail; password = $Password; displayName = "Seal Leader" }
+   $LeaderToken = (Call POST "/api/v1/auth/sessions" $null @{ email = $LeaderEmail; password = $Password }).accessToken
    function NewMeeting($Name) {
      $project = Call POST "/api/v1/projects" $Token @{ name = "Project $Name" }
+     $null = Call POST "/api/v1/projects/$($project.id)/members" $Token @{ email = $LeaderEmail; roleKey = "leader" }
      $meeting = Call POST "/api/v1/projects/$($project.id)/meetings" $Token @{ title = "Meeting $Name"; startsAt = (Get-Date).ToUniversalTime().ToString("o") }
-     $null = Call PATCH "/api/v1/meetings/$($meeting.id)" $Token @{ status = "in_progress" }
+     $null = Call PATCH "/api/v1/meetings/$($meeting.id)" $LeaderToken @{ status = "in_progress" }
      [pscustomobject]@{ Id = $meeting.id; Project = "Project $Name"; Title = "Meeting $Name" }
    }
    function EndMeeting($M) { "meeting: $((Call PATCH "/api/v1/meetings/$($M.Id)" $Token @{ status = 'ended' }).status)" }
@@ -3488,7 +3496,14 @@ Accepting the notice version the current grant already covers must keep that gra
    $token = (Invoke-Api POST "/auth/sessions" @{ email = $account.email; password = $account.password }).accessToken
    $project = Invoke-Api POST "/projects" @{ name = "Reaccept check" }
    $meeting = Invoke-Api POST "/projects/$($project.id)/meetings" @{ title = "Reaccept"; startsAt = "2026-12-20T17:00:00Z" }
+   # Only a leader starts a meeting (FIX-05): add one, start with its token, then switch back.
+   $leader = @{ email = "reaccept-leader@example.test"; password = "Manual check password 1"; displayName = "Manual leader" }
+   Invoke-Api POST "/auth/accounts" $leader | Out-Null
+   Invoke-Api POST "/projects/$($project.id)/members" @{ email = $leader.email; roleKey = "leader" } | Out-Null
+   $ownerToken = $token
+   $token = (Invoke-Api POST "/auth/sessions" @{ email = $leader.email; password = $leader.password }).accessToken
    Invoke-Api PATCH "/meetings/$($meeting.id)" @{ status = "in_progress" } | Out-Null
+   $token = $ownerToken
    $me = Invoke-Api PUT "/meetings/$($meeting.id)/participants/me" @{ conferenceApp = "teams" }
    $agree = @{ decision = "granted"; noticeVersion = "recording-v1" }
    $first = Invoke-Api POST "/participants/$($me.id)/consents" $agree
@@ -3784,6 +3799,38 @@ Prepare as for [FIX-03](#manual-acceptance-on-macos-and-windows): one commit on 
 - The FIX-02 profile on Windows and on lower-end hardware.
 - The platform-sensitive desktop checks on Windows, when a Windows machine is available.
 - A real speech run over a job with missing audio (it needs a provider key and the Task 3.11 worker setup).
+- Hosted CI (TraceMate CI), when the Actions quota returns.
+
+## Leader-only meeting start (FIX-05)
+
+[ADR 014](decisions/014-project-authorization.md) records the `meetings.start` capability. Status: **Implemented, not Verified on physical devices.**
+
+### Finding (December 2026 manual testing)
+
+The team reported that a member could start a meeting. [FR-005](requirements/SRS.md#fr-005) says the leader starts meetings, but the API gave the start to every role holding `meetings.manage`, so the **owner** could start one. The member report did not reproduce. The API already returned 403 to a member, the existing role test asserted it, and the desktop hid the button. The fix closes the owner path and adds a direct-request test for the member.
+
+### Automated checks
+
+| File                                                                   | Covers                                                                                                                                                                                                                          |
+| ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [projects.test.ts](../apps/api/tests/projects.test.ts)                 | The capability matrix grants `meetings.start` to the leader only.                                                                                                                                                               |
+| [meetings.integration.ts](../apps/api/tests/meetings.integration.ts)   | Every role and an outsider against a scheduled meeting: only the leader gets 200. The owner gets 403 with the leader-only message, also for a live meeting. A member's direct request, a demoted leader and a promoted member.  |
+| [meeting-fields.test.ts](../apps/desktop/tests/meeting-fields.test.ts) | `canStartMeetings` is true for the leader only.                                                                                                                                                                                 |
+| [meeting-room.test.tsx](../apps/desktop/tests/meeting-room.test.tsx)   | **Start meeting** for the leader only, **End meeting** for owners and leaders, and the explanation each role sees for a scheduled meeting and an empty project.                                                                 |
+| Other PostgreSQL suites and scripts                                    | `clock`, `processing`, `recordings`, `worker-api` and `worker-audio` tests, the acceptance fixture, the backup smoke and the dev seed start meetings with a leader account. The acceptance fixture also checks the owner's 403. |
+
+### Manual acceptance
+
+Use a disposable stack and three accounts in one project: the owner (creator), a leader and a member.
+
+1. Sign in as the owner. **New meeting** is still offered on the meetings list. Open a scheduled meeting: **Start meeting** is absent and the note says "Only the project leader starts meetings."
+2. Sign in as the member. **Start meeting** is absent and the note says the leader starts the meeting. In PowerShell, send `PATCH /api/v1/meetings/<id>` with `@{ status = "in_progress" }` and the member's token. Expect `HTTP 403` with `forbidden`. Repeat with the owner's token and expect the same.
+3. Sign in as the leader. **Start meeting** starts the meeting. The owner can still **End meeting**.
+
+#### Deferred verification
+
+- The Electron visual check of the changed meeting room and meetings list on macOS, when a macOS machine runs the branch (renderer visual tier, one platform required).
+- The manual acceptance above on two physical laptops, with the next two-laptop run.
 - Hosted CI (TraceMate CI), when the Actions quota returns.
 
 ## Smart Mute platform verification

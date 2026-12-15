@@ -59,7 +59,7 @@ A member who has not joined has attendance Not joined and consent Pending. Accep
 
 ## Leader flow
 
-The owner or leader starts the meeting, which issues the request (D2). The live status view lists every current project member with attendance, consent and recorder status in separate columns, plus counts of Accepted, Declined, Pending and Withdrawn (D3, D4). The view also shows each participant's selected recording mode, but the leader cannot change a participant's mode, privacy hold or consent. Ending the meeting stops every recorder.
+The leader starts the meeting, which issues the request (D2). Since FIX-05 the owner can no longer start one ([ADR 014](014-project-authorization.md) `meetings.start`). The live status view lists every current project member with attendance, consent and recorder status in separate columns, plus counts of Accepted, Declined, Pending and Withdrawn (D3, D4). The view also shows each participant's selected recording mode, but the leader cannot change a participant's mode, privacy hold or consent. Ending the meeting stops every recorder.
 
 ## Recording modes
 

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   canManageMeetings,
+  canStartMeetings,
   defaultSchedule,
   laterMeeting,
   meetingWhen,
@@ -17,6 +18,14 @@ describe('meeting fields', () => {
         canManageMeetings,
       ),
     ).toEqual([true, true, false, false, false]);
+  });
+
+  it('lets only the leader start a meeting (ADR 014 meetings.start, FIX-05)', () => {
+    expect(
+      (['owner', 'leader', 'reviewer', 'member', null] as const).map(
+        canStartMeetings,
+      ),
+    ).toEqual([false, true, false, false, false]);
   });
 
   it('validates titles the way the API does, with a desktop length limit', () => {

@@ -538,9 +538,12 @@ paths:
         target is a no-op. Record actual startedAt and endedAt on their first
         respective transitions. startsAt is the scheduled time. Ending the meeting
         and finalizing a recording session are separate operations. Skipping or
-        reversing a state returns 409.
+        reversing a state returns 409. Only the project leader may move a meeting
+        to in_progress (meetings.start, FIX-05); the owner, reviewer and member
+        receive 403, also when the meeting is already live. Owners and leaders
+        may end it.
       x-tracemate-status: implemented
-      x-authorization: Project owner or leader
+      x-authorization: Project owner or leader; start (in_progress) leader only
       requestBody:
         required: true
         content:

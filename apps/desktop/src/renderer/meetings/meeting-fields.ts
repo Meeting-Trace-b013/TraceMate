@@ -12,6 +12,14 @@ export function canManageMeetings(role: ProjectRoleKey | null): boolean {
   return role === 'owner' || role === 'leader';
 }
 
+/**
+ * ADR 014 `meetings.start`: only the leader starts a meeting (FIX-05). Owners
+ * still schedule and end meetings. The server enforces this on every request.
+ */
+export function canStartMeetings(role: ProjectRoleKey | null): boolean {
+  return role === 'leader';
+}
+
 export function validateMeetingTitle(value: string): string | undefined {
   const title = value.trim();
   if (!title) return 'Enter a meeting title.';

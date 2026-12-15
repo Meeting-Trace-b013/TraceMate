@@ -69,6 +69,16 @@ Task 3.2 adds three capabilities ([ADR 030](030-processing-jobs.md)). `recording
 
 Task 3.5 resolves the project through the extracted item, processing job and meeting. Review routes use the current project role, including before replaying a write receipt. An outsider and an unknown item return the same 404.
 
+| Capability      | OWNER | LEADER | REVIEWER | MEMBER |
+| --------------- | ----- | ------ | -------- | ------ |
+| `reviews.read`  | Yes   | Yes    | Yes      | No     |
+| `reviews.write` | Yes   | Yes    | Yes      | No     |
+
+FIX-05 (December 2026 manual testing) adds `meetings.start` for the leader only, as [FR-005](../requirements/SRS.md#fr-005) states. `PATCH /meetings/{meetingId}` still requires `meetings.manage`. When the target is `in_progress`, the store reads the caller's role again under the meeting row lock, with a share lock on the membership row, so a role change made at the same time waits for the start or applies before it. Every role other than the leader receives 403 `forbidden`, including the owner and a repeated start of a live meeting. Owners and leaders still schedule and end meetings. A project without a leader cannot start meetings until the owner assigns one.
+
+| Capability       | OWNER | LEADER | REVIEWER | MEMBER |
+| ---------------- | ----- | ------ | -------- | ------ |
+| `meetings.start` | No    | Yes    | No       | No     |
 | Capability                                                                                                                                                                                                                                                                                                                             | OWNER | LEADER | REVIEWER | MEMBER |
 | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- | ------ | -------- | ------ |
 | `reviews.read`                                                                                                                                                                                                                                                                                                                         | Yes   | Yes    | Yes      | No     |

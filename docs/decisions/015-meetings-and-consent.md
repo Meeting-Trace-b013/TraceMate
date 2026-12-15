@@ -4,7 +4,7 @@
 
 ## Project access and lifecycle
 
-Project owners and leaders schedule, start and end meetings. Current project members can list and read meetings, read the notice and join live meetings. Owners and leaders can list current attendance and its consent state under the existing meeting management and oversight roles. The server resolves the resource's project and checks the caller's current role before processing write bodies. Participant consent writes additionally require the authenticated participant's own attendance record. Unknown and hidden resources receive equivalent not-found responses.
+Project owners and leaders schedule and end meetings, and the leader starts them ([below](#amended-by-fix-05)). Current project members can list and read meetings, read the notice and join live meetings. Owners and leaders can list current attendance and its consent state under the existing meeting management and oversight roles. The server resolves the resource's project and checks the caller's current role before processing write bodies. Participant consent writes additionally require the authenticated participant's own attendance record. Unknown and hidden resources receive equivalent not-found responses.
 
 The API locks the meeting row for transitions and accepts scheduled → live → ended. Repeating the current target returns the existing state and actual timestamps. Server time supplies the first actual start and end independently of the scheduled start. API timestamps use UTC and millisecond precision. New attendance requires a live meeting. A repeat join returns the original attendance identity, conferencing app and join time and the current consent state. It can return an existing record after the meeting ends. Meeting scheduling uses the shared transaction-backed idempotency key.
 
@@ -38,5 +38,9 @@ The own-attendance read uses the existing `meetings.join` capability and exposes
 - **Client presentation.** Notice presentation, microphone choice and capture gating, listed above as open, are decided: one request card, then automatic capture after server-confirmed acceptance.
 
 [ADR 034](034-leader-orchestrated-recording.md) has the details and delivery steps.
+
+## Amended by FIX-05
+
+Only the leader starts a meeting, as [FR-005](../requirements/SRS.md#fr-005) states. The owner kept the start through `meetings.manage` until December 2026 manual testing found it. The new `meetings.start` capability ([ADR 014](014-project-authorization.md)) is checked again under the meeting row lock. Scheduling and ending are unchanged.
 
 [OpenAPI](../api/openapi.yaml) and [live HTTP suite](../../apps/api/tests/meetings.integration.ts)

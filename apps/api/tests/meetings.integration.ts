@@ -143,6 +143,19 @@ describe('meeting and consent HTTP API', () => {
     return `${projectsPath}/${created.body.id}`;
   }
 
+  /** Adds a new account as a leader. Only a leader starts a meeting (FIX-05). */
+  async function leaderOf(scope: string, ownerToken: string) {
+    const leader = await account('leader');
+    expect(
+      (
+        await request('PUT', `${scope}/members/${leader.id}`, ownerToken, {
+          roleKey: 'leader',
+        })
+      ).status,
+    ).toBe(201);
+    return leader;
+  }
+
   const startsAt = '2026-12-20T17:00:00.000Z';
   const schedule = (path: string, token: string, key: string = randomUUID()) =>
     request<Meeting>(
@@ -195,6 +208,7 @@ describe('meeting and consent HTTP API', () => {
         )
       ).status,
     ).toBe(201);
+    const leader = await leaderOf(projects, owner.token);
     const scheduled = await schedule(projects, owner.token);
     const path = meetingPath(scheduled.body);
     const own = path + '/participants/me';
@@ -209,7 +223,7 @@ describe('meeting and consent HTTP API', () => {
     });
     expect((await request('GET', own, outsider.token)).status).toBe(404);
     expect((await request('GET', own)).status).toBe(401);
-    expect((await transition(path, owner.token, 'in_progress')).status).toBe(
+    expect((await transition(path, leader.token, 'in_progress')).status).toBe(
       200,
     );
     expect((await attend(path, owner.token)).status).toBe(201);
@@ -268,7 +282,11 @@ describe('meeting and consent HTTP API', () => {
     const firstId = first.split('/').at(-1)!;
     const db = app.database!;
     const meeting = (await schedule(first, token)).body;
-    await transition(meetingPath(meeting), token, 'in_progress');
+    const leader = await leaderOf(first, token);
+    expect(
+      (await transition(meetingPath(meeting), leader.token, 'in_progress'))
+        .status,
+    ).toBe(200);
     await db.execute(sql`INSERT INTO meetings (project_id, title, starts_at)
       SELECT ${firstId}::uuid, 'Page fixture ' || n, now() FROM generate_series(1, 50) AS n`);
     const page = await request<MeetingPage>('GET', first + '/meetings', token);
@@ -460,9 +478,19 @@ describe('meeting and consent HTTP API', () => {
     expect((await transition(path, owner.token, 'ended')).status).toBe(409);
     expect((await transition(path, owner.token, 'scheduled')).status).toBe(400);
 
+    // The owner schedules and ends meetings but never starts one (FIX-05).
+    expect(await transition(path, owner.token, 'in_progress')).toMatchObject({
+      status: 403,
+      body: {
+        code: 'forbidden',
+        message: 'Only the project leader can start a meeting.',
+      },
+    });
+    expect((await request('GET', path, owner.token)).body).toEqual(first.body);
+    const leader = await leaderOf(scope, owner.token);
     const started = await Promise.all(
       Array.from({ length: 4 }, () =>
-        transition(path, owner.token, 'in_progress'),
+        transition(path, leader.token, 'in_progress'),
       ),
     );
     expect(started[0]?.status).toBe(200);
@@ -473,6 +501,10 @@ describe('meeting and consent HTTP API', () => {
       startedAt: expect.any(String),
       endedAt: null,
     });
+    // A repeated start by the owner is refused too, not replayed.
+    expect((await transition(path, owner.token, 'in_progress')).status).toBe(
+      403,
+    );
 
     const joined = await Promise.all(
       Array.from({ length: 5 }, () => attend(path, owner.token)),
@@ -507,7 +539,7 @@ describe('meeting and consent HTTP API', () => {
     expect(Date.parse(ended[0]!.body.endedAt!)).toBeGreaterThanOrEqual(
       Date.parse(started[0]!.body.startedAt!),
     );
-    expect((await transition(path, owner.token, 'in_progress')).status).toBe(
+    expect((await transition(path, leader.token, 'in_progress')).status).toBe(
       409,
     );
     expect((await attend(path, owner.token)).body).toEqual(joined[0]?.body);
@@ -535,7 +567,8 @@ describe('meeting and consent HTTP API', () => {
     ).toBe(201);
     const created = await schedule(scope, owner.token);
     const path = meetingPath(created.body);
-    const started = await transition(path, owner.token, 'in_progress');
+    const leader = await leaderOf(scope, owner.token);
+    const started = await transition(path, leader.token, 'in_progress');
     expect(started.status).toBe(200);
     const own = await attend(path, owner.token);
     const { body: notice } = await request<ConsentNotice>(
@@ -626,8 +659,10 @@ describe('meeting and consent HTTP API', () => {
       expect((await schedule(scope, actor.token)).status).toBe(
         outside ? 404 : manages ? 201 : 403,
       );
+      // Only the leader starts a meeting (FIX-05). The owner manages meetings
+      // but is refused, like the reviewer and member.
       expect((await transition(path, actor.token, 'in_progress')).status).toBe(
-        outside ? 404 : manages ? 200 : 403,
+        outside ? 404 : role === 'leader' ? 200 : 403,
       );
       expect((await attend(path, actor.token)).status).toBe(
         outside ? 404 : role === 'member' ? 200 : 201,
@@ -687,11 +722,46 @@ describe('meeting and consent HTTP API', () => {
     }
   });
 
+  it('lets only the current leader start a meeting after a role change (FIX-05)', async () => {
+    const owner = await account('owner');
+    const scope = await project(owner.token);
+    const leader = await leaderOf(scope, owner.token);
+    const member = await account('member');
+    const setRole = async (id: string, roleKey: string) =>
+      (
+        await request('PUT', `${scope}/members/${id}`, owner.token, {
+          roleKey,
+        })
+      ).status;
+    expect(await setRole(member.id, 'member')).toBe(201);
+    const path = meetingPath((await schedule(scope, leader.token)).body);
+
+    // A member sending the request directly, without the hidden button.
+    expect(await transition(path, member.token, 'in_progress')).toMatchObject({
+      status: 403,
+      body: { code: 'forbidden' },
+    });
+    // The role is read on each request, so a demotion applies at once.
+    expect(await setRole(leader.id, 'member')).toBe(200);
+    expect((await transition(path, leader.token, 'in_progress')).status).toBe(
+      403,
+    );
+    expect(await setRole(member.id, 'leader')).toBe(200);
+    const started = await transition(path, member.token, 'in_progress');
+    expect(started).toMatchObject({
+      status: 200,
+      body: { status: 'in_progress' },
+    });
+    // Ending stays with owners and leaders.
+    expect((await transition(path, owner.token, 'ended')).status).toBe(200);
+  });
+
   it('preserves consent history and authoritative state across retries and restart', async () => {
     const owner = await account('owner');
     const scope = await project(owner.token);
     const path = meetingPath((await schedule(scope, owner.token)).body);
-    expect((await transition(path, owner.token, 'in_progress')).status).toBe(
+    const leader = await leaderOf(scope, owner.token);
+    expect((await transition(path, leader.token, 'in_progress')).status).toBe(
       200,
     );
     const joined = await attend(path, owner.token);
