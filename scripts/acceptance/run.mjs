@@ -8,7 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import { seed, verify } from '../deploy/smoke.mjs';
 import { countLeaks } from '../deploy/deploy.mjs';
-import { createStack, loopbackPort, repo, requireHealth } from './stack.mjs';
+import { createStack, repo, requireHealth, withBackupStack } from './stack.mjs';
 
 const { values } = parseArgs({
   options: {
@@ -251,13 +251,7 @@ if (!ffmpegOk || !ffprobeOk)
 if (dockerOk && composeOk) {
   const stackDir = join(directory, 'docker');
   mkdirSync(stackDir, { mode: 0o700 });
-  // The backup stops and restarts the API, so its port must survive a Docker restart.
-  const stack = createStack(
-    stackDir,
-    'backup-test',
-    '127.0.0.1',
-    await loopbackPort(),
-  );
+  const stack = createStack(stackDir, 'acceptance');
   async function smokeAfterRestart(smokeFile) {
     for (let attempt = 0; attempt < 30; attempt++) {
       try {
@@ -363,13 +357,6 @@ if (dockerOk && composeOk) {
             await smokeAfterRestart(state);
           }
         });
-        if (ageOk)
-          run('Encrypted PostgreSQL and audio backup/restore smoke', [
-            process.execPath,
-            'scripts/deploy/backup-smoke.mjs',
-            stack.apiOrigin(),
-            stack.project,
-          ]);
       }
       await check('Graceful API stop', () => {
         const id = stack.compose(['ps', '-q', 'api'], 'pipe');
@@ -414,6 +401,18 @@ if (dockerOk && composeOk) {
     }
   } finally {
     await check('Clean up disposable Docker stack', stack.stop);
+  }
+  if (ageOk) {
+    await check('Isolated backup Compose stack setup and cleanup', () =>
+      withBackupStack((origin, project) =>
+        run('Encrypted PostgreSQL and audio backup/restore smoke', [
+          process.execPath,
+          'scripts/deploy/backup-smoke.mjs',
+          origin,
+          project,
+        ]),
+      ),
+    );
   }
 } else {
   skipped(
