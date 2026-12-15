@@ -57,6 +57,8 @@ The API accepts a call only when all of these hold: the job exists, it is not fi
 | `GET /jobs/{jobId}/manifest`                     | The frozen inputs and their timing. No audio bytes and no file path.                           |
 | `GET /jobs/{jobId}/audio/{sessionId}/{sequence}` | One frozen audio chunk of the job, after a consent check ([below](#reading-audio)).            |
 | `GET /jobs/{jobId}/checkpoints`                  | Saved checkpoints, to resume a stage that was interrupted.                                     |
+| `GET /jobs/{jobId}/transcript`                   | The sealed transcript for the analysis stages ([below](#transcript)).                          |
+| `PUT /jobs/{jobId}/stages/extracting/items`      | Publish the extracting stage's items ([below](#publishing-items)).                             |
 | `POST /jobs/{jobId}/stages/{stage}/start`        | Begin a stage. The status becomes the stage name.                                              |
 | `POST /jobs/{jobId}/stages/{stage}/progress`     | Optional `{"fraction": 0..1}` of the running stage.                                            |
 | `PUT /jobs/{jobId}/stages/{stage}/checkpoint`    | Save `{"data": <any JSON>}` for the running stage. Replaces the earlier one.                   |
@@ -375,6 +377,31 @@ if claim.status_code == 200:
 ## Try it without a real worker
 
 `scripts/dev/fake-worker.mjs` claims a job and walks it through the stages with dummy checkpoints. It can fail at a stage (`--fail-at transcribing`) or die mid-stage without telling the server (`--die-at transcribing`), which lets the lease expire. It is development only, is not in any image, and keeps a call log. The manual steps are in the [test strategy](../TEST_STRATEGY.md#private-worker-api-leases-and-reruns-task-32-part-2).
+
+### Transcript
+
+`GET /jobs/{jobId}/transcript` answers the job's sealed transcript in the shape `tm-extract` reads ([ADR 035](../decisions/035-extraction-publishing-and-duplicates.md), E1):
+
+```json
+{
+  "jobId": "…",
+  "lines": [{ "line": 1, "speaker": "Sara", "text": "…" }],
+  "withheldLineCount": 0
+}
+```
+
+Lines come in line order. Suppressed duplicates are left out (ADR 033 R4). So is every line whose participant's consent is not granted now or whose session is quarantined, so text from withdrawn audio is never analysed again (ADR 033 R2 and R12). `withheldLineCount` says how many were left out, never which. The line numbers keep their gaps, so cite them as they are. Before the transcript is sealed the answer is `409 transcript_not_sealed`. The route needs the current lease, like every job route.
+
+### Publishing items
+
+`PUT /jobs/{jobId}/stages/extracting/items` takes `{"items": [...]}`, the `items` array of a `tm-extract` result ([ADR 035](../decisions/035-extraction-publishing-and-duplicates.md), E2 to E4). The extracting stage must be running for the current lease and the transcript must be sealed (`409 stage_not_running`, `409 transcript_not_sealed`).
+
+- At most 200 items, each with a title of 1 to 500 characters, at most 50 evidence lines and at most 20 flags. `type` is one of the six item types and `deadline` is `YYYY-MM-DD` or `null`. Anything else is `400 invalid_input`. `status` and `aiOriginal` are ignored and never stored.
+- Every call **replaces** the job's earlier items whole, so a retry is safe. Completing the extracting stage seals them, and a later call is `409 items_sealed`.
+- Evidence lines map to the lines that [`/transcript`](#transcript) serves. Any other line is dropped. An item left with no evidence is stored with the warning `missing_evidence`.
+- `owner` resolves to a participant of the job by account or speaker name. A task with no resolved owner gets `unclear_owner`.
+- A task item whose owner resolved is compared with the project's open tasks of the same owner (Task 3.17, ADR 035 E5). An equal normalized title or a token overlap of at least 0.8 stores the task as `duplicateOfTaskId`, a suggestion for the reviewer. The existing task does not change.
+- The answer has counts only: `itemCount`, `itemsWithoutEvidence`, `droppedEvidenceLines`, `unresolvedOwners` and `linkedDuplicates`.
 
 ## Not here yet
 

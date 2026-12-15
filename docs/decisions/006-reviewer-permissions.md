@@ -26,4 +26,6 @@ The fixture-backed TASK mapping reads `description`, `assigneeId`, `dueAt` and `
 
 Rerun items can be edited or rejected. Approval returns `409 rerun_publication_pending` until replacement-run reconciliation is agreed. Earlier decisions and tasks remain intact. Self-review, reopening and combined edit-and-approve remain open.
 
+Tasks 3.15 and 3.17 deliver the persistence handoff above and add the reviewer's `link` or `separate` choice for a suggested duplicate task ([ADR 035](035-extraction-publishing-and-duplicates.md), Proposed). Retries replace only staging items, which review never sees, so originals, reviewer changes and decisions are kept.
+
 The [test strategy](../TEST_STRATEGY.md#review-api-task-35) links the fixture results and outstanding production acceptance.

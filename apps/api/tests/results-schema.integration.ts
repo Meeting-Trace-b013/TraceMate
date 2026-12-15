@@ -5,9 +5,9 @@ import { readDatabaseConfig } from '../src/config/database.js';
 import { applyMigrations } from '../src/db/migrations.js';
 
 /**
- * Migrations 0010 and 0011 (results ADR 033): the database rules for
- * transcript lines, meeting summaries and their evidence, and the hardening
- * rules R10 to R12. These tests write SQL directly, as
+ * Migrations 0010 to 0012 (results ADR 033, extraction ADR 035): the
+ * database rules for transcript lines, meeting summaries and their evidence,
+ * the hardening rules R10 to R12, and published items and task sources. These tests write SQL directly, as
  * the publishing routes of later pull requests will, and check that the
  * database refuses what a route must never store. All text is synthetic.
  */
@@ -27,7 +27,7 @@ const refused = (message: string) => ({
 const checkFailed = (constraint: string) => ({ code: '23514', constraint });
 
 describe(
-  'results schema (migrations 0010 and 0011)',
+  'results schema (migrations 0010 to 0012)',
   { timeout: 30_000 },
   () => {
     let db: Client;
@@ -896,6 +896,249 @@ describe(
         await withdrawer.query('ROLLBACK').catch(() => undefined);
         await Promise.all([writer.end(), withdrawer.end(), monitor.end()]);
       }
+    });
+
+    // Migration 0012 (ADR 035, Tasks 3.15 and 3.17).
+
+    /** Writes one item as a worker publishes it and returns its ID. */
+    async function publishItem(
+      client: Client,
+      jobId: string,
+      values: {
+        position: number;
+        epoch?: number;
+        type?: string;
+        duplicateOf?: string | null;
+      },
+    ) {
+      const id = randomUUID();
+      await client.query(
+        `INSERT INTO extracted_items (id, job_id, type_key, title, details, original, warnings, position, published_epoch, duplicate_of_task_id)
+       VALUES ($1, $2, $3, 'Synthetic item', '{}', $4, '{}', $5, $6, $7)`,
+        [
+          id,
+          jobId,
+          values.type ?? 'task',
+          { title: 'Synthetic item', details: {}, evidenceSegmentIds: [] },
+          values.position,
+          values.epoch ?? 1,
+          values.duplicateOf ?? null,
+        ],
+      );
+      return id;
+    }
+
+    const sealItems = (client: Client, jobId: string) =>
+      client.query(
+        `UPDATE processing_jobs SET items_sealed_at = now() WHERE id = $1`,
+        [jobId],
+      );
+
+    async function projectOf(m: Meeting) {
+      const { rows } = await db.query<{ project_id: string }>(
+        `SELECT project_id FROM meetings WHERE id = $1`,
+        [m.meetingId],
+      );
+      return rows[0]!.project_id;
+    }
+
+    async function openTask(projectId: string) {
+      const id = randomUUID();
+      await db.query(
+        `INSERT INTO tasks (id, project_id, title) VALUES ($1, $2, 'Existing task')`,
+        [id, projectId],
+      );
+      return id;
+    }
+
+    it('E2: publishes items only for the current claim over a sealed transcript', async () => {
+      const m = await meeting();
+      const unsealed = await job(m);
+      await expect(
+        publishItem(db, unsealed, { position: 1 }),
+      ).rejects.toMatchObject(refused('Items need a sealed transcript'));
+
+      const { jobId } = await sealedJob(m);
+      await db.query(
+        `UPDATE processing_jobs SET lease_epoch = 2 WHERE id = $1`,
+        [jobId],
+      );
+      await expect(
+        publishItem(db, jobId, { position: 1, epoch: 1 }),
+      ).rejects.toMatchObject(
+        refused('An item needs the current fencing token'),
+      );
+      await expect(
+        db.query(
+          `INSERT INTO extracted_items (job_id, type_key, title, details, original, warnings, position, published_epoch, review_status)
+           VALUES ($1, 'task', 'x', '{}', '{}', '{}', 1, 2, 'approved')`,
+          [jobId],
+        ),
+      ).rejects.toMatchObject(
+        refused('A published item starts pending at revision 1'),
+      );
+      await publishItem(db, jobId, { position: 1, epoch: 2 });
+      await expect(
+        publishItem(db, jobId, { position: 1, epoch: 2 }),
+      ).rejects.toMatchObject({
+        code: '23505',
+        constraint: 'extracted_items_job_position_key',
+      });
+      await expect(
+        db.query(
+          `INSERT INTO extracted_items (job_id, type_key, title, details, original, warnings, position)
+           VALUES ($1, 'task', 'x', '{}', '{}', '{}', 2)`,
+          [jobId],
+        ),
+      ).rejects.toMatchObject(checkFailed('extracted_items_publication_valid'));
+    });
+
+    it('E3: replaces staging items, hides them from review and fixes them after the seal', async () => {
+      const m = await meeting();
+      const { jobId, kept } = await sealedJob(m);
+      const first = await publishItem(db, jobId, { position: 1 });
+      await db.query(
+        `INSERT INTO item_evidence (item_id, job_id, segment_id) VALUES ($1, $2, $3)`,
+        [first, jobId, kept],
+      );
+      await expect(
+        db.query(
+          `UPDATE extracted_items SET title = 'Edited', revision = 2 WHERE id = $1`,
+          [first],
+        ),
+      ).rejects.toMatchObject(
+        refused("An item is reviewed only after its job's items are sealed"),
+      );
+
+      // A retry replaces the list whole.
+      await db.query(`DELETE FROM item_evidence WHERE item_id = $1`, [first]);
+      await db.query(`DELETE FROM extracted_items WHERE id = $1`, [first]);
+      const second = await publishItem(db, jobId, { position: 1 });
+      await sealItems(db, jobId);
+
+      await expect(
+        db.query(`DELETE FROM extracted_items WHERE id = $1`, [second]),
+      ).rejects.toMatchObject(refused('Sealed items are fixed'));
+      await expect(
+        publishItem(db, jobId, { position: 2 }),
+      ).rejects.toMatchObject(refused('Sealed items are fixed'));
+      await expect(
+        db.query(`UPDATE extracted_items SET position = 3 WHERE id = $1`, [
+          second,
+        ]),
+      ).rejects.toMatchObject(
+        refused('An item keeps its job, place, token and duplicate link'),
+      );
+      await db.query(
+        `UPDATE extracted_items SET title = 'Edited', revision = 2 WHERE id = $1`,
+        [second],
+      );
+      await expect(
+        db.query(
+          `UPDATE processing_jobs SET items_sealed_at = NULL WHERE id = $1`,
+          [jobId],
+        ),
+      ).rejects.toMatchObject(refused('Sealed items stay sealed'));
+    });
+
+    it('E3: seals items only after the transcript and only from the current claim', async () => {
+      const m = await meeting();
+      const unsealed = await job(m);
+      await expect(sealItems(db, unsealed)).rejects.toMatchObject(
+        refused('Items are sealed after the transcript'),
+      );
+
+      const { jobId } = await sealedJob(m);
+      await publishItem(db, jobId, { position: 1 });
+      await db.query(
+        `UPDATE processing_jobs SET lease_epoch = 2 WHERE id = $1`,
+        [jobId],
+      );
+      await expect(sealItems(db, jobId)).rejects.toMatchObject(
+        refused('Only items of the current claim can be sealed'),
+      );
+      await db.query(`DELETE FROM extracted_items WHERE job_id = $1`, [jobId]);
+      await publishItem(db, jobId, { position: 1, epoch: 2 });
+      await sealItems(db, jobId);
+    });
+
+    it('E5 and E6: links a task item only to a task of its own project', async () => {
+      const m = await meeting();
+      const other = await meeting();
+      const { jobId } = await sealedJob(m);
+      const own = await openTask(await projectOf(m));
+      const foreign = await openTask(await projectOf(other));
+
+      await expect(
+        publishItem(db, jobId, { position: 1, duplicateOf: foreign }),
+      ).rejects.toMatchObject(
+        refused('A duplicate link names a task of the same project'),
+      );
+      await expect(
+        publishItem(db, jobId, {
+          position: 1,
+          type: 'decision',
+          duplicateOf: own,
+        }),
+      ).rejects.toMatchObject(checkFailed('extracted_items_duplicate_valid'));
+      const linked = await publishItem(db, jobId, {
+        position: 1,
+        duplicateOf: own,
+      });
+      await sealItems(db, jobId);
+      await expect(
+        db.query(
+          `UPDATE extracted_items SET duplicate_of_task_id = NULL WHERE id = $1`,
+          [linked],
+        ),
+      ).rejects.toMatchObject(
+        refused('An item keeps its job, place, token and duplicate link'),
+      );
+    });
+
+    it('E7: lists only approved task items of the same project as task sources, append-only', async () => {
+      const m = await meeting();
+      const other = await meeting();
+      const { jobId } = await sealedJob(m);
+      const task = await openTask(await projectOf(m));
+      const foreignTask = await openTask(await projectOf(other));
+      const item = await publishItem(db, jobId, {
+        position: 1,
+        duplicateOf: task,
+      });
+      const decision = await publishItem(db, jobId, {
+        position: 2,
+        type: 'decision',
+      });
+      await sealItems(db, jobId);
+      const link = (taskId: string, itemId: string) =>
+        db.query(
+          `INSERT INTO task_source_items (task_id, item_id) VALUES ($1, $2)`,
+          [taskId, itemId],
+        );
+
+      await expect(link(task, item)).rejects.toMatchObject(
+        refused('A task source is an approved task item of the same project'),
+      );
+      await db.query(
+        `UPDATE extracted_items SET review_status = 'approved', revision = 2 WHERE id IN ($1, $2)`,
+        [item, decision],
+      );
+      await expect(link(task, decision)).rejects.toMatchObject(
+        refused('A task source is an approved task item of the same project'),
+      );
+      await expect(link(foreignTask, item)).rejects.toMatchObject(
+        refused('A task source is an approved task item of the same project'),
+      );
+      await link(task, item);
+      await expect(link(task, item)).rejects.toMatchObject({
+        code: '23505',
+      });
+      await expect(
+        db.query(`DELETE FROM task_source_items WHERE item_id = $1`, [item]),
+      ).rejects.toMatchObject(
+        refused('A task source is never changed or removed'),
+      );
     });
   },
 );

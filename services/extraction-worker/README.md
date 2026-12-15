@@ -141,4 +141,20 @@ These numbers show how the checks and the scoring react. They are not a model me
 
 ## Processing jobs
 
-A worker that runs processing jobs claims them from the API's private worker API and never touches PostgreSQL, Redis or the audio volume. The route contract, lease rules and a Python example are in [docs/api/WORKER_API.md](../../docs/api/WORKER_API.md) ([ADR 030](../../docs/decisions/030-processing-jobs.md)). This package does not call it yet.
+A worker that runs processing jobs claims them from the API's private worker API and never touches PostgreSQL, Redis or the audio volume. The route contract, lease rules and a Python example are in [docs/api/WORKER_API.md](../../docs/api/WORKER_API.md) ([ADR 030](../../docs/decisions/030-processing-jobs.md)).
+
+### Run as a pipeline stage
+
+`tm-extract stage` runs the extracting stage of one job that a worker has already claimed ([ADR 035](../../docs/decisions/035-extraction-publishing-and-duplicates.md)). The claim loop is Task 3.11.
+
+```bash
+tm-extract stage --api http://127.0.0.1:3001 --job <job id> --worker-id <claim name> --fencing-token <n>
+```
+
+Set `WORKER_API_TOKEN` in the environment or the worker `.env`, never on the command line. The command:
+
+1. Reads the job's checkpoints. A completed stage needs nothing more.
+2. Starts the stage, reads the sealed transcript (`/transcript`) and runs the extractor. The speakers are the members, and the meeting date is the first session's UTC date unless `--meeting-date` is given.
+3. Saves the checked items as the stage checkpoint, then publishes them (`PUT .../stages/extracting/items`) and completes the stage.
+
+A retry after a crash publishes the saved items without calling a model again. 429, 503 and connection errors are retried up to five times with `Retry-After` or backoff. A lost lease or a refused token stops at once (exit code 3). When no model answers, the job fails with `extraction_unavailable` (exit code 1). The raw model answer (`aiOriginal`) is never sent. The [pipeline tests](tests/test_pipeline.py) use a fake worker API and scripted models.

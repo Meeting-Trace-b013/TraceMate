@@ -1,0 +1,210 @@
+"""The extracting stage against a fake worker API (ADR 035, E1 and E8). No network, key or model."""
+
+from __future__ import annotations
+
+import json
+from datetime import date
+
+import pytest
+import requests
+
+from tracemate_extraction import cli
+from tracemate_extraction.extract import Extractor
+from tracemate_extraction.llm import ModelChain, ModelUnavailable, ScriptedChat
+from tracemate_extraction.pipeline import ApiError, LeaseLost, WorkerApi, run_extracting_stage
+
+JOB = "11111111-1111-4111-8111-111111111111"
+TOKEN = "t" * 40
+TRANSCRIPT = {
+    "jobId": JOB,
+    "lines": [
+        {"line": 1, "speaker": "Sara", "text": "Sara will send the synthetic report by Friday."},
+        {"line": 3, "speaker": "Omar", "text": "We agreed to use the synthetic plan."},
+    ],
+    "withheldLineCount": 1,
+}
+MANIFEST = {"sessions": [{"startedAt": "2026-12-14T09:00:00.000Z"}, {"startedAt": "2026-12-14T08:59:00.000Z"}]}
+REPLY = {
+    "items": [
+        {
+            "type": "task",
+            "title": "Send the synthetic report",
+            "owner": "Sara",
+            "deadline_text": "Friday",
+            "evidence": [1],
+        },
+        {"type": "agreement", "title": "Use the synthetic plan", "owner": None, "evidence": [3]},
+    ]
+}
+
+
+class Response:
+    def __init__(self, status: int, body: object | None = None, headers: dict | None = None) -> None:
+        self.status_code = status
+        self._body = body
+        self.headers = headers or {}
+        self.content = b"" if body is None else json.dumps(body).encode()
+
+    def json(self):
+        if self._body is None:
+            raise ValueError("no body")
+        return self._body
+
+
+class FakeApi:
+    """Answers worker API routes. ``script`` maps "METHOD /path-suffix" to a list of responses."""
+
+    def __init__(self, script: dict[str, list] | None = None, checkpoint: dict | None = None) -> None:
+        self.calls: list[tuple[str, str, object, dict]] = []
+        self.script = script or {}
+        self.stage = checkpoint
+
+    def request(self, method, url, headers=None, json=None, timeout=None):
+        path = url.split(f"/jobs/{JOB}/", 1)[1]
+        key = f"{method} {path}"
+        self.calls.append((method, path, json, headers))
+        if self.script.get(key):
+            answer = self.script[key].pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+        if key == "GET checkpoints":
+            return Response(200, {"jobId": JOB, "stages": {"extracting": self.stage} if self.stage else {}})
+        if key == "GET transcript":
+            return Response(200, TRANSCRIPT)
+        if key == "GET manifest":
+            return Response(200, MANIFEST)
+        if key == "PUT stages/extracting/checkpoint":
+            self.stage = {"completed": False, "data": json["data"]}
+            return Response(200, {"status": "extracting"})
+        if key == "PUT stages/extracting/items":
+            return Response(200, {"jobId": JOB, "itemCount": len(json["items"]), "linkedDuplicates": 0})
+        return Response(200, {"status": "extracting"})
+
+    def keys(self) -> list[str]:
+        return [f"{m} {p}" for m, p, _, _ in self.calls]
+
+
+def api(fake: FakeApi, sleeps: list[float] | None = None) -> WorkerApi:
+    waits = sleeps if sleeps is not None else []
+    return WorkerApi("http://127.0.0.1:3001/", TOKEN, "worker-1", 7, session=fake, sleep=waits.append)
+
+
+def extractor(*replies) -> tuple[Extractor, ScriptedChat]:
+    model = ScriptedChat(list(replies), "scripted:model")
+    return Extractor(ModelChain([model])), model
+
+
+def test_runs_the_stage_and_publishes_checked_items():
+    fake = FakeApi()
+    ex, model = extractor(REPLY)
+    outcome = run_extracting_stage(api(fake), JOB, ex)
+    assert outcome.status == "published"
+    assert outcome.item_count == 2
+    assert fake.keys() == [
+        "GET checkpoints",
+        "POST stages/extracting/start",
+        "GET transcript",
+        "GET manifest",
+        "PUT stages/extracting/checkpoint",
+        "PUT stages/extracting/items",
+        "POST stages/extracting/complete",
+    ]
+    published = next(body for m, p, body, _ in fake.calls if p == "stages/extracting/items")["items"]
+    assert [(i["type"], i["owner"], i["evidenceLines"]) for i in published] == [
+        ("task", "Sara", [1]),
+        ("agreement", None, [3]),
+    ]
+    # The deadline resolves from the first session's date; the raw model answer is never sent.
+    assert published[0]["deadline"] == "2026-12-18"
+    assert all("aiOriginal" not in i for i in published)
+    headers = fake.calls[0][3]
+    assert headers["authorization"] == f"Bearer {TOKEN}"
+    assert headers["x-worker-id"] == "worker-1" and headers["x-fencing-token"] == "7"
+    # The members are the speakers, so an owner can only be a participant.
+    assert "Sara" in model.calls[0][1] and "Omar" in model.calls[0][1]
+
+
+def test_a_retry_publishes_the_saved_result_without_calling_a_model():
+    saved = {"completed": False, "data": {"items": [{"type": "task", "title": "Saved", "evidenceLines": [1]}]}}
+    fake = FakeApi(checkpoint=saved)
+    ex, model = extractor()  # no reply left: a model call would fail
+    outcome = run_extracting_stage(api(fake), JOB, ex, meeting_date=date(2026, 12, 14))
+    assert outcome.status == "published" and outcome.reused_checkpoint
+    assert model.calls == []
+    assert "GET transcript" not in fake.keys()
+
+
+def test_an_already_complete_stage_does_nothing():
+    fake = FakeApi(checkpoint={"completed": True, "data": None})
+    outcome = run_extracting_stage(api(fake), JOB, extractor()[0])
+    assert outcome.status == "already_complete"
+    assert fake.keys() == ["GET checkpoints"]
+
+
+def test_waits_on_429_and_503_and_connection_errors_then_succeeds():
+    fake = FakeApi(
+        {
+            "PUT stages/extracting/items": [
+                Response(429, {"code": "busy"}, {"retry-after": "3"}),
+                Response(503, {"code": "processing_unavailable"}),
+                requests.ConnectionError("reset"),
+            ]
+        }
+    )
+    sleeps: list[float] = []
+    outcome = run_extracting_stage(api(fake, sleeps), JOB, extractor(REPLY)[0])
+    assert outcome.status == "published"
+    assert sleeps == [3.0, 2.0, 4.0]
+    assert fake.keys().count("PUT stages/extracting/items") == 4
+
+
+def test_gives_up_after_five_tries():
+    fake = FakeApi({"GET checkpoints": [Response(503, {"code": "processing_unavailable"})] * 5})
+    with pytest.raises(ApiError) as caught:
+        run_extracting_stage(api(fake, []), JOB, extractor()[0])
+    assert caught.value.status == 503
+    assert fake.keys() == ["GET checkpoints"] * 5
+
+
+@pytest.mark.parametrize(
+    "answer", [Response(409, {"code": "lease_lost"}), Response(401, {"code": "worker_unauthorized"})]
+)
+def test_stops_at_once_when_the_lease_is_lost(answer):
+    fake = FakeApi({"PUT stages/extracting/items": [answer]})
+    with pytest.raises(LeaseLost):
+        run_extracting_stage(api(fake), JOB, extractor(REPLY)[0])
+    assert fake.keys()[-1] == "PUT stages/extracting/items"
+    assert "POST stages/extracting/complete" not in fake.keys()
+
+
+def test_fails_the_job_when_no_model_answers():
+    fake = FakeApi()
+    ex, _ = extractor(ModelUnavailable("quota", 3600.0))
+    outcome = run_extracting_stage(api(fake), JOB, ex)
+    assert outcome.status == "failed"
+    method, path, body, _ = fake.calls[-1]
+    assert (method, path) == ("POST", "fail")
+    assert body["code"] == "extraction_unavailable" and body["stage"] == "extracting"
+    assert "stages/extracting/items" not in [p for _, p, _, _ in fake.calls]
+
+
+def test_the_stage_command_needs_a_worker_token(monkeypatch, tmp_path, capsys):
+    monkeypatch.delenv("WORKER_API_TOKEN", raising=False)
+    code = cli.main(
+        [
+            "--env-file",
+            str(tmp_path / "missing.env"),
+            "stage",
+            "--api",
+            "http://127.0.0.1:3001",
+            "--job",
+            JOB,
+            "--worker-id",
+            "worker-1",
+            "--fencing-token",
+            "7",
+        ]
+    )
+    assert code == 2
+    assert "WORKER_API_TOKEN" in capsys.readouterr().out

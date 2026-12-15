@@ -85,6 +85,13 @@
       "when": 1797294274288,
       "tag": "0011_results_schema_hardening",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1797296736979,
+      "tag": "0012_extraction_publishing",
+      "breakpoints": true
     }
   ]
 }

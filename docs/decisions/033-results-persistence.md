@@ -106,6 +106,8 @@ Every guard raises SQLSTATE `23000` with a message that names the rule and no pa
 - The desktop end-to-end test with synthetic data, then the reconciliation of PR #78's records.
 - Real worker adapters and a real-meeting acceptance run.
 
+Extracted items over a sealed transcript are published by the routes of [ADR 035](035-extraction-publishing-and-duplicates.md) (Tasks 3.15 and 3.17), which read lines with the same eligibility rule as R11 and R12.
+
 ## Open for the team
 
 Nothing is open. The maintainer approved the database rules and decided whether item evidence may cite a suppressed line (R11).

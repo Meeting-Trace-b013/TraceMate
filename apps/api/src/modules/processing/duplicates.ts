@@ -1,0 +1,97 @@
+import { and, eq, isNotNull, notInArray } from 'drizzle-orm';
+import { tasks } from '../../db/schema.js';
+import type { Transaction } from '../idempotency.js';
+
+/**
+ * The "same task" rule of ADR 035 (E5, Task 3.17). Titles are normalized as
+ * `tm-extract` does (services/extraction-worker text.py): case folded, Arabic
+ * diacritics and tatweel removed, Arabic letter variants and digits unified,
+ * punctuation turned into spaces.
+ */
+const diacritics = /[ً-ْٰـ]/g;
+const letters: Record<string, string> = {
+  أ: 'ا',
+  إ: 'ا',
+  آ: 'ا',
+  ٱ: 'ا',
+  ة: 'ه',
+  ى: 'ي',
+  ؤ: 'و',
+  ئ: 'ي',
+};
+const digits = '٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹';
+
+export function normalizeTitle(text: string): string {
+  return text
+    .normalize('NFKC')
+    .toLocaleLowerCase()
+    .replace(diacritics, '')
+    .replace(/[أإآٱةىؤئ]/g, (c) => letters[c] ?? c)
+    .replace(/[٠-٩۰-۹]/g, (c) => String(digits.indexOf(c) % 10))
+    .replace(/[^\p{L}\p{N}\s/_-]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/** Shared tokens divided by the larger token count, from 0 to 1. */
+export function titleOverlap(a: string, b: string): number {
+  const left = new Set(normalizeTitle(a).split(' ').filter(Boolean));
+  const right = new Set(normalizeTitle(b).split(' ').filter(Boolean));
+  if (!left.size || !right.size) return 0;
+  let shared = 0;
+  for (const token of left) if (right.has(token)) shared++;
+  return shared / Math.max(left.size, right.size);
+}
+
+/** The prototype threshold (ADR 035, E5). Task 4.23 measures it on real meetings. */
+export const sameTaskOverlap = 0.8;
+
+export interface OpenTask {
+  id: string;
+  title: string;
+  assigneeId: string;
+}
+
+/** The project's tasks that are still open and have an owner. */
+export function openTasks(
+  tx: Transaction,
+  projectId: string,
+): Promise<OpenTask[]> {
+  return tx
+    .select({ id: tasks.id, title: tasks.title, assigneeId: tasks.assigneeId })
+    .from(tasks)
+    .where(
+      and(
+        eq(tasks.projectId, projectId),
+        isNotNull(tasks.assigneeId),
+        notInArray(tasks.status, ['done', 'cancelled']),
+      ),
+    )
+    .orderBy(tasks.id) as Promise<OpenTask[]>;
+}
+
+/**
+ * The open task this item seems to repeat, or null. Only a task item with a
+ * resolved owner is compared, and only with tasks of the same owner, so the
+ * same work for two people stays two tasks (FR-029). An equal title wins, then
+ * the highest overlap; a tie goes to the lowest task ID, so the answer is
+ * stable.
+ */
+export function findDuplicate(
+  item: { type: string; title: string; assigneeId: string | null },
+  candidates: OpenTask[],
+): string | null {
+  if (item.type !== 'task' || !item.assigneeId) return null;
+  const title = normalizeTitle(item.title);
+  let best: { id: string; score: number } | null = null;
+  for (const task of candidates) {
+    if (task.assigneeId !== item.assigneeId) continue;
+    const score =
+      normalizeTitle(task.title) === title
+        ? 2
+        : titleOverlap(item.title, task.title);
+    if (score < sameTaskOverlap) continue;
+    if (!best || score > best.score) best = { id: task.id, score };
+  }
+  return best?.id ?? null;
+}

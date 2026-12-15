@@ -1,10 +1,22 @@
 import type { ProcessingStage } from '@tracemate/contracts';
-import { and, asc, eq, isNotNull, lte, notInArray, sql } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  eq,
+  isNotNull,
+  isNull,
+  lte,
+  notInArray,
+  sql,
+} from 'drizzle-orm';
 import type { ApiDatabase } from '../../db/connection.js';
 import {
   jobInputs,
   jobInputSessions,
+  participants,
   processingJobs,
+  recordingSessions,
+  transcriptSegments,
 } from '../../db/schema.js';
 import type { Transaction } from '../idempotency.js';
 import {
@@ -69,7 +81,7 @@ function stateOf(row: JobRow): JobState {
   };
 }
 
-function reject(
+export function reject(
   status: 404 | 409 | 413,
   code: string,
   message: string,
@@ -175,6 +187,8 @@ interface PersistOptions {
   leaseSeconds?: number;
   failure?: { stage: ProcessingStage; code: string; message: string };
   checkpoints?: StageRecords;
+  /** Seals the job's published items (ADR 035, E3). */
+  sealItems?: boolean;
 }
 
 /**
@@ -197,6 +211,7 @@ async function persist(
       attemptCount: state.attemptCount,
       updatedAt: now,
       ...(options.checkpoints ? { stageCheckpoints: options.checkpoints } : {}),
+      ...(options.sealItems ? { itemsSealedAt: now } : {}),
       ...(options.lease === 'clear'
         ? { leaseOwner: null, leaseUntil: null }
         : options.lease === 'extend'
@@ -226,7 +241,7 @@ async function persist(
  * fencing token and a lease that has not ended. Anything else is `lease_lost`.
  * A finished job answers only the repeat of its own final call.
  */
-async function withLease<T>(
+export async function withLease<T>(
   database: ApiDatabase,
   jobId: string,
   lease: Lease,
@@ -298,10 +313,20 @@ function apply(
         return reject(409, result.code, result.message);
       const next = result.state;
       const checkpoints = update?.(records(row), next);
+      // The first completion of the extracting stage seals the items written
+      // over a sealed transcript (ADR 035, E3). A job whose transcript was
+      // never sealed has no published items to seal.
+      const sealItems =
+        event.type === 'complete_stage' &&
+        event.stage === 'extracting' &&
+        checkpoints !== undefined &&
+        row.transcriptSealedAt !== null &&
+        row.itemsSealedAt === null;
       const saved = await persist(tx, row, next, now, {
         lease: 'extend',
         leaseSeconds: settings.leaseSeconds,
         ...(checkpoints ? { checkpoints } : {}),
+        sealItems,
       });
       return { ok: true, status: 200, body: workerView(saved, settings) };
     },
@@ -622,4 +647,97 @@ export function readCheckpoints(
       },
     }),
   );
+}
+
+/** One line of a sealed transcript, in the shape `tm-extract` reads. */
+export interface WorkerTranscriptLine {
+  line: number;
+  speaker: string;
+  text: string;
+}
+
+/**
+ * The job's sealed lines that analysis may use: not suppressed (ADR 033 R4),
+ * and, failing closed, from a participant whose consent is granted now and a
+ * session that is not quarantined (R2, R12).
+ */
+export async function eligibleLines(tx: Transaction, jobId: string) {
+  const rows = await tx
+    .select({
+      segmentId: transcriptSegments.id,
+      line: transcriptSegments.lineNumber,
+      speaker: transcriptSegments.speakerName,
+      text: transcriptSegments.text,
+      userId: participants.userId,
+      consent: participants.consentState,
+      session: recordingSessions.status,
+    })
+    .from(transcriptSegments)
+    .innerJoin(
+      jobInputSessions,
+      and(
+        eq(jobInputSessions.jobId, transcriptSegments.jobId),
+        eq(jobInputSessions.sessionId, transcriptSegments.sessionId),
+      ),
+    )
+    .leftJoin(participants, eq(participants.id, jobInputSessions.participantId))
+    .leftJoin(
+      recordingSessions,
+      eq(recordingSessions.id, transcriptSegments.sessionId),
+    )
+    .where(
+      and(
+        eq(transcriptSegments.jobId, jobId),
+        isNull(transcriptSegments.duplicateOfLine),
+      ),
+    )
+    .orderBy(asc(transcriptSegments.lineNumber));
+  const eligible = rows.filter(
+    (line) =>
+      line.consent === 'granted' &&
+      line.session !== null &&
+      line.session !== 'quarantined',
+  );
+  return { eligible, withheldLineCount: rows.length - eligible.length };
+}
+
+/**
+ * The job's sealed transcript for the analysis stages (ADR 035, E1). It leaves
+ * out suppressed duplicates (ADR 033 R4) and, failing closed, every line whose
+ * participant's consent is not granted now or whose session is quarantined, so
+ * no text from withdrawn audio is analysed again after a withdrawal (R2, R12).
+ * It answers only how many lines were withheld, never which.
+ */
+export function readTranscript(
+  database: ApiDatabase,
+  jobId: string,
+  lease: Lease,
+  now: Date,
+) {
+  return withLease<{
+    jobId: string;
+    lines: WorkerTranscriptLine[];
+    withheldLineCount: number;
+  }>(database, jobId, lease, now, async (tx, row) => {
+    if (row.transcriptSealedAt === null)
+      return reject(
+        409,
+        'transcript_not_sealed',
+        'The transcript of this job is not sealed yet.',
+      );
+    const { eligible, withheldLineCount } = await eligibleLines(tx, row.id);
+    return {
+      ok: true,
+      status: 200,
+      body: {
+        jobId: row.id,
+        lines: eligible.map(({ line, speaker, text }) => ({
+          line,
+          speaker,
+          text,
+        })),
+        withheldLineCount,
+      },
+    };
+  });
 }

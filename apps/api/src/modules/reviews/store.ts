@@ -6,7 +6,7 @@ import type {
   ReviewWrite,
   Task,
 } from '@tracemate/contracts';
-import { and, asc, eq, gt, inArray, isNull } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray, isNotNull, isNull, or } from 'drizzle-orm';
 import type { ApiDatabase } from '../../db/connection.js';
 import {
   extractedItems,
@@ -20,6 +20,7 @@ import {
   reviews,
   taskAssignmentNotifications,
   tasks,
+  taskSourceItems,
   transcriptSegments,
 } from '../../db/schema.js';
 import {
@@ -52,7 +53,17 @@ export async function findItemScope(
     .from(extractedItems)
     .innerJoin(processingJobs, eq(processingJobs.id, extractedItems.jobId))
     .innerJoin(meetings, eq(meetings.id, processingJobs.meetingId))
-    .where(eq(extractedItems.id, itemId));
+    .where(
+      and(
+        eq(extractedItems.id, itemId),
+        // A worker's items stay hidden until the extracting stage seals them
+        // (ADR 035, E3). Rows with no token are fixtures and stay visible.
+        or(
+          isNull(extractedItems.publishedEpoch),
+          isNotNull(processingJobs.itemsSealedAt),
+        ),
+      ),
+    );
   return scope;
 }
 
@@ -308,6 +319,44 @@ export function writeReview(
           ? await checkTaskDetails(tx, access.projectId, details)
           : null;
       if (taskDetails && 'kind' in taskDetails) return taskDetails;
+
+      // A suggested duplicate is the reviewer's choice (ADR 035, E6).
+      const choice = input.action === 'approve' ? input.duplicate : undefined;
+      if (approves && current.duplicateOfTaskId && !choice)
+        return failure(
+          422,
+          'duplicate_choice_required',
+          'This item may repeat an existing task. Approve it with duplicate "link" or "separate".',
+        );
+      if (choice === 'link' && !current.duplicateOfTaskId)
+        return failure(
+          422,
+          'no_duplicate_suggestion',
+          'This item has no suggested duplicate to link.',
+        );
+      let linkedTask: typeof tasks.$inferSelect | undefined;
+      if (approves && choice === 'link' && current.duplicateOfTaskId) {
+        [linkedTask] = await tx
+          .select()
+          .from(tasks)
+          .where(
+            and(
+              eq(tasks.id, current.duplicateOfTaskId),
+              eq(tasks.projectId, access.projectId),
+            ),
+          )
+          .for('update');
+        if (
+          !linkedTask ||
+          linkedTask.status === 'done' ||
+          linkedTask.status === 'cancelled'
+        )
+          return failure(
+            409,
+            'duplicate_task_closed',
+            'The suggested task is closed. Approve the item as a separate task.',
+          );
+      }
       const warnings: ExtractedItem['warnings'] =
         input.action === 'reject' ? current.warnings : [];
       if (input.action !== 'reject') {
@@ -352,6 +401,7 @@ export function writeReview(
         revision,
         original: current.original,
         warnings,
+        duplicateOfTaskId: current.duplicateOfTaskId,
       } as ExtractedItem;
 
       const [review] = await tx
@@ -368,7 +418,29 @@ export function writeReview(
       if (!review) throw new Error('Review insert returned no row.');
 
       let task: Task | null = null;
-      if (approves && taskDetails) {
+      if (approves && linkedTask) {
+        // E7: the item joins the existing task. No new task and no second
+        // assignment notice; each item keeps its own same-job evidence.
+        await tx
+          .insert(taskSourceItems)
+          .values({ taskId: linkedTask.id, itemId });
+        const sources = await tx
+          .select({ id: itemEvidence.segmentId })
+          .from(taskSourceItems)
+          .innerJoin(
+            itemEvidence,
+            eq(itemEvidence.itemId, taskSourceItems.itemId),
+          )
+          .where(eq(taskSourceItems.taskId, linkedTask.id))
+          .orderBy(itemEvidence.segmentId);
+        task = {
+          ...linkedTask,
+          evidenceSegmentIds: [...new Set(sources.map((row) => row.id))],
+          dueAt: linkedTask.dueAt?.toISOString() ?? null,
+          overdue:
+            linkedTask.dueAt !== null && linkedTask.dueAt < review.recordedAt,
+        };
+      } else if (approves && taskDetails) {
         const [published] = await tx
           .insert(tasks)
           .values({
@@ -380,6 +452,9 @@ export function writeReview(
           })
           .returning();
         if (!published) throw new Error('Task insert returned no row.');
+        await tx
+          .insert(taskSourceItems)
+          .values({ taskId: published.id, itemId });
         if (published.assigneeId) {
           await tx.insert(taskAssignmentNotifications).values({
             taskId: published.id,
