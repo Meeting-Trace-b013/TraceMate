@@ -14,6 +14,8 @@ conversion happens here. Conventions, matching the Task 2.20 labels:
     Thursday next week / الخميس الأسبوع الجاي  that weekday in the week starting next Sunday
     end of the week / آخر الأسبوع           the coming Thursday, the end of the Egyptian work week
     the 20th / يوم 20 / 20/12 / December 20  that date, rolled to the next month or year if passed
+    سبعتاشر ديسمبر / ثمانية عشر ديسمبر       a spoken day before a month name is read as that date
+    Thursday 17 December / الخميس 17 ديسمبر  the date; when its weekday is another day, no date
     next week / soon / later / قريب / بعدين  vague: no date, the reviewer decides
 """
 
@@ -67,6 +69,32 @@ _NUMBER_WORDS = {
     "ثلاثه": 3, "اربع": 4, "اربعه": 4, "خمس": 5, "خمسه": 5, "ست": 6, "سته": 6, "سبع": 7, "سبعه": 7,
     "تمن": 8, "تمانيه": 8, "تسع": 9, "تسعه": 9, "عشر": 10, "عشره": 10,
 }  # fmt: skip
+
+# Days of the month as spoken in Egyptian Arabic and as read in Modern Standard Arabic,
+# normalized (ة -> ه). Units 1-10 come from _NUMBER_WORDS when a month name follows them.
+_DAY_UNITS = {
+    "واحد": 1, "اتنين": 2, "اثنين": 2, "تلاته": 3, "ثلاثه": 3, "اربعه": 4, "خمسه": 5, "سته": 6,
+    "سبعه": 7, "تمانيه": 8, "ثمانيه": 8, "تسعه": 9,
+}  # fmt: skip
+_DAY_WORDS = {
+    "حداشر": 11, "احداشر": 11, "اتناشر": 12, "اطناشر": 12, "تلتاشر": 13, "تلطاشر": 13,
+    "اربعتاشر": 14, "اربعطاشر": 14, "خمستاشر": 15, "خمسطاشر": 15, "ستاشر": 16, "سطاشر": 16,
+    "سبعتاشر": 17, "سبعطاشر": 17, "تمنتاشر": 18, "تمنطاشر": 18, "تمانتاشر": 18, "تسعتاشر": 19,
+    "تسعطاشر": 19, "عشرين": 20, "تلاتين": 30, "ثلاثين": 30,
+    "احدى عشر": 11, "اثنى عشر": 12, "اثنا عشر": 12, "ثلاثه عشر": 13, "اربعه عشر": 14,
+    "خمسه عشر": 15, "سته عشر": 16, "سبعه عشر": 17, "ثمانيه عشر": 18, "تسعه عشر": 19,
+}  # fmt: skip
+for _word, _n in _DAY_UNITS.items():
+    _DAY_WORDS[f"{_word} وعشرين"] = 20 + _n
+_DAY_WORDS["واحد وتلاتين"] = _DAY_WORDS["واحد وثلاثين"] = 31
+_MONTH_NAMES = "|".join(_MONTHS.values())
+# Only a spoken number right before a month name is a day; "خمسه" alone may be a count.
+_DAY_WORDS_RE = re.compile(
+    rf"(?<!\w)({'|'.join(sorted({**_DAY_WORDS, **_DAY_UNITS, 'عشره': 10}, key=len, reverse=True))})"
+    rf"(?= (?:{_MONTH_NAMES})(?!\w))"
+)
+_DAY_WORDS.update(_DAY_UNITS)
+_DAY_WORDS["عشره"] = 10
 
 _TOMORROW = r"tomorrow|tmrw|بكره|بكرا|غدا|بكرة"
 _NEXT_WEEK = r"next week|الاسبوع الجاي|الاسبوع اللي جاي"
@@ -145,7 +173,15 @@ def resolve_deadline(text: str | None, meeting_day: date) -> Resolution:
         weeks = 2 if "اسبوعين" in t else 1
         return Resolution(DATE, meeting_day + timedelta(days=7 * weeks), "in N weeks")
 
+    # A date that names the day ("الخميس 17 ديسمبر") must agree with its weekday. When the
+    # two disagree, one of them was misheard or misspoken, so the reviewer decides.
+    explicit = _explicit_date(_digits_for_day_words(t), meeting_day)
     weekday = _weekday(t)
+    if explicit is not None:
+        if weekday is not None and explicit.date is not None and explicit.date.weekday() != weekday:
+            return Resolution(UNKNOWN, rule="weekday conflicts with date")
+        return explicit
+
     if weekday is not None:
         if _has(_NEXT_WEEK, t):
             next_sunday = _next_weekday(meeting_day, 6)
@@ -156,6 +192,18 @@ def resolve_deadline(text: str | None, meeting_day: date) -> Resolution:
         days = (3 - meeting_day.weekday()) % 7  # Thursday; the meeting day itself if it is a Thursday
         return Resolution(DATE, meeting_day + timedelta(days=days), "end of week")
 
+    if _has(_VAGUE, t):
+        return Resolution(VAGUE, rule="vague")
+    return Resolution(UNKNOWN)
+
+
+def _digits_for_day_words(text: str) -> str:
+    """Write spoken days of the month as digits: "سبعتاشر ديسمبر" -> "17 ديسمبر"."""
+    return _DAY_WORDS_RE.sub(lambda m: str(_DAY_WORDS[m[1]]), text)
+
+
+def _explicit_date(t: str, meeting_day: date) -> Resolution | None:
+    """A calendar date named in the words, or None when there is none."""
     # Month names: "December 20", "20 December", "20 ديسمبر"
     for month, pattern in _MONTHS.items():
         m = re.search(rf"(?<!\w)(\d{{1,2}})(?:st|nd|rd|th)? (?:of )?(?:{pattern})(?!\w)", t) or re.search(
@@ -179,6 +227,4 @@ def resolve_deadline(text: str | None, meeting_day: date) -> Resolution:
         found = _day_of_month(meeting_day, int(m[1]))
         return Resolution(DATE, found, "day of month") if found else Resolution(UNKNOWN)
 
-    if _has(_VAGUE, t):
-        return Resolution(VAGUE, rule="vague")
-    return Resolution(UNKNOWN)
+    return None
