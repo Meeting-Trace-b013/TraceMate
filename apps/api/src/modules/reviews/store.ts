@@ -6,7 +6,7 @@ import type {
   ReviewWrite,
   Task,
 } from '@tracemate/contracts';
-import { and, asc, eq, gt, inArray } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray, isNull } from 'drizzle-orm';
 import type { ApiDatabase } from '../../db/connection.js';
 import {
   extractedItems,
@@ -188,6 +188,9 @@ async function checkEvidence(tx: Transaction, jobId: string, ids: string[]) {
       and(
         eq(transcriptSegments.jobId, jobId),
         inArray(transcriptSegments.id, ids),
+        // A suppressed duplicate is never evidence (ADR 033 R11). Its canonical
+        // line is the one to cite.
+        isNull(transcriptSegments.duplicateOfLine),
       ),
     );
   if (sources.length !== ids.length) return false;

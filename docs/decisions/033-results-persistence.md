@@ -1,6 +1,6 @@
 # ADR 033 · Meeting results persistence and publishing
 
-**Status** The schema is implemented in [PR #79](https://github.com/Meeting-Trace-b013/TraceMate/pull/79) (migration 0010, task number unassigned) on 2026-12-15, with automated PostgreSQL checks ([evidence](../TEST_STRATEGY.md#meeting-results-schema-unassigned)). Worker publishing, the read routes and the desktop integration are **planned and not implemented**: no route writes or reads these tables yet. Decisions R1 to R9 (M1 to M8 and the pull request plan in the approved plan) were made by the maintainer on 2026-12-15 in the task request for PR #79. **The database rules under [Schema](#schema-migration-0010) that go beyond those decisions are proposed and need team approval.** This record builds on [ADR 030](030-processing-jobs.md) (jobs, leases, fencing tokens, D5 withdrawal), [ADR 006](006-reviewer-permissions.md) (evidence at review), [ADR 009](009-speaker-overlap.md) (attribution and overlap) and [ADR 010](010-clock-alignment.md) (clock uncertainty). [FR-013](../requirements/SRS.md#fr-013), [FR-017](../requirements/SRS.md#fr-017), [FR-027](../requirements/SRS.md#fr-027) and [NFR-005](../requirements/SRS.md#nfr-005) apply.
+**Status** The schema is implemented in [PR #79](https://github.com/Meeting-Trace-b013/TraceMate/pull/79) (migration 0010, task number unassigned) on 2026-12-15, with automated PostgreSQL checks ([evidence](../TEST_STRATEGY.md#meeting-results-schema-unassigned)). Worker publishing, the read routes and the desktop integration are **planned and not implemented**: no route writes or reads these tables yet. Decisions R1 to R9 (M1 to M8 and the pull request plan in the approved plan) were made by the maintainer on 2026-12-15 in the task request for PR #79. The maintainer approved the database rules under [Schema](#schema-migration-0010) and added R10 to R12 on 2026-12-15, [after PR #79's verification](https://github.com/Meeting-Trace-b013/TraceMate/pull/79). The [schema hardening](#schema-hardening-migration-0011) implements R10 to R12 in migration 0011 (task number unassigned), with automated PostgreSQL checks ([evidence](../TEST_STRATEGY.md#results-schema-hardening-unassigned)). The maintainer decided R13, the summary policy after a withdrawal, on 2026-12-15 in the task request for the hardening. Worker summary publishing will enforce it, and it is **not implemented**. This record builds on [ADR 030](030-processing-jobs.md) (jobs, leases, fencing tokens, D5 withdrawal), [ADR 006](006-reviewer-permissions.md) (evidence at review), [ADR 009](009-speaker-overlap.md) (attribution and overlap) and [ADR 010](010-clock-alignment.md) (clock uncertainty). [FR-013](../requirements/SRS.md#fr-013), [FR-017](../requirements/SRS.md#fr-017), [FR-027](../requirements/SRS.md#fr-027) and [NFR-005](../requirements/SRS.md#nfr-005) apply.
 
 ## Context
 
@@ -19,6 +19,10 @@
 | R7  | Task numbers stay unassigned until the checklist is reconciled.                                                                                                                                                                                                                                                                                                               | Decided by the maintainer |
 | R8  | Existing API error conventions and bounded request patterns are reused. A material new limit or an incompatible contract change is flagged for approval.                                                                                                                                                                                                                      | Decided by the maintainer |
 | R9  | The work lands in small pull requests: schema; worker transcript publishing; worker summary publishing; rerun carry-over; read routes; desktop end-to-end test with synthetic data; reconciliation of PR #78's records. Real worker adapters and a real-meeting acceptance run follow as separate milestones. Synthetic integration is never reported as real AI integration. | Decided by the maintainer |
+| R10 | A suppressed line points to a canonical, non-suppressed line of the same job. There are no self-references, chains or cycles.                                                                                                                                                                                                                                                 | Decided by the maintainer |
+| R11 | A suppressed line is never accepted as extracted-item evidence. The API keeps answering with its normal validation error (`422 invalid_evidence`).                                                                                                                                                                                                                            | Decided by the maintainer |
+| R12 | Withdrawal eligibility never rests only on worker-provided timestamps. When eligibility cannot be established, the line is withheld (fail closed).                                                                                                                                                                                                                            | Decided by the maintainer |
+| R13 | A summary written after a withdrawal is withheld whole. A fresh summary is then generated only from eligible sealed lines, by an analysis-only rerun. Entries of such a summary are never kept in part, since its overview cannot be checked against R12.                                                                                                                     | Decided by the maintainer |
 
 ## Schema (migration 0010)
 
@@ -51,7 +55,7 @@ A line written by a worker carries its fencing token and its media offsets. A co
 1. the number of stored lines equals the count;
 2. every line carries the job's **current** fencing token or is a rerun copy, so lines of an earlier claim must be removed first;
 3. start times never decrease along the line numbers (timeline order, so paging by line number is chronological);
-4. every suppressed line points to a stored line.
+4. every suppressed line points to a stored line that is not itself suppressed (R10, from migration 0011).
 
 A sealed transcript takes no new line and loses none. Only `text` and `revision` change, for later corrections. The job, session, timing, media offsets, speaker, language, original text, flags, duplicate link, token and source never change. A line withheld at publication (R2) leaves a gap in the numbering, which the seal allows. An empty transcript can be sealed.
 
@@ -79,13 +83,24 @@ A publishing route must lock the job row `FOR UPDATE` (as the worker lease check
 
 Every guard raises SQLSTATE `23000` with a message that names the rule and no participant, text or token. A broken check raises `23514`, a foreign key `23503` and a duplicate line number `23505`. A route maps these to its own bounded API errors.
 
-### Not changed
+## Schema hardening (migration 0011)
 
-`item_evidence` keeps its 0009 rules. A suppressed-line guard there would turn a reviewer who cites such a line into a database error instead of `422 invalid_evidence`. The items-publishing follow-up adds that check to the review evidence check and to the table together.
+[`0011_results_schema_hardening.sql`](../../apps/api/drizzle/0011_results_schema_hardening.sql) replaces two trigger functions and adds one trigger. It drops nothing and rewrites no row.
+
+| Rule | Where                                                                                        | What it refuses                                                                                                                                                                                                                                  |
+| ---- | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| R10  | The transcript seal                                                                          | A suppressed line whose target is itself suppressed. Every target is then canonical, which rules out chains and so cycles. The 0010 CHECK still refuses a self-reference.                                                                        |
+| R11  | The review evidence check (`checkEvidence`) and a new `item_evidence_canonical_line` trigger | Citing a suppressed line as item evidence. The API answers `422 invalid_evidence`, as for any line that is not valid evidence. The trigger is a backstop the API never reaches.                                                                  |
+| R12  | Inserting a line that is not a rerun copy                                                    | A line whose participant's current consent is not `granted`, or whose session is missing or `quarantined`: the same predicate as the checked audio read. The participant comes from the frozen `job_input_sessions` row and is read `FOR SHARE`. |
+
+**R12 and concurrency.** A line insert holds the job row (`FOR SHARE` from the trigger, `FOR UPDATE` from a publishing route) and then reads the participant `FOR SHARE`. A withdrawal takes the meeting `FOR SHARE` and the participant `FOR UPDATE`, quarantines the sessions and never locks a job. No path locks a participant and then a job, so the two cannot deadlock. They serialize on the participant row: a line stored before the withdrawal commits is demonstrably earlier and stays (ADR 030 D5); a line offered after it is refused. The rule uses no worker timestamp and needs no record of audio reads. Rerun copies of lines sealed earlier stay allowed, and so do corrections of `text` and `revision`. The publishing route of PR 2 filters such lines first and reports only withheld counts, so the trigger is a backstop. An automated test fixes both orders.
+
+**Upgrade.** Before it changes anything, the migration stops with `23000` if a stored suppressed line points to another suppressed line or if stored item evidence cites a suppressed line. Nothing in a release writes such rows outside test fixtures, so a real database upgrades unchanged. An upgrade test shows both the stop and the clean upgrade.
 
 ## Planned, not implemented
 
 - Worker transcript and summary publishing routes on the private listener: lease and fencing check, the withdrawal filter of R2 using `findWithdrawalsSinceFreeze`, idempotent replay by line number, and the R3 rule at stage completion.
+- R13 in summary publishing (PR 3): a summary offered after a withdrawal is withheld whole, and an analysis-only rerun generates a fresh one from eligible sealed lines. No entry of the withheld summary is kept.
 - Rerun carry-over in [`rerun.ts`](../../apps/api/src/modules/processing/rerun.ts) for `analysis_only` and a `resume_from_checkpoint` past `synchronizing`.
 - The two read routes, the `transcripts.read` and `summaries.read` capabilities in the [ADR 014](014-project-authorization.md) table, and their OpenAPI status.
 - The desktop end-to-end test with synthetic data, then the reconciliation of PR #78's records.
@@ -93,5 +108,4 @@ Every guard raises SQLSTATE `23000` with a message that names the rule and no pa
 
 ## Open for the team
 
-- Approve the proposed database rules: the seal conditions, timeline order at the seal, the flag vocabulary, that only `echo` and `repeat` lines can be suppressed, that a summary needs a sealed transcript, and that only `text` and `revision` of a sealed line change.
-- Decide whether evidence for an extracted item may ever cite a suppressed line (today the review check allows it).
+Nothing is open. The maintainer approved the database rules and decided whether item evidence may cite a suppressed line (R11).
