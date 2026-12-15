@@ -40,6 +40,21 @@ As input for Task 3.1 only, two other providers were called directly on the whol
 
 ElevenLabs rewrote Egyptian dialect into formal Arabic, which explains its high Arabic-word WER despite its low English-word WER.
 
+## Task 2.17 repeat
+
+On 2026-12-15 the comparison was repeated through the stage on a second recording: one team member reading scenes 1 to 3 of the fictional NOVA STREET script into a headset microphone (510 reference words, the script text as reference). Groq ran with a 16-term vocabulary list. The language detector was not installed, so in `auto` mode the engine detected the language. Rates are percentages.
+
+| Configuration                           | WER  | CER  | Arabic-word WER | English-word WER | Speed × real time |
+| --------------------------------------- | ---- | ---- | --------------- | ---------------- | ----------------- |
+| Groq `whisper-large-v3`, `ar`           | 76.5 | 64.6 | 72.3            | 81.6             | 28.2              |
+| Groq `whisper-large-v3-turbo`, `ar`     | 68.0 | 61.4 | 56.4            | 82.5             | 33.4              |
+| Groq `whisper-large-v3`, `auto`         | 52.2 | 42.6 | 50.7            | 53.9             | 1.3               |
+| Groq `whisper-large-v3-turbo`, `auto`   | 49.6 | 40.7 | 41.5            | 59.6             | 1.6               |
+| Groq `whisper-large-v3`, `auto` + hints | 35.9 | 28.6 | 30.1            | 43.0             | 1.6               |
+| Groq turbo, `auto` + hints              | 41.0 | 32.3 | 31.9            | 52.2             | 1.7               |
+
+The direction matches the first run: Arabic-only mode drops most English words and whole sentences, and auto with hints is the best Whisper setup. Auto mode ran far slower than Arabic mode on this laptop. In the same session Cohere `cohere-transcribe-2.0` in `ar` mode scored 7.8% on this recording, and it is the first engine of the default chain ([ADR 032](032-cohere-speech-engine.md#task-217-benchmark)). These scores used a reference that wrote the first line's spoken numbers as words, which was later changed to digits.
+
 ## Alternatives
 
 - **Arabic only (`ar`).** Lowest effort and the FR-018 default, but English terms were transcribed badly or dropped (English-word WER 79.1).
@@ -52,4 +67,4 @@ One recording, a read script rather than a natural meeting, one room microphone,
 
 ## Consequences
 
-Projects with mixed meetings should be set to auto with a vocabulary list. Task 3.1 uses the second table as a starting point for the model choice. Task 4.9 may revisit the detector thresholds, which would change the mixed and auto results.
+Projects with mixed meetings should be set to auto with a vocabulary list, which also helps when the chain falls back from Cohere to Groq. Task 3.1 used the second table as a starting point for the model choice, and [ADR 032](032-cohere-speech-engine.md) records the result. Task 4.9 may revisit the detector thresholds, which would change the mixed and auto results.
