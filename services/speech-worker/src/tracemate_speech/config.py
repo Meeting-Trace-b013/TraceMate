@@ -5,7 +5,8 @@ GROQ_API_KEY             (none: Groq engines are skipped)
 GROQ_BASE_URL            https://api.groq.com/openai/v1
 COHERE_API_KEY           (none: Cohere engines are skipped)
 COHERE_BASE_URL          https://api.cohere.com/v2
-TM_SPEECH_ENGINES        groq:whisper-large-v3,groq:whisper-large-v3-turbo,local
+TM_SPEECH_ENGINES        cohere:cohere-transcribe-2.0,groq:whisper-large-v3-turbo,groq:whisper-large-v3,local
+                         (ADR 032; an engine without its key is skipped)
 TM_LOCAL_MODELS          large-v3-turbo,large-v3,medium,small   (for the "local" engine)
 TM_DETECTOR_MODEL        small    (local model for per-region language detection)
 TM_WHISPER_DEVICE        cpu      (cuda with an NVIDIA GPU)
@@ -13,7 +14,7 @@ TM_WHISPER_COMPUTE_TYPE  int8     (float16 on GPU)
 TM_MODELS_DIR            (Faster-Whisper's default cache)
 TM_VAD                   silero   (energy = dependency-free fallback)
 
-Engine specs: "groq:<model>", "cohere:<model>" (default cohere-transcribe-arabic-07-2026),
+Engine specs: "groq:<model>", "cohere:<model>" (default cohere-transcribe-2.0),
 "local" (best downloaded of TM_LOCAL_MODELS), "local:<model>",
 "placeholder". Keys never appear in logs or errors.
 """
@@ -33,7 +34,8 @@ from .engines.scripted import PlaceholderTranscriber
 
 log = logging.getLogger("tracemate.speech.config")
 
-DEFAULT_ENGINES = "groq:whisper-large-v3,groq:whisper-large-v3-turbo,local"
+# Cohere first, then Groq, then local Whisper (ADR 032, measured in Task 2.17).
+DEFAULT_ENGINES = "cohere:cohere-transcribe-2.0,groq:whisper-large-v3-turbo,groq:whisper-large-v3,local"
 DEFAULT_ENV_FILE = Path(__file__).resolve().parents[2] / ".env"  # services/speech-worker/.env
 
 # Where the last load_env_file call looked, so a missing key can name the file.

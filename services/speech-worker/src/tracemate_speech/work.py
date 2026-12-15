@@ -5,7 +5,8 @@ Settings (environment or the worker .env; flags override):
 Variable               Default
 WORKER_API_URL         http://127.0.0.1:3001   the API's private worker listener
 WORKER_API_TOKEN       (required, at least 32 characters; never printed)
-TM_SPEECH_ENGINES      the FR-027 chain: groq:whisper-large-v3,groq:whisper-large-v3-turbo,local
+TM_SPEECH_ENGINES      the FR-027 chain (ADR 032): cohere:cohere-transcribe-2.0,
+                       groq:whisper-large-v3-turbo,groq:whisper-large-v3,local
 TM_SPEECH_LANGUAGE     ar        (ar, en, mixed or auto, FR-018)
 TM_SPEECH_VOCABULARY   (empty)   names and technical terms for the engines that take a prompt
 TM_WORKER_SCRATCH      <home>/.tracemate/worker-scratch   private audio scratch, cleared per job
