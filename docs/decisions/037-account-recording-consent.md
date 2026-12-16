@@ -195,6 +195,20 @@ The old manual Start, Pause, Resume and Stop controls stay until the Start Recor
 4. **A withdrawal confirmation.** Settings asks once before withdrawing and says what stops and what stays. It does not ask the person to justify it.
 5. **A meeting live at withdrawal.** The person stays in the meeting with attendance unchanged. Their row reads Withdrawn until they grant again.
 
+## FEAT-01 as delivered (2026-12-16)
+
+FEAT-01 is the first step of the [delivery plan](#delivery-plan). It records acceptance and changes no recording behavior. What was built, where it settles a detail this ADR left open:
+
+- **Storage.** Migration 0014 adds `policy_documents`, `policy_acceptances` and `account_consents`, each protected by a trigger that refuses an update or a delete, and seeds `terms-v1`, `privacy-v1` and the notice `recording-v2` from the approved Markdown in `docs/legal`. A test compares each stored text with its file, so the two cannot drift. The seeded text still holds the `[PLACEHOLDER]` markers. Filling them is a new version, which every account then accepts again.
+- **Current versions** are constants in `apps/api/src/modules/auth/policies.ts`. A new text is a new constant, a new migration and a new version, never an edit.
+- **What the seed holds.** For the Terms and the Privacy Policy, everything from the first `## ` heading to the end of the file. For the recording consent, from `**Recording and AI processing**` up to the first tick box line. The banner, the dates and the tick boxes are not part of the text a person agrees to.
+- **A declined answer.** `account_consents.decision` is `granted`, `declined` or `withdrawn`. `declined` is a "no" given at the prompt and is not asked again for the same notice version. `withdrawn` is reserved for FEAT-02 and FEAT-03. The state a person sees is `never_asked`, `consented`, `declined`, `withdrawn` or `out_of_date`.
+- **Routes.** `GET /api/v1/policies/current` is public, because a person reads the text before an account exists, and is never cached. `GET` and `POST /api/v1/users/me/agreements` read and answer the prompt. `POST` never overwrites an answer already given for the current recording version: Settings changes it in FEAT-02 and FEAT-03. A version that is not current returns 409 `policy_version_stale`.
+- **Registration** carries `agreements` with the three versions and is refused unless all three are current. The account, the two acceptances and the first consent event are written in one transaction, so a refused registration leaves nothing behind.
+- **The meeting grant** (`POST /participants/:id/consents` with `granted`) returns 403 `policy_acceptance_required` until the account has accepted the current Terms and Privacy Policy. Declining and withdrawing are not blocked.
+- **Existing accounts** see one prompt after their next sign-in. A prompt asks only about the documents still pending, in the order Terms, Privacy, recording.
+- **The Settings promise.** The screens say nothing about Settings yet, because Settings arrives with FEAT-02 and FEAT-03. The approved recording text does mention it, and that sentence becomes true when that step lands.
+
 ## Decided by the maintainer on 2026-12-16
 
 The five questions this ADR asked were answered in the planning review:
