@@ -3,7 +3,17 @@ import fastifyJwt from '@fastify/jwt';
 import type { AccountUser, APIError, AuthSession } from '@tracemate/contracts';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { ApiDatabase } from '../../db/connection.js';
-import { readRegistration, readSignIn } from './inputs.js';
+import {
+  readAcceptAgreements,
+  readRegistration,
+  readSignIn,
+} from './inputs.js';
+import {
+  acceptAgreements,
+  isCurrent,
+  readAgreementStatus,
+  readCurrentPolicies,
+} from './policies.js';
 import {
   createSession,
   getActiveUser,
@@ -58,6 +68,15 @@ function invalidSession(reply: FastifyReply) {
     401,
     'invalid_session',
     'A valid session is required.',
+  );
+}
+
+function staleVersion(reply: FastifyReply) {
+  return sendError(
+    reply,
+    409,
+    'policy_version_stale',
+    'The Terms, Privacy Policy or recording consent changed. Read the current text again.',
   );
 }
 
@@ -207,6 +226,8 @@ export function registerAuthentication(
     const input = readRegistration(request.body);
     if (!input) return invalidInput(reply);
     if (!database) return unavailable(reply);
+    // Every document must be the one the person was shown (ADR 037, C8).
+    if (!isCurrent(input.agreements)) return staleVersion(reply);
 
     const user = await registerAccount(database, input);
     if (!user)
@@ -245,11 +266,47 @@ export function registerAuthentication(
     } satisfies AuthSession);
   });
 
+  // The current texts are public: a person reads them before an account exists.
+  app.get('/api/v1/policies/current', options, async (_request, reply) => {
+    if (!database) return unavailable(reply);
+    const policies = await readCurrentPolicies(database);
+    if (!policies) return unavailable(reply);
+    return reply.send(policies);
+  });
+
   const protectedOptions = { ...options, preHandler: app.authenticate };
   app.get('/api/v1/users/me', protectedOptions, async (request, reply) => {
     if (!request.identity) return invalidSession(reply);
     return reply.send(request.identity.user);
   });
+
+  app.get(
+    '/api/v1/users/me/agreements',
+    protectedOptions,
+    async (request, reply) => {
+      if (!database || !request.identity) return invalidSession(reply);
+      return reply.send(
+        await readAgreementStatus(database, request.identity.user.id),
+      );
+    },
+  );
+
+  app.post(
+    '/api/v1/users/me/agreements',
+    { ...jsonOptions, preHandler: app.authenticate },
+    async (request, reply) => {
+      if (!database || !request.identity) return invalidSession(reply);
+      const input = readAcceptAgreements(request.body);
+      if (!input) return invalidInput(reply);
+      const result = await acceptAgreements(
+        database,
+        request.identity.user.id,
+        input,
+      );
+      if (result === 'policy_version_stale') return staleVersion(reply);
+      return reply.send(result);
+    },
+  );
 
   app.delete(
     '/api/v1/auth/sessions/current',

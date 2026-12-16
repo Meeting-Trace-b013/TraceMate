@@ -34,6 +34,7 @@ import {
   recordingSessions,
 } from '../src/db/schema.js';
 import { buildServer } from '../src/server.js';
+import { currentAgreements } from './agreements.js';
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseUrl)
@@ -112,6 +113,7 @@ describe(
         email,
         password,
         displayName: label,
+        agreements: currentAgreements,
       });
       const signedIn = await request<AuthSession>(
         'POST',

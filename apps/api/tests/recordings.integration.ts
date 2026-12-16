@@ -25,6 +25,7 @@ import type {
   RecordingSessionCreate,
 } from '@tracemate/contracts';
 import { encodeFlac } from '@tracemate/shared';
+import { hash } from 'bcrypt';
 import { eq, sql } from 'drizzle-orm';
 import { Client } from 'pg';
 import {
@@ -46,9 +47,11 @@ import {
   meetings,
   participants,
   recordingSessions,
+  users,
 } from '../src/db/schema.js';
 import { storageIdentityFile } from '../src/modules/recordings/storage.js';
 import { buildServer } from '../src/server.js';
+import { currentAgreements } from './agreements.js';
 
 const exec = promisify(execFile);
 const databaseUrl = process.env.TEST_DATABASE_URL;
@@ -150,6 +153,7 @@ describe('recording and FLAC intake over HTTP and PostgreSQL', () => {
   });
 
   beforeEach(async () => {
+    olderSchema = false;
     databaseName = `tracemate_audio_${randomUUID().replaceAll('-', '')}`;
     await admin.query(`CREATE DATABASE "${databaseName}"`);
     root = await mkdtemp(join(tmpdir(), 'tracemate-audio-'));
@@ -206,15 +210,31 @@ describe('recording and FLAC intake over HTTP and PostgreSQL', () => {
     return { 'idempotency-key': key };
   }
 
+  // True while the database holds an older schema. Registration writes the
+  // policy tables of migration 0014, which an older schema does not have, so
+  // such a database gets its account row directly, as it had one before.
+  let olderSchema = false;
+
   async function account() {
     const input = {
       email: randomUUID() + '@example.test',
       password: 'Disposable recording password',
       displayName: 'Test participant',
+      agreements: currentAgreements,
     };
-    expect(
-      (await request('POST', '/auth/accounts', undefined, input)).status,
-    ).toBe(201);
+    if (olderSchema) {
+      await db()
+        .insert(users)
+        .values({
+          email: input.email,
+          displayName: input.displayName,
+          passwordHash: await hash(input.password, 4),
+        });
+    } else {
+      expect(
+        (await request('POST', '/auth/accounts', undefined, input)).status,
+      ).toBe(201);
+    }
     const login = await request<AuthSession>(
       'POST',
       '/auth/sessions',
@@ -1202,6 +1222,7 @@ describe('recording and FLAC intake over HTTP and PostgreSQL', () => {
   });
 
   async function migrateLegacy(entryCount: number) {
+    olderSchema = true;
     await app.close();
     await admin.query(`DROP DATABASE "${databaseName}" WITH (FORCE)`);
     await admin.query(`CREATE DATABASE "${databaseName}"`);
@@ -1239,21 +1260,37 @@ describe('recording and FLAC intake over HTTP and PostgreSQL', () => {
     const owner = await account();
     const meeting = await liveMeeting(owner.token);
     const participantId = await attend(meeting.id, owner.token);
-    const grant = await decide(participantId, owner.token, 'granted');
-    expect(grant.status).toBe(201);
+    // The grant is written directly: the consent route checks the policy
+    // tables, which this older schema does not have yet.
+    const recordedAt = new Date();
+    const [grant] = await db()
+      .insert(consentRecords)
+      .values({
+        participantId,
+        eventNumber: 1,
+        decision: 'granted',
+        noticeVersion,
+        recordedAt,
+      })
+      .returning();
+    await db()
+      .update(participants)
+      .set({ consentState: 'granted', consentEventNumber: 1 })
+      .where(eq(participants.id, participantId));
+    olderSchema = false;
     await app.close();
     await applyMigrations(config().database!);
     await applyMigrations(config().database!);
     await start();
     expect(await db().select().from(consentRecords)).toMatchObject([
-      { id: grant.body.id },
+      { id: grant!.id },
     ]);
     expect(
       (
         await openSession(
           participantId,
           owner.token,
-          recordingInput(grant.body.id, grant.body.recordedAt),
+          recordingInput(grant!.id, recordedAt.toISOString()),
         )
       ).status,
     ).toBe(201);

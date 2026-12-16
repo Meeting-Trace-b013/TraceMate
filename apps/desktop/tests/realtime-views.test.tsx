@@ -14,6 +14,7 @@ import {
   project,
   projectId,
   user,
+  answeredAgreements,
 } from './fakes/api';
 import { deferred } from './fakes/deferred';
 
@@ -60,6 +61,7 @@ function makeServer(role: Role = 'member') {
   };
   const listeners = new Set<(signal: RealtimeSignal) => void>();
   const bridge = {
+    getAgreements: vi.fn(async () => ok(answeredAgreements)),
     getSession: vi.fn<AccountBridge['getSession']>(async () => ({
       status: 'signed-in',
       session: {

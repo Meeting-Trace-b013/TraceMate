@@ -40,6 +40,7 @@ import {
   users,
 } from '../src/db/schema.js';
 import { buildServer } from '../src/server.js';
+import { currentAgreements } from './agreements.js';
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseUrl)
@@ -118,7 +119,7 @@ describe('meeting and consent HTTP API', () => {
       'POST',
       '/api/v1/auth/accounts',
       undefined,
-      { email, password, displayName: label },
+      { email, password, displayName: label, agreements: currentAgreements },
     );
     expect(registration.status).toBe(201);
     const signedIn = await request<AuthSession>(
@@ -980,7 +981,8 @@ describe('meeting and consent HTTP API', () => {
           .select({ roleKey: projectMembers.roleKey })
           .from(projectMembers),
       ).toEqual([{ roleKey: 'owner' }]);
-      expect(await db.select().from(consentNotices)).toHaveLength(1);
+      // recording-v1 for meetings, recording-v2 for the account (ADR 037).
+      expect(await db.select().from(consentNotices)).toHaveLength(2);
       expect(await db.select().from(consentRecords)).toEqual([]);
     } finally {
       await legacyApp?.close();

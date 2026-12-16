@@ -41,6 +41,7 @@ import {
 import { describe, expect, expectTypeOf, it } from 'vitest';
 import { buildServer } from '../src/server.js';
 import { readApiConfig } from '../src/config/environment.js';
+import { currentAgreements } from './agreements.js';
 
 const specPath = fileURLToPath(
   new URL('../../../docs/api/openapi.yaml', import.meta.url),
@@ -109,6 +110,7 @@ const examples = {
   RegisterAccount: {
     ...signInRequest,
     displayName: accountUser.displayName,
+    agreements: currentAgreements,
   } satisfies RegisterAccount,
   AuthSession: {
     accessToken: 'test-token-placeholder',
@@ -431,6 +433,9 @@ describe('v1 design contracts', () => {
       'signIn',
       'signOut',
       'getCurrentUser',
+      'getAgreements',
+      'acceptAgreements',
+      'getCurrentPolicies',
       'listProjects',
       'createProject',
       'getProject',
@@ -471,7 +476,8 @@ describe('v1 design contracts', () => {
         const publicOperation =
           operation.operationId === 'getHealth' ||
           operation.operationId === 'signIn' ||
-          operation.operationId === 'registerAccount';
+          operation.operationId === 'registerAccount' ||
+          operation.operationId === 'getCurrentPolicies';
         const live = implemented.has(operation.operationId ?? '');
         expect(operation, method + ' ' + path).toMatchObject({
           'x-tracemate-status': live ? 'implemented' : 'proposed',

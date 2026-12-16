@@ -39,6 +39,7 @@ import {
 } from '../src/db/schema.js';
 import { findWithdrawalsSinceFreeze } from '../src/modules/processing/withdrawals.js';
 import { buildServer, type ServerOptions } from '../src/server.js';
+import { currentAgreements } from './agreements.js';
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseUrl)
@@ -264,7 +265,12 @@ describe(
       const email = `${label}-${++nextUser}@example.test`;
       const password = 'Disposable worker API test password';
       await http(origin, 'POST', '/api/v1/auth/accounts', {
-        body: { email, password, displayName: label },
+        body: {
+          email,
+          password,
+          displayName: label,
+          agreements: currentAgreements,
+        },
       });
       const signedIn = await http<AuthSession>(
         origin,

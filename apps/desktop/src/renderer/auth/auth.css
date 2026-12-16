@@ -233,3 +233,93 @@ button.auth-link:disabled {
 .auth-password-toggle.tm-button[aria-pressed='true']:not(:hover) {
   background: transparent;
 }
+
+/* ADR 037: the three separate agreements at registration and first sign-in.
+   Nothing is pre-ticked. Each text opens in a reader dialog. */
+.agreement-ticks {
+  display: grid;
+  gap: var(--space-3);
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.agreement-ticks legend {
+  padding: 0;
+  margin-block-end: var(--space-2);
+  font: var(--weight-semibold) var(--type-body) var(--font-ui);
+}
+
+.agreement-tick {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--space-1) var(--space-2);
+}
+
+.agreement-tick > :not(.tm-checkbox):not(.agreement-read) {
+  grid-column: 1 / -1;
+}
+
+.agreement-read.tm-button {
+  min-block-size: var(--control-compact);
+  padding-inline: var(--space-2);
+}
+
+.agreement-hint {
+  margin: 0;
+  color: var(--text-secondary);
+  font: var(--weight-normal) var(--type-meta) var(--font-ui);
+  text-wrap: pretty;
+}
+
+.agreement-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-block-start: var(--space-4);
+}
+
+/* The exact approved text. A reading measure, not the form column. */
+.policy-text {
+  overflow-wrap: anywhere;
+  font: var(--weight-normal) var(--type-body) var(--font-ui);
+  line-height: 1.55;
+}
+
+.policy-text h3 {
+  margin: var(--space-4) 0 var(--space-1);
+  font: var(--weight-semibold) var(--type-body) var(--font-ui);
+}
+
+.policy-text p,
+.policy-text ul,
+.policy-text ol {
+  margin: 0 0 var(--space-3);
+}
+
+.policy-text ul,
+.policy-text ol {
+  padding-inline-start: var(--space-5);
+}
+
+.policy-table {
+  max-inline-size: 100%;
+  margin-block-end: var(--space-3);
+  overflow-x: auto;
+}
+
+.policy-table table {
+  border-collapse: collapse;
+  inline-size: 100%;
+  min-inline-size: 21rem;
+  font-size: var(--type-meta);
+}
+
+.policy-table th,
+.policy-table td {
+  padding: var(--space-1) var(--space-2);
+  border: var(--border-width) solid var(--border-subtle);
+  text-align: start;
+  vertical-align: top;
+}

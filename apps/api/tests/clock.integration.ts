@@ -38,6 +38,7 @@ import {
 import { readApiConfig } from '../src/config/environment.js';
 import { applyMigrations } from '../src/db/migrations.js';
 import { buildServer } from '../src/server.js';
+import { currentAgreements } from './agreements.js';
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseUrl)
@@ -143,6 +144,7 @@ describe('server time and clock alignment over HTTP and PostgreSQL', () => {
       email: randomUUID() + '@example.test',
       password: 'Disposable clock password',
       displayName: 'Clock participant',
+      agreements: currentAgreements,
     };
     expect(
       (await request('POST', '/auth/accounts', undefined, input)).status,

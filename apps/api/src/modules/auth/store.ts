@@ -7,6 +7,7 @@ import type {
 } from '@tracemate/contracts';
 import type { ApiDatabase } from '../../db/connection.js';
 import { authSessions, users } from '../../db/schema.js';
+import { recordRegistrationAgreements } from './policies.js';
 
 export const sessionDurationSeconds = 24 * 60 * 60;
 const bcryptCost = 12;
@@ -26,16 +27,21 @@ export async function registerAccount(
   input: RegisterAccount,
 ) {
   const passwordHash = await hash(input.password, bcryptCost);
-  const [created] = await database
-    .insert(users)
-    .values({
-      email: input.email,
-      displayName: input.displayName,
-      passwordHash,
-    })
-    .onConflictDoNothing({ target: users.email })
-    .returning(publicUser);
-  return created;
+  // The account and its agreements are one change: no account exists without
+  // the acceptances that were shown to the person who made it.
+  return database.transaction(async (transaction) => {
+    const [created] = await transaction
+      .insert(users)
+      .values({
+        email: input.email,
+        displayName: input.displayName,
+        passwordHash,
+      })
+      .onConflictDoNothing({ target: users.email })
+      .returning(publicUser);
+    if (created) await recordRegistrationAgreements(transaction, created.id);
+    return created;
+  });
 }
 
 export async function createSession(

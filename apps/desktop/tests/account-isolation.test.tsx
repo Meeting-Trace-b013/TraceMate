@@ -5,7 +5,13 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DesktopResult, SessionSummary } from '../src/bridge';
 import { App } from '../src/renderer/pages/App';
-import { meeting, otherUserId, project, user } from './fakes/api';
+import {
+  meeting,
+  otherUserId,
+  project,
+  user,
+  answeredAgreements,
+} from './fakes/api';
 import { deferred } from './fakes/deferred';
 
 const firstAccount: SessionSummary = {
@@ -90,6 +96,7 @@ describe('account-scoped desktop workspace', () => {
       });
     vi.stubGlobal('traceMate', {
       getSession: async () => ({ status: 'signed-in', session: firstAccount }),
+      getAgreements: async () => ok(answeredAgreements),
       signIn: async () => ok(secondAccount),
       listProjects,
       listMeetings,
@@ -120,6 +127,7 @@ describe('account-scoped desktop workspace', () => {
     const unwatchLiveStatus = vi.fn(async () => ok(null));
     vi.stubGlobal('traceMate', {
       getSession: async () => ({ status: 'signed-in', session: firstAccount }),
+      getAgreements: async () => ok(answeredAgreements),
       signOut: () => revocation.promise,
       listProjects: async () =>
         ok({

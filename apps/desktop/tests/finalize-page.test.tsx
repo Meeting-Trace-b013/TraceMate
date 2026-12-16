@@ -28,6 +28,7 @@ import {
   project,
   thirdParticipantId,
   user,
+  answeredAgreements,
 } from './fakes/api';
 import { deferred } from './fakes/deferred';
 
@@ -59,6 +60,7 @@ function overview(overrides: Partial<FinalizeOverview> = {}): FinalizeOverview {
 
 function fakeBridge(initial: FinalizeOverview = overview()) {
   return {
+    getAgreements: vi.fn(async () => ok(answeredAgreements)),
     getSession: vi.fn(async () => ({
       status: 'signed-in' as const,
       session: {

@@ -21,8 +21,59 @@ export interface SignInRequest {
   password: string;
 }
 
+/** The three documents a person agrees to (ADR 037). */
+export type PolicyKind = 'terms' | 'privacy' | 'recording';
+
+/** The versions an account agrees to. All three are required to register. */
+export interface PolicyVersions {
+  termsVersion: string;
+  privacyVersion: string;
+  recordingVersion: string;
+}
+
 export interface RegisterAccount extends SignInRequest {
   displayName: string;
+  agreements: PolicyVersions;
+}
+
+/** One document with its exact text (Markdown). */
+export interface PolicyDocument {
+  version: string;
+  text: string;
+}
+
+/** The current text of each document. Public: read before an account exists. */
+export interface PolicySet {
+  terms: PolicyDocument;
+  privacy: PolicyDocument;
+  recording: PolicyDocument;
+}
+
+/**
+ * The account's recording consent. `declined` is a "no" given at the prompt.
+ * `out_of_date` is a grant for an older notice version.
+ */
+export type RecordingConsentState =
+  'never_asked' | 'consented' | 'declined' | 'withdrawn' | 'out_of_date';
+
+/** What the signed-in account has agreed to and what is still to answer. */
+export interface AgreementStatus {
+  terms: { version: string; accepted: boolean };
+  privacy: { version: string; accepted: boolean };
+  recording: { version: string; state: RecordingConsentState };
+  /** Documents with no answer for the current version, in a fixed order. */
+  pending: PolicyKind[];
+}
+
+/**
+ * The answer to the sign-in prompt. Terms and Privacy must be accepted.
+ * Recording may be granted or declined. The route never overwrites an answer
+ * already given for the current recording version.
+ */
+export interface AcceptAgreements {
+  termsVersion: string;
+  privacyVersion: string;
+  recording: { version: string; decision: 'granted' | 'declined' };
 }
 
 export interface AuthSession {

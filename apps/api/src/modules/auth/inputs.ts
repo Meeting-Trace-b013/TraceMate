@@ -1,5 +1,10 @@
 import { fullFormats } from 'ajv-formats/dist/formats.js';
-import type { RegisterAccount, SignInRequest } from '@tracemate/contracts';
+import type {
+  AcceptAgreements,
+  PolicyVersions,
+  RegisterAccount,
+  SignInRequest,
+} from '@tracemate/contracts';
 
 function getEmailFormat(): RegExp {
   const emailFormat = fullFormats.email;
@@ -53,9 +58,69 @@ export function readSignIn(value: unknown): SignInRequest | undefined {
   }
 }
 
+function isVersion(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.length > 0 &&
+    value.length <= 64 &&
+    /^[a-z0-9][a-z0-9.-]*$/u.test(value)
+  );
+}
+
+function exactKeys(
+  fields: Record<string, unknown>,
+  keys: readonly string[],
+): boolean {
+  const present = Object.keys(fields);
+  return present.length === keys.length && keys.every((key) => key in fields);
+}
+
+export function readPolicyVersions(value: unknown): PolicyVersions | undefined {
+  const fields = asObject(value);
+  if (
+    !fields ||
+    !exactKeys(fields, ['termsVersion', 'privacyVersion', 'recordingVersion'])
+  )
+    return;
+  const { termsVersion, privacyVersion, recordingVersion } = fields;
+  if (
+    isVersion(termsVersion) &&
+    isVersion(privacyVersion) &&
+    isVersion(recordingVersion)
+  )
+    return { termsVersion, privacyVersion, recordingVersion };
+}
+
+export function readAcceptAgreements(
+  value: unknown,
+): AcceptAgreements | undefined {
+  const fields = asObject(value);
+  if (
+    !fields ||
+    !exactKeys(fields, ['termsVersion', 'privacyVersion', 'recording'])
+  )
+    return;
+  const recording = asObject(fields.recording);
+  if (
+    !recording ||
+    !exactKeys(recording, ['version', 'decision']) ||
+    !isVersion(fields.termsVersion) ||
+    !isVersion(fields.privacyVersion) ||
+    !isVersion(recording.version) ||
+    (recording.decision !== 'granted' && recording.decision !== 'declined')
+  )
+    return;
+  return {
+    termsVersion: fields.termsVersion,
+    privacyVersion: fields.privacyVersion,
+    recording: { version: recording.version, decision: recording.decision },
+  };
+}
+
 export function readRegistration(value: unknown): RegisterAccount | undefined {
   const fields = asObject(value);
-  if (!fields || Object.keys(fields).length !== 3) return;
+  if (!fields || Object.keys(fields).length !== 4) return;
+  const agreements = readPolicyVersions(fields.agreements);
   const email = normalizeEmail(fields.email);
   const displayName =
     typeof fields.displayName === 'string' ? fields.displayName.trim() : '';
@@ -64,8 +129,9 @@ export function readRegistration(value: unknown): RegisterAccount | undefined {
     displayName &&
     !displayName.includes('\u0000') &&
     [...displayName].length <= 100 &&
-    isNewPassword(fields.password)
+    isNewPassword(fields.password) &&
+    agreements
   ) {
-    return { email, displayName, password: fields.password };
+    return { email, displayName, password: fields.password, agreements };
   }
 }

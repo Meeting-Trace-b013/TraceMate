@@ -37,12 +37,21 @@ export async function seedMeeting(origin, { projectName } = {}) {
     );
     return response.json();
   }
+  async function agreements() {
+    const policies = await request('GET', '/policies/current', 200);
+    return {
+      termsVersion: policies.terms.version,
+      privacyVersion: policies.privacy.version,
+      recordingVersion: policies.recording.version,
+    };
+  }
   async function register(account, displayName) {
     const user = await request('POST', '/auth/accounts', 201, {
       body: {
         email: account.email,
         password: account.password,
         displayName,
+        agreements: await agreements(),
       },
     });
     const { accessToken } = await request('POST', '/auth/sessions', 201, {

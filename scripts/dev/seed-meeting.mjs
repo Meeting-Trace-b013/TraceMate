@@ -65,8 +65,18 @@ async function call(method, path, expected, { body, token, headers } = {}) {
 async function account(label) {
   const email = `${label}-${randomUUID()}@example.test`;
   const password = randomBytes(24).toString('base64url');
+  const policies = await call('GET', '/policies/current', 200);
   await call('POST', '/auth/accounts', 201, {
-    body: { email, password, displayName: label },
+    body: {
+      email,
+      password,
+      displayName: label,
+      agreements: {
+        termsVersion: policies.terms.version,
+        privacyVersion: policies.privacy.version,
+        recordingVersion: policies.recording.version,
+      },
+    },
   });
   const session = await call('POST', '/auth/sessions', 201, {
     body: { email, password },

@@ -234,3 +234,27 @@ export function fakeVault(
   };
   return vault;
 }
+
+/** The agreements of an account that has answered everything (ADR 037). */
+export const answeredAgreements = {
+  terms: { version: 'terms-v1', accepted: true },
+  privacy: { version: 'privacy-v1', accepted: true },
+  recording: { version: 'recording-v2', state: 'consented' },
+  pending: [],
+} as const;
+
+/** The three texts as the public route serves them (ADR 037). */
+export const policySet = {
+  terms: {
+    version: 'terms-v1',
+    text: '## Terms\n\nYou agree to **these terms**.',
+  },
+  privacy: {
+    version: 'privacy-v1',
+    text: '## Privacy\n\n- We keep your audio.\n- See [Terms](terms-of-service.md).',
+  },
+  recording: {
+    version: 'recording-v2',
+    text: '**Recording and AI processing**\n\nTraceMate records your own microphone.',
+  },
+} as const;
