@@ -14,7 +14,15 @@ import { loopbackPort, repo } from './stack.mjs';
 async function until(label, check) {
   const deadline = Date.now() + 15_000;
   do {
-    if (await check()) return;
+    let reached;
+    try {
+      reached = await check();
+    } catch (error) {
+      throw new Error(`Electron failed while waiting for: ${label}.`, {
+        cause: error,
+      });
+    }
+    if (reached) return;
     await delay(100);
   } while (Date.now() < deadline);
   throw new Error(`Electron did not reach: ${label}.`);
@@ -55,7 +63,12 @@ async function debuggerFor(port) {
         const message = JSON.parse(event.data);
         if (message.id !== current) return;
         if (message.error || message.result.exceptionDetails) {
-          finish(new Error(`${method} failed.`));
+          // Say what failed, so an intermittent run can be diagnosed.
+          const detail =
+            message.error?.message ??
+            message.result.exceptionDetails.exception?.description ??
+            message.result.exceptionDetails.text;
+          finish(new Error(`${method} failed: ${detail}`));
         } else {
           finish(null, message.result);
         }
@@ -114,9 +127,13 @@ async function smoke(origin, directory) {
     const wait = (label, expression) => until(label, () => read(expression));
     const button = (label) =>
       `[...document.querySelectorAll('button')].find(b => b.textContent.trim() === ${JSON.stringify(label)} && !b.disabled && b.getAttribute('aria-disabled') !== 'true')`;
+    // Finds and clicks in one evaluation, so a control that re-renders
+    // between a check and a click is found again instead of throwing.
     async function click(label, expression = button(label)) {
-      await wait(label, `Boolean(${expression})`);
-      await read(`${expression}.click()`);
+      await wait(
+        label,
+        `(() => { const element = ${expression}; if (!element) return false; element.click(); return true; })()`,
+      );
     }
 
     await wait(
