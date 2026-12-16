@@ -338,6 +338,11 @@ if (dockerOk && composeOk) {
             stack.network,
             '-e',
             'TEST_DATABASE_URL',
+            // Plain output, so the report can read the test counts.
+            '-e',
+            'NO_COLOR',
+            '-e',
+            'FORCE_COLOR',
             '-v',
             `${repo.replace(/[\\/]+$/u, '')}:/src:ro`,
             'node:24-bookworm',
