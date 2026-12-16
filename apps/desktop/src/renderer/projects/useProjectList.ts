@@ -27,9 +27,13 @@ export function useProjectList<T>(
     action: Load;
   } | null>(null);
   const active = useRef<object | null>(null);
+  /** A change was announced while a read was running. Read again when it ends. */
+  const again = useRef(false);
+  const shown = useRef<Page<T> | null>(null);
+  shown.current = page;
 
   const readPage = useCallback(
-    async (action: Load, cursor: string | null) => {
+    async (action: Load, cursor: string | null, quiet = false) => {
       if (active.current) return;
       const request = {};
       active.current = request;
@@ -41,6 +45,15 @@ export function useProjectList<T>(
         const accessLost =
           deniesProjectAccess(result.error) ||
           result.error.kind === 'not-found';
+        // A read the user did not ask for keeps what is on screen when it
+        // fails. The next signal, or the Refresh button, tries again.
+        if (quiet && !accessLost && shown.current) {
+          if (again.current) {
+            again.current = false;
+            void readPage('refresh', null, true);
+          }
+          return;
+        }
         if (accessLost) setPage(null);
         setFailure({
           error: result.error,
@@ -57,6 +70,10 @@ export function useProjectList<T>(
             }
           : result.value,
       );
+      if (again.current) {
+        again.current = false;
+        void readPage('refresh', null, true);
+      }
     },
     [identify, read],
   );
@@ -65,6 +82,7 @@ export function useProjectList<T>(
     void readPage('refresh', null);
     return () => {
       active.current = null;
+      again.current = false;
     };
   }, [readPage]);
 
@@ -77,11 +95,25 @@ export function useProjectList<T>(
     void readPage(action, cursor ?? null);
   }
 
+  /**
+   * Reads the first page again without a spinner or an error banner, because a
+   * realtime signal said the list changed (ADR 038). A change that arrives
+   * while a read is running makes one more read after it.
+   */
+  const reload = useCallback(() => {
+    if (active.current) {
+      again.current = true;
+      return;
+    }
+    void readPage('refresh', null, true);
+  }, [readPage]);
+
   return {
     page,
     pending,
     failure,
     load,
+    reload,
     upsert(item: T) {
       setPage(
         (previous) =>

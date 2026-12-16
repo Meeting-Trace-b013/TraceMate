@@ -21,6 +21,7 @@ import type {
 } from '@tracemate/contracts';
 import type { BrowserExtensionStatus } from './browser-extension';
 import type { LiveStatusSnapshot } from './live-status';
+import type { RealtimeSignal } from './realtime';
 import type {
   InterruptedRecording,
   RecorderSnapshot,
@@ -69,6 +70,7 @@ export interface DesktopBridge
     RecorderBridge,
     UploadBridge,
     LiveStatusBridge,
+    RealtimeBridge,
     FinalizeBridge,
     ResultsBridge,
     BrowserExtensionBridge {
@@ -146,6 +148,18 @@ export interface LiveStatusBridge {
   onLiveStatusChanged(
     listener: (snapshot: LiveStatusSnapshot) => void,
   ): () => void;
+}
+
+/** Main to renderer only: something changed, or the stream (re)connected. */
+export const realtimeSignalChannel = 'tracemate:realtime-signal';
+
+/**
+ * Realtime signals (ADR 038). Main holds the event stream and the token. The
+ * renderer hears only validated signals that name what changed, and reads the
+ * new state from the normal routes.
+ */
+export interface RealtimeBridge {
+  onRealtimeSignal(listener: (signal: RealtimeSignal) => void): () => void;
 }
 
 export const getFinalizeOverviewChannel = 'tracemate:get-finalize-overview';

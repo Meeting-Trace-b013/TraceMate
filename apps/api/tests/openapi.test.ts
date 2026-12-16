@@ -361,6 +361,31 @@ describe('v1 design contracts', () => {
     }
   });
 
+  it('documents the realtime stream as an authenticated event stream (ADR 038)', () => {
+    const operation = api.paths?.['/events']?.get;
+    expect(operation).toMatchObject({
+      operationId: 'streamEvents',
+      'x-tracemate-status': 'implemented',
+      'x-authorization': 'Authenticated user',
+      responses: {
+        '200': {
+          content: { 'text/event-stream': { schema: { type: 'string' } } },
+        },
+        '401': {},
+      },
+    });
+    // The description names every topic a signal can carry.
+    for (const topic of [
+      'projects',
+      'members',
+      'meetings',
+      'attendance',
+      'processing',
+    ]) {
+      expect(operation?.description).toContain(topic);
+    }
+  });
+
   it('documents server time as an uncached authenticated reading in UTC', () => {
     expect(api.paths?.['/time']?.get).toMatchObject({
       operationId: 'sampleServerTime',
@@ -435,6 +460,7 @@ describe('v1 design contracts', () => {
       'getMeetingSummary',
       'rerunProcessing',
       'sampleServerTime',
+      'streamEvents',
       'listReviews',
       'reviewExtractedItem',
     ]);

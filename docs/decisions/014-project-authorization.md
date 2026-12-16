@@ -87,4 +87,6 @@ The results read routes ([ADR 033](033-results-persistence.md) R1) add two capab
 | `transcripts.read` | Yes   | Yes    | Yes      | Yes    |
 | `summaries.read`   | Yes   | Yes    | Yes      | Yes    |
 
+FIX-07 adds no capability. The realtime stream ([ADR 038](038-realtime-events.md)) follows this table: a signal about attendance goes only to roles holding `attendance.read`, and every other signal goes to the members of the project it names. The audience is read from the membership table each time a signal is sent, so a role change takes effect on the next signal. FIX-07 also found that the table has no way to remove a member or to leave a project, so a person cannot lose access to a project today; the desktop now handles that case when it comes.
+
 FIX-08 adds no capability. Within the `processing.read` and `summaries.read` answers, who was left out of a job and whose audio has gaps (`omissions`, `partialInputs`) is filled in only for a role that holds `recordings.readCoverage`, so owners and leaders. Reviewers and members get empty lists and the unchanged `inputCoverage` ([ADR 030](030-processing-jobs.md#who-can-see-the-omissions)).

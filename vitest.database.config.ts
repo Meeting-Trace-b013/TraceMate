@@ -20,6 +20,7 @@ export default defineConfig({
       'apps/api/tests/results-read.integration.ts',
       'apps/api/tests/worker-api.integration.ts',
       'apps/api/tests/worker-audio.integration.ts',
+      'apps/api/tests/events.integration.ts',
     ],
   },
 });

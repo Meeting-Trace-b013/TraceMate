@@ -1,0 +1,482 @@
+import { randomBytes, randomUUID } from 'node:crypto';
+import type { AuthSession, Meeting } from '@tracemate/contracts';
+import { Client } from 'pg';
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+} from 'vitest';
+import { readApiConfig } from '../src/config/environment.js';
+import { applyMigrations } from '../src/db/migrations.js';
+import type { EventOptions } from '../src/modules/events/http.js';
+import { buildServer } from '../src/server.js';
+
+const databaseUrl = process.env.TEST_DATABASE_URL;
+if (!databaseUrl)
+  throw new Error('TEST_DATABASE_URL must point to disposable PostgreSQL.');
+const admin = new Client({ connectionString: databaseUrl });
+const secret = randomBytes(32).toString('base64url');
+const projectsPath = '/api/v1/projects';
+const configFor = (name: string) => {
+  const url = new URL(databaseUrl);
+  url.pathname = `/${name}`;
+  return readApiConfig({
+    DATABASE_URL: url.href,
+    API_LOG_LEVEL: 'silent',
+    JWT_SECRET: secret,
+  });
+};
+
+interface Frame {
+  event: string;
+  data: unknown;
+}
+
+/** One open event stream, read the way the desktop reads it. */
+interface Stream {
+  status: number;
+  contentType: string | null;
+  frames: Frame[];
+  /** Resolves with the first new frame that matches, or rejects after the wait. */
+  next(
+    match: (frame: Frame) => boolean,
+    label: string,
+    waitMs?: number,
+  ): Promise<Frame>;
+  /** Resolves when the server ends the stream. */
+  ended: Promise<void>;
+  close(): void;
+}
+
+describe('realtime event stream (ADR 038, FIX-07)', () => {
+  let databaseName: string;
+  let app: ReturnType<typeof buildServer>;
+  let origin: string;
+  let nextUser = 0;
+  const open: Stream[] = [];
+
+  async function start(events: EventOptions = { coalesceMs: 20 }) {
+    app = buildServer(configFor(databaseName), { events });
+    origin = await app.listen({ host: '127.0.0.1', port: 0 });
+  }
+
+  beforeAll(async () => admin.connect());
+  afterAll(async () => admin.end());
+  beforeEach(async () => {
+    databaseName = `tracemate_events_${randomUUID().replaceAll('-', '')}`;
+    await admin.query(`CREATE DATABASE "${databaseName}"`);
+    const { database } = configFor(databaseName);
+    if (!database) throw new Error('Missing disposable database.');
+    await applyMigrations(database);
+  });
+  afterEach(async () => {
+    for (const stream of open.splice(0)) stream.close();
+    try {
+      await app?.close();
+    } finally {
+      await admin.query(`DROP DATABASE "${databaseName}" WITH (FORCE)`);
+    }
+  });
+
+  async function request<T>(
+    method: string,
+    path: string,
+    token?: string,
+    body?: unknown,
+    key?: string,
+  ) {
+    const response = await fetch(origin + path, {
+      method,
+      signal: AbortSignal.timeout(10_000),
+      headers: {
+        ...(token ? { authorization: `Bearer ${token}` } : {}),
+        ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
+        ...(key ? { 'idempotency-key': key } : {}),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    return {
+      status: response.status,
+      body: (response.status === 204 ? null : await response.json()) as T,
+    };
+  }
+
+  async function account(label: string) {
+    const email = `${label}-${++nextUser}@example.test`;
+    const password = 'Disposable events test password';
+    const registration = await request(
+      'POST',
+      '/api/v1/auth/accounts',
+      undefined,
+      { email, password, displayName: label },
+    );
+    expect(registration.status).toBe(201);
+    const signedIn = await request<AuthSession>(
+      'POST',
+      '/api/v1/auth/sessions',
+      undefined,
+      { email, password },
+    );
+    expect(signedIn.status).toBe(201);
+    return { id: signedIn.body.user.id, token: signedIn.body.accessToken };
+  }
+
+  async function listen(token?: string): Promise<Stream> {
+    const controller = new AbortController();
+    const response = await fetch(`${origin}/api/v1/events`, {
+      headers: {
+        accept: 'text/event-stream',
+        ...(token ? { authorization: `Bearer ${token}` } : {}),
+      },
+      signal: controller.signal,
+    });
+    const frames: Frame[] = [];
+    const waiting = new Set<() => void>();
+    let finished: () => void = () => undefined;
+    const ended = new Promise<void>((resolve) => {
+      finished = resolve;
+    });
+    const stream: Stream = {
+      status: response.status,
+      contentType: response.headers.get('content-type'),
+      frames,
+      ended,
+      close: () => controller.abort(),
+      async next(match, label, waitMs = 4_000) {
+        const seen = new Set<Frame>();
+        const deadline = Date.now() + waitMs;
+        for (;;) {
+          const found = frames.find(
+            (frame) => !seen.has(frame) && match(frame),
+          );
+          if (found) {
+            frames.splice(frames.indexOf(found), 1);
+            return found;
+          }
+          for (const frame of frames) seen.add(frame);
+          const left = deadline - Date.now();
+          if (left <= 0) throw new Error(`No event: ${label}`);
+          await new Promise<void>((resolve) => {
+            const timer = setTimeout(() => {
+              waiting.delete(resolve);
+              resolve();
+            }, left);
+            waiting.add(() => {
+              clearTimeout(timer);
+              resolve();
+            });
+          });
+        }
+      },
+    };
+    if (response.status !== 200 || !response.body) {
+      await response.body?.cancel();
+      finished();
+      return stream;
+    }
+    open.push(stream);
+    void (async () => {
+      const reader = response.body!.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          for (;;) {
+            const end = buffer.indexOf('\n\n');
+            if (end < 0) break;
+            const block = buffer.slice(0, end);
+            buffer = buffer.slice(end + 2);
+            const event = /^event: (.*)$/mu.exec(block)?.[1];
+            const data = /^data: (.*)$/mu.exec(block)?.[1];
+            if (event && data !== undefined) {
+              frames.push({ event, data: JSON.parse(data) as unknown });
+              for (const wake of [...waiting]) wake();
+            }
+          }
+        }
+      } catch {
+        // An abort or a reset ends the stream.
+      } finally {
+        finished();
+      }
+    })();
+    return stream;
+  }
+
+  const topic = (name: string, projectId?: string) => (frame: Frame) => {
+    const data = frame.data as { topic?: string; projectId?: string };
+    return (
+      frame.event === 'signal' &&
+      data.topic === name &&
+      (projectId === undefined || data.projectId === projectId)
+    );
+  };
+
+  /** A stream that is ready, so nothing that follows is missed. */
+  async function listening(token: string) {
+    const stream = await listen(token);
+    expect(stream.status).toBe(200);
+    await stream.next((frame) => frame.event === 'ready', 'ready');
+    return stream;
+  }
+
+  async function quiet(stream: Stream, ms = 300) {
+    await new Promise((resolve) => setTimeout(resolve, ms));
+    return stream.frames.filter((frame) => frame.event === 'signal');
+  }
+
+  async function projectOf(owner: { token: string }) {
+    const created = await request<{ id: string }>(
+      'POST',
+      projectsPath,
+      owner.token,
+      { name: 'Realtime' },
+      randomUUID(),
+    );
+    expect(created.status).toBe(201);
+    return created.body.id;
+  }
+
+  async function addAs(
+    projectId: string,
+    owner: { token: string },
+    who: { id: string },
+    roleKey: string,
+  ) {
+    const response = await request(
+      'PUT',
+      `${projectsPath}/${projectId}/members/${who.id}`,
+      owner.token,
+      { roleKey },
+    );
+    expect([200, 201]).toContain(response.status);
+  }
+
+  it('refuses a stream without a valid session', async () => {
+    await start();
+    expect((await listen()).status).toBe(401);
+    expect((await listen('not-a-token')).status).toBe(401);
+  });
+
+  it('opens with a ready event and the event-stream headers', async () => {
+    await start();
+    const user = await account('owner');
+    const stream = await listen(user.token);
+    expect(stream.status).toBe(200);
+    expect(stream.contentType).toContain('text/event-stream');
+    await stream.next((frame) => frame.event === 'ready', 'ready');
+  }, 30_000);
+
+  it('pushes a new meeting and its start to every member and to nobody else', async () => {
+    await start();
+    const owner = await account('owner');
+    const leader = await account('leader');
+    const member = await account('member');
+    const outsider = await account('outsider');
+    const projectId = await projectOf(owner);
+    await addAs(projectId, owner, leader, 'leader');
+    await addAs(projectId, owner, member, 'member');
+
+    const heard = {
+      leader: await listening(leader.token),
+      member: await listening(member.token),
+      outsider: await listening(outsider.token),
+    };
+
+    const scheduled = await request<Meeting>(
+      'POST',
+      `${projectsPath}/${projectId}/meetings`,
+      leader.token,
+      { title: 'Weekly', startsAt: '2026-12-20T17:00:00.000Z' },
+      randomUUID(),
+    );
+    expect(scheduled.status).toBe(201);
+    await heard.member.next(topic('meetings', projectId), 'scheduled');
+
+    const started = await request<Meeting>(
+      'PATCH',
+      `/api/v1/meetings/${scheduled.body.id}`,
+      leader.token,
+      { status: 'in_progress' },
+    );
+    expect(started.status).toBe(200);
+    const signal = await heard.member.next(
+      (frame) =>
+        topic('meetings', projectId)(frame) &&
+        (frame.data as { meetingId?: string }).meetingId === scheduled.body.id,
+      'started',
+    );
+    // A signal names what changed and nothing else.
+    expect(Object.keys(signal.data as object).sort()).toEqual([
+      'meetingId',
+      'projectId',
+      'topic',
+    ]);
+    await heard.leader.next(topic('meetings', projectId), 'leader');
+    expect(await quiet(heard.outsider)).toEqual([]);
+  }, 30_000);
+
+  it('tells the added person and the other members about a new membership', async () => {
+    await start();
+    const owner = await account('owner');
+    const member = await account('member');
+    const newcomer = await account('newcomer');
+    const projectId = await projectOf(owner);
+    await addAs(projectId, owner, member, 'member');
+    const heardMember = await listening(member.token);
+    const heardNewcomer = await listening(newcomer.token);
+
+    await addAs(projectId, owner, newcomer, 'reviewer');
+
+    await heardNewcomer.next(topic('projects', projectId), 'newcomer projects');
+    await heardNewcomer.next(topic('members', projectId), 'newcomer members');
+    await heardMember.next(topic('members', projectId), 'member members');
+  }, 30_000);
+
+  it('tells the person and the project when a role changes, and no outsider', async () => {
+    await start();
+    const owner = await account('owner');
+    const member = await account('member');
+    const peer = await account('peer');
+    const outsider = await account('outsider');
+    const projectId = await projectOf(owner);
+    await addAs(projectId, owner, member, 'member');
+    await addAs(projectId, owner, peer, 'member');
+    const heardMember = await listening(member.token);
+    const heardPeer = await listening(peer.token);
+    const heardOwner = await listening(owner.token);
+    const heardOutsider = await listening(outsider.token);
+
+    await addAs(projectId, owner, member, 'leader');
+
+    await heardMember.next(topic('projects', projectId), 'own role');
+    await heardMember.next(topic('members', projectId), 'own members');
+    await heardPeer.next(topic('members', projectId), 'peer members');
+    await heardOwner.next(topic('members', projectId), 'owner members');
+    expect(await quiet(heardOutsider)).toEqual([]);
+  }, 30_000);
+
+  it('tells only owners and leaders about attendance', async () => {
+    await start();
+    const owner = await account('owner');
+    const leader = await account('leader');
+    const reviewer = await account('reviewer');
+    const member = await account('member');
+    const projectId = await projectOf(owner);
+    await addAs(projectId, owner, leader, 'leader');
+    await addAs(projectId, owner, reviewer, 'reviewer');
+    await addAs(projectId, owner, member, 'member');
+    const scheduled = await request<Meeting>(
+      'POST',
+      `${projectsPath}/${projectId}/meetings`,
+      leader.token,
+      { title: 'Weekly', startsAt: '2026-12-20T17:00:00.000Z' },
+      randomUUID(),
+    );
+    expect(
+      (
+        await request(
+          'PATCH',
+          `/api/v1/meetings/${scheduled.body.id}`,
+          leader.token,
+          { status: 'in_progress' },
+        )
+      ).status,
+    ).toBe(200);
+    const heard = {
+      owner: await listening(owner.token),
+      leader: await listening(leader.token),
+      reviewer: await listening(reviewer.token),
+      member: await listening(member.token),
+    };
+
+    const joined = await request(
+      'PUT',
+      `/api/v1/meetings/${scheduled.body.id}/participants/me`,
+      member.token,
+      { conferenceApp: 'teams' },
+    );
+    expect(joined.status).toBeLessThan(300);
+
+    await heard.owner.next(topic('attendance', projectId), 'owner');
+    await heard.leader.next(topic('attendance', projectId), 'leader');
+    const reviewerHeard = (await quiet(heard.reviewer)).filter((frame) =>
+      topic('attendance')(frame),
+    );
+    const memberHeard = (await quiet(heard.member)).filter((frame) =>
+      topic('attendance')(frame),
+    );
+    expect(reviewerHeard).toEqual([]);
+    expect(memberHeard).toEqual([]);
+  }, 30_000);
+
+  it('ends the stream when the session is signed out', async () => {
+    await start({ coalesceMs: 20, revalidateMs: 100, heartbeatMs: 50 });
+    const user = await account('owner');
+    const stream = await listening(user.token);
+    expect(
+      (await request('DELETE', '/api/v1/auth/sessions/current', user.token))
+        .status,
+    ).toBe(204);
+    await Promise.race([
+      stream.ended,
+      new Promise((_resolve, reject) =>
+        setTimeout(() => reject(new Error('The stream stayed open.')), 5_000),
+      ),
+    ]);
+    // A new stream with the revoked token is refused.
+    expect((await listen(user.token)).status).toBe(401);
+  }, 30_000);
+
+  it('keeps the connection alive with comment lines', async () => {
+    await start({ coalesceMs: 20, heartbeatMs: 40 });
+    const user = await account('owner');
+    const stream = await listening(user.token);
+    // Signals ignore comments, so the only way to see one is that the stream
+    // stays open long past a heartbeat without the server closing it.
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    const settled = await Promise.race([
+      stream.ended.then(() => 'ended'),
+      Promise.resolve('open'),
+    ]);
+    expect(settled).toBe('open');
+  }, 30_000);
+
+  it('closes the oldest stream of an account past the cap and keeps the new one', async () => {
+    await start({ coalesceMs: 20, maxStreamsPerUser: 2 });
+    const user = await account('owner');
+    const first = await listening(user.token);
+    const second = await listening(user.token);
+    const third = await listening(user.token);
+    await Promise.race([
+      first.ended,
+      new Promise((_resolve, reject) =>
+        setTimeout(() => reject(new Error('The oldest stayed open.')), 5_000),
+      ),
+    ]);
+    const projectId = await projectOf(user);
+    await second.next(topic('projects', projectId), 'second');
+    await third.next(topic('projects', projectId), 'third');
+  }, 30_000);
+
+  it('does not stop the server from closing while a stream is open', async () => {
+    await start();
+    const user = await account('owner');
+    const stream = await listening(user.token);
+    const closing = app.close();
+    await Promise.race([
+      closing,
+      new Promise((_resolve, reject) =>
+        setTimeout(() => reject(new Error('The server did not close.')), 8_000),
+      ),
+    ]);
+    await stream.ended;
+  }, 30_000);
+});

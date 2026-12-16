@@ -51,6 +51,7 @@ import {
   watchLiveStatusChannel,
   unwatchLiveStatusChannel,
   liveStatusChangedChannel,
+  realtimeSignalChannel,
   getBrowserExtensionChannel,
   copyExtensionPairingCodeChannel,
   browserExtensionChangedChannel,
@@ -58,6 +59,7 @@ import {
 } from '../bridge';
 import type { BrowserExtensionStatus } from '../browser-extension';
 import type { LiveStatusSnapshot } from '../live-status';
+import type { RealtimeSignal } from '../realtime';
 import type { RecorderSnapshot, RecordingChunk } from '../recorder';
 import type { RecordingPolicySnapshot } from '../recording-policy';
 import type { UploadStatus } from '../upload';
@@ -203,6 +205,8 @@ const bridge: DesktopBridge = {
   unwatchLiveStatus: () => ipcRenderer.invoke(unwatchLiveStatusChannel),
   onLiveStatusChanged: (listener) =>
     subscribe<LiveStatusSnapshot>(liveStatusChangedChannel, listener),
+  onRealtimeSignal: (listener) =>
+    subscribe<RealtimeSignal>(realtimeSignalChannel, listener),
   getBrowserExtension: () => ipcRenderer.invoke(getBrowserExtensionChannel),
   copyExtensionPairingCode: () =>
     ipcRenderer.invoke(copyExtensionPairingCodeChannel),

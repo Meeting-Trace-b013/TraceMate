@@ -693,6 +693,7 @@ describe('preload bridge', () => {
       'onBrowserExtensionChanged',
       'onUploadStatusChanged',
       'onLiveStatusChanged',
+      'onRealtimeSignal',
     ]);
     await Promise.all(
       Object.entries(bridge)

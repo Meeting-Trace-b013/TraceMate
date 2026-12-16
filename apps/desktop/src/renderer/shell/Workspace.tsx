@@ -21,6 +21,7 @@ import { ProjectSettingsPage } from '../pages/ProjectSettingsPage';
 import { MeetingsPage } from '../pages/MeetingsPage';
 import { ProjectsPage } from '../pages/ProjectsPage';
 import { runProjectRequest } from '../projects/project-requests';
+import { useRealtime } from '../realtime/useRealtime';
 import {
   Button,
   Dialog,
@@ -115,6 +116,14 @@ export function Workspace({
   const page = `${screen.name}:${projectId ?? ''}:${meetingId ?? ''}`;
   const [roleCheck, setRoleCheck] = useState(0);
   const recheckRole = useCallback(() => setRoleCheck((count) => count + 1), []);
+  // Shown on the project list after a project that was open stops being yours.
+  const [notice, setNotice] = useState<string | null>(null);
+
+  // A change to this project's members, or to the account's own projects, makes
+  // the role and the name be read again at once (ADR 038).
+  useRealtime(['members', 'projects'], { projectId }, () => {
+    if (projectId) recheckRole();
+  });
 
   // Each page starts at the top with focus on its title.
   useLayoutEffect(() => {
@@ -133,7 +142,23 @@ export function Workspace({
     void runProjectRequest(controller, (bridge) =>
       bridge.getProjectSummary(projectId),
     ).then((result) => {
-      if (!current || !result.ok) return;
+      if (!current) return;
+      if (!result.ok) {
+        // The project is gone or no longer open to this account: go back to
+        // the project list instead of leaving a page the server refuses.
+        const { error } = result;
+        if (
+          error.kind === 'forbidden' ||
+          error.kind === 'not-found' ||
+          error.code === 'project_not_found'
+        ) {
+          setNotice('You no longer have access to that project.');
+          setNavOpen(false);
+          setBlocked(null);
+          setScreen(projectsScreen);
+        }
+        return;
+      }
       const fresh = result.value;
       setScreen((now) =>
         now.name === 'projects' ||
@@ -150,6 +175,7 @@ export function Workspace({
   }, [controller, projectId, page, roleCheck]);
 
   function navigate(next: Screen): void {
+    if (next.name === 'projects' || !sameScreen(screen, next)) setNotice(null);
     if (sameScreen(screen, next)) {
       setNavOpen(false);
       return;
@@ -375,6 +401,7 @@ export function Workspace({
           {screen.name === 'projects' && (
             <ProjectsPage
               controller={controller}
+              notice={notice}
               onOpen={openProject}
               onCreated={(project) =>
                 navigate({ name: 'meetings', summary: project, created: true })

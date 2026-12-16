@@ -20,6 +20,7 @@ import {
   runProjectRequest,
 } from '../projects/project-requests';
 import { useProjectList } from '../projects/useProjectList';
+import { useRealtime } from '../realtime/useRealtime';
 import {
   Button,
   Dialog,
@@ -79,10 +80,11 @@ export function MembersPage({
       ),
     [controller, projectId],
   );
-  const { page, pending, failure, load, upsert, discard } = useProjectList(
-    read,
-    identify,
-  );
+  const { page, pending, failure, load, reload, upsert, discard } =
+    useProjectList(read, identify);
+  // Someone added to the project or given another role appears at once, on
+  // every device that has this page open (ADR 038).
+  useRealtime(['members'], { projectId }, reload);
   const [operation, setOperation] = useState<Operation | null>(null);
   const [success, setSuccess] = useState<string>();
   const addAttempt = useRef<{ body: string; key: string } | null>(null);

@@ -1,0 +1,80 @@
+# ADR 038 · Realtime events
+
+**Status** Implemented for FIX-07 on 2026-12-16, on the maintainer's instruction that every change must appear the moment it happens. Automated checks pass, and the built Electron app showed the changes without a refresh ([evidence](../TEST_STRATEGY.md#realtime-updates-fix-07)). Not verified on physical devices. Team approval is not recorded. ADR 037 is reserved for the consent redesign and is not written yet. It builds on [ADR 012](012-account-sessions.md) (the session and the auth hook), [ADR 014](014-project-authorization.md) (who may read what) and [ADR 029](029-leader-live-status.md) (the Live status poller). It amends the "REST and polling" draft in the [contract notes](../api/CONTRACT_NOTES.md#realtime-events-fix-07). [FR-019](../requirements/SRS.md#fr-019)and [NFR-002](../requirements/SRS.md#nfr-002) apply.
+
+## Context
+
+Manual testing in December 2026 found that most screens were only as fresh as the last time someone pressed Refresh:
+
+1. A member waiting in a meeting room did not see the meeting start or end.
+2. A project that someone lost or gained stayed on the other person's screen until the list was read again.
+3. A newly added member did not see the project until the Projects page reloaded.
+4. A change on the Members page did not reach other devices.
+5. A role change did not reach the person whose role changed, so the navigation and the buttons kept the old role.
+
+Only the Live status panel and the processing job were fresh, and only because each polled every 5 s and 3 s. Polling every screen would be slow, would load the API with idle requests and would still lag by seconds.
+
+## Decisions
+
+| ID  | Decision                                                                                                                                                                                                                                                                                                                                                                                                                                                  | Status      |
+| --- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
+| E1  | One server-sent-events stream per signed-in desktop: `GET /api/v1/events`, behind the ADR 012 auth hook. It was chosen over WebSocket because traffic flows one way, it needs no new dependency and it passes through proxies as ordinary HTTP.                                                                                                                                                                                                           | Implemented |
+| E2  | A signal says that something changed and carries no data: `{topic, projectId?, meetingId?}`. The client reads the new state from the normal routes, which apply the caller's role. The stream therefore cannot leak a name, a role, a count or a consent state, and it needs no privacy review per field.                                                                                                                                                 | Implemented |
+| E3  | The topics are `projects`, `members`, `meetings`, `attendance` and `processing`. Adding one is a code change that must also name its audience.                                                                                                                                                                                                                                                                                                            | Implemented |
+| E4  | The audience is decided when the signal is sent, from the membership table, and only among the accounts that have a stream open. `meetings`, `members` and `processing` reach every member of the project. `attendance` reaches owners and leaders, as `attendance.read` does. `projects` reaches the account that was added or that created a project. A member whose role just changed also hears `members` for that project, whatever the new role is. | Implemented |
+| E5  | Signals are sent after the change is committed, never inside the transaction, and never delay or fail the request. A failure to send is logged without detail and costs nothing: the client reads again at its next signal or reconnect.                                                                                                                                                                                                                  | Implemented |
+| E6  | Nothing is replayed. Every time the stream connects the desktop makes a `resync` signal for its own screens, and each screen reads again. This repairs anything missed while the stream was down and removes any need for a server-side buffer or event IDs the client must remember.                                                                                                                                                                     | Implemented |
+| E7  | The first signal of a kind for one project or meeting is sent at once. Repeats within 250 ms merge into one more. A burst never delays the first change and never floods a slow screen.                                                                                                                                                                                                                                                                   | Implemented |
+| E8  | Heartbeat, limits and shutdown. A comment line every 15 s. The session is checked every 30 s and the stream ends when it was revoked or expired. At most eight streams per account: the oldest ends, not the new one. A stream more than 64 KB behind is closed and reconnects. `preClose` ends every stream so shutdown does not wait for a keep-alive.                                                                                                  | Implemented |
+| E9  | The desktop holds the stream in Electron main with the token, forwards validated signals to the trusted renderer over one channel, and reconnects after 1 s doubling to 15 s with jitter, at once when the network returns. A stream silent for 45 s is dropped. The renderer has one method, `onRealtimeSignal`, and cannot open the stream or read a token.                                                                                             | Implemented |
+| E10 | The timed reads stay as a fallback: the Live status poll (5 s) and the processing job read (3 s). A signal makes them read now, at most every 400 ms and 500 ms. If the stream is down, the screens behave as they did before.                                                                                                                                                                                                                            | Implemented |
+| E11 | A project page whose project is no longer open to the account sends the user back to the project list with the notice "You no longer have access to that project." instead of keeping a page the server refuses.                                                                                                                                                                                                                                          | Implemented |
+| E12 | The hub lives in the API process. One API instance is assumed, as for the lease sweep's single timer. More than one would need the signals to cross processes, for example with PostgreSQL `LISTEN` and `NOTIFY`, which the platform already has. That is not built.                                                                                                                                                                                      | Open        |
+
+## What sends what
+
+| Change                                                                       | Signal                                                                | Who hears it                                        |
+| ---------------------------------------------------------------------------- | --------------------------------------------------------------------- | --------------------------------------------------- |
+| A project is created                                                         | `projects`                                                            | The creator, on every device                        |
+| A member is added or given another role                                      | `members` and, to that account, `projects`                            | Every member of the project, and the account itself |
+| A meeting is scheduled, started or ended                                     | `meetings`                                                            | Every member of the project                         |
+| A participant joins, gives or withdraws consent                              | `attendance`                                                          | Owners and leaders                                  |
+| A recorder opens or seals a session, or changes state                        | `attendance` (a heartbeat that only moves the counters sends nothing) | Owners and leaders                                  |
+| Processing is requested, rerun, claimed, advanced, finished, failed or swept | `processing`                                                          | Every member of the project                         |
+
+Lease heartbeats from a worker and audio chunk uploads send nothing: no one can see them, and there are many.
+
+## The desktop
+
+The stream is started at launch, restarted after a sign-in or registration and stopped at sign-out and quit. A 401 ends the sign-in, as any rejected request does. Electron main also asks the Live status poller to read now when an `attendance` or `meetings` signal arrives, so the leader's panel updates at once.
+
+| Screen                         | Reads again on                                                     |
+| ------------------------------ | ------------------------------------------------------------------ |
+| Projects                       | `projects` and `members`                                           |
+| A project's meetings           | `meetings` for the project                                         |
+| Members                        | `members` for the project                                          |
+| Meeting room                   | `meetings` for the meeting                                         |
+| Workspace (role, name, access) | `members` and `projects` for the project                           |
+| Finalize                       | `meetings`, `attendance` and `processing` for the meeting          |
+| Results                        | `processing` for the meeting                                       |
+| Processing job, Live status    | `processing`, and `attendance` and `meetings`, then the timed read |
+
+A signal read is quiet. It shows no spinner and no error, keeps the list on screen if it fails, and a signal that arrives during a read causes one more read after it, not one per signal.
+
+## Security
+
+- The stream needs a valid session. Revoking the session, signing out or letting it expire ends the stream within 30 s, and a new stream with that token is refused with 401.
+- A client chooses nothing about its audience. The server reads the membership table when it sends, so a person who was just demoted stops hearing `attendance` for that project.
+- A signal holds only a topic and two IDs, which the client could already read. An outsider hears nothing about a project.
+- The token stays in main. The renderer cannot start, stop or read the stream. Main parses each frame, drops any topic it does not know and any ID that is not a UUID, and copies no other field.
+- Logs carry outcome classes and status codes only.
+
+## Not decided here
+
+- **Member removal.** The product has no way to remove a member or to leave a project ([ADR 014](014-project-authorization.md)). The workspace now handles the loss of access safely (E11), and `members` signals will carry a removal when one is built. Whether and how members are removed belongs to the maintainer.
+- **Several API instances** (E12).
+- **Consent and recording signals.** The consent redesign (ADR 037, FEAT-02 to FEAT-04) and the leader's Start Recording will add topics through the same mechanism.
+
+## Evidence
+
+[API hub tests](../../apps/api/tests/events-hub.test.ts), [stream tests over real HTTP](../../apps/api/tests/events.integration.ts), the realtime section of the [worker API tests](../../apps/api/tests/worker-api.integration.ts), [parser and validation tests](../../apps/desktop/tests/realtime-signal.test.ts), [client tests](../../apps/desktop/tests/realtime-client.test.ts), [IPC tests](../../apps/desktop/tests/realtime-ipc.test.ts), [poller tests](../../apps/desktop/tests/live-status-poller.test.ts), [screen tests](../../apps/desktop/tests/realtime-views.test.tsx) and [processing job tests](../../apps/desktop/tests/processing-realtime.test.tsx). [OpenAPI](../api/openapi.yaml) and the [contract notes](../api/CONTRACT_NOTES.md#realtime-events-fix-07) describe the route.

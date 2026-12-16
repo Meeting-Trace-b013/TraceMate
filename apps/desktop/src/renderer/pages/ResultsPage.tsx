@@ -42,6 +42,7 @@ import {
   type PartName,
 } from '../meetings/results-model';
 import { runProjectRequest } from '../projects/project-requests';
+import { useRealtime } from '../realtime/useRealtime';
 import {
   Button,
   EmptyState,
@@ -123,6 +124,16 @@ export function ResultsPage({
       latest.current += 1;
     };
   }, [read]);
+
+  // A rerun or a finished job changes what is shown (ADR 038). A reconnect is
+  // not a reason to reload a transcript the reader is part way through.
+  useRealtime(
+    ['processing'],
+    { projectId: meeting.projectId, meetingId: meeting.id },
+    (signal) => {
+      if (signal.kind === 'signal') void read();
+    },
+  );
 
   const manage = canManageMeetings(summary.role);
 

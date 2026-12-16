@@ -10,6 +10,7 @@ import { ScheduleMeetingDialog } from '../meetings/ScheduleMeetingDialog';
 import { ProjectListFeedback } from '../projects/ProjectListFeedback';
 import { runProjectRequest } from '../projects/project-requests';
 import { useProjectList } from '../projects/useProjectList';
+import { useRealtime } from '../realtime/useRealtime';
 import { Button, EmptyState, Icon, PageHeader, StatusIndicator } from '../ui';
 import '../meetings/meetings.css';
 
@@ -44,10 +45,12 @@ export function MeetingsPage({
       ),
     [controller, project.id],
   );
-  const { page, pending, failure, load, upsert } = useProjectList(
+  const { page, pending, failure, load, reload, upsert } = useProjectList(
     read,
     identify,
   );
+  // A meeting that is scheduled, started or ended shows at once (ADR 038).
+  useRealtime(['meetings'], { projectId: project.id }, reload);
   const [scheduling, setScheduling] = useState(false);
   const [openings, setOpenings] = useState(0);
   const [scheduled, setScheduled] = useState(false);
