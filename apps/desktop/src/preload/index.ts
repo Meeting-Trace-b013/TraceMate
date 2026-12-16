@@ -3,6 +3,7 @@ import {
   checkBackendChannel,
   createProjectChannel,
   getProjectChannel,
+  getProjectSummaryChannel,
   listProjectMembersChannel,
   addProjectMemberChannel,
   updateProjectMemberRoleChannel,
@@ -94,6 +95,8 @@ const bridge: DesktopBridge = {
   listProjects: (cursor) => ipcRenderer.invoke(listProjectsChannel, cursor),
   createProject: (input) => ipcRenderer.invoke(createProjectChannel, input),
   getProject: (projectId) => ipcRenderer.invoke(getProjectChannel, projectId),
+  getProjectSummary: (projectId) =>
+    ipcRenderer.invoke(getProjectSummaryChannel, projectId),
   listProjectMembers: (projectId, cursor) =>
     ipcRenderer.invoke(listProjectMembersChannel, projectId, cursor),
   addProjectMember: (projectId, input) =>

@@ -15,6 +15,7 @@ import type {
   DesktopResult,
   SessionSummary,
 } from '../src/bridge';
+import type { LiveStatusSnapshot } from '../src/live-status';
 import type { RecorderStatus } from '../src/recorder';
 import { App } from '../src/renderer/pages/App';
 import {
@@ -89,6 +90,8 @@ function server({
   attendance = [] as MeetingParticipant[],
 } = {}) {
   const state = {
+    /** The caller's role on the server. An owner may change it mid-test. */
+    role,
     meetings: new Map(meetings.map((item) => [item.id, item])),
     attendance: new Map(attendance.map((item) => [item.meetingId, item])),
     notice: {
@@ -96,6 +99,7 @@ function server({
       text: 'Synthetic recording notice.\nTraceMate records only your own microphone.',
     } as ConsentNotice,
     authorizationLost: new Set<(message: string) => void>(),
+    liveStatus: new Set<(snapshot: LiveStatusSnapshot) => void>(),
   };
   const find = (meetingId: string) => state.meetings.get(meetingId);
   const missing = () =>
@@ -109,7 +113,13 @@ function server({
       version: '0.1.0',
     })),
     listProjects: vi.fn(async () =>
-      ok({ items: [{ project: project(), role }], nextCursor: null }),
+      ok({
+        items: [{ project: project(), role: state.role }],
+        nextCursor: null,
+      }),
+    ),
+    getProjectSummary: vi.fn<AccountBridge['getProjectSummary']>(async () =>
+      ok({ project: project(), role: state.role }),
     ),
     listMeetings: vi.fn<AccountBridge['listMeetings']>(async () =>
       ok({ items: [...state.meetings.values()], nextCursor: null }),
@@ -245,7 +255,10 @@ function server({
     getInterruptedRecordings: vi.fn(async () => ok([])),
     watchLiveStatus: vi.fn(async () => ok(null)),
     unwatchLiveStatus: vi.fn(async () => ok(null)),
-    onLiveStatusChanged: () => () => undefined,
+    onLiveStatusChanged: (listener: (snapshot: LiveStatusSnapshot) => void) => {
+      state.liveStatus.add(listener);
+      return () => state.liveStatus.delete(listener);
+    },
   };
   return { fake, state };
 }
@@ -454,6 +467,72 @@ describe('meetings and the meeting room', () => {
       expect(
         buttons(main()).filter((item) => item.textContent === 'New meeting'),
       ).toHaveLength(managers.has(role) ? 2 : 0);
+    });
+  });
+
+  describe('Live status after a role change (FIX-06)', () => {
+    const sidebarRole = () =>
+      container.querySelector('.workspace-project-role')?.textContent;
+
+    it('hides Live status from a demoted leader on the next project page', async () => {
+      const { fake, state } = server({ role: 'leader' });
+      await start(fake);
+      expect(find('Live status for Weekly sync')).toBeDefined();
+      expect(sidebarRole()).toBe('Leader');
+
+      // The owner makes them a member. The project list read earlier still
+      // says leader.
+      state.role = 'member';
+      await openMeeting('Weekly sync');
+      expect(fake.getProjectSummary).toHaveBeenCalledWith(projectId);
+      expect(sidebarRole()).toBe('Member');
+      expect(find('Live status for Weekly sync')).toBeUndefined();
+      await click('Graduation project', breadcrumbs());
+      expect(find('Live status for Weekly sync')).toBeUndefined();
+      expect(find('Join Weekly sync')).toBeDefined();
+      expect(sidebarRole()).toBe('Member');
+    });
+
+    it('closes an open Live status view when the server refuses it', async () => {
+      const { fake, state } = server({ role: 'leader' });
+      await start(fake);
+      await click('Live status for Weekly sync');
+      expect(heading()).toBe('Live status');
+      expect(fake.watchLiveStatus).toHaveBeenCalledWith(live.id);
+      const focused = document.activeElement;
+
+      state.role = 'member';
+      await act(async () => {
+        for (const listener of state.liveStatus)
+          listener({
+            meetingId: live.id,
+            state: 'forbidden',
+            rows: [],
+            lastUpdatedAt: null,
+          });
+      });
+      expect(text()).toContain(
+        'Live status is not available for your role in this project.',
+      );
+      expect(sidebarRole()).toBe('Member');
+      // The view is gone, so main stops polling for it.
+      expect(fake.unwatchLiveStatus).toHaveBeenCalled();
+      expect(main().querySelector('table')).toBeNull();
+      // Reading the role again does not move focus or the page.
+      expect(document.activeElement).toBe(focused);
+      await click('Graduation project', breadcrumbs());
+      expect(find('Live status for Weekly sync')).toBeUndefined();
+    });
+
+    it('keeps Live status for a member promoted to leader', async () => {
+      const { fake, state } = server({ role: 'member' });
+      await start(fake);
+      expect(find('Live status for Weekly sync')).toBeUndefined();
+      state.role = 'leader';
+      await openMeeting('Weekly sync');
+      expect(sidebarRole()).toBe('Leader');
+      await click('Graduation project', breadcrumbs());
+      expect(find('Live status for Weekly sync')).toBeDefined();
     });
   });
 

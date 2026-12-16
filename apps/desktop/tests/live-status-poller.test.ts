@@ -316,6 +316,33 @@ describe('live status poller', () => {
     expect(last().rows).toHaveLength(1);
   });
 
+  it.each([
+    [401, 'signed_out'],
+    [403, 'forbidden'],
+    [404, 'not_found'],
+  ] as const)(
+    'drops every row when access ends with %s during the view (FIX-06)',
+    async (status, state) => {
+      // A leader demoted to member, removed from the project or signed out.
+      let revoked = false;
+      const server = pagedServer([person(1), person(2)]);
+      const { poller, last } = setup({
+        respond: (request) =>
+          revoked && request.path !== meetingPath
+            ? error(status)
+            : server(request),
+      });
+      poller.watch(meetingId);
+      await settle();
+      expect(last().rows).toHaveLength(2);
+      revoked = true;
+      await vi.advanceTimersByTimeAsync(5_000);
+      await settle();
+      expect(last()).toMatchObject({ state, rows: [] });
+      expect(poller.watching()).toBeNull();
+    },
+  );
+
   it('ends the sign-in and stops on 401', async () => {
     const { poller, requests, last, account } = setup({
       respond: () => error(401),

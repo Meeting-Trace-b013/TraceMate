@@ -673,6 +673,28 @@ export function createAccountService({
       );
     },
 
+    // The caller's current role, read again from the server (FIX-06). A role
+    // change then reaches the workspace without a new project list.
+    async getProjectSummary(projectId) {
+      const session = await activeSession();
+      if (!session) return fail('signed-out', signedOutMessage);
+      const [read, role] = await Promise.all([
+        projectRequest(
+          { method: 'GET', path: projectPath(projectId) },
+          (body): body is Project =>
+            isProject(body) && matchesId(body.id, projectId),
+          session,
+        ),
+        roleIn(projectId, session),
+      ]);
+      if (current !== session || isExpired(session)) {
+        return fail('signed-out', signedOutMessage);
+      }
+      if (!read.ok) return read;
+      if (!role.ok) return role;
+      return { ok: true, value: { project: read.value, role: role.value } };
+    },
+
     listProjectMembers: membersPage,
 
     addProjectMember(projectId, { email, roleKey, requestId }) {

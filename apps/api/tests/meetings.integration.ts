@@ -756,6 +756,56 @@ describe('meeting and consent HTTP API', () => {
     expect((await transition(path, owner.token, 'ended')).status).toBe(200);
   });
 
+  it('gives live status only to the current owner and leader after a role change (FIX-06)', async () => {
+    const owner = await account('owner');
+    const scope = await project(owner.token);
+    const leader = await leaderOf(scope, owner.token);
+    const member = await account('member');
+    const setRole = async (id: string, roleKey: string) =>
+      (
+        await request('PUT', `${scope}/members/${id}`, owner.token, {
+          roleKey,
+        })
+      ).status;
+    expect(await setRole(member.id, 'member')).toBe(201);
+    const path = meetingPath((await schedule(scope, leader.token)).body);
+    expect((await transition(path, leader.token, 'in_progress')).status).toBe(
+      200,
+    );
+    const joined = await attend(path, member.token);
+    expect(joined.status).toBe(201);
+    const everyone = (token: string) =>
+      request('GET', `${path}/participants`, token);
+
+    expect((await everyone(owner.token)).status).toBe(200);
+    expect((await everyone(leader.token)).status).toBe(200);
+    // A member asking directly, without the hidden screen.
+    expect(await everyone(member.token)).toMatchObject({
+      status: 403,
+      body: { code: 'forbidden' },
+    });
+    // A member still reads their own attendance and recording status.
+    expect(
+      await request<{ participant: MeetingParticipant | null }>(
+        'GET',
+        `${path}/participants/me`,
+        member.token,
+      ),
+    ).toMatchObject({
+      status: 200,
+      body: { participant: { id: joined.body.id } },
+    });
+
+    // The role is read on each request, so a demotion applies at once.
+    expect(await setRole(leader.id, 'member')).toBe(200);
+    expect(await everyone(leader.token)).toMatchObject({
+      status: 403,
+      body: { code: 'forbidden' },
+    });
+    expect(await setRole(member.id, 'leader')).toBe(200);
+    expect((await everyone(member.token)).status).toBe(200);
+  });
+
   it('preserves consent history and authoritative state across retries and restart', async () => {
     const owner = await account('owner');
     const scope = await project(owner.token);

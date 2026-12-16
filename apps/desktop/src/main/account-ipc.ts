@@ -1,6 +1,7 @@
 import {
   createProjectChannel,
   getProjectChannel,
+  getProjectSummaryChannel,
   listProjectMembersChannel,
   addProjectMemberChannel,
   updateProjectMemberRoleChannel,
@@ -253,6 +254,12 @@ export function createAccountHandlers(
     },
     [getProjectChannel]: async (projectId) =>
       isEntityId(projectId) ? service.getProject(projectId) : invalidInput(),
+    [getProjectSummaryChannel]: async (...args) => {
+      const [projectId] = args;
+      return args.length === 1 && isEntityId(projectId)
+        ? service.getProjectSummary(projectId)
+        : invalidInput();
+    },
     [listProjectMembersChannel]: async (projectId, cursor) =>
       isEntityId(projectId) && isCursor(cursor)
         ? service.listProjectMembers(projectId, cursor)

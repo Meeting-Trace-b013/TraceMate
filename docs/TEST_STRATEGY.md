@@ -3833,6 +3833,38 @@ Use a disposable stack and three accounts in one project: the owner (creator), a
 - The manual acceptance above on two physical laptops, with the next two-laptop run.
 - Hosted CI (TraceMate CI), when the Actions quota returns.
 
+## Live status for owners and leaders only (FIX-06)
+
+[ADR 029](decisions/029-leader-live-status.md#role-changes-fix-06) records the change. Status: **Implemented, not Verified on physical devices.**
+
+### Finding (December 2026 manual testing)
+
+The team reported that a member could see Live status. The API already refused `GET /meetings/{id}/participants` to members and reviewers, and the desktop hid the entry points from those roles. The desktop kept the role it read with the project list, so a leader demoted to member while working still saw the Live status buttons, the page and the "Leader" label until they returned to the project list. New desktop tests failed on the unchanged code and pass with the fix.
+
+### Automated checks
+
+| File                                                                           | Covers                                                                                                                                                                                                                                  |
+| ------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [meetings.integration.ts](../apps/api/tests/meetings.integration.ts)           | The participant list for the owner and leader (200), a member's direct request (403 `forbidden`), the member's own attendance (200), a demoted leader (403) and a promoted member (200).                                                |
+| [processing.integration.ts](../apps/api/tests/processing.integration.ts)       | A second member reading another member's recording session gets 403 `forbidden`.                                                                                                                                                        |
+| [meeting-room.test.tsx](../apps/desktop/tests/meeting-room.test.tsx)           | A demoted leader loses the Live status buttons and the "Leader" label on the next project page. An open view refused by the server shows the not-available message, stops polling and keeps focus. A promoted member gains Live status. |
+| [live-status-poller.test.ts](../apps/desktop/tests/live-status-poller.test.ts) | 401, 403 and 404 during the view stop polling and leave no rows. An ended meeting keeps its rows.                                                                                                                                       |
+| [account-service.test.ts](../apps/desktop/tests/account-service.test.ts)       | `getProjectSummary` reads the project and the current role on every call, and reports a lost project and a missing session.                                                                                                             |
+| [account-ipc.test.ts](../apps/desktop/tests/account-ipc.test.ts)               | The new channel takes exactly one project UUID, and the preload sends it on its own channel.                                                                                                                                            |
+
+### Manual acceptance
+
+Use a disposable stack and three accounts in one project: the owner, a leader and a member. Start a meeting as the leader and join it as the member.
+
+1. Sign in as the member. The meetings list and the meeting room show no **Live status** button, and the sidebar says Member. In PowerShell, send `GET /api/v1/meetings/<id>/participants` with the member's token and expect `HTTP 403` with `forbidden`. `GET /api/v1/meetings/<id>/participants/me` with the same token returns the member's own attendance.
+2. Sign in as the leader on a second laptop and open **Live status**. As the owner, change the leader's role to member. Within five seconds the leader's view says Live status is not available for the role, the table is gone and the sidebar says Member. Back on the meetings list, **Live status** is gone.
+3. As the owner, make the member a leader. On their laptop, open any project page: the sidebar says Leader and **Live status** appears for the live meeting.
+
+#### Deferred verification
+
+- The manual acceptance above on two physical laptops, with the next two-laptop run.
+- Hosted CI (TraceMate CI), when the Actions quota returns.
+
 ## Smart Mute platform verification
 
 Use the [ADR 002 coverage matrix](decisions/002-mute-observations.md#required-platform-coverage) as the per-combination tracker. Run Zoom Desktop, Microsoft Teams Desktop and Discord Desktop on Windows and macOS. Run Google Meet, Microsoft Teams Web, Zoom Web and Discord Web on Chrome and Edge on each OS. The four Google Meet cells are **Implemented** since [Task 2.15](#browser-extension-task-215). The other 18 combinations are **Planned**.
