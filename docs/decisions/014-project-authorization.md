@@ -79,11 +79,8 @@ FIX-05 (December 2026 manual testing) adds `meetings.start` for the leader only,
 | Capability       | OWNER | LEADER | REVIEWER | MEMBER |
 | ---------------- | ----- | ------ | -------- | ------ |
 | `meetings.start` | No    | Yes    | No       | No     |
-| Capability                                                                                                                                                                                                                                                                                                                             | OWNER | LEADER | REVIEWER | MEMBER |
-| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- | ------ | -------- | ------ |
-| `reviews.read`                                                                                                                                                                                                                                                                                                                         | Yes   | Yes    | Yes      | No     |
-| `reviews.write`                                                                                                                                                                                                                                                                                                                        | Yes   | Yes    | Yes      | No     |
-| The results read routes ([ADR 033](033-results-persistence.md) R1) add two capabilities for all four roles. `transcripts.read` reads a job's sealed transcript lines and `summaries.read` its sealed summary. They resolve the project through the processing job and meeting, and an outsider and an unknown job return the same 404. |
+
+The results read routes ([ADR 033](033-results-persistence.md) R1) add two capabilities for all four roles. `transcripts.read` reads a job's sealed transcript lines and `summaries.read` its sealed summary. They resolve the project through the processing job and meeting, and an outsider and an unknown job return the same 404.
 
 | Capability         | OWNER | LEADER | REVIEWER | MEMBER |
 | ------------------ | ----- | ------ | -------- | ------ |
