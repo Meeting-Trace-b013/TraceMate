@@ -1474,16 +1474,16 @@ describe.skipIf(!audioVolumeSupported)(
       // The grant is written directly: the consent route checks the policy
       // tables, which this older schema does not have yet.
       const recordedAt = new Date();
-      const [grant] = await db()
-        .insert(consentRecords)
-        .values({
-          participantId,
-          eventNumber: 1,
-          decision: 'granted',
-          noticeVersion,
-          recordedAt,
-        })
-        .returning();
+      // Raw SQL names only the columns of the older schema: the Drizzle
+      // table also lists `source`, which migration 0015 adds.
+      const [grant] = (
+        await db().execute<{ id: string }>(
+          sql`INSERT INTO consent_records
+              (participant_id, event_number, decision, notice_version, recorded_at)
+            VALUES (${participantId}, 1, 'granted', ${noticeVersion}, ${recordedAt.toISOString()})
+            RETURNING id`,
+        )
+      ).rows;
       await db()
         .update(participants)
         .set({ consentState: 'granted', consentEventNumber: 1 })
@@ -1517,16 +1517,16 @@ describe.skipIf(!audioVolumeSupported)(
         .update(meetings)
         .set({ startedAt })
         .where(eq(meetings.id, meeting.id));
-      const [grant] = await db()
-        .insert(consentRecords)
-        .values({
-          participantId,
-          eventNumber: 1,
-          decision: 'granted',
-          noticeVersion,
-          recordedAt: startedAt,
-        })
-        .returning();
+      // Raw SQL names only the columns of the older schema: the Drizzle
+      // table also lists `source`, which migration 0015 adds.
+      const [grant] = (
+        await db().execute<{ id: string }>(
+          sql`INSERT INTO consent_records
+              (participant_id, event_number, decision, notice_version, recorded_at)
+            VALUES (${participantId}, 1, 'granted', ${noticeVersion}, ${startedAt.toISOString()})
+            RETURNING id`,
+        )
+      ).rows;
       await db()
         .update(participants)
         .set({ consentState: 'granted', consentEventNumber: 1 })
