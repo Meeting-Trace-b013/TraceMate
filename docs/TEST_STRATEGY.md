@@ -4042,7 +4042,7 @@ Use a disposable stack and a Windows or macOS laptop.
 
 ### Finding and scope
 
-Manual testing showed that a withdrawal threw away audio the person had already agreed to give, and that it could not be undone. This step gives the account a consent that can be withdrawn and granted again, copies each change into the meeting record as the account, and judges every upload by the consent window of its session instead of by the consent that stands now. Migration 0015 adds `consent_records.source` and `recording_sessions.continues_session_id` and replaces the transcript rule of migration 0011 with "refuse a line whose session is quarantined" (approved in this PR).
+Manual testing showed that a withdrawal threw away audio the person had already agreed to give, and that it could not be undone. This step gives the account a consent that can be withdrawn and granted again, copies each change into the meeting record as the account, and judges every upload by the consent window of its session instead of by the consent that stands now. Migration 0015 adds `consent_records.source` and `recording_sessions.continues_session_id` and replaces the transcript rule of migration 0011 with "refuse a line whose session is quarantined" (approved by the maintainer on 2026-12-16).
 
 ### Automated checks
 
