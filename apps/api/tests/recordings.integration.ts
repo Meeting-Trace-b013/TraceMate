@@ -52,6 +52,7 @@ import {
 import { storageIdentityFile } from '../src/modules/recordings/storage.js';
 import { buildServer } from '../src/server.js';
 import { currentAgreements } from './agreements.js';
+import { audioVolumeSupported } from './platform.js';
 
 const exec = promisify(execFile);
 const databaseUrl = process.env.TEST_DATABASE_URL;
@@ -63,1013 +64,1042 @@ const digest = (bytes: Buffer) =>
   createHash('sha256').update(bytes).digest('hex');
 const noticeVersion = 'recording-v1';
 
-describe('recording and FLAC intake over HTTP and PostgreSQL', () => {
-  let app: ReturnType<typeof buildServer>;
-  let origin: string;
-  let databaseName: string;
-  let root: string;
-  let fixturesPath: string;
-  let flac: Buffer;
-  let alternateFlac: Buffer;
-  let stereo: Buffer;
-  let wrongRate: Buffer;
-  let tooLong: Buffer;
-  let maxDuration: Buffer;
-  let fractionalMilliseconds: Buffer;
+describe.skipIf(!audioVolumeSupported)(
+  'recording and FLAC intake over HTTP and PostgreSQL',
+  () => {
+    let app: ReturnType<typeof buildServer>;
+    let origin: string;
+    let databaseName: string;
+    let root: string;
+    let fixturesPath: string;
+    let flac: Buffer;
+    let alternateFlac: Buffer;
+    let stereo: Buffer;
+    let wrongRate: Buffer;
+    let tooLong: Buffer;
+    let maxDuration: Buffer;
+    let fractionalMilliseconds: Buffer;
 
-  async function fixture(
-    name: string,
-    duration: string,
-    rate = '16000',
-    channels = '1',
-    tone = '440',
-  ) {
-    const path = join(fixturesPath, name + '.flac');
-    await exec('ffmpeg', [
-      '-hide_banner',
-      '-loglevel',
-      'error',
-      '-f',
-      'lavfi',
-      '-i',
-      `sine=frequency=${tone}:sample_rate=${rate}:duration=${duration}`,
-      '-ac',
-      channels,
-      '-c:a',
-      'flac',
-      path,
-    ]);
-    return readFile(path);
-  }
-
-  function config(storage = root, overrides: NodeJS.ProcessEnv = {}) {
-    const url = new URL(databaseUrl!);
-    url.pathname = '/' + databaseName;
-    return readApiConfig({
-      DATABASE_URL: url.href,
-      JWT_SECRET: jwt,
-      API_LOG_LEVEL: 'silent',
-      API_AUDIO_STORAGE_DIRECTORY: storage,
-      ...overrides,
-    });
-  }
-
-  async function start(overrides: NodeJS.ProcessEnv = {}) {
-    app = buildServer(config(root, overrides));
-    origin = await app.listen({ host: '127.0.0.1', port: 0 });
-  }
-
-  const db = () => app.database!;
-
-  beforeAll(async () => {
-    await admin.connect();
-    fixturesPath = await mkdtemp(join(tmpdir(), 'tracemate-flac-fixtures-'));
-    [
-      flac,
-      alternateFlac,
-      stereo,
-      wrongRate,
-      tooLong,
-      maxDuration,
-      fractionalMilliseconds,
-    ] = await Promise.all([
-      fixture('voice-a', '0.100'),
-      fixture('voice-b', '0.100', '16000', '1', '540'),
-      fixture('stereo', '0.100', '16000', '2'),
-      fixture('rate', '0.100', '44100'),
-      fixture('too-long', '30.001'),
-      fixture('at-limit', '30'),
-      fixture('fractional', '0.0015'),
-    ]);
-  });
-
-  afterAll(async () => {
-    try {
-      await admin.end();
-    } finally {
-      if (fixturesPath)
-        await rm(fixturesPath, { recursive: true, force: true });
+    async function fixture(
+      name: string,
+      duration: string,
+      rate = '16000',
+      channels = '1',
+      tone = '440',
+    ) {
+      const path = join(fixturesPath, name + '.flac');
+      await exec('ffmpeg', [
+        '-hide_banner',
+        '-loglevel',
+        'error',
+        '-f',
+        'lavfi',
+        '-i',
+        `sine=frequency=${tone}:sample_rate=${rate}:duration=${duration}`,
+        '-ac',
+        channels,
+        '-c:a',
+        'flac',
+        path,
+      ]);
+      return readFile(path);
     }
-  });
 
-  beforeEach(async () => {
-    olderSchema = false;
-    databaseName = `tracemate_audio_${randomUUID().replaceAll('-', '')}`;
-    await admin.query(`CREATE DATABASE "${databaseName}"`);
-    root = await mkdtemp(join(tmpdir(), 'tracemate-audio-'));
-    await applyMigrations(config().database!);
-    await start();
-  });
-
-  afterEach(async () => {
-    try {
-      await app?.close();
-    } finally {
-      try {
-        await admin.query(`DROP DATABASE "${databaseName}" WITH (FORCE)`);
-      } finally {
-        await rm(root, { recursive: true, force: true });
-      }
-    }
-  });
-
-  async function request<T>(
-    method: string,
-    path: string,
-    token?: string,
-    body?: unknown,
-    headers: Record<string, string> = {},
-  ) {
-    const binary = Buffer.isBuffer(body);
-    const response = await fetch(origin + '/api/v1' + path, {
-      method,
-      signal: AbortSignal.timeout(10_000),
-      headers: {
-        ...(token ? { authorization: 'Bearer ' + token } : {}),
-        ...(binary
-          ? { 'content-type': 'application/octet-stream' }
-          : body === undefined
-            ? {}
-            : { 'content-type': 'application/json' }),
-        ...headers,
-      },
-      body: binary
-        ? new Uint8Array(body)
-        : body === undefined
-          ? undefined
-          : JSON.stringify(body),
-    });
-    return {
-      status: response.status,
-      headers: response.headers,
-      body: (await response.json()) as T,
-    };
-  }
-
-  function keyed(key = randomUUID()) {
-    return { 'idempotency-key': key };
-  }
-
-  // True while the database holds an older schema. Registration writes the
-  // policy tables of migration 0014, which an older schema does not have, so
-  // such a database gets its account row directly, as it had one before.
-  let olderSchema = false;
-
-  async function account() {
-    const input = {
-      email: randomUUID() + '@example.test',
-      password: 'Disposable recording password',
-      displayName: 'Test participant',
-      agreements: currentAgreements,
-    };
-    if (olderSchema) {
-      await db()
-        .insert(users)
-        .values({
-          email: input.email,
-          displayName: input.displayName,
-          passwordHash: await hash(input.password, 4),
-        });
-    } else {
-      expect(
-        (await request('POST', '/auth/accounts', undefined, input)).status,
-      ).toBe(201);
-    }
-    const login = await request<AuthSession>(
-      'POST',
-      '/auth/sessions',
-      undefined,
-      { email: input.email, password: input.password },
-    );
-    expect(login.status).toBe(201);
-    return {
-      token: login.body.accessToken,
-      userId: login.body.user.id,
-      email: input.email,
-    };
-  }
-
-  async function liveMeeting(token: string) {
-    const project = await request<{ id: string }>(
-      'POST',
-      '/projects',
-      token,
-      { name: 'Audio tests' },
-      keyed(),
-    );
-    const result = await request<Meeting>(
-      'POST',
-      `/projects/${project.body.id}/meetings`,
-      token,
-      { title: 'Audio intake', startsAt: '2026-03-02T12:00:00Z' },
-      keyed(),
-    );
-    expect(result.status).toBe(201);
-    // Only a leader starts a meeting (FIX-05).
-    const leader = await account();
-    expect(
-      (
-        await request(
-          'PUT',
-          `/projects/${project.body.id}/members/${leader.userId}`,
-          token,
-          { roleKey: 'leader' },
-        )
-      ).status,
-    ).toBe(201);
-    expect(
-      (
-        await request('PATCH', '/meetings/' + result.body.id, leader.token, {
-          status: 'in_progress',
-        })
-      ).status,
-    ).toBe(200);
-    return { projectId: project.body.id, id: result.body.id };
-  }
-
-  async function attend(meetingId: string, token: string) {
-    const response = await request<MeetingParticipant>(
-      'PUT',
-      `/meetings/${meetingId}/participants/me`,
-      token,
-      { conferenceApp: 'teams' },
-    );
-    expect(response.status).toBe(201);
-    return response.body.id;
-  }
-
-  const decide = (
-    participantId: string,
-    token: string,
-    decision: string,
-    key = randomUUID(),
-  ) =>
-    request<ConsentRecord>(
-      'POST',
-      `/participants/${participantId}/consents`,
-      token,
-      { decision, noticeVersion },
-      keyed(key),
-    );
-
-  function recordingInput(
-    consentId: string,
-    startedAt: string,
-  ): RecordingSessionCreate {
-    return {
-      consentId,
-      startedAt,
-      clockUncertaintyMs: 0,
-      mediaType: 'audio/flac',
-      channelCount: 1,
-      sampleRateHz: 16000,
-      muteMode: 'default',
-    };
-  }
-
-  const openSession = (
-    participantId: string,
-    token: string | undefined,
-    input: RecordingSessionCreate,
-    key = randomUUID(),
-  ) =>
-    request<RecordingSession>(
-      'POST',
-      `/participants/${participantId}/recording-sessions`,
-      token,
-      input,
-      keyed(key),
-    );
-
-  async function setReady() {
-    const owner = await account();
-    const meeting = await liveMeeting(owner.token);
-    const participantId = await attend(meeting.id, owner.token);
-    const grant = await decide(participantId, owner.token, 'granted');
-    expect(grant.status).toBe(201);
-
-    // Move capture timing away from the wall clock so immediate uploads remain deterministic.
-    // Seed the earlier grant directly in this disposable database without mutating history.
-    const startedAt = new Date(Date.now() - 120_000);
-    await db()
-      .update(meetings)
-      .set({ startedAt })
-      .where(eq(meetings.id, meeting.id));
-    const [backdated] = await db()
-      .insert(consentRecords)
-      .values({
-        participantId,
-        eventNumber: 2,
-        decision: 'granted',
-        noticeVersion,
-        recordedAt: startedAt,
-      })
-      .returning();
-    await db()
-      .update(participants)
-      .set({ consentEventNumber: 2 })
-      .where(eq(participants.id, participantId));
-    const input = recordingInput(backdated!.id, startedAt.toISOString());
-    const key = randomUUID();
-    const opened = await openSession(participantId, owner.token, input, key);
-    expect(opened.status).toBe(201);
-    return { owner, meeting, participantId, input, key, session: opened.body };
-  }
-
-  function upload(
-    sessionId: string,
-    sequence: number,
-    token: string | undefined,
-    bytes = flac,
-    overrides: Record<string, string> = {},
-  ) {
-    return request<AudioChunkMetadata>(
-      'PUT',
-      `/recording-sessions/${sessionId}/chunks/${sequence}`,
-      token,
-      bytes,
-      {
-        'x-chunk-start-ms': '0',
-        'x-chunk-duration-ms': '100',
-        'x-chunk-sha256': digest(bytes),
+    function config(storage = root, overrides: NodeJS.ProcessEnv = {}) {
+      const url = new URL(databaseUrl!);
+      url.pathname = '/' + databaseName;
+      return readApiConfig({
+        DATABASE_URL: url.href,
+        JWT_SECRET: jwt,
+        API_LOG_LEVEL: 'silent',
+        API_AUDIO_STORAGE_DIRECTORY: storage,
         ...overrides,
-      },
-    );
-  }
-
-  async function namespace() {
-    const entries = (await readdir(root, { withFileTypes: true })).filter(
-      (entry) => entry.isDirectory(),
-    );
-    expect(entries).toHaveLength(1);
-    return join(root, entries[0]!.name);
-  }
-
-  it('opens an owned session once and stores immutable concurrent receipts for independent tracks', async () => {
-    const ready = await setReady();
-    const { owner, session, meeting, participantId, input, key } = ready;
-    const retry = await openSession(
-      participantId.toUpperCase(),
-      owner.token,
-      { ...input, consentId: input.consentId.toUpperCase() },
-      key,
-    );
-    expect(retry).toMatchObject({ status: 201, body: session });
-    expect(
-      (
-        await openSession(
-          participantId,
-          owner.token,
-          { ...input, muteMode: 'strict' },
-          key,
-        )
-      ).status,
-    ).toBe(409);
-    expect((await openSession(participantId, owner.token, input)).status).toBe(
-      409,
-    );
-
-    const responses = await Promise.all(
-      Array.from({ length: 3 }, () => upload(session.id, 0, owner.token)),
-    );
-    expect(responses.map(({ status }) => status).sort()).toEqual([
-      200, 200, 201,
-    ]);
-    for (const result of responses) {
-      expect(result.body).toEqual(responses[0]!.body);
-      expect(result.headers.get('cache-control')).toBe('no-store');
+      });
     }
-    expect(responses[0]!.body).toMatchObject({
-      sessionId: session.id,
-      sequence: 0,
-      byteLength: flac.length,
-      sha256: digest(flac),
-    });
-    expect(
-      (await upload(session.id.toUpperCase(), 0, owner.token)).status,
-    ).toBe(200);
-    expect(
-      (await upload(session.id, 0, owner.token, alternateFlac)).status,
-    ).toBe(409);
-    expect(
-      (
-        await upload(session.id, 0, owner.token, flac, {
-          'x-chunk-start-ms': '1',
-        })
-      ).status,
-    ).toBe(409);
-    const [row] = await db().select().from(audioChunks);
-    expect(
-      await readFile(join(await namespace(), row!.storageKey + '.flac')),
-    ).toEqual(flac);
 
-    const member = await account();
-    const added = await request(
-      'POST',
-      `/projects/${meeting.projectId}/members`,
-      owner.token,
-      { email: member.email, roleKey: 'member' },
-      keyed(),
-    );
-    expect(added.status).toBe(201);
-    const theirParticipant = await attend(meeting.id, member.token);
-    const theirGrant = await decide(theirParticipant, member.token, 'granted');
-    expect(theirGrant.status).toBe(201);
-    // The database validates capture timing on its own clock. The runner and
-    // a Docker-hosted PostgreSQL can disagree even during an immediate replay.
-    const theirInput = recordingInput(
-      theirGrant.body.id,
-      theirGrant.body.recordedAt,
-    );
-    const other = await openSession(theirParticipant, member.token, theirInput);
-    expect(other.status).toBe(201);
-    expect(other.body.id).not.toBe(session.id);
-    expect(
-      (
-        await upload(other.body.id, 0, member.token, fractionalMilliseconds, {
-          'x-chunk-duration-ms': '2',
-        })
-      ).status,
-    ).toBe(201);
-    expect((await upload(session.id, 0, member.token)).status).toBe(404);
-    expect((await upload(other.body.id, 0, owner.token)).status).toBe(404);
-    expect(
-      (await openSession(theirParticipant, owner.token, theirInput)).status,
-    ).toBe(404);
-    expect(await db().select().from(audioChunks)).toHaveLength(2);
-  });
+    async function start(overrides: NodeJS.ProcessEnv = {}) {
+      app = buildServer(config(root, overrides));
+      origin = await app.listen({ host: '127.0.0.1', port: 0 });
+    }
 
-  it('tells owners and leaders when a recording session is opened (FIX-07)', async () => {
-    const ready = await setReady();
-    const controller = new AbortController();
-    const stream = await fetch(origin + '/api/v1/events', {
-      headers: { authorization: 'Bearer ' + ready.owner.token },
-      signal: controller.signal,
+    const db = () => app.database!;
+
+    beforeAll(async () => {
+      await admin.connect();
+      fixturesPath = await mkdtemp(join(tmpdir(), 'tracemate-flac-fixtures-'));
+      [
+        flac,
+        alternateFlac,
+        stereo,
+        wrongRate,
+        tooLong,
+        maxDuration,
+        fractionalMilliseconds,
+      ] = await Promise.all([
+        fixture('voice-a', '0.100'),
+        fixture('voice-b', '0.100', '16000', '1', '540'),
+        fixture('stereo', '0.100', '16000', '2'),
+        fixture('rate', '0.100', '44100'),
+        fixture('too-long', '30.001'),
+        fixture('at-limit', '30'),
+        fixture('fractional', '0.0015'),
+      ]);
     });
-    expect(stream.status).toBe(200);
-    let text = '';
-    const reading = (async () => {
-      const reader = stream.body!.getReader();
-      const decoder = new TextDecoder();
+
+    afterAll(async () => {
       try {
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          text += decoder.decode(value, { stream: true });
-        }
-      } catch {
-        // Aborted below.
+        await admin.end();
+      } finally {
+        if (fixturesPath)
+          await rm(fixturesPath, { recursive: true, force: true });
       }
-    })();
-    try {
-      const deadline = Date.now() + 5_000;
-      while (!text.includes('event: ready') && Date.now() < deadline)
-        await new Promise((resolve) => setTimeout(resolve, 20));
-      expect(text).toContain('event: ready');
-      // The same key replays the open session. The answer is still a success,
-      // and every successful open is announced to the people who may see it.
+    });
+
+    beforeEach(async () => {
+      olderSchema = false;
+      databaseName = `tracemate_audio_${randomUUID().replaceAll('-', '')}`;
+      await admin.query(`CREATE DATABASE "${databaseName}"`);
+      root = await mkdtemp(join(tmpdir(), 'tracemate-audio-'));
+      await applyMigrations(config().database!);
+      await start();
+    });
+
+    afterEach(async () => {
+      try {
+        await app?.close();
+      } finally {
+        try {
+          await admin.query(`DROP DATABASE "${databaseName}" WITH (FORCE)`);
+        } finally {
+          await rm(root, { recursive: true, force: true });
+        }
+      }
+    });
+
+    async function request<T>(
+      method: string,
+      path: string,
+      token?: string,
+      body?: unknown,
+      headers: Record<string, string> = {},
+    ) {
+      const binary = Buffer.isBuffer(body);
+      const response = await fetch(origin + '/api/v1' + path, {
+        method,
+        signal: AbortSignal.timeout(10_000),
+        headers: {
+          ...(token ? { authorization: 'Bearer ' + token } : {}),
+          ...(binary
+            ? { 'content-type': 'application/octet-stream' }
+            : body === undefined
+              ? {}
+              : { 'content-type': 'application/json' }),
+          ...headers,
+        },
+        body: binary
+          ? new Uint8Array(body)
+          : body === undefined
+            ? undefined
+            : JSON.stringify(body),
+      });
+      return {
+        status: response.status,
+        headers: response.headers,
+        body: (await response.json()) as T,
+      };
+    }
+
+    function keyed(key = randomUUID()) {
+      return { 'idempotency-key': key };
+    }
+
+    // True while the database holds an older schema. Registration writes the
+    // policy tables of migration 0014, which an older schema does not have, so
+    // such a database gets its account row directly, as it had one before.
+    let olderSchema = false;
+
+    async function account() {
+      const input = {
+        email: randomUUID() + '@example.test',
+        password: 'Disposable recording password',
+        displayName: 'Test participant',
+        agreements: currentAgreements,
+      };
+      if (olderSchema) {
+        await db()
+          .insert(users)
+          .values({
+            email: input.email,
+            displayName: input.displayName,
+            passwordHash: await hash(input.password, 4),
+          });
+      } else {
+        expect(
+          (await request('POST', '/auth/accounts', undefined, input)).status,
+        ).toBe(201);
+      }
+      const login = await request<AuthSession>(
+        'POST',
+        '/auth/sessions',
+        undefined,
+        { email: input.email, password: input.password },
+      );
+      expect(login.status).toBe(201);
+      return {
+        token: login.body.accessToken,
+        userId: login.body.user.id,
+        email: input.email,
+      };
+    }
+
+    async function liveMeeting(token: string) {
+      const project = await request<{ id: string }>(
+        'POST',
+        '/projects',
+        token,
+        { name: 'Audio tests' },
+        keyed(),
+      );
+      const result = await request<Meeting>(
+        'POST',
+        `/projects/${project.body.id}/meetings`,
+        token,
+        { title: 'Audio intake', startsAt: '2026-03-02T12:00:00Z' },
+        keyed(),
+      );
+      expect(result.status).toBe(201);
+      // Only a leader starts a meeting (FIX-05).
+      const leader = await account();
       expect(
         (
-          await openSession(
-            ready.participantId,
-            ready.owner.token,
-            ready.input,
-            ready.key,
+          await request(
+            'PUT',
+            `/projects/${project.body.id}/members/${leader.userId}`,
+            token,
+            { roleKey: 'leader' },
           )
         ).status,
       ).toBe(201);
-      while (!text.includes('"topic":"attendance"') && Date.now() < deadline)
-        await new Promise((resolve) => setTimeout(resolve, 20));
-      expect(text).toContain('"topic":"attendance"');
-      expect(text).toContain(`"meetingId":"${ready.meeting.id}"`);
-    } finally {
-      controller.abort();
-      await reading;
+      expect(
+        (
+          await request('PATCH', '/meetings/' + result.body.id, leader.token, {
+            status: 'in_progress',
+          })
+        ).status,
+      ).toBe(200);
+      return { projectId: project.body.id, id: result.body.id };
     }
-  });
 
-  it('keeps an open session usable after the same notice is accepted again', async () => {
-    const { owner, participantId, input, key, session } = await setReady();
-    expect((await upload(session.id, 0, owner.token)).status).toBe(201);
+    async function attend(meetingId: string, token: string) {
+      const response = await request<MeetingParticipant>(
+        'PUT',
+        `/meetings/${meetingId}/participants/me`,
+        token,
+        { conferenceApp: 'teams' },
+      );
+      expect(response.status).toBe(201);
+      return response.body.id;
+    }
 
-    const again = await decide(participantId, owner.token, 'granted');
-    expect(again.status).toBe(201);
-    expect.soft(again.body.id).toBe(input.consentId);
+    const decide = (
+      participantId: string,
+      token: string,
+      decision: string,
+      key = randomUUID(),
+    ) =>
+      request<ConsentRecord>(
+        'POST',
+        `/participants/${participantId}/consents`,
+        token,
+        { decision, noticeVersion },
+        keyed(key),
+      );
 
-    expect(
-      await openSession(participantId, owner.token, input, key),
-    ).toMatchObject({ status: 201, body: session });
-    const next = await upload(session.id, 1, owner.token, alternateFlac, {
-      'x-chunk-start-ms': '100',
-    });
-    expect(next.status).toBe(201);
-    expect(await db().select().from(audioChunks)).toHaveLength(2);
-  });
+    function recordingInput(
+      consentId: string,
+      startedAt: string,
+    ): RecordingSessionCreate {
+      return {
+        consentId,
+        startedAt,
+        clockUncertaintyMs: 0,
+        mediaType: 'audio/flac',
+        channelCount: 1,
+        sampleRateHz: 16000,
+        muteMode: 'default',
+      };
+    }
 
-  it.each([
-    {
-      layout: 'contiguous',
-      lengths: [16000, 16000, 12345],
-      offsets: [0, 1000, 2000],
-    },
-    {
-      layout: 'interrupted',
-      lengths: [1601, 16000, 12345],
-      offsets: [0, 1990, 2990],
-    },
-  ])(
-    'accepts $layout chunks from the desktop FLAC encoder',
-    async ({ lengths, offsets }) => {
-      const { owner, session } = await setReady();
-      // An interruption seals the short chunk and advances the next offset,
-      // while sequence and the sample-derived duration still follow ADR 018.
-      let startSample = 0;
-      for (const [sequence, length] of lengths.entries()) {
-        const samples = new Int16Array(length);
-        for (let index = 0; index < length; index += 1) {
-          const time = (startSample + index) / 16000;
-          samples[index] = Math.round(
-            8000 * Math.sin(2 * Math.PI * 220 * time) +
-              2000 * Math.sin(2 * Math.PI * 1330 * time),
-          );
-        }
-        const bytes = Buffer.from(
-          encodeFlac(samples, {
-            sampleRate: 16000,
-            md5: (pcm) => createHash('md5').update(pcm).digest(),
-          }),
-        );
-        const startOffsetMs = offsets[sequence]!;
-        const durationMs = Math.ceil(length / 16);
-        const receipt = await upload(session.id, sequence, owner.token, bytes, {
-          'x-chunk-start-ms': String(startOffsetMs),
-          'x-chunk-duration-ms': String(durationMs),
-        });
-        expect(receipt.status).toBe(201);
-        expect(receipt.body).toMatchObject({
-          sessionId: session.id,
-          sequence,
-          startOffsetMs,
-          durationMs,
-          byteLength: bytes.length,
-          sha256: digest(bytes),
-        });
-        const [row] = await db()
-          .select()
-          .from(audioChunks)
-          .where(eq(audioChunks.sequence, sequence));
-        expect(
-          await readFile(join(await namespace(), row!.storageKey + '.flac')),
-        ).toEqual(bytes);
-        startSample += length;
-      }
-      expect(await db().select().from(audioChunks)).toHaveLength(3);
-    },
-  );
+    const openSession = (
+      participantId: string,
+      token: string | undefined,
+      input: RecordingSessionCreate,
+      key = randomUUID(),
+    ) =>
+      request<RecordingSession>(
+        'POST',
+        `/participants/${participantId}/recording-sessions`,
+        token,
+        input,
+        keyed(key),
+      );
 
-  it('checks byte limit, decoded duration, PCM format, CRC and checksum independently', async () => {
-    const { owner, session } = await setReady();
-    const corrupted = Buffer.from(flac);
-    corrupted[corrupted.length - 1] = corrupted[corrupted.length - 1]! ^ 1;
-    const incorrectMd5 = Buffer.from(flac);
-    incorrectMd5[26] = incorrectMd5[26]! ^ 1;
-    const invalid = [
-      wrongRate,
-      stereo,
-      corrupted,
-      incorrectMd5,
-      flac.subarray(0, -8),
-      Buffer.concat([flac, Buffer.from('not a FLAC frame')]),
-      Buffer.from('not a FLAC stream'),
-    ];
-    for (const bytes of invalid) {
-      expect((await upload(session.id, 0, owner.token, bytes)).status).toBe(
-        422,
+    async function setReady() {
+      const owner = await account();
+      const meeting = await liveMeeting(owner.token);
+      const participantId = await attend(meeting.id, owner.token);
+      const grant = await decide(participantId, owner.token, 'granted');
+      expect(grant.status).toBe(201);
+
+      // Move capture timing away from the wall clock so immediate uploads remain deterministic.
+      // Seed the earlier grant directly in this disposable database without mutating history.
+      const startedAt = new Date(Date.now() - 120_000);
+      await db()
+        .update(meetings)
+        .set({ startedAt })
+        .where(eq(meetings.id, meeting.id));
+      const [backdated] = await db()
+        .insert(consentRecords)
+        .values({
+          participantId,
+          eventNumber: 2,
+          decision: 'granted',
+          noticeVersion,
+          recordedAt: startedAt,
+        })
+        .returning();
+      await db()
+        .update(participants)
+        .set({ consentEventNumber: 2 })
+        .where(eq(participants.id, participantId));
+      const input = recordingInput(backdated!.id, startedAt.toISOString());
+      const key = randomUUID();
+      const opened = await openSession(participantId, owner.token, input, key);
+      expect(opened.status).toBe(201);
+      return {
+        owner,
+        meeting,
+        participantId,
+        input,
+        key,
+        session: opened.body,
+      };
+    }
+
+    function upload(
+      sessionId: string,
+      sequence: number,
+      token: string | undefined,
+      bytes = flac,
+      overrides: Record<string, string> = {},
+    ) {
+      return request<AudioChunkMetadata>(
+        'PUT',
+        `/recording-sessions/${sessionId}/chunks/${sequence}`,
+        token,
+        bytes,
+        {
+          'x-chunk-start-ms': '0',
+          'x-chunk-duration-ms': '100',
+          'x-chunk-sha256': digest(bytes),
+          ...overrides,
+        },
       );
     }
-    expect(
-      (
-        await upload(session.id, 0, owner.token, flac, {
-          'x-chunk-sha256': '0'.repeat(64),
-        })
-      ).status,
-    ).toBe(422);
-    expect(
-      (
-        await upload(session.id, 0, owner.token, flac, {
-          'x-chunk-duration-ms': '99',
-        })
-      ).status,
-    ).toBe(422);
-    expect(tooLong.length).toBeLessThan(2 * 1024 * 1024);
-    expect(
-      (
-        await upload(session.id, 0, owner.token, tooLong, {
-          'x-chunk-duration-ms': '30001',
-        })
-      ).status,
-    ).toBe(422);
-    const unknownLength = Buffer.from(tooLong);
-    unknownLength[21] = unknownLength[21]! & 0xf0;
-    unknownLength.fill(0, 22, 26);
-    expect(
-      (
-        await upload(session.id, 0, owner.token, unknownLength, {
-          'x-chunk-duration-ms': '30000',
-        })
-      ).status,
-    ).toBe(422);
-    expect(
-      (
-        await upload(
-          session.id,
-          0,
-          owner.token,
-          Buffer.alloc(2 * 1024 * 1024 + 1),
-        )
-      ).status,
-    ).toBe(413);
-    expect(
-      (
-        await upload(session.id, 0, owner.token, flac, {
-          'content-type': 'audio/flac',
-        })
-      ).status,
-    ).toBe(415);
-    expect(await db().select().from(audioChunks)).toHaveLength(0);
-    expect(
-      (
-        await upload(session.id, 0, owner.token, maxDuration, {
-          'x-chunk-duration-ms': '30000',
-        })
-      ).status,
-    ).toBe(201);
-  });
 
-  it('requires authenticated ownership and current consent without exposing other projects', async () => {
-    const { owner, meeting, participantId, session, input } = await setReady();
-    const outsider = await account();
-    expect((await openSession(participantId, undefined, input)).status).toBe(
-      401,
+    async function namespace() {
+      const entries = (await readdir(root, { withFileTypes: true })).filter(
+        (entry) => entry.isDirectory(),
+      );
+      expect(entries).toHaveLength(1);
+      return join(root, entries[0]!.name);
+    }
+
+    it('opens an owned session once and stores immutable concurrent receipts for independent tracks', async () => {
+      const ready = await setReady();
+      const { owner, session, meeting, participantId, input, key } = ready;
+      const retry = await openSession(
+        participantId.toUpperCase(),
+        owner.token,
+        { ...input, consentId: input.consentId.toUpperCase() },
+        key,
+      );
+      expect(retry).toMatchObject({ status: 201, body: session });
+      expect(
+        (
+          await openSession(
+            participantId,
+            owner.token,
+            { ...input, muteMode: 'strict' },
+            key,
+          )
+        ).status,
+      ).toBe(409);
+      expect(
+        (await openSession(participantId, owner.token, input)).status,
+      ).toBe(409);
+
+      const responses = await Promise.all(
+        Array.from({ length: 3 }, () => upload(session.id, 0, owner.token)),
+      );
+      expect(responses.map(({ status }) => status).sort()).toEqual([
+        200, 200, 201,
+      ]);
+      for (const result of responses) {
+        expect(result.body).toEqual(responses[0]!.body);
+        expect(result.headers.get('cache-control')).toBe('no-store');
+      }
+      expect(responses[0]!.body).toMatchObject({
+        sessionId: session.id,
+        sequence: 0,
+        byteLength: flac.length,
+        sha256: digest(flac),
+      });
+      expect(
+        (await upload(session.id.toUpperCase(), 0, owner.token)).status,
+      ).toBe(200);
+      expect(
+        (await upload(session.id, 0, owner.token, alternateFlac)).status,
+      ).toBe(409);
+      expect(
+        (
+          await upload(session.id, 0, owner.token, flac, {
+            'x-chunk-start-ms': '1',
+          })
+        ).status,
+      ).toBe(409);
+      const [row] = await db().select().from(audioChunks);
+      expect(
+        await readFile(join(await namespace(), row!.storageKey + '.flac')),
+      ).toEqual(flac);
+
+      const member = await account();
+      const added = await request(
+        'POST',
+        `/projects/${meeting.projectId}/members`,
+        owner.token,
+        { email: member.email, roleKey: 'member' },
+        keyed(),
+      );
+      expect(added.status).toBe(201);
+      const theirParticipant = await attend(meeting.id, member.token);
+      const theirGrant = await decide(
+        theirParticipant,
+        member.token,
+        'granted',
+      );
+      expect(theirGrant.status).toBe(201);
+      // The database validates capture timing on its own clock. The runner and
+      // a Docker-hosted PostgreSQL can disagree even during an immediate replay.
+      const theirInput = recordingInput(
+        theirGrant.body.id,
+        theirGrant.body.recordedAt,
+      );
+      const other = await openSession(
+        theirParticipant,
+        member.token,
+        theirInput,
+      );
+      expect(other.status).toBe(201);
+      expect(other.body.id).not.toBe(session.id);
+      expect(
+        (
+          await upload(other.body.id, 0, member.token, fractionalMilliseconds, {
+            'x-chunk-duration-ms': '2',
+          })
+        ).status,
+      ).toBe(201);
+      expect((await upload(session.id, 0, member.token)).status).toBe(404);
+      expect((await upload(other.body.id, 0, owner.token)).status).toBe(404);
+      expect(
+        (await openSession(theirParticipant, owner.token, theirInput)).status,
+      ).toBe(404);
+      expect(await db().select().from(audioChunks)).toHaveLength(2);
+    });
+
+    it('tells owners and leaders when a recording session is opened (FIX-07)', async () => {
+      const ready = await setReady();
+      const controller = new AbortController();
+      const stream = await fetch(origin + '/api/v1/events', {
+        headers: { authorization: 'Bearer ' + ready.owner.token },
+        signal: controller.signal,
+      });
+      expect(stream.status).toBe(200);
+      let text = '';
+      const reading = (async () => {
+        const reader = stream.body!.getReader();
+        const decoder = new TextDecoder();
+        try {
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            text += decoder.decode(value, { stream: true });
+          }
+        } catch {
+          // Aborted below.
+        }
+      })();
+      try {
+        const deadline = Date.now() + 5_000;
+        while (!text.includes('event: ready') && Date.now() < deadline)
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(text).toContain('event: ready');
+        // The same key replays the open session. The answer is still a success,
+        // and every successful open is announced to the people who may see it.
+        expect(
+          (
+            await openSession(
+              ready.participantId,
+              ready.owner.token,
+              ready.input,
+              ready.key,
+            )
+          ).status,
+        ).toBe(201);
+        while (!text.includes('"topic":"attendance"') && Date.now() < deadline)
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(text).toContain('"topic":"attendance"');
+        expect(text).toContain(`"meetingId":"${ready.meeting.id}"`);
+      } finally {
+        controller.abort();
+        await reading;
+      }
+    });
+
+    it('keeps an open session usable after the same notice is accepted again', async () => {
+      const { owner, participantId, input, key, session } = await setReady();
+      expect((await upload(session.id, 0, owner.token)).status).toBe(201);
+
+      const again = await decide(participantId, owner.token, 'granted');
+      expect(again.status).toBe(201);
+      expect.soft(again.body.id).toBe(input.consentId);
+
+      expect(
+        await openSession(participantId, owner.token, input, key),
+      ).toMatchObject({ status: 201, body: session });
+      const next = await upload(session.id, 1, owner.token, alternateFlac, {
+        'x-chunk-start-ms': '100',
+      });
+      expect(next.status).toBe(201);
+      expect(await db().select().from(audioChunks)).toHaveLength(2);
+    });
+
+    it.each([
+      {
+        layout: 'contiguous',
+        lengths: [16000, 16000, 12345],
+        offsets: [0, 1000, 2000],
+      },
+      {
+        layout: 'interrupted',
+        lengths: [1601, 16000, 12345],
+        offsets: [0, 1990, 2990],
+      },
+    ])(
+      'accepts $layout chunks from the desktop FLAC encoder',
+      async ({ lengths, offsets }) => {
+        const { owner, session } = await setReady();
+        // An interruption seals the short chunk and advances the next offset,
+        // while sequence and the sample-derived duration still follow ADR 018.
+        let startSample = 0;
+        for (const [sequence, length] of lengths.entries()) {
+          const samples = new Int16Array(length);
+          for (let index = 0; index < length; index += 1) {
+            const time = (startSample + index) / 16000;
+            samples[index] = Math.round(
+              8000 * Math.sin(2 * Math.PI * 220 * time) +
+                2000 * Math.sin(2 * Math.PI * 1330 * time),
+            );
+          }
+          const bytes = Buffer.from(
+            encodeFlac(samples, {
+              sampleRate: 16000,
+              md5: (pcm) => createHash('md5').update(pcm).digest(),
+            }),
+          );
+          const startOffsetMs = offsets[sequence]!;
+          const durationMs = Math.ceil(length / 16);
+          const receipt = await upload(
+            session.id,
+            sequence,
+            owner.token,
+            bytes,
+            {
+              'x-chunk-start-ms': String(startOffsetMs),
+              'x-chunk-duration-ms': String(durationMs),
+            },
+          );
+          expect(receipt.status).toBe(201);
+          expect(receipt.body).toMatchObject({
+            sessionId: session.id,
+            sequence,
+            startOffsetMs,
+            durationMs,
+            byteLength: bytes.length,
+            sha256: digest(bytes),
+          });
+          const [row] = await db()
+            .select()
+            .from(audioChunks)
+            .where(eq(audioChunks.sequence, sequence));
+          expect(
+            await readFile(join(await namespace(), row!.storageKey + '.flac')),
+          ).toEqual(bytes);
+          startSample += length;
+        }
+        expect(await db().select().from(audioChunks)).toHaveLength(3);
+      },
     );
-    expect(
-      (await openSession(participantId, outsider.token, input)).status,
-    ).toBe(404);
-    expect((await upload(session.id, 0, undefined)).status).toBe(401);
-    expect((await upload(session.id, 0, 'invalid')).status).toBe(401);
-    expect((await upload(session.id, 0, outsider.token)).status).toBe(404);
-    const otherMeeting = await liveMeeting(outsider.token);
-    const otherParticipant = await attend(otherMeeting.id, outsider.token);
-    expect(
-      (await openSession(otherParticipant, outsider.token, input)).status,
-    ).toBe(403);
-    await decide(otherParticipant, outsider.token, 'declined');
-    expect(
-      (await openSession(otherParticipant, outsider.token, input)).status,
-    ).toBe(403);
-    await decide(participantId, owner.token, 'declined');
-    expect((await upload(session.id, 0, owner.token)).status).toBe(403);
-    expect((await openSession(participantId, owner.token, input)).status).toBe(
-      403,
-    );
-    const grantAgain = await decide(participantId, owner.token, 'granted');
-    expect(grantAgain.status).toBe(201);
-    expect((await upload(session.id, 0, owner.token)).status).toBe(403);
-    expect(
-      (await request('GET', `/meetings/${meeting.id}`, outsider.token)).status,
-    ).toBe(404);
-  });
 
-  it('serializes withdrawal with uploads, quarantines committed audio, and blocks all retries after restart', async () => {
-    const { owner, participantId, session, input, key } = await setReady();
-    const first = await upload(session.id, 0, owner.token);
-    expect(first.status).toBe(201);
-    const [withdrawal, competing] = await Promise.all([
-      decide(participantId, owner.token, 'withdrawn'),
-      upload(session.id, 1, owner.token),
-    ]);
-    expect(withdrawal.status).toBe(201);
-    expect([201, 403]).toContain(competing.status);
-    expect(await db().select().from(recordingSessions)).toMatchObject([
-      { status: 'quarantined' },
-    ]);
-    expect(await db().select().from(audioChunks)).toHaveLength(
-      competing.status === 201 ? 2 : 1,
-    );
-    const retained = await readdir(await namespace());
-    expect(retained).toHaveLength(competing.status === 201 ? 2 : 1);
-    await app.close();
-    await start();
-    expect(await readdir(await namespace())).toEqual(retained);
-    expect((await upload(session.id, 0, owner.token)).status).toBe(403);
-    expect((await upload(session.id, 2, owner.token)).status).toBe(403);
-    expect(
-      (await openSession(participantId, owner.token, input, key)).status,
-    ).toBe(403);
-    expect(
-      (
-        await request(
-          'GET',
-          `/recording-sessions/${session.id}/chunks/0`,
-          owner.token,
-        )
-      ).status,
-    ).toBe(404);
-  });
+    it('checks byte limit, decoded duration, PCM format, CRC and checksum independently', async () => {
+      const { owner, session } = await setReady();
+      const corrupted = Buffer.from(flac);
+      corrupted[corrupted.length - 1] = corrupted[corrupted.length - 1]! ^ 1;
+      const incorrectMd5 = Buffer.from(flac);
+      incorrectMd5[26] = incorrectMd5[26]! ^ 1;
+      const invalid = [
+        wrongRate,
+        stereo,
+        corrupted,
+        incorrectMd5,
+        flac.subarray(0, -8),
+        Buffer.concat([flac, Buffer.from('not a FLAC frame')]),
+        Buffer.from('not a FLAC stream'),
+      ];
+      for (const bytes of invalid) {
+        expect((await upload(session.id, 0, owner.token, bytes)).status).toBe(
+          422,
+        );
+      }
+      expect(
+        (
+          await upload(session.id, 0, owner.token, flac, {
+            'x-chunk-sha256': '0'.repeat(64),
+          })
+        ).status,
+      ).toBe(422);
+      expect(
+        (
+          await upload(session.id, 0, owner.token, flac, {
+            'x-chunk-duration-ms': '99',
+          })
+        ).status,
+      ).toBe(422);
+      expect(tooLong.length).toBeLessThan(2 * 1024 * 1024);
+      expect(
+        (
+          await upload(session.id, 0, owner.token, tooLong, {
+            'x-chunk-duration-ms': '30001',
+          })
+        ).status,
+      ).toBe(422);
+      const unknownLength = Buffer.from(tooLong);
+      unknownLength[21] = unknownLength[21]! & 0xf0;
+      unknownLength.fill(0, 22, 26);
+      expect(
+        (
+          await upload(session.id, 0, owner.token, unknownLength, {
+            'x-chunk-duration-ms': '30000',
+          })
+        ).status,
+      ).toBe(422);
+      expect(
+        (
+          await upload(
+            session.id,
+            0,
+            owner.token,
+            Buffer.alloc(2 * 1024 * 1024 + 1),
+          )
+        ).status,
+      ).toBe(413);
+      expect(
+        (
+          await upload(session.id, 0, owner.token, flac, {
+            'content-type': 'audio/flac',
+          })
+        ).status,
+      ).toBe(415);
+      expect(await db().select().from(audioChunks)).toHaveLength(0);
+      expect(
+        (
+          await upload(session.id, 0, owner.token, maxDuration, {
+            'x-chunk-duration-ms': '30000',
+          })
+        ).status,
+      ).toBe(201);
+    });
 
-  it('checks the server cutoff and reported meeting and consent bounds', async () => {
-    const { owner, meeting, input, session } = await setReady();
-    const tooFar = { 'x-chunk-start-ms': '9007199254740800' };
-    expect(
-      (await upload(session.id, 0, owner.token, flac, tooFar)).status,
-    ).toBe(422);
-    const old = new Date(Date.now() - 48 * 60 * 60 * 1000);
-    const [grant] = await db()
-      .insert(consentRecords)
-      .values({
-        participantId: session.participantId,
-        eventNumber: 3,
-        decision: 'granted',
-        noticeVersion,
-        recordedAt: old,
-      })
-      .returning();
-    await db()
-      .update(participants)
-      .set({ consentEventNumber: 3 })
-      .where(eq(participants.id, session.participantId));
-    await db()
-      .update(meetings)
-      .set({ startedAt: old })
-      .where(eq(meetings.id, meeting.id));
-    await db()
-      .update(recordingSessions)
-      .set({ startedAt: old, consentId: grant!.id })
-      .where(eq(recordingSessions.id, session.id));
-    const end = Date.now() - 24 * 60 * 60 * 1_000 + 2_000;
-    await db()
-      .update(meetings)
-      .set({ status: 'ended', endedAt: new Date(end) })
-      .where(eq(meetings.id, meeting.id));
-    expect((await upload(session.id, 0, owner.token)).status).toBe(201);
-    const lastOffset = end - old.getTime() - 100;
-    expect(
-      (
-        await upload(session.id, 1, owner.token, flac, {
-          'x-chunk-start-ms': String(lastOffset),
+    it('requires authenticated ownership and current consent without exposing other projects', async () => {
+      const { owner, meeting, participantId, session, input } =
+        await setReady();
+      const outsider = await account();
+      expect((await openSession(participantId, undefined, input)).status).toBe(
+        401,
+      );
+      expect(
+        (await openSession(participantId, outsider.token, input)).status,
+      ).toBe(404);
+      expect((await upload(session.id, 0, undefined)).status).toBe(401);
+      expect((await upload(session.id, 0, 'invalid')).status).toBe(401);
+      expect((await upload(session.id, 0, outsider.token)).status).toBe(404);
+      const otherMeeting = await liveMeeting(outsider.token);
+      const otherParticipant = await attend(otherMeeting.id, outsider.token);
+      expect(
+        (await openSession(otherParticipant, outsider.token, input)).status,
+      ).toBe(403);
+      await decide(otherParticipant, outsider.token, 'declined');
+      expect(
+        (await openSession(otherParticipant, outsider.token, input)).status,
+      ).toBe(403);
+      await decide(participantId, owner.token, 'declined');
+      expect((await upload(session.id, 0, owner.token)).status).toBe(403);
+      expect(
+        (await openSession(participantId, owner.token, input)).status,
+      ).toBe(403);
+      const grantAgain = await decide(participantId, owner.token, 'granted');
+      expect(grantAgain.status).toBe(201);
+      expect((await upload(session.id, 0, owner.token)).status).toBe(403);
+      expect(
+        (await request('GET', `/meetings/${meeting.id}`, outsider.token))
+          .status,
+      ).toBe(404);
+    });
+
+    it('serializes withdrawal with uploads, quarantines committed audio, and blocks all retries after restart', async () => {
+      const { owner, participantId, session, input, key } = await setReady();
+      const first = await upload(session.id, 0, owner.token);
+      expect(first.status).toBe(201);
+      const [withdrawal, competing] = await Promise.all([
+        decide(participantId, owner.token, 'withdrawn'),
+        upload(session.id, 1, owner.token),
+      ]);
+      expect(withdrawal.status).toBe(201);
+      expect([201, 403]).toContain(competing.status);
+      expect(await db().select().from(recordingSessions)).toMatchObject([
+        { status: 'quarantined' },
+      ]);
+      expect(await db().select().from(audioChunks)).toHaveLength(
+        competing.status === 201 ? 2 : 1,
+      );
+      const retained = await readdir(await namespace());
+      expect(retained).toHaveLength(competing.status === 201 ? 2 : 1);
+      await app.close();
+      await start();
+      expect(await readdir(await namespace())).toEqual(retained);
+      expect((await upload(session.id, 0, owner.token)).status).toBe(403);
+      expect((await upload(session.id, 2, owner.token)).status).toBe(403);
+      expect(
+        (await openSession(participantId, owner.token, input, key)).status,
+      ).toBe(403);
+      expect(
+        (
+          await request(
+            'GET',
+            `/recording-sessions/${session.id}/chunks/0`,
+            owner.token,
+          )
+        ).status,
+      ).toBe(404);
+    });
+
+    it('checks the server cutoff and reported meeting and consent bounds', async () => {
+      const { owner, meeting, input, session } = await setReady();
+      const tooFar = { 'x-chunk-start-ms': '9007199254740800' };
+      expect(
+        (await upload(session.id, 0, owner.token, flac, tooFar)).status,
+      ).toBe(422);
+      const old = new Date(Date.now() - 48 * 60 * 60 * 1000);
+      const [grant] = await db()
+        .insert(consentRecords)
+        .values({
+          participantId: session.participantId,
+          eventNumber: 3,
+          decision: 'granted',
+          noticeVersion,
+          recordedAt: old,
         })
-      ).status,
-    ).toBe(201);
-    expect(
-      (
-        await upload(session.id, 2, owner.token, flac, {
-          'x-chunk-start-ms': String(lastOffset + 1),
-        })
-      ).status,
-    ).toBe(422);
-    expect(
-      (
-        await openSession(session.participantId, owner.token, {
-          ...input,
-          consentId: grant!.id,
-        })
-      ).status,
-    ).toBe(409);
-    await db()
-      .update(meetings)
-      .set({ endedAt: new Date(end - 5_000) })
-      .where(eq(meetings.id, meeting.id));
-    expect((await upload(session.id, 0, owner.token)).status).toBe(409);
-    expect((await upload(session.id, 2, owner.token)).status).toBe(409);
-  });
+        .returning();
+      await db()
+        .update(participants)
+        .set({ consentEventNumber: 3 })
+        .where(eq(participants.id, session.participantId));
+      await db()
+        .update(meetings)
+        .set({ startedAt: old })
+        .where(eq(meetings.id, meeting.id));
+      await db()
+        .update(recordingSessions)
+        .set({ startedAt: old, consentId: grant!.id })
+        .where(eq(recordingSessions.id, session.id));
+      const end = Date.now() - 24 * 60 * 60 * 1_000 + 2_000;
+      await db()
+        .update(meetings)
+        .set({ status: 'ended', endedAt: new Date(end) })
+        .where(eq(meetings.id, meeting.id));
+      expect((await upload(session.id, 0, owner.token)).status).toBe(201);
+      const lastOffset = end - old.getTime() - 100;
+      expect(
+        (
+          await upload(session.id, 1, owner.token, flac, {
+            'x-chunk-start-ms': String(lastOffset),
+          })
+        ).status,
+      ).toBe(201);
+      expect(
+        (
+          await upload(session.id, 2, owner.token, flac, {
+            'x-chunk-start-ms': String(lastOffset + 1),
+          })
+        ).status,
+      ).toBe(422);
+      expect(
+        (
+          await openSession(session.participantId, owner.token, {
+            ...input,
+            consentId: grant!.id,
+          })
+        ).status,
+      ).toBe(409);
+      await db()
+        .update(meetings)
+        .set({ endedAt: new Date(end - 5_000) })
+        .where(eq(meetings.id, meeting.id));
+      expect((await upload(session.id, 0, owner.token)).status).toBe(409);
+      expect((await upload(session.id, 2, owner.token)).status).toBe(409);
+    });
 
-  it('detects missing and corrupted committed files without issuing a successful receipt', async () => {
-    const { owner, session } = await setReady();
-    const original = await upload(session.id, 0, owner.token);
-    const [receipt] = await db().select().from(audioChunks);
-    const file = join(await namespace(), receipt!.storageKey + '.flac');
-    await writeFile(file, Buffer.alloc(flac.length));
-    expect((await upload(session.id, 0, owner.token)).status).toBe(503);
-    await rm(file);
-    await app.close();
-    await start();
-    expect((await upload(session.id, 0, owner.token)).status).toBe(503);
-    expect(await db().select().from(audioChunks)).toHaveLength(1);
-    await writeFile(file, flac, { mode: 0o600 });
-    const recovered = await upload(session.id, 0, owner.token);
-    expect(recovered).toMatchObject({ status: 200, body: original.body });
-  });
+    it('detects missing and corrupted committed files without issuing a successful receipt', async () => {
+      const { owner, session } = await setReady();
+      const original = await upload(session.id, 0, owner.token);
+      const [receipt] = await db().select().from(audioChunks);
+      const file = join(await namespace(), receipt!.storageKey + '.flac');
+      await writeFile(file, Buffer.alloc(flac.length));
+      expect((await upload(session.id, 0, owner.token)).status).toBe(503);
+      await rm(file);
+      await app.close();
+      await start();
+      expect((await upload(session.id, 0, owner.token)).status).toBe(503);
+      expect(await db().select().from(audioChunks)).toHaveLength(1);
+      await writeFile(file, flac, { mode: 0o600 });
+      const recovered = await upload(session.id, 0, owner.token);
+      expect(recovered).toMatchObject({ status: 200, body: original.body });
+    });
 
-  it('fails on storage errors and permits a later safe retry', async () => {
-    const { owner, session } = await setReady();
-    const path = await namespace();
-    await rename(path, path + '-offline');
-    expect((await upload(session.id, 0, owner.token)).status).toBe(503);
-    expect(await db().select().from(audioChunks)).toHaveLength(0);
-    await rename(path + '-offline', path);
-    expect((await upload(session.id, 0, owner.token)).status).toBe(201);
-  });
+    it('fails on storage errors and permits a later safe retry', async () => {
+      const { owner, session } = await setReady();
+      const path = await namespace();
+      await rename(path, path + '-offline');
+      expect((await upload(session.id, 0, owner.token)).status).toBe(503);
+      expect(await db().select().from(audioChunks)).toHaveLength(0);
+      await rename(path + '-offline', path);
+      expect((await upload(session.id, 0, owner.token)).status).toBe(201);
+    });
 
-  it('reconciles files left before a failed receipt commit and preserves committed audio after restart', async () => {
-    const { owner, session } = await setReady();
-    const first = await upload(session.id, 0, owner.token);
-    expect(first.status).toBe(201);
-    await db().execute(sql`
+    it('reconciles files left before a failed receipt commit and preserves committed audio after restart', async () => {
+      const { owner, session } = await setReady();
+      const first = await upload(session.id, 0, owner.token);
+      expect(first.status).toBe(201);
+      await db().execute(sql`
       CREATE FUNCTION test_fail_receipt() RETURNS trigger LANGUAGE plpgsql AS $$
       BEGIN RAISE EXCEPTION 'test commit failure'; END; $$;
       CREATE CONSTRAINT TRIGGER test_fail_receipt AFTER INSERT ON audio_chunks
       DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.sequence > 0)
       EXECUTE FUNCTION test_fail_receipt();
     `);
-    expect((await upload(session.id, 1, owner.token)).status).toBe(503);
-    expect(await db().select().from(audioChunks)).toHaveLength(1);
-    const path = await namespace();
-    expect(await readdir(path)).toHaveLength(2);
-    await writeFile(
-      join(path, randomUUID() + '.tmp'),
-      Buffer.from('interrupted write'),
-      { mode: 0o600 },
-    );
-    await db().execute(sql`DROP TRIGGER test_fail_receipt ON audio_chunks`);
-    await app.close();
-    await start();
-    expect(await readdir(path)).toHaveLength(1);
-    expect(await upload(session.id, 0, owner.token)).toMatchObject({
-      status: 200,
-      body: first.body,
-    });
-    expect((await upload(session.id, 1, owner.token)).status).toBe(201);
-  });
-
-  it('keeps reconciliation behind an active upload even after the owner connection is lost', async () => {
-    const { owner, session } = await setReady();
-    const path = await namespace();
-    const blocker = new Client({
-      connectionString: config().database!.connectionString,
-    });
-    const restarting = buildServer(config());
-    await blocker.connect();
-    try {
-      await blocker.query('BEGIN');
-      await blocker.query('LOCK TABLE audio_chunks IN SHARE MODE');
-      const pendingUpload = upload(session.id, 0, owner.token);
-      await vi.waitFor(async () => {
-        const result = await admin.query(
-          `SELECT 1 FROM pg_stat_activity WHERE datname = $1 AND wait_event_type = 'Lock'
-            AND query LIKE 'insert into "audio_chunks" %'`,
-          [databaseName],
-        );
-        expect(result.rowCount).toBe(1);
-      });
-      expect(await readdir(path)).toHaveLength(1);
-      const ownerLock = await admin.query<{ pid: number }>(
-        `SELECT pid FROM pg_locks WHERE locktype = 'advisory' AND granted AND objsubid = 2
-          AND database = (SELECT oid FROM pg_database WHERE datname = $1)`,
-        [databaseName],
+      expect((await upload(session.id, 1, owner.token)).status).toBe(503);
+      expect(await db().select().from(audioChunks)).toHaveLength(1);
+      const path = await namespace();
+      expect(await readdir(path)).toHaveLength(2);
+      await writeFile(
+        join(path, randomUUID() + '.tmp'),
+        Buffer.from('interrupted write'),
+        { mode: 0o600 },
       );
-      await admin.query('SELECT pg_terminate_backend($1)', [
-        ownerLock.rows[0]!.pid,
-      ]);
-      const pendingRestart = restarting.ready();
-      await vi.waitFor(async () => {
-        const result = await admin.query(
-          "SELECT 1 FROM pg_stat_activity WHERE datname = $1 AND wait_event = 'advisory'",
-          [databaseName],
-        );
-        expect(result.rowCount).toBe(1);
-      });
-      await blocker.query('COMMIT');
-      expect((await pendingUpload).status).toBe(503);
-      await pendingRestart;
-      expect(await readdir(path)).toHaveLength(0);
-      expect((await upload(session.id, 0, owner.token)).status).toBe(503);
-    } finally {
-      await blocker.end();
-      await restarting.close();
-    }
-    await app.close();
-    await start();
-    expect((await upload(session.id, 0, owner.token)).status).toBe(201);
-  });
-
-  it('accepts a retry after an interrupted request without creating an incomplete receipt', async () => {
-    const { owner, session } = await setReady();
-    await new Promise<void>((resolve, reject) => {
-      const upload = httpRequest(
-        origin + `/api/v1/recording-sessions/${session.id}/chunks/0`,
-        {
-          method: 'PUT',
-          headers: {
-            authorization: 'Bearer ' + owner.token,
-            'content-type': 'application/octet-stream',
-            'content-length': flac.length,
-            'x-chunk-start-ms': 0,
-            'x-chunk-duration-ms': 100,
-            'x-chunk-sha256': digest(flac),
-          },
-        },
-      );
-      upload.on('error', (error: NodeJS.ErrnoException) => {
-        if (error.code === 'ECONNRESET') resolve();
-        else reject(error);
-      });
-      upload.write(flac.subarray(0, 128), () => upload.destroy());
-    });
-    expect(await db().select().from(audioChunks)).toHaveLength(0);
-    expect((await upload(session.id, 0, owner.token)).status).toBe(201);
-  });
-
-  it('binds a durable marker and rejects different, missing and inconsistent volume identities', async () => {
-    const { owner, session } = await setReady();
-    const first = await upload(session.id, 0, owner.token);
-    expect(first.status).toBe(201);
-    const [identity] = await db().select().from(audioStorageIdentity);
-    expect(identity?.volumeId).toMatch(/^[0-9a-f-]{36}$/);
-    const marker = join(root, storageIdentityFile);
-    const stored = await readFile(marker, 'utf8');
-    expect(stored).toBe(identity!.namespace + ' ' + identity!.volumeId + '\n');
-    await rm(marker);
-    expect((await upload(session.id, 0, owner.token)).status).toBe(503);
-    await writeFile(marker, stored, { mode: 0o600 });
-    await app.close();
-
-    const other = await mkdtemp(join(tmpdir(), 'tracemate-wrong-volume-'));
-    try {
-      for (const [storage, contents] of [
-        [other, undefined],
-        [root, undefined],
-        [root, identity!.namespace + ' ' + randomUUID() + '\n'],
-        [root, 'incomplete'],
-      ] as const) {
-        if (storage === root) {
-          await rm(marker, { force: true });
-          if (contents) await writeFile(marker, contents, { mode: 0o600 });
-        }
-        const invalid = buildServer(config(storage));
-        try {
-          await expect(
-            invalid.listen({ host: '127.0.0.1', port: 0 }),
-          ).rejects.toThrow(/storage identity/i);
-        } finally {
-          await invalid.close();
-        }
-      }
-      expect(await readdir(other)).toEqual([]);
-      await writeFile(marker, stored, { mode: 0o600 });
+      await db().execute(sql`DROP TRIGGER test_fail_receipt ON audio_chunks`);
+      await app.close();
       await start();
+      expect(await readdir(path)).toHaveLength(1);
       expect(await upload(session.id, 0, owner.token)).toMatchObject({
         status: 200,
         body: first.body,
       });
-      expect(await db().select().from(audioStorageIdentity)).toEqual([
-        identity,
-      ]);
-    } finally {
-      await rm(other, { recursive: true, force: true });
-    }
-  });
+      expect((await upload(session.id, 1, owner.token)).status).toBe(201);
+    });
 
-  it('allows only one storage owner during concurrent first initialization', async () => {
-    await db().update(audioStorageIdentity).set({ volumeId: null });
-    await app.close();
-    await rm(join(root, storageIdentityFile));
-    const starters = [buildServer(config()), buildServer(config())];
-    try {
-      const results = await Promise.allSettled(
-        starters.map((candidate) =>
-          candidate.listen({ host: '127.0.0.1', port: 0 }),
-        ),
-      );
-      expect(results.map(({ status }) => status).sort()).toEqual([
-        'fulfilled',
-        'rejected',
-      ]);
-      const rejected = results.find((result) => result.status === 'rejected');
-      expect(rejected?.reason).toMatchObject({
-        message: 'Another API instance owns the audio volume.',
+    it('keeps reconciliation behind an active upload even after the owner connection is lost', async () => {
+      const { owner, session } = await setReady();
+      const path = await namespace();
+      const blocker = new Client({
+        connectionString: config().database!.connectionString,
       });
-      const winner =
-        starters[results.findIndex((result) => result.status === 'fulfilled')]!;
-      const [identity] = await winner
-        .database!.select()
-        .from(audioStorageIdentity);
-      expect(await readFile(join(root, storageIdentityFile), 'utf8')).toBe(
+      const restarting = buildServer(config());
+      await blocker.connect();
+      try {
+        await blocker.query('BEGIN');
+        await blocker.query('LOCK TABLE audio_chunks IN SHARE MODE');
+        const pendingUpload = upload(session.id, 0, owner.token);
+        await vi.waitFor(async () => {
+          const result = await admin.query(
+            `SELECT 1 FROM pg_stat_activity WHERE datname = $1 AND wait_event_type = 'Lock'
+            AND query LIKE 'insert into "audio_chunks" %'`,
+            [databaseName],
+          );
+          expect(result.rowCount).toBe(1);
+        });
+        expect(await readdir(path)).toHaveLength(1);
+        const ownerLock = await admin.query<{ pid: number }>(
+          `SELECT pid FROM pg_locks WHERE locktype = 'advisory' AND granted AND objsubid = 2
+          AND database = (SELECT oid FROM pg_database WHERE datname = $1)`,
+          [databaseName],
+        );
+        await admin.query('SELECT pg_terminate_backend($1)', [
+          ownerLock.rows[0]!.pid,
+        ]);
+        const pendingRestart = restarting.ready();
+        await vi.waitFor(async () => {
+          const result = await admin.query(
+            "SELECT 1 FROM pg_stat_activity WHERE datname = $1 AND wait_event = 'advisory'",
+            [databaseName],
+          );
+          expect(result.rowCount).toBe(1);
+        });
+        await blocker.query('COMMIT');
+        expect((await pendingUpload).status).toBe(503);
+        await pendingRestart;
+        expect(await readdir(path)).toHaveLength(0);
+        expect((await upload(session.id, 0, owner.token)).status).toBe(503);
+      } finally {
+        await blocker.end();
+        await restarting.close();
+      }
+      await app.close();
+      await start();
+      expect((await upload(session.id, 0, owner.token)).status).toBe(201);
+    });
+
+    it('accepts a retry after an interrupted request without creating an incomplete receipt', async () => {
+      const { owner, session } = await setReady();
+      await new Promise<void>((resolve, reject) => {
+        const upload = httpRequest(
+          origin + `/api/v1/recording-sessions/${session.id}/chunks/0`,
+          {
+            method: 'PUT',
+            headers: {
+              authorization: 'Bearer ' + owner.token,
+              'content-type': 'application/octet-stream',
+              'content-length': flac.length,
+              'x-chunk-start-ms': 0,
+              'x-chunk-duration-ms': 100,
+              'x-chunk-sha256': digest(flac),
+            },
+          },
+        );
+        upload.on('error', (error: NodeJS.ErrnoException) => {
+          if (error.code === 'ECONNRESET') resolve();
+          else reject(error);
+        });
+        upload.write(flac.subarray(0, 128), () => upload.destroy());
+      });
+      expect(await db().select().from(audioChunks)).toHaveLength(0);
+      expect((await upload(session.id, 0, owner.token)).status).toBe(201);
+    });
+
+    it('binds a durable marker and rejects different, missing and inconsistent volume identities', async () => {
+      const { owner, session } = await setReady();
+      const first = await upload(session.id, 0, owner.token);
+      expect(first.status).toBe(201);
+      const [identity] = await db().select().from(audioStorageIdentity);
+      expect(identity?.volumeId).toMatch(/^[0-9a-f-]{36}$/);
+      const marker = join(root, storageIdentityFile);
+      const stored = await readFile(marker, 'utf8');
+      expect(stored).toBe(
         identity!.namespace + ' ' + identity!.volumeId + '\n',
       );
-    } finally {
-      await Promise.all(starters.map((candidate) => candidate.close()));
-    }
-    await start();
-  });
+      await rm(marker);
+      expect((await upload(session.id, 0, owner.token)).status).toBe(503);
+      await writeFile(marker, stored, { mode: 0o600 });
+      await app.close();
 
-  it('forces synchronous commit of withdrawal and quarantine with asynchronous database defaults', async () => {
-    const { owner, session, participantId } = await setReady();
-    expect((await upload(session.id, 0, owner.token)).status).toBe(201);
-    const url = new URL(config().database!.connectionString);
-    url.searchParams.set('options', '-c synchronous_commit=off');
-    await app.close();
-    await start({ DATABASE_URL: url.href });
-    await db().execute(sql`
+      const other = await mkdtemp(join(tmpdir(), 'tracemate-wrong-volume-'));
+      try {
+        for (const [storage, contents] of [
+          [other, undefined],
+          [root, undefined],
+          [root, identity!.namespace + ' ' + randomUUID() + '\n'],
+          [root, 'incomplete'],
+        ] as const) {
+          if (storage === root) {
+            await rm(marker, { force: true });
+            if (contents) await writeFile(marker, contents, { mode: 0o600 });
+          }
+          const invalid = buildServer(config(storage));
+          try {
+            await expect(
+              invalid.listen({ host: '127.0.0.1', port: 0 }),
+            ).rejects.toThrow(/storage identity/i);
+          } finally {
+            await invalid.close();
+          }
+        }
+        expect(await readdir(other)).toEqual([]);
+        await writeFile(marker, stored, { mode: 0o600 });
+        await start();
+        expect(await upload(session.id, 0, owner.token)).toMatchObject({
+          status: 200,
+          body: first.body,
+        });
+        expect(await db().select().from(audioStorageIdentity)).toEqual([
+          identity,
+        ]);
+      } finally {
+        await rm(other, { recursive: true, force: true });
+      }
+    });
+
+    it('allows only one storage owner during concurrent first initialization', async () => {
+      await db().update(audioStorageIdentity).set({ volumeId: null });
+      await app.close();
+      await rm(join(root, storageIdentityFile));
+      const starters = [buildServer(config()), buildServer(config())];
+      try {
+        const results = await Promise.allSettled(
+          starters.map((candidate) =>
+            candidate.listen({ host: '127.0.0.1', port: 0 }),
+          ),
+        );
+        expect(results.map(({ status }) => status).sort()).toEqual([
+          'fulfilled',
+          'rejected',
+        ]);
+        const rejected = results.find((result) => result.status === 'rejected');
+        expect(rejected?.reason).toMatchObject({
+          message: 'Another API instance owns the audio volume.',
+        });
+        const winner =
+          starters[
+            results.findIndex((result) => result.status === 'fulfilled')
+          ]!;
+        const [identity] = await winner
+          .database!.select()
+          .from(audioStorageIdentity);
+        expect(await readFile(join(root, storageIdentityFile), 'utf8')).toBe(
+          identity!.namespace + ' ' + identity!.volumeId + '\n',
+        );
+      } finally {
+        await Promise.all(starters.map((candidate) => candidate.close()));
+      }
+      await start();
+    });
+
+    it('forces synchronous commit of withdrawal and quarantine with asynchronous database defaults', async () => {
+      const { owner, session, participantId } = await setReady();
+      expect((await upload(session.id, 0, owner.token)).status).toBe(201);
+      const url = new URL(config().database!.connectionString);
+      url.searchParams.set('options', '-c synchronous_commit=off');
+      await app.close();
+      await start({ DATABASE_URL: url.href });
+      await db().execute(sql`
       CREATE TABLE withdrawal_commit_observations (source text, setting text);
       CREATE FUNCTION observe_withdrawal_commit() RETURNS trigger LANGUAGE plpgsql AS $$
       BEGIN
@@ -1082,288 +1112,292 @@ describe('recording and FLAC intake over HTTP and PostgreSQL', () => {
       CREATE TRIGGER observe_quarantine AFTER UPDATE ON recording_sessions
       FOR EACH ROW WHEN (NEW.status = 'quarantined') EXECUTE FUNCTION observe_withdrawal_commit();
     `);
-    const baseline = await db().execute<{ synchronous_commit: string }>(
-      sql`SHOW synchronous_commit`,
-    );
-    expect(baseline.rows[0]?.synchronous_commit).toBe('off');
-    const key = randomUUID();
-    const first = await decide(participantId, owner.token, 'withdrawn', key);
-    expect(first.status).toBe(201);
-    expect(
-      await decide(participantId, owner.token, 'withdrawn', key),
-    ).toMatchObject({ status: 201, body: first.body });
-    expect(
-      (
-        await db().execute(
-          sql`SELECT * FROM withdrawal_commit_observations ORDER BY source`,
-        )
-      ).rows,
-    ).toEqual([
-      { source: 'consent_records', setting: 'on' },
-      { source: 'recording_sessions', setting: 'on' },
-    ]);
-    await app.close();
-    await start({ DATABASE_URL: url.href });
-    expect(await db().select().from(recordingSessions)).toMatchObject([
-      { status: 'quarantined' },
-    ]);
-    expect((await upload(session.id, 0, owner.token)).status).toBe(403);
-  });
-
-  it('runs a controlled decoder wrapper without parent credentials or configuration', async () => {
-    const { owner, session } = await setReady();
-    const { stdout } = await exec('which', ['ffmpeg']);
-    const shim = await mkdtemp(join(tmpdir(), 'tracemate-ffmpeg-shim-'));
-    const marker = join(shim, 'ran');
-    try {
-      const names = [
-        'JWT_SECRET',
-        'DATABASE_URL',
-        'JWT_SECRET_FILE',
-        'GROQ_API_KEY',
-        'GEMINI_API_KEY',
-        'UNRELATED_TRACE_TEST',
-      ];
-      const checks = names.map(
-        (name) => 'test -z "${' + name + '+present}" || exit 99',
+      const baseline = await db().execute<{ synchronous_commit: string }>(
+        sql`SHOW synchronous_commit`,
       );
-      const source = [
-        '#!/bin/sh',
-        ...checks,
-        'touch ' + JSON.stringify(marker),
-        'exec ' + JSON.stringify(stdout.trim()) + ' "$@"',
-      ].join('\n');
-      await writeFile(join(shim, 'ffmpeg'), source, { mode: 0o700 });
-      for (const name of names)
-        vi.stubEnv(name, 'test sentinel present in API only');
-      vi.stubEnv('PATH', shim + ':' + process.env.PATH);
-      expect((await upload(session.id, 0, owner.token)).status).toBe(201);
-      expect(await readFile(marker, 'utf8')).toBe('');
-    } finally {
-      vi.unstubAllEnvs();
-      await rm(shim, { recursive: true, force: true });
-    }
-  });
-
-  it('bounds authenticated body reception and recovers slots after overload, timeout and disconnect', async () => {
-    const { owner, session } = await setReady();
-    await app.close();
-    await start({
-      API_AUDIO_UPLOAD_SLOTS: '2',
-      API_AUDIO_BODY_TIMEOUT_MS: '1400',
+      expect(baseline.rows[0]?.synchronous_commit).toBe('off');
+      const key = randomUUID();
+      const first = await decide(participantId, owner.token, 'withdrawn', key);
+      expect(first.status).toBe(201);
+      expect(
+        await decide(participantId, owner.token, 'withdrawn', key),
+      ).toMatchObject({ status: 201, body: first.body });
+      expect(
+        (
+          await db().execute(
+            sql`SELECT * FROM withdrawal_commit_observations ORDER BY source`,
+          )
+        ).rows,
+      ).toEqual([
+        { source: 'consent_records', setting: 'on' },
+        { source: 'recording_sessions', setting: 'on' },
+      ]);
+      await app.close();
+      await start({ DATABASE_URL: url.href });
+      expect(await db().select().from(recordingSessions)).toMatchObject([
+        { status: 'quarantined' },
+      ]);
+      expect((await upload(session.id, 0, owner.token)).status).toBe(403);
     });
 
-    function partial(sequence: number) {
-      let client: ReturnType<typeof httpRequest>;
-      const response = new Promise<number | 'disconnected'>(
-        (resolve, reject) => {
-          client = httpRequest(
-            origin +
-              `/api/v1/recording-sessions/${session.id}/chunks/${sequence}`,
-            {
-              method: 'PUT',
-              headers: {
-                authorization: 'Bearer ' + owner.token,
-                'content-type': 'application/octet-stream',
-                'content-length': flac.length,
-                'x-chunk-start-ms': 0,
-                'x-chunk-duration-ms': 100,
-                'x-chunk-sha256': digest(flac),
-              },
-            },
-            (response) => {
-              response.resume();
-              response.on('end', () => resolve(response.statusCode!));
-            },
-          );
-          client.on('error', (error: NodeJS.ErrnoException) => {
-            if (error.code === 'ECONNRESET') resolve('disconnected');
-            else reject(error);
-          });
-          client.write(flac.subarray(0, 128));
-        },
-      );
-      return { response, destroy: () => client.destroy() };
-    }
-
-    const slow = partial(0);
-    const disconnected = partial(1);
-    try {
-      await vi.waitFor(async () => {
-        const overload = await upload(session.id, 2, owner.token, flac, {
-          'x-chunk-sha256': '0'.repeat(64),
-        });
-        expect(overload.status).toBe(429);
-        expect(overload.headers.get('retry-after')).toBe('1');
-      });
-      expect((await upload(session.id, 2, undefined)).status).toBe(401);
-      disconnected.destroy();
-      expect(await disconnected.response).toBe('disconnected');
-      await vi.waitFor(async () => {
-        const recovery = await upload(session.id, 2, owner.token, flac, {
-          'x-chunk-sha256': '0'.repeat(64),
-        });
-        expect(recovery.status).toBe(422);
-      });
-      expect((await upload(session.id, 2, owner.token)).status).toBe(201);
-      expect(await slow.response).toBe(408);
-      // Exercise both returned slots together after the remaining body expires.
-      await delay(20);
-      const uploads = await Promise.all([
-        upload(session.id, 0, owner.token),
-        upload(session.id, 1, owner.token),
-      ]);
-      expect(uploads.map(({ status }) => status)).toEqual([201, 201]);
-      expect(await db().select().from(audioChunks)).toHaveLength(3);
-    } finally {
-      slow.destroy();
-      disconnected.destroy();
-    }
-  });
-
-  async function migrateLegacy(entryCount: number) {
-    olderSchema = true;
-    await app.close();
-    await admin.query(`DROP DATABASE "${databaseName}" WITH (FORCE)`);
-    await admin.query(`CREATE DATABASE "${databaseName}"`);
-    await rm(root, { recursive: true, force: true });
-    await mkdir(root, { mode: 0o700 });
-    const legacy = await mkdtemp(
-      join(tmpdir(), 'tracemate-pre-audio-binding-'),
-    );
-    try {
-      const journal = JSON.parse(
-        await readFile(join(migrationsFolder, 'meta', '_journal.json'), 'utf8'),
-      ) as {
-        entries: { tag: string }[];
-      };
-      const entries = journal.entries.slice(0, entryCount);
-      await mkdir(join(legacy, 'meta'));
-      await writeFile(
-        join(legacy, 'meta', '_journal.json'),
-        JSON.stringify({ ...journal, entries }),
-      );
-      for (const { tag } of entries)
-        await copyFile(
-          join(migrationsFolder, tag + '.sql'),
-          join(legacy, tag + '.sql'),
+    it('runs a controlled decoder wrapper without parent credentials or configuration', async () => {
+      const { owner, session } = await setReady();
+      const { stdout } = await exec('which', ['ffmpeg']);
+      const shim = await mkdtemp(join(tmpdir(), 'tracemate-ffmpeg-shim-'));
+      const marker = join(shim, 'ran');
+      try {
+        const names = [
+          'JWT_SECRET',
+          'DATABASE_URL',
+          'JWT_SECRET_FILE',
+          'GROQ_API_KEY',
+          'GEMINI_API_KEY',
+          'UNRELATED_TRACE_TEST',
+        ];
+        const checks = names.map(
+          (name) => 'test -z "${' + name + '+present}" || exit 99',
         );
-      await applyMigrations(config().database!, legacy);
-    } finally {
-      await rm(legacy, { recursive: true, force: true });
+        const source = [
+          '#!/bin/sh',
+          ...checks,
+          'touch ' + JSON.stringify(marker),
+          'exec ' + JSON.stringify(stdout.trim()) + ' "$@"',
+        ].join('\n');
+        await writeFile(join(shim, 'ffmpeg'), source, { mode: 0o700 });
+        for (const name of names)
+          vi.stubEnv(name, 'test sentinel present in API only');
+        vi.stubEnv('PATH', shim + ':' + process.env.PATH);
+        expect((await upload(session.id, 0, owner.token)).status).toBe(201);
+        expect(await readFile(marker, 'utf8')).toBe('');
+      } finally {
+        vi.unstubAllEnvs();
+        await rm(shim, { recursive: true, force: true });
+      }
+    });
+
+    it('bounds authenticated body reception and recovers slots after overload, timeout and disconnect', async () => {
+      const { owner, session } = await setReady();
+      await app.close();
+      await start({
+        API_AUDIO_UPLOAD_SLOTS: '2',
+        API_AUDIO_BODY_TIMEOUT_MS: '1400',
+      });
+
+      function partial(sequence: number) {
+        let client: ReturnType<typeof httpRequest>;
+        const response = new Promise<number | 'disconnected'>(
+          (resolve, reject) => {
+            client = httpRequest(
+              origin +
+                `/api/v1/recording-sessions/${session.id}/chunks/${sequence}`,
+              {
+                method: 'PUT',
+                headers: {
+                  authorization: 'Bearer ' + owner.token,
+                  'content-type': 'application/octet-stream',
+                  'content-length': flac.length,
+                  'x-chunk-start-ms': 0,
+                  'x-chunk-duration-ms': 100,
+                  'x-chunk-sha256': digest(flac),
+                },
+              },
+              (response) => {
+                response.resume();
+                response.on('end', () => resolve(response.statusCode!));
+              },
+            );
+            client.on('error', (error: NodeJS.ErrnoException) => {
+              if (error.code === 'ECONNRESET') resolve('disconnected');
+              else reject(error);
+            });
+            client.write(flac.subarray(0, 128));
+          },
+        );
+        return { response, destroy: () => client.destroy() };
+      }
+
+      const slow = partial(0);
+      const disconnected = partial(1);
+      try {
+        await vi.waitFor(async () => {
+          const overload = await upload(session.id, 2, owner.token, flac, {
+            'x-chunk-sha256': '0'.repeat(64),
+          });
+          expect(overload.status).toBe(429);
+          expect(overload.headers.get('retry-after')).toBe('1');
+        });
+        expect((await upload(session.id, 2, undefined)).status).toBe(401);
+        disconnected.destroy();
+        expect(await disconnected.response).toBe('disconnected');
+        await vi.waitFor(async () => {
+          const recovery = await upload(session.id, 2, owner.token, flac, {
+            'x-chunk-sha256': '0'.repeat(64),
+          });
+          expect(recovery.status).toBe(422);
+        });
+        expect((await upload(session.id, 2, owner.token)).status).toBe(201);
+        expect(await slow.response).toBe(408);
+        // Exercise both returned slots together after the remaining body expires.
+        await delay(20);
+        const uploads = await Promise.all([
+          upload(session.id, 0, owner.token),
+          upload(session.id, 1, owner.token),
+        ]);
+        expect(uploads.map(({ status }) => status)).toEqual([201, 201]);
+        expect(await db().select().from(audioChunks)).toHaveLength(3);
+      } finally {
+        slow.destroy();
+        disconnected.destroy();
+      }
+    });
+
+    async function migrateLegacy(entryCount: number) {
+      olderSchema = true;
+      await app.close();
+      await admin.query(`DROP DATABASE "${databaseName}" WITH (FORCE)`);
+      await admin.query(`CREATE DATABASE "${databaseName}"`);
+      await rm(root, { recursive: true, force: true });
+      await mkdir(root, { mode: 0o700 });
+      const legacy = await mkdtemp(
+        join(tmpdir(), 'tracemate-pre-audio-binding-'),
+      );
+      try {
+        const journal = JSON.parse(
+          await readFile(
+            join(migrationsFolder, 'meta', '_journal.json'),
+            'utf8',
+          ),
+        ) as {
+          entries: { tag: string }[];
+        };
+        const entries = journal.entries.slice(0, entryCount);
+        await mkdir(join(legacy, 'meta'));
+        await writeFile(
+          join(legacy, 'meta', '_journal.json'),
+          JSON.stringify({ ...journal, entries }),
+        );
+        for (const { tag } of entries)
+          await copyFile(
+            join(migrationsFolder, tag + '.sql'),
+            join(legacy, tag + '.sql'),
+          );
+        await applyMigrations(config().database!, legacy);
+      } finally {
+        await rm(legacy, { recursive: true, force: true });
+      }
+      await start({ API_AUDIO_STORAGE_DIRECTORY: undefined });
     }
-    await start({ API_AUDIO_STORAGE_DIRECTORY: undefined });
-  }
 
-  it('upgrades a populated Task 2.4 schema and replays the intake migrations', async () => {
-    await migrateLegacy(4);
-    const owner = await account();
-    const meeting = await liveMeeting(owner.token);
-    const participantId = await attend(meeting.id, owner.token);
-    // The grant is written directly: the consent route checks the policy
-    // tables, which this older schema does not have yet.
-    const recordedAt = new Date();
-    const [grant] = await db()
-      .insert(consentRecords)
-      .values({
-        participantId,
-        eventNumber: 1,
-        decision: 'granted',
-        noticeVersion,
-        recordedAt,
-      })
-      .returning();
-    await db()
-      .update(participants)
-      .set({ consentState: 'granted', consentEventNumber: 1 })
-      .where(eq(participants.id, participantId));
-    olderSchema = false;
-    await app.close();
-    await applyMigrations(config().database!);
-    await applyMigrations(config().database!);
-    await start();
-    expect(await db().select().from(consentRecords)).toMatchObject([
-      { id: grant!.id },
-    ]);
-    expect(
-      (
-        await openSession(
+    it('upgrades a populated Task 2.4 schema and replays the intake migrations', async () => {
+      await migrateLegacy(4);
+      const owner = await account();
+      const meeting = await liveMeeting(owner.token);
+      const participantId = await attend(meeting.id, owner.token);
+      // The grant is written directly: the consent route checks the policy
+      // tables, which this older schema does not have yet.
+      const recordedAt = new Date();
+      const [grant] = await db()
+        .insert(consentRecords)
+        .values({
           participantId,
-          owner.token,
-          recordingInput(grant!.id, recordedAt.toISOString()),
-        )
-      ).status,
-    ).toBe(201);
-  });
+          eventNumber: 1,
+          decision: 'granted',
+          noticeVersion,
+          recordedAt,
+        })
+        .returning();
+      await db()
+        .update(participants)
+        .set({ consentState: 'granted', consentEventNumber: 1 })
+        .where(eq(participants.id, participantId));
+      olderSchema = false;
+      await app.close();
+      await applyMigrations(config().database!);
+      await applyMigrations(config().database!);
+      await start();
+      expect(await db().select().from(consentRecords)).toMatchObject([
+        { id: grant!.id },
+      ]);
+      expect(
+        (
+          await openSession(
+            participantId,
+            owner.token,
+            recordingInput(grant!.id, recordedAt.toISOString()),
+          )
+        ).status,
+      ).toBe(201);
+    });
 
-  it('adopts a populated pre-binding Task 2.5 volume only after verifying all receipts', async () => {
-    await migrateLegacy(5);
-    const owner = await account();
-    const meeting = await liveMeeting(owner.token);
-    const participantId = await attend(meeting.id, owner.token);
-    const startedAt = new Date(Date.now() - 60_000);
-    await db()
-      .update(meetings)
-      .set({ startedAt })
-      .where(eq(meetings.id, meeting.id));
-    const [grant] = await db()
-      .insert(consentRecords)
-      .values({
-        participantId,
-        eventNumber: 1,
-        decision: 'granted',
-        noticeVersion,
-        recordedAt: startedAt,
-      })
-      .returning();
-    await db()
-      .update(participants)
-      .set({ consentState: 'granted', consentEventNumber: 1 })
-      .where(eq(participants.id, participantId));
-    // Raw SQL names only the columns that exist at schema 0005. The Drizzle
-    // table also lists the manifest columns that migration 0007 adds.
-    const inserted = await db().execute<{ id: string }>(
-      sql`INSERT INTO recording_sessions
+    it('adopts a populated pre-binding Task 2.5 volume only after verifying all receipts', async () => {
+      await migrateLegacy(5);
+      const owner = await account();
+      const meeting = await liveMeeting(owner.token);
+      const participantId = await attend(meeting.id, owner.token);
+      const startedAt = new Date(Date.now() - 60_000);
+      await db()
+        .update(meetings)
+        .set({ startedAt })
+        .where(eq(meetings.id, meeting.id));
+      const [grant] = await db()
+        .insert(consentRecords)
+        .values({
+          participantId,
+          eventNumber: 1,
+          decision: 'granted',
+          noticeVersion,
+          recordedAt: startedAt,
+        })
+        .returning();
+      await db()
+        .update(participants)
+        .set({ consentState: 'granted', consentEventNumber: 1 })
+        .where(eq(participants.id, participantId));
+      // Raw SQL names only the columns that exist at schema 0005. The Drizzle
+      // table also lists the manifest columns that migration 0007 adds.
+      const inserted = await db().execute<{ id: string }>(
+        sql`INSERT INTO recording_sessions
             (participant_id, consent_id, started_at, clock_uncertainty_ms, mute_mode)
           VALUES (${participantId}, ${grant!.id}, ${startedAt.toISOString()}, 0, 'default')
           RETURNING id`,
-    );
-    const session = { id: inserted.rows[0]!.id };
-    const key = randomUUID();
-    const [receipt] = await db()
-      .insert(audioChunks)
-      .values({
-        sessionId: session.id,
-        sequence: 0,
-        startOffsetMs: 0,
-        durationMs: 100,
-        byteLength: flac.length,
-        sha256: digest(flac),
-        storageKey: key,
-      })
-      .returning();
-    const identity = await db().execute<{ namespace: string }>(
-      sql`SELECT namespace FROM audio_storage_identity`,
-    );
-    const path = join(root, identity.rows[0]!.namespace);
-    await mkdir(path, { mode: 0o700 });
-    await app.close();
-    await applyMigrations(config().database!);
-    const missing = buildServer(config());
-    try {
-      await expect(missing.ready()).rejects.toMatchObject({ code: 'ENOENT' });
-      expect((await readdir(root)).sort()).toEqual([
-        identity.rows[0]!.namespace,
-      ]);
-    } finally {
-      await missing.close();
-    }
-    await writeFile(join(path, key + '.flac'), flac, { mode: 0o600 });
-    await start();
-    expect(await db().select().from(audioChunks)).toEqual([receipt]);
-    expect((await upload(session.id, 0, owner.token)).status).toBe(200);
-    expect(
-      (await db().select().from(audioStorageIdentity))[0]?.volumeId,
-    ).toBeTruthy();
-  });
-});
+      );
+      const session = { id: inserted.rows[0]!.id };
+      const key = randomUUID();
+      const [receipt] = await db()
+        .insert(audioChunks)
+        .values({
+          sessionId: session.id,
+          sequence: 0,
+          startOffsetMs: 0,
+          durationMs: 100,
+          byteLength: flac.length,
+          sha256: digest(flac),
+          storageKey: key,
+        })
+        .returning();
+      const identity = await db().execute<{ namespace: string }>(
+        sql`SELECT namespace FROM audio_storage_identity`,
+      );
+      const path = join(root, identity.rows[0]!.namespace);
+      await mkdir(path, { mode: 0o700 });
+      await app.close();
+      await applyMigrations(config().database!);
+      const missing = buildServer(config());
+      try {
+        await expect(missing.ready()).rejects.toMatchObject({ code: 'ENOENT' });
+        expect((await readdir(root)).sort()).toEqual([
+          identity.rows[0]!.namespace,
+        ]);
+      } finally {
+        await missing.close();
+      }
+      await writeFile(join(path, key + '.flac'), flac, { mode: 0o600 });
+      await start();
+      expect(await db().select().from(audioChunks)).toEqual([receipt]);
+      expect((await upload(session.id, 0, owner.token)).status).toBe(200);
+      expect(
+        (await db().select().from(audioStorageIdentity))[0]?.volumeId,
+      ).toBeTruthy();
+    });
+  },
+);

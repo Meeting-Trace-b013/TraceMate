@@ -123,7 +123,10 @@ function readWorkerApi(
   };
 }
 
-export function readApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
+export function readApiConfig(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+): ApiConfig {
   const port = parseTcpPort(env.API_PORT ?? '3000');
   if (port === undefined) {
     throw new Error('API_PORT must be an integer between 1 and 65535.');
@@ -160,6 +163,14 @@ export function readApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
   if (audioStorageDirectory) {
     if (!isAbsolute(audioStorageDirectory)) {
       throw new Error('API_AUDIO_STORAGE_DIRECTORY must be an absolute path.');
+    }
+    // The audio volume is a private POSIX directory (ADR 018): its privacy
+    // check reads owner and mode bits, which Windows does not have. Refuse
+    // here, before the database, with the way out (FIX-09).
+    if (platform === 'win32') {
+      throw new Error(
+        'API_AUDIO_STORAGE_DIRECTORY needs a POSIX filesystem. On Windows, run the API in Docker (npm run deploy:up) or leave it unset.',
+      );
     }
     config.audioStorageDirectory = audioStorageDirectory;
   }

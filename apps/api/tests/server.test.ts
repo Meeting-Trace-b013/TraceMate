@@ -206,11 +206,15 @@ describe('API behind a tunnel', () => {
 
 describe('API configuration', () => {
   it('defaults to loopback and disables default CORS in production', () => {
-    const config = readApiConfig({
-      NODE_ENV: 'production',
-      DATABASE_URL: 'postgresql://user:pw@db:5432/tracemate',
-      API_AUDIO_STORAGE_DIRECTORY: '/var/lib/tracemate/audio',
-    });
+    // Production runs on Linux, in the API container.
+    const config = readApiConfig(
+      {
+        NODE_ENV: 'production',
+        DATABASE_URL: 'postgresql://user:pw@db:5432/tracemate',
+        API_AUDIO_STORAGE_DIRECTORY: '/var/lib/tracemate/audio',
+      },
+      'linux',
+    );
 
     expect(config).toMatchObject({
       host: '127.0.0.1',
@@ -228,6 +232,25 @@ describe('API configuration', () => {
     expect(() =>
       readApiConfig({ NODE_ENV: 'production', DATABASE_URL: database }),
     ).toThrow('API_AUDIO_STORAGE_DIRECTORY');
+  });
+
+  it('refuses an audio directory on Windows and says how to run the API there (FIX-09)', () => {
+    // Absolute on every host, so the platform check is what refuses it.
+    const env = { API_AUDIO_STORAGE_DIRECTORY: '/srv/tracemate/audio' };
+    expect(() => readApiConfig(env, 'win32')).toThrow(
+      'API_AUDIO_STORAGE_DIRECTORY needs a POSIX filesystem. On Windows, run the API in Docker',
+    );
+    // Without an audio directory the API still starts on Windows.
+    expect(readApiConfig({}, 'win32').audioStorageDirectory).toBeUndefined();
+    // Linux and macOS keep the volume.
+    for (const platform of ['linux', 'darwin'] as const) {
+      expect(
+        readApiConfig(
+          { API_AUDIO_STORAGE_DIRECTORY: '/var/lib/tracemate/audio' },
+          platform,
+        ).audioStorageDirectory,
+      ).toBe('/var/lib/tracemate/audio');
+    }
   });
 
   it.each(['0', '65536', '12x', '3.5'])(
