@@ -192,6 +192,94 @@ paths:
           '$ref': '#/components/responses/Unavailable'
         default:
           '$ref': '#/components/responses/Unexpected'
+  '/users/me/recording-consent':
+    get:
+      operationId: getRecordingConsent
+      tags:
+        - Consent
+      summary: Get the account's recording consent
+      description: >-
+        Return the account's recording consent as Settings → Privacy & Recording
+        shows it (ADR 037): the state, the active notice version and when the
+        latest answer was given. Only `consented` lets a device record. Never
+        cached.
+      x-tracemate-status: implemented
+      x-authorization: Authenticated user
+      responses:
+        '200':
+          description: Success.
+          content:
+            application/json:
+              schema:
+                '$ref': '#/components/schemas/RecordingConsentStatus'
+        '401':
+          '$ref': '#/components/responses/Unauthenticated'
+        '503':
+          '$ref': '#/components/responses/Unavailable'
+        default:
+          '$ref': '#/components/responses/Unexpected'
+    post:
+      operationId: changeRecordingConsent
+      tags:
+        - Consent
+      summary: Grant or withdraw the account's recording consent
+      description: >-
+        Grant or withdraw recording consent for the account (ADR 037). A grant
+        names the active notice version, needs the current Terms and Privacy
+        Policy accepted (403 `policy_acceptance_required`) and returns 409
+        `policy_version_stale` for another version. Granting while already
+        consented appends nothing. A grant also gives a grant to every live
+        meeting the person attends without one, which opens a new consent
+        window there. A withdrawal closes the window of every grant in a meeting
+        that was live at the decision time, and it is not final: the person can
+        grant again. It quarantines nothing: audio captured before it is kept
+        and processed, and the upload refuses audio captured after it. A
+        withdrawal may carry `decidedAt`, the moment the person decided measured
+        on the server clock; the server uses the earlier of that and the moment
+        the request arrived, and never closes a window before it opened. 201
+        when something changed, 200 when nothing did. The same Idempotency-Key
+        and body replay the original answer. The account's devices receive a
+        `consent` signal and owners and leaders an `attendance` signal for each
+        meeting changed. Send JSON up to 1024 bytes.
+      x-tracemate-status: implemented
+      x-authorization: Authenticated user
+      parameters:
+        - '$ref': '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              '$ref': '#/components/schemas/RecordingConsentChange'
+      responses:
+        '200':
+          description: Nothing changed, or an earlier answer replayed.
+          content:
+            application/json:
+              schema:
+                '$ref': '#/components/schemas/RecordingConsentStatus'
+        '201':
+          description: The consent changed, or an earlier answer replayed.
+          content:
+            application/json:
+              schema:
+                '$ref': '#/components/schemas/RecordingConsentStatus'
+        '400':
+          '$ref': '#/components/responses/BadRequest'
+        '401':
+          '$ref': '#/components/responses/Unauthenticated'
+        '403':
+          '$ref': '#/components/responses/Forbidden'
+        '409':
+          '$ref': '#/components/responses/Conflict'
+        '413':
+          '$ref': '#/components/responses/BodyTooLarge'
+        '415':
+          '$ref': '#/components/responses/UnsupportedMediaType'
+        '503':
+          '$ref': '#/components/responses/Unavailable'
+        default:
+          '$ref': '#/components/responses/Unexpected'
   '/policies/current':
     get:
       operationId: getCurrentPolicies
@@ -260,11 +348,13 @@ paths:
         Open a server-sent-events stream (ADR 038). The server sends `event:
         ready` once when the stream is live, then `event: signal` whenever
         something changes that the caller may read. A signal is JSON with a
-        `topic` (`projects`, `members`, `meetings`, `attendance` or
-        `processing`) and, when they apply, a `projectId` and a `meetingId`.
-        It carries no other data: the client reads the new state from the
-        normal routes, which apply the caller's role. `attendance` reaches
-        only owners and leaders of the project. A comment line (`:
+        `topic` (`projects`, `members`, `meetings`, `attendance`,
+        `processing` or `consent`) and, when they apply, a `projectId` and a
+        `meetingId`. It carries no other data: the client reads the new state
+        from the normal routes, which apply the caller's role. `attendance`
+        reaches only owners and leaders of the project. `consent` reaches only
+        the account whose recording consent changed, on every device, and names
+        no project or meeting. A comment line (`:
         keepalive`) arrives every 15 seconds. The stream ends when the
         session is revoked or expires, when the same account opens more than
         eight streams (the oldest ends), when the client reads too slowly, and
@@ -2874,6 +2964,7 @@ components:
         - sampleRateHz
         - channelCount
         - muteMode
+        - continuesSessionId
       properties:
         id:
           '$ref': '#/components/schemas/EntityId'
@@ -2919,6 +3010,15 @@ components:
           const: 1
         muteMode:
           '$ref': '#/components/schemas/MuteMode'
+        continuesSessionId:
+          description: >-
+            The participant's earlier session in this meeting when this one was
+            opened under a later grant (ADR 037). Both are one participant
+            track, and the time between them is a consent gap, not missing
+            audio. Null otherwise.
+          oneOf:
+            - '$ref': '#/components/schemas/EntityId'
+            - type: 'null'
     RecordingSessionCreate:
       type: object
       additionalProperties: false
@@ -4185,6 +4285,55 @@ components:
           '$ref': '#/components/schemas/PolicyDocument'
         recording:
           '$ref': '#/components/schemas/PolicyDocument'
+    RecordingConsentStatus:
+      type: object
+      additionalProperties: false
+      required:
+        - noticeVersion
+        - state
+        - decidedAt
+      properties:
+        noticeVersion:
+          type: string
+          description: The active recording consent notice.
+        state:
+          type: string
+          enum:
+            - never_asked
+            - consented
+            - declined
+            - withdrawn
+            - out_of_date
+        decidedAt:
+          description: When the latest answer was given. Null when the account never answered.
+          oneOf:
+            - '$ref': '#/components/schemas/UtcTimestamp'
+            - type: 'null'
+    RecordingConsentChange:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required:
+            - decision
+            - noticeVersion
+          properties:
+            decision:
+              type: string
+              const: granted
+            noticeVersion:
+              type: string
+              minLength: 1
+              maxLength: 64
+        - type: object
+          additionalProperties: false
+          required:
+            - decision
+          properties:
+            decision:
+              type: string
+              const: withdrawn
+            decidedAt:
+              '$ref': '#/components/schemas/UtcTimestamp'
     AgreementStatus:
       type: object
       additionalProperties: false
