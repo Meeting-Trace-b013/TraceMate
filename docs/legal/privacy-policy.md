@@ -45,7 +45,7 @@ These providers handle your data under their own terms. We do not send your audi
 
 ## 5. How long we keep it
 
-[RETENTION FIGURES, confirm or replace.] The planned defaults are:
+The planned defaults, confirmed by the maintainer on 2026-12-16, are:
 
 - **On your computer**, the recorded audio is removed 3 days after the server confirms it has it.
 - **On the server**, audio is converted to a speech-only compressed copy after 7 days, and the full audio is removed after 30 days. Transcripts, summaries, approved tasks and the short evidence clips that back them are kept for as long as the project exists. A pending review can delay removal.
@@ -55,7 +55,7 @@ These timers are defaults the project team can change for its project. If the re
 
 ## 6. Your choices
 
-- **Recording consent.** It is on only if you turn it on, at registration or later. You can turn it **off at any time** in **Settings → Privacy & Recording**, and on again later. Off means TraceMate stops recording you from that moment, also in a meeting that is running.
+- **Recording consent.** You agree to it when you create your account, because recording is what TraceMate is for. You can turn it **off at any time** in **Settings → Privacy & Recording**, and on again later. Off means TraceMate stops recording you from that moment, also in a meeting that is running.
 - **What withdrawing does not do.** Audio recorded **before** you withdrew is kept and used to make that meeting's transcript and summary. It is **not** deleted when you withdraw. Withdrawing also does not remove what your team already approved.
 - **Asking us to delete or correct.** Write to [CONTACT EMAIL] to ask for access to your data, for it to be corrected, or for it to be deleted, including audio you recorded earlier. We will answer, and tell you what we can and cannot remove (for example, an approved task that other people rely on). [DELETION TOOLING IS NOT YET BUILT: CONFIRM THE PROCESS.]
 - **The privacy stop.** In a meeting you can stop your own recording at once without changing your consent. It stays stopped until you allow it again.

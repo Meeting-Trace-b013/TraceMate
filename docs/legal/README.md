@@ -21,13 +21,13 @@ These are the three texts a person accepts at registration and at their next sig
 
 Each placeholder is written `[LIKE THIS]` in the drafts.
 
-| Placeholder           | Where it is used               | Why the repository cannot answer it                                                                                                      |
-| --------------------- | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `[OPERATOR NAME]`     | Terms, Privacy Policy          | The leader hosts the server ([ADR 019](../decisions/019-leader-hosted-deployment.md)). Who answers for the data is a decision, not code. |
-| `[CONTACT EMAIL]`     | Terms, Privacy Policy, consent | Where a person asks for access, correction or deletion.                                                                                  |
-| `[GOVERNING LAW]`     | Terms                          | Depends on the university and the country.                                                                                               |
-| `[MINIMUM AGE]`       | Terms, Privacy Policy          | Depends on the university and the country.                                                                                               |
-| `[RETENTION FIGURES]` | Privacy Policy                 | The drafts use the [ADR 007](../decisions/007-retention-deletion.md) defaults. Confirm or replace them.                                  |
+| Placeholder           | Where it is used               | Why the repository cannot answer it                                                                                                                                       |
+| --------------------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `[OPERATOR NAME]`     | Terms, Privacy Policy          | The leader hosts the server ([ADR 019](../decisions/019-leader-hosted-deployment.md)). Who answers for the data is a decision, not code.                                  |
+| `[CONTACT EMAIL]`     | Terms, Privacy Policy, consent | Where a person asks for access, correction or deletion.                                                                                                                   |
+| `[GOVERNING LAW]`     | Terms                          | Depends on the university and the country.                                                                                                                                |
+| `[MINIMUM AGE]`       | Terms, Privacy Policy          | Depends on the university and the country.                                                                                                                                |
+| `[RETENTION FIGURES]` | Privacy Policy                 | The drafts use the [ADR 007](../decisions/007-retention-deletion.md) defaults, which the maintainer confirmed on 2026-12-16. The word-for-word text still needs approval. |
 
 ## Facts the drafts rely on
 

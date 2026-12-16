@@ -8,7 +8,7 @@ This is the text shown next to the "I agree to recording" box at registration an
 
 **Recording and AI processing**
 
-Tick this box only if you agree to the following. You can leave it unticked and still use TraceMate to attend meetings, read results and work on tasks. You can change your mind at any time in **Settings → Privacy & Recording**.
+Recording is what TraceMate is for, so you need to agree to the following to create an account. You can change your mind at any time in **Settings → Privacy & Recording**. If you withdraw, you keep your account and can still attend meetings, read results and work on tasks, and you are not recorded.
 
 If you agree:
 
@@ -31,4 +31,4 @@ If you agree:
 ☐ I have read the [Privacy Policy](privacy-policy.md) and agree to it.
 ☐ I agree to recording and AI processing as described above.
 
-_The three boxes are separate and none is ticked beforehand. The first two are required to create an account. The third is optional._
+_The three boxes are separate and none is ticked beforehand. All three are required to create an account. An account that already existed before this version may decline the third box at its next sign-in: it is then not recorded, and it can agree later in Settings._

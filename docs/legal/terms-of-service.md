@@ -23,7 +23,7 @@ Your account belongs to one or more projects. In each project you have one role:
 ## 4. Recording
 
 - TraceMate records **only your own microphone**, only on your own computer, and only when **your recording consent is on** and your project's leader has started a recording in a meeting.
-- You give or withdraw recording consent separately from these terms, in **Settings → Privacy & Recording**. Declining recording does not stop you from using TraceMate to attend, read results and work on tasks.
+- You give or withdraw recording consent separately from these terms, in **Settings → Privacy & Recording**. You agree to recording consent when you create your account because recording is what TraceMate is for. If you withdraw it, you keep your account, and you can still attend meetings, read results and work on tasks without being recorded.
 - Withdrawing consent stops recording from that moment. The Recording Consent text explains what happens to audio recorded before that moment.
 - You use TraceMate alongside a meeting application such as Zoom, Teams, Meet or Discord. TraceMate is not a bot in that meeting and does not record other people's microphones. **You** are responsible for telling the other people in your meeting that the team uses TraceMate and for following the rules of your school, your employer and the places where the meeting's participants are.
 
