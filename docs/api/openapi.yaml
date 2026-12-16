@@ -3238,11 +3238,18 @@ components:
             - complete
             - partial
         omissions:
+          description: >-
+            Sessions left out of processing. Only an owner or leader receives
+            the entries (FIX-08); for a reviewer or member the list is empty,
+            also when inputCoverage is partial.
           type: array
           items:
             '$ref': '#/components/schemas/ProcessingOmission'
         partialInputs:
-          description: Sessions processed with missing audio (FIX-04). Empty when none.
+          description: >-
+            Sessions processed with missing audio (FIX-04). Empty when none.
+            Only an owner or leader receives the entries (FIX-08); for a
+            reviewer or member the list is empty.
           type: array
           items:
             '$ref': '#/components/schemas/ProcessingPartialInput'
@@ -3723,6 +3730,10 @@ components:
             - complete
             - partial
         omissions:
+          description: >-
+            Sessions left out of processing. Only an owner or leader receives
+            the entries (FIX-08); for a reviewer or member the list is empty,
+            also when inputCoverage is partial.
           type: array
           items:
             '$ref': '#/components/schemas/ProcessingOmission'

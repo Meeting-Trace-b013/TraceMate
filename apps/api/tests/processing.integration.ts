@@ -1006,7 +1006,10 @@ describe(
         };
       }
 
-      /** The job read and the latest read, as a member, show the same coverage. */
+      /**
+       * The job read and the latest read show the same coverage to everyone.
+       * Who was left out is for the owner and the leader only (FIX-08).
+       */
       async function expectReadsToShow(
         t: Team,
         jobId: string,
@@ -1017,17 +1020,24 @@ describe(
           `/api/v1/processing-jobs/${jobId}`,
           `/api/v1/meetings/${t.meetingId}/processing-jobs/latest`,
         ]) {
-          const read = await request<ProcessingJob>(
-            'GET',
-            path,
-            t.member.token,
-          );
-          expect(read.status).toBe(200);
-          expect(read.body).toMatchObject({
-            id: jobId,
-            inputCoverage,
-            omissions,
-          });
+          for (const [person, sees] of [
+            [t.owner, omissions],
+            [t.leader, omissions],
+            [t.reviewer, []],
+            [t.member, []],
+          ] as const) {
+            const read = await request<ProcessingJob>(
+              'GET',
+              path,
+              person.token,
+            );
+            expect(read.status).toBe(200);
+            expect(read.body).toMatchObject({
+              id: jobId,
+              inputCoverage,
+              omissions: sees,
+            });
+          }
         }
       }
 
@@ -1909,20 +1919,29 @@ describe(
             missingSequenceRanges: ranges,
             missingIntervals: intervals,
           });
+          // Whose audio has gaps is for the owner and the leader (FIX-08).
           for (const path of [
             `/api/v1/processing-jobs/${created.body.id}`,
             `/api/v1/meetings/${t.meetingId}/processing-jobs/latest`,
           ]) {
-            const read = await request<ProcessingJob>(
-              'GET',
-              path,
-              t.member.token,
-            );
-            expect(read.status).toBe(200);
-            expect(read.body).toMatchObject({
-              inputCoverage: 'partial',
-              partialInputs,
-            });
+            for (const [person, sees] of [
+              [t.owner, partialInputs],
+              [t.leader, partialInputs],
+              [t.reviewer, []],
+              [t.member, []],
+            ] as const) {
+              const read = await request<ProcessingJob>(
+                'GET',
+                path,
+                person.token,
+              );
+              expect(read.status).toBe(200);
+              expect(read.body).toMatchObject({
+                inputCoverage: 'partial',
+                omissions: [],
+                partialInputs: sees,
+              });
+            }
           }
         },
       );
@@ -2118,10 +2137,11 @@ describe(
         expect(await frozenSession(created.body.id, t.b.sessionId)).toEqual(
           before.session,
         );
+        // The owner reads the list; a member gets none (FIX-08).
         const read = await request<ProcessingJob>(
           'GET',
           `/api/v1/processing-jobs/${created.body.id}`,
-          t.member.token,
+          t.owner.token,
         );
         expect(read.body.partialInputs).toEqual(created.body.partialInputs);
         // The frozen record cannot be rewritten either.

@@ -86,3 +86,5 @@ The results read routes ([ADR 033](033-results-persistence.md) R1) add two capab
 | ------------------ | ----- | ------ | -------- | ------ |
 | `transcripts.read` | Yes   | Yes    | Yes      | Yes    |
 | `summaries.read`   | Yes   | Yes    | Yes      | Yes    |
+
+FIX-08 adds no capability. Within the `processing.read` and `summaries.read` answers, who was left out of a job and whose audio has gaps (`omissions`, `partialInputs`) is filled in only for a role that holds `recordings.readCoverage`, so owners and leaders. Reviewers and members get empty lists and the unchanged `inputCoverage` ([ADR 030](030-processing-jobs.md#who-can-see-the-omissions)).

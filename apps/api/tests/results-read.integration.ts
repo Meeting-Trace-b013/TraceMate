@@ -217,7 +217,16 @@ describe('transcript read route', { timeout: 30_000 }, () => {
         .where(eq(processingJobs.id, jobId));
     }
 
-    return { member, outsider, meetingId, participantId, jobId, line, seal };
+    return {
+      owner,
+      member,
+      outsider,
+      meetingId,
+      participantId,
+      jobId,
+      line,
+      seal,
+    };
   }
 
   async function read(jobId: string, token: string, cursor?: string) {
@@ -350,6 +359,42 @@ describe('transcript read route', { timeout: 30_000 }, () => {
       ],
       nextSteps: [{ text: 'Fixture next step', evidenceSegmentIds: [second] }],
       languageTag: 'en',
+    });
+  });
+
+  it('names who was left out to the owner only, and the coverage to a member (FIX-08)', async () => {
+    const f = await fixture();
+    await f.seal(0);
+    const omissions = [
+      {
+        participantId: randomUUID(),
+        sessionId: null,
+        reason: 'no_audio' as const,
+      },
+    ];
+    await db()
+      .update(processingJobs)
+      .set({ inputCoverage: 'partial', omissions })
+      .where(eq(processingJobs.id, f.jobId));
+    await db().insert(meetingSummaries).values({
+      jobId: f.jobId,
+      overview: 'Fixture overview',
+      languageTag: 'en',
+      publishedEpoch: 1,
+    });
+    await db()
+      .update(meetingSummaries)
+      .set({ sealedAt: new Date() })
+      .where(eq(meetingSummaries.jobId, f.jobId));
+
+    const owner = await readSummary(f.jobId, f.owner.token);
+    expect(owner.status).toBe(200);
+    expect(owner.body).toMatchObject({ inputCoverage: 'partial', omissions });
+    const member = await readSummary(f.jobId, f.member.token);
+    expect(member.status).toBe(200);
+    expect(member.body).toMatchObject({
+      inputCoverage: 'partial',
+      omissions: [],
     });
   });
 

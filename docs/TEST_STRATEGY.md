@@ -3865,6 +3865,36 @@ Use a disposable stack and three accounts in one project: the owner, a leader an
 - The manual acceptance above on two physical laptops, with the next two-laptop run.
 - Hosted CI (TraceMate CI), when the Actions quota returns.
 
+## Processing details for owners and leaders only (FIX-08)
+
+[ADR 030](decisions/030-processing-jobs.md#who-can-see-the-omissions) records the change. Status: **Implemented, not Verified on physical devices.**
+
+### Finding (December 2026 review after FIX-06)
+
+ADR 030 had left open whether reviewers and members should see who was left out of a partial job. They could: the job reads and the summary read returned `omissions` (participant, session and reason) and the job returned `partialInputs` (whose audio has gaps) to every project role, and the transcript's speaker names identify each participant ID. The maintainer decided on 2026-12-16 that these details are for owners and leaders only. Four existing PostgreSQL tests asserted the old behavior by reading the lists as a member: the partial-finalize reads and the partial-audio reads in `processing.integration.ts`, the frozen-job check there, and the partial rerun in `worker-api.integration.ts`. They now read the lists per role, or as the owner where the test is about something else. The first full run found the last two.
+
+### Automated checks
+
+| File                                                                         | Covers                                                                                                                                                                                            |
+| ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [processing.integration.ts](../apps/api/tests/processing.integration.ts)     | The job read and `latest` give the owner and leader the full `omissions` (each left-out reason) and `partialInputs`, and give the reviewer and member empty lists with `inputCoverage` `partial`. |
+| [results-read.integration.ts](../apps/api/tests/results-read.integration.ts) | The summary read gives the owner the omissions and a member an empty list, both with `inputCoverage` `partial`.                                                                                   |
+| [worker-api.integration.ts](../apps/api/tests/worker-api.integration.ts)     | Each rerun of a partial job gives the owner the omissions and a member an empty list.                                                                                                             |
+| [processing.test.ts](../apps/api/tests/processing.test.ts)                   | The helper keeps the lists for owner and leader, empties them for reviewer, member and an unresolved role, and adds no `partialInputs` to a summary.                                              |
+| [results-model.test.ts](../apps/desktop/tests/results-model.test.ts)         | A partial job with empty lists shows "Some audio is missing" without counts.                                                                                                                      |
+
+### Manual acceptance
+
+Use a disposable stack, an ended meeting processed with one participant left out, and accounts for the owner, a leader and a member.
+
+1. As the owner or leader, open **Results**. The warning names how many participants were left out and why.
+2. As the member, open **Results**. The warning says "Some audio is missing" and gives no count or reason. In PowerShell, `GET /api/v1/meetings/<id>/processing-jobs/latest` with the member's token returns `inputCoverage` `partial` and empty `omissions` and `partialInputs`.
+
+#### Deferred verification
+
+- The manual acceptance above on physical laptops, with the next two-laptop run.
+- Hosted CI (TraceMate CI), when the Actions quota returns.
+
 ## Smart Mute platform verification
 
 Use the [ADR 002 coverage matrix](decisions/002-mute-observations.md#required-platform-coverage) as the per-combination tracker. Run Zoom Desktop, Microsoft Teams Desktop and Discord Desktop on Windows and macOS. Run Google Meet, Microsoft Teams Web, Zoom Web and Discord Web on Chrome and Edge on each OS. The four Google Meet cells are **Implemented** since [Task 2.15](#browser-extension-task-215). The other 18 combinations are **Planned**.

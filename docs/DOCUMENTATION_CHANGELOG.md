@@ -1,5 +1,9 @@
 # Documentation change history
 
+## 2026-12-16 · FIX-08 processing details for owners and leaders only
+
+Closes the ADR 030 privacy follow-up, decided by the maintainer: only owners and leaders see who was left out of a processing job and whose audio has gaps. [ADR 030](decisions/030-processing-jobs.md#who-can-see-the-omissions) rewrites "Who can see the omissions" and drops the open item; [ADR 014](decisions/014-project-authorization.md) notes that the job and summary reads use `recordings.readCoverage` for those lists without a new capability. Updated the [contract notes](api/CONTRACT_NOTES.md#processing-jobs-and-finalize) and the OpenAPI field descriptions (no shape change), the SRS delivery note, [traceability](requirements/TRACEABILITY.md#fix-08--processing-details-for-owners-and-leaders-only), the [test strategy](TEST_STRATEGY.md#processing-details-for-owners-and-leaders-only-fix-08) and the thesis implementation and evaluation chapters. No migration. Implemented, not Verified on physical devices; FR-011 does not change status.
+
 ## 2026-12-16 · Development worker in the quick stack
 
 The development Compose overlay gains a `worker` service and `npm run deploy:quick -- up` starts it, so a finalized meeting is processed without running the worker by hand. It is for the disposable development stack only and does not change [ADR 036](decisions/036-worker-job-loop.md), whose production `workers` profile stays undone. Updated the [deployment guide](development/DEPLOYMENT.md) and the [speech worker README](../services/speech-worker/README.md). No API, contract or migration changes.

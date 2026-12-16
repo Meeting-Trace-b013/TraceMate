@@ -8,7 +8,7 @@ import {
   isUuid,
   sendError,
 } from '../projects/authorization.js';
-import type { Capability } from '../projects/capabilities.js';
+import { hasCapability, type Capability } from '../projects/capabilities.js';
 import { requireKey, sendIdempotent } from '../projects/http.js';
 import { decodeCursor } from '../projects/inputs.js';
 import { readFinalizeRequest } from './omissions.js';
@@ -30,6 +30,24 @@ function unavailable(reply: FastifyReply) {
     'processing_unavailable',
     'Processing is unavailable.',
   );
+}
+
+/**
+ * Who was left out of a job, and why, is for owners and leaders, who read
+ * coverage (FIX-08). Other roles still see `inputCoverage`, so they know the
+ * results are partial, but the per-participant lists are empty. A request
+ * without a resolved role gets the empty lists too.
+ */
+export function withheldFromViewer<
+  T extends { omissions: unknown[]; partialInputs?: unknown[] },
+>(request: FastifyRequest, body: T): T {
+  const role = request.projectAccess?.role;
+  if (role && hasCapability(role, 'recordings.readCoverage')) return body;
+  return {
+    ...body,
+    omissions: [],
+    ...(body.partialInputs ? { partialInputs: [] } : {}),
+  };
 }
 
 export function registerProcessing(
@@ -262,7 +280,7 @@ export function registerProcessing(
         );
         if (!job)
           return sendError(reply, 404, jobMissing.code, jobMissing.message);
-        return job;
+        return withheldFromViewer(request, job);
       },
     );
 
@@ -279,7 +297,7 @@ export function registerProcessing(
         const job = await getJob(database, request.params.jobId.toLowerCase());
         if (!job)
           return sendError(reply, 404, jobMissing.code, jobMissing.message);
-        return job;
+        return withheldFromViewer(request, job);
       },
     );
 
@@ -348,7 +366,7 @@ export function registerProcessing(
             'summary_not_ready',
             'The summary is not ready yet.',
           );
-        return read.summary;
+        return withheldFromViewer(request, read.summary);
       },
     );
     done();
