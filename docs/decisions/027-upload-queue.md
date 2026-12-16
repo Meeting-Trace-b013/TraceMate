@@ -204,6 +204,10 @@ Events carry IDs, sequence numbers, status classes, attempt counts, delays and r
 - Task 3.10: production hardening of the extension link is separate.
 - Task 3.18: the two-laptop run exercises outage, restart and withdrawal on both operating systems.
 
+## Amended by ADR 037
+
+[ADR 037](037-account-recording-consent.md) (proposed 2026-12-16, not implemented) removes the per-meeting decline, so the decline hold goes away. The withdrawal hold stays: capture stops before the request is sent, uploads wait for the server's confirmation, and the request will carry the person's own decision time so audio captured offline after it is refused. A chunk captured before the withdrawal keeps uploading after it. A chunk captured after it is refused.
+
 ## Amended by ADR 034
 
 The queue does not change. Withdrawal keeps its synchronous, durable hold and is delivered before any further upload. The new privacy stop is not a consent change: it creates no upload hold, and chunks saved before it keep uploading. A participant who wants their recording excluded withdraws ([ADR 034](034-leader-orchestrated-recording.md#privacy-stop-and-privacy-hold)).

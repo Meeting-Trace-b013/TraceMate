@@ -1,6 +1,6 @@
 # ADR 038 · Realtime events
 
-**Status** Implemented for FIX-07 on 2026-12-16, on the maintainer's instruction that every change must appear the moment it happens. Automated checks pass, and the built Electron app showed the changes without a refresh ([evidence](../TEST_STRATEGY.md#realtime-updates-fix-07)). Not verified on physical devices. Team approval is not recorded. ADR 037 is reserved for the consent redesign and is not written yet. It builds on [ADR 012](012-account-sessions.md) (the session and the auth hook), [ADR 014](014-project-authorization.md) (who may read what) and [ADR 029](029-leader-live-status.md) (the Live status poller). It amends the "REST and polling" draft in the [contract notes](../api/CONTRACT_NOTES.md#realtime-events-fix-07). [FR-019](../requirements/SRS.md#fr-019)and [NFR-002](../requirements/SRS.md#nfr-002) apply.
+**Status** Implemented for FIX-07 on 2026-12-16, on the maintainer's instruction that every change must appear the moment it happens. Automated checks pass, and the built Electron app showed the changes without a refresh ([evidence](../TEST_STRATEGY.md#realtime-updates-fix-07)). Not verified on physical devices. Team approval is not recorded. [ADR 037](037-account-recording-consent.md) records the consent redesign (proposed). It builds on [ADR 012](012-account-sessions.md) (the session and the auth hook), [ADR 014](014-project-authorization.md) (who may read what) and [ADR 029](029-leader-live-status.md) (the Live status poller). It amends the "REST and polling" draft in the [contract notes](../api/CONTRACT_NOTES.md#realtime-events-fix-07). [FR-019](../requirements/SRS.md#fr-019)and [NFR-002](../requirements/SRS.md#nfr-002) apply.
 
 ## Context
 
@@ -73,7 +73,7 @@ A signal read is quiet. It shows no spinner and no error, keeps the list on scre
 
 - **Member removal.** The product has no way to remove a member or to leave a project ([ADR 014](014-project-authorization.md)). The workspace now handles the loss of access safely (E11), and `members` signals will carry a removal when one is built. Whether and how members are removed belongs to the maintainer.
 - **Several API instances** (E12).
-- **Consent and recording signals.** The consent redesign (ADR 037, FEAT-02 to FEAT-04) and the leader's Start Recording will add topics through the same mechanism.
+- **Consent and recording signals.** The consent redesign ([ADR 037](037-account-recording-consent.md), FEAT-02 to FEAT-04, which adds a `consent` signal to the account's own devices) and the leader's Start Recording will add topics through the same mechanism.
 
 ## Evidence
 

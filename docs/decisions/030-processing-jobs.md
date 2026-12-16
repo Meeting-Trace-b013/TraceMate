@@ -135,7 +135,7 @@ Why not hold the lock until the bytes are sent? A slow or stalled worker connect
 
 ### Scratch files and quarantined audio
 
-A worker keeps audio only in a **private scratch directory** (mode `0700`, owned by the worker, not a shared temporary folder) for as long as its job runs, and deletes it when the job ends, whether it succeeded, failed or lost its lease. It clears the directory at start-up. Audio is never put in a checkpoint, a log, an image, a backup or an error message. This is a rule for the worker: the API cannot enforce it and nothing here verifies it for a real worker yet ([WORKER_API.md](../api/WORKER_API.md#reading-audio), [deployment](../development/DEPLOYMENT.md#the-worker-boundary)).
+A worker keeps audio only in a **private scratch directory** (mode `0700`, owned by the worker, not a shared temporary folder) for as long as its job runs, and deletes it when the job ends, whether it succeeded, failed or lost its lease. It clears the directory at start-up. Audio is never put in a checkpoint, a log, an image, a backup or an error message. This is a rule for the worker: the API cannot enforce it and nothing here verifies it for a real worker yet ([WORKER_API.md](../api/WORKER_API.md#reading-audio), [deployment](../development/DEPLOYMENT.md#worker-boundary)).
 
 Quarantined audio stays on the API's volume (ADR 018: no deletion policy yet) and is never readable by any job. A withdrawal quarantines the participant's sessions, and the read route refuses a quarantined session even if the participant's consent were somehow granted again.
 
@@ -269,6 +269,10 @@ Chunks that arrive after Finalize are stored as usual and change no job. `includ
 [ADR 020](020-extraction-stage.md) and [NFR-003](../requirements/SRS.md#nfr-003) allow the speech and extraction stages to call a provider chain that can include a cloud provider. The seeded consent notice `recording-v1` says the track is uploaded "to the project server to produce a transcript and reviewable meeting information for authorized project users". It names no third-party provider. So no real participant's audio or transcript may go to a third-party provider until the active notice version names that processing. Until then use team members who know about it, and synthetic content, with cloud providers. Task 3.2 contains no provider call and **does not change the notice**.
 
 **Follow-up ticket for Task 3.11 (text).** "Before the speech worker sends any real participant's audio to Groq or another third-party service, the consent notice must name that processing. Draft a new notice version that names each provider class that receives audio or text and what it does. Make the worker API refuse provider calls for a job whose consent notice version does not name them. Keep the team-members-and-synthetic-content rule until the version ships. Re-ask existing participants under ADR 015 when the version changes. Cross-check [ADR 020](020-extraction-stage.md) and [NFR-003](../requirements/SRS.md#nfr-003)."
+
+## Amended by ADR 037
+
+[ADR 037](037-account-recording-consent.md) (proposed 2026-12-16, not implemented) changes three rules above when its FEAT-02 and FEAT-03 step lands. **D6** becomes "the participants who had consent at some time in the meeting". **D5** stops holding back text or items derived from audio recorded before a withdrawal, because that audio is kept and processed. The checked audio read then asks whether the chunk lies in a consent window, not whether consent is still granted. A later grant no longer strands an earlier session: sessions of one participant are linked, and the first is complete when its chunks arrived. Audio captured after a withdrawal is never accepted, so no job ever sees it. Until then this ADR describes what the code does.
 
 ## Open for the team
 

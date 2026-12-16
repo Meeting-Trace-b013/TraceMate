@@ -97,6 +97,10 @@ Every guard raises SQLSTATE `23000` with a message that names the rule and no pa
 
 **Upgrade.** Before it changes anything, the migration stops with `23000` if a stored suppressed line points to another suppressed line or if stored item evidence cites a suppressed line. Nothing in a release writes such rows outside test fixtures, so a real database upgrades unchanged. An upgrade test shows both the stop and the clean upgrade.
 
+## Amended by ADR 037
+
+[ADR 037](037-account-recording-consent.md) (proposed 2026-12-16, not implemented) keeps and processes audio recorded before a withdrawal. When its FEAT-02 and FEAT-03 step lands, the migration 0011 rule that refuses a line whose participant has withdrawn is replaced by the rule that refuses a line whose session is quarantined, and R13 no longer withholds a summary for a withdrawal that came after the audio was recorded. Until then this ADR describes what the code does.
+
 ## Planned, not implemented
 
 - Worker summary publishing on the private listener, with the summary half of R3. Transcript publishing is implemented by Task 3.11 ([below](#transcript-publishing-task-311)).

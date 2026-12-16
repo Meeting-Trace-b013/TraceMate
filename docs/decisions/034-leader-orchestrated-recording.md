@@ -164,6 +164,10 @@ Until step 8 lands, the desktop keeps today's manual controls and the old requir
 5. **Reconnection backoff** for a new session after a lost authorization uses the shape of the upload retry schedule (ADR 027), with each delay capped at the five-second heartbeat interval. Every attempt still needs a fresh check.
 6. **Developer override.** `TRACEMATE_RECORDER_MUTE_MODE` stays available for tests and development only. Production uses the participant's choice.
 
+## Amended by ADR 037
+
+[ADR 037](037-account-recording-consent.md) (proposed 2026-12-16) amends D2, D3, D4, D8 and D9 and the invariant "no re-grant after withdrawal". Consent moves to the account and is given at registration and in Settings. Starting a meeting no longer issues a recording request, the leader starts recording with a separate action, and the per-meeting Accept and Decline card is removed. Withdrawal is not terminal and audio recorded before it is kept. Delivery steps 2 and 3 become FEAT-01, steps 4 and 5 become the leader side panel, step 6 is cancelled, and step 8's start after acceptance becomes the leader's Start Recording. The rest of this ADR stands.
+
 ## Amended records
 
 [ADR 003](003-unknown-mute.md), [ADR 012](012-account-sessions.md), [ADR 015](015-meetings-and-consent.md), [ADR 016](016-microphone-access.md), [ADR 024](024-recording-lifecycle.md), [ADR 025](025-unknown-mute-notice.md), [ADR 027](027-upload-queue.md), [ADR 028](028-recorder-presence.md) and [ADR 029](029-leader-live-status.md) carry a short note pointing here. Their implemented behavior stays accurate for the code until the delivery step that changes it.
