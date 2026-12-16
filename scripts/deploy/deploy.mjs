@@ -304,7 +304,7 @@ async function quick(action) {
       // A file from an earlier release gets a token. Nothing else in it changes.
       ensureWorkerTokenInFile(quickEnvFile);
       const origin = requireQuickConfig();
-      quickCompose(['up', '-d', '--build', '--wait', 'api']);
+      quickCompose(['up', '-d', '--build', '--wait', 'api', 'worker']);
       await checkHealth(origin);
       console.log(`Development API is healthy at ${origin}.`);
       return;

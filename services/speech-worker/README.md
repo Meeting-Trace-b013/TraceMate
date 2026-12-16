@@ -179,6 +179,10 @@ Settings come from the environment or this folder's `.env` (see `.env.example`).
 
 The command prints one line per job with counts, never transcript text or the token. A lost lease stops the job quietly. Any other problem fails it with a public code: `speech_unavailable`, `audio_unavailable`, `timeline_invalid`, `extraction_failed` or `worker_error`. Ctrl+C stops the worker, and a job it held returns to the queue when its lease ends.
 
+### Automatic worker on the development stack
+
+`npm run deploy:quick -- up` also starts a `worker` container that runs `tm-speech work` for the stack, so a meeting finalized in the app is claimed without a manual command. Put the keys and `TM_ALLOW_PROVIDERS=1` in this folder's `.env` to use the Groq, Cohere and Gemini chain. Without `TM_ALLOW_PROVIDERS=1` the chain is refused. The container reads the checkout's `services/` folder, so after changing worker code run `docker restart tracemate-quick-dev-worker-1`. It is a development service only: the production worker service remains a later task.
+
 ### Against the Docker development stack
 
 Port 3001 is never published, so a worker reaches a Docker API from a container on the same network. On Windows a native API cannot store audio (its private-directory check), so use the stack. From the repository root in PowerShell:

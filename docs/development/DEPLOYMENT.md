@@ -78,6 +78,8 @@ npm run deploy:check -- https://random-words.trycloudflare.com
 
 Use disposable credentials and synthetic test data. The temporary address allows public access to the development API and changes when its connector restarts. A Quick Tunnel needs no domain or Cloudflare account. [Cloudflare Quick Tunnel limits](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/)
 
+`up` also starts a development worker container (`worker` in `infra/docker-compose.quick.yml`) that claims processing jobs, so a meeting finalized in the app is processed without a manual command ([speech worker README](../../services/speech-worker/README.md#run-processing-jobs-task-311)). It installs the worker packages from the checkout at each start, which takes about a minute. It reads provider keys from the ignored `services/speech-worker/.env`, and third-party engines also need `TM_ALLOW_PROVIDERS=1` there (use it only for recordings of team members who know about it). It publishes no port.
+
 Run `npm run deploy:quick -- status` to see only development services. Run `npm run deploy:quick -- down` when the rehearsal ends. This closes the tunnel and stops the development stack. Its disposable volumes are kept for the next session, and secure staging continues independently.
 
 ### Connect teammates on macOS or Windows
