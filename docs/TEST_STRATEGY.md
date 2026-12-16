@@ -3871,7 +3871,7 @@ Use a disposable stack and three accounts in one project: the owner, a leader an
 
 ### Finding (December 2026 review after FIX-06)
 
-ADR 030 had left open whether reviewers and members should see who was left out of a partial job. They could: the job reads and the summary read returned `omissions` (participant, session and reason) and the job returned `partialInputs` (whose audio has gaps) to every project role, and the transcript's speaker names identify each participant ID. The maintainer decided on 2026-12-16 that these details are for owners and leaders only. The existing tests asserted the old behavior by reading the lists as a member and now read them per role.
+ADR 030 had left open whether reviewers and members should see who was left out of a partial job. They could: the job reads and the summary read returned `omissions` (participant, session and reason) and the job returned `partialInputs` (whose audio has gaps) to every project role, and the transcript's speaker names identify each participant ID. The maintainer decided on 2026-12-16 that these details are for owners and leaders only. Four existing PostgreSQL tests asserted the old behavior by reading the lists as a member: the partial-finalize reads and the partial-audio reads in `processing.integration.ts`, the frozen-job check there, and the partial rerun in `worker-api.integration.ts`. They now read the lists per role, or as the owner where the test is about something else. The first full run found the last two.
 
 ### Automated checks
 
@@ -3879,6 +3879,7 @@ ADR 030 had left open whether reviewers and members should see who was left out 
 | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [processing.integration.ts](../apps/api/tests/processing.integration.ts)     | The job read and `latest` give the owner and leader the full `omissions` (each left-out reason) and `partialInputs`, and give the reviewer and member empty lists with `inputCoverage` `partial`. |
 | [results-read.integration.ts](../apps/api/tests/results-read.integration.ts) | The summary read gives the owner the omissions and a member an empty list, both with `inputCoverage` `partial`.                                                                                   |
+| [worker-api.integration.ts](../apps/api/tests/worker-api.integration.ts)     | Each rerun of a partial job gives the owner the omissions and a member an empty list.                                                                                                             |
 | [processing.test.ts](../apps/api/tests/processing.test.ts)                   | The helper keeps the lists for owner and leader, empties them for reviewer, member and an unresolved role, and adds no `partialInputs` to a summary.                                              |
 | [results-model.test.ts](../apps/desktop/tests/results-model.test.ts)         | A partial job with empty lists shows "Some audio is missing" without counts.                                                                                                                      |
 
