@@ -21,6 +21,7 @@ export default defineConfig({
       'apps/api/tests/worker-api.integration.ts',
       'apps/api/tests/worker-audio.integration.ts',
       'apps/api/tests/events.integration.ts',
+      'apps/api/tests/agreements.integration.ts',
     ],
   },
 });

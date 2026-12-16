@@ -55,9 +55,24 @@ export async function seed(origin, stateFile) {
     email: `smoke-${name}-${run}@example.test`,
     password,
   }));
+  const policies = (await call(origin, 'GET', '/api/v1/policies/current')).body;
+  check(
+    Boolean(policies?.terms?.version),
+    'the current agreement texts are public',
+  );
+  const agreements = {
+    termsVersion: policies.terms.version,
+    privacyVersion: policies.privacy.version,
+    recordingVersion: policies.recording.version,
+  };
   for (const user of users) {
     const created = await call(origin, 'POST', '/api/v1/auth/accounts', {
-      body: { email: user.email, displayName: `Smoke ${user.name}`, password },
+      body: {
+        email: user.email,
+        displayName: `Smoke ${user.name}`,
+        password,
+        agreements,
+      },
     });
     check(created.status === 201, `registered disposable ${user.name}`);
   }

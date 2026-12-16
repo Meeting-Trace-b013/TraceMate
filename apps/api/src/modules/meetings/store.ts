@@ -26,6 +26,7 @@ import {
   runIdempotent,
   type Outcome,
 } from '../idempotency.js';
+import { hasAcceptedCurrentPolicies } from '../auth/policies.js';
 import { hasCapability, isProjectRole } from '../projects/capabilities.js';
 import { pageSize } from '../projects/inputs.js';
 import { derivePresence, readPresence } from './presence.js';
@@ -418,6 +419,19 @@ export function recordConsent(
         .where(participantScope)
         .for('update');
       if (!participant) return missingParticipant();
+
+      // The account must have accepted the current Terms and Privacy Policy
+      // before it can agree to recording (ADR 037, FEAT-01).
+      if (
+        input.decision === 'granted' &&
+        !(await hasAcceptedCurrentPolicies(tx, actorId))
+      ) {
+        return failure(
+          403,
+          'policy_acceptance_required',
+          'Accept the current Terms and Privacy Policy before agreeing to recording.',
+        );
+      }
 
       if (input.noticeVersion !== noticeVersion) {
         return failure(

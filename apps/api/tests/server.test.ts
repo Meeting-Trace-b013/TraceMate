@@ -3,6 +3,7 @@ import { healthPath, isHealthResponseV1 } from '@tracemate/contracts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readApiConfig } from '../src/config/environment.js';
 import { buildServer } from '../src/server.js';
+import { currentAgreements } from './agreements.js';
 
 const rendererOrigin = 'http://127.0.0.1:5173';
 
@@ -102,6 +103,7 @@ describe('Fastify server', () => {
         email: 'account@example.test',
         displayName: 'Account',
         password: 'synthetic-long-password',
+        agreements: currentAgreements,
       },
     });
     expect(response.statusCode).toBe(503);

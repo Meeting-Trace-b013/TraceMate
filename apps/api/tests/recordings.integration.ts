@@ -49,6 +49,7 @@ import {
 } from '../src/db/schema.js';
 import { storageIdentityFile } from '../src/modules/recordings/storage.js';
 import { buildServer } from '../src/server.js';
+import { currentAgreements } from './agreements.js';
 
 const exec = promisify(execFile);
 const databaseUrl = process.env.TEST_DATABASE_URL;
@@ -211,6 +212,7 @@ describe('recording and FLAC intake over HTTP and PostgreSQL', () => {
       email: randomUUID() + '@example.test',
       password: 'Disposable recording password',
       displayName: 'Test participant',
+      agreements: currentAgreements,
     };
     expect(
       (await request('POST', '/auth/accounts', undefined, input)).status,

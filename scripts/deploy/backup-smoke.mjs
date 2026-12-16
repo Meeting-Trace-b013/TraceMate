@@ -83,11 +83,22 @@ function run(args, env = config) {
 }
 
 const root = mkdtempSync(join(tmpdir(), 'tracemate-backup-smoke-'));
+/** The current agreement versions, read the way a signing-up person would (ADR 037). */
+async function currentAgreements() {
+  const policies = await call('GET', '/policies/current', 200);
+  return {
+    termsVersion: policies.terms.version,
+    privacyVersion: policies.privacy.version,
+    recordingVersion: policies.recording.version,
+  };
+}
+
 try {
+  const agreements = await currentAgreements();
   const email = `backup-smoke-${randomUUID()}@example.test`;
   const password = randomBytes(24).toString('base64url');
   await call('POST', '/auth/accounts', 201, {
-    body: { email, password, displayName: 'Backup smoke' },
+    body: { email, password, displayName: 'Backup smoke', agreements },
   });
   const { accessToken: token } = await call('POST', '/auth/sessions', 201, {
     body: { email, password },
@@ -108,7 +119,12 @@ try {
   // Only a leader starts a meeting (FIX-05), and the creator is the owner.
   const leaderEmail = `backup-smoke-leader-${randomUUID()}@example.test`;
   await call('POST', '/auth/accounts', 201, {
-    body: { email: leaderEmail, password, displayName: 'Backup smoke leader' },
+    body: {
+      email: leaderEmail,
+      password,
+      displayName: 'Backup smoke leader',
+      agreements,
+    },
   });
   const { accessToken: leaderToken } = await call(
     'POST',

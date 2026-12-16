@@ -123,6 +123,99 @@ paths:
           '$ref': '#/components/responses/Unavailable'
         default:
           '$ref': '#/components/responses/Unexpected'
+  '/users/me/agreements':
+    get:
+      operationId: getAgreements
+      tags:
+        - Authentication
+      summary: Get what the account has agreed to
+      description: >-
+        Return whether the account has accepted the current Terms of Service and
+        Privacy Policy, its recording consent state, and which documents still
+        need an answer (ADR 037). The desktop shows the sign-in prompt while
+        `pending` is not empty.
+      x-tracemate-status: implemented
+      x-authorization: Authenticated user
+      responses:
+        '200':
+          description: Success.
+          content:
+            application/json:
+              schema:
+                '$ref': '#/components/schemas/AgreementStatus'
+        '401':
+          '$ref': '#/components/responses/Unauthenticated'
+        '503':
+          '$ref': '#/components/responses/Unavailable'
+        default:
+          '$ref': '#/components/responses/Unexpected'
+    post:
+      operationId: acceptAgreements
+      tags:
+        - Authentication
+      summary: Answer the agreements prompt
+      description: >-
+        Accept the current Terms of Service and Privacy Policy and answer the
+        recording consent, as the sign-in prompt does for an account that
+        existed before the prompt or when a text changed. Terms and Privacy must
+        name the current versions. The recording decision is stored once per
+        notice version: an answer already given for the current version is
+        never overwritten here, and repeating the request changes nothing.
+        Settings changes the recording consent later. A version that is not the
+        current one returns 409 `policy_version_stale`. Send JSON up to 4096 bytes.
+      x-tracemate-status: implemented
+      x-authorization: Authenticated user
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              '$ref': '#/components/schemas/AcceptAgreements'
+      responses:
+        '200':
+          description: The status after the answer.
+          content:
+            application/json:
+              schema:
+                '$ref': '#/components/schemas/AgreementStatus'
+        '400':
+          '$ref': '#/components/responses/BadRequest'
+        '401':
+          '$ref': '#/components/responses/Unauthenticated'
+        '409':
+          '$ref': '#/components/responses/Conflict'
+        '413':
+          '$ref': '#/components/responses/BodyTooLarge'
+        '415':
+          '$ref': '#/components/responses/UnsupportedMediaType'
+        '503':
+          '$ref': '#/components/responses/Unavailable'
+        default:
+          '$ref': '#/components/responses/Unexpected'
+  '/policies/current':
+    get:
+      operationId: getCurrentPolicies
+      tags:
+        - Authentication
+      summary: Get the current Terms, Privacy Policy and recording consent text
+      description: >-
+        Return the exact Markdown text and version of each document. The text is
+        public because a person reads it before an account exists. Registration
+        must name these versions. The answer is never cached.
+      x-tracemate-status: implemented
+      x-authorization: Public
+      security: []
+      responses:
+        '200':
+          description: Success.
+          content:
+            application/json:
+              schema:
+                '$ref': '#/components/schemas/PolicySet'
+        '503':
+          '$ref': '#/components/responses/Unavailable'
+        default:
+          '$ref': '#/components/responses/Unexpected'
   '/time':
     get:
       operationId: sampleServerTime
@@ -1644,7 +1737,12 @@ paths:
       summary: Register account
       description: >-
         Register with email and password. The server trims and lowercases the email
-        before checking uniqueness and stores only a bcrypt password hash. Send JSON up to 4096 bytes.
+        before checking uniqueness and stores only a bcrypt password hash. The
+        body names the current version of the Terms of Service, the Privacy
+        Policy and the recording consent (`agreements`), because registration
+        requires all three (ADR 037). A stale version returns 409
+        `policy_version_stale`. The account and its acceptances are created
+        together. Send JSON up to 4096 bytes.
       x-tracemate-status: implemented
       x-authorization: Public
       security: []
@@ -4041,6 +4139,140 @@ components:
         message:
           type: string
           minLength: 1
+    PolicyVersions:
+      type: object
+      additionalProperties: false
+      required:
+        - termsVersion
+        - privacyVersion
+        - recordingVersion
+      properties:
+        termsVersion:
+          type: string
+          minLength: 1
+          maxLength: 64
+        privacyVersion:
+          type: string
+          minLength: 1
+          maxLength: 64
+        recordingVersion:
+          type: string
+          minLength: 1
+          maxLength: 64
+    PolicyDocument:
+      type: object
+      additionalProperties: false
+      required:
+        - version
+        - text
+      properties:
+        version:
+          type: string
+        text:
+          type: string
+          description: The exact Markdown text the person reads.
+    PolicySet:
+      type: object
+      additionalProperties: false
+      required:
+        - terms
+        - privacy
+        - recording
+      properties:
+        terms:
+          '$ref': '#/components/schemas/PolicyDocument'
+        privacy:
+          '$ref': '#/components/schemas/PolicyDocument'
+        recording:
+          '$ref': '#/components/schemas/PolicyDocument'
+    AgreementStatus:
+      type: object
+      additionalProperties: false
+      required:
+        - terms
+        - privacy
+        - recording
+        - pending
+      properties:
+        terms:
+          type: object
+          additionalProperties: false
+          required:
+            - version
+            - accepted
+          properties:
+            version:
+              type: string
+            accepted:
+              type: boolean
+        privacy:
+          type: object
+          additionalProperties: false
+          required:
+            - version
+            - accepted
+          properties:
+            version:
+              type: string
+            accepted:
+              type: boolean
+        recording:
+          type: object
+          additionalProperties: false
+          required:
+            - version
+            - state
+          properties:
+            version:
+              type: string
+            state:
+              type: string
+              enum:
+                - never_asked
+                - consented
+                - declined
+                - withdrawn
+                - out_of_date
+        pending:
+          type: array
+          items:
+            type: string
+            enum:
+              - terms
+              - privacy
+              - recording
+    AcceptAgreements:
+      type: object
+      additionalProperties: false
+      required:
+        - termsVersion
+        - privacyVersion
+        - recording
+      properties:
+        termsVersion:
+          type: string
+          minLength: 1
+          maxLength: 64
+        privacyVersion:
+          type: string
+          minLength: 1
+          maxLength: 64
+        recording:
+          type: object
+          additionalProperties: false
+          required:
+            - version
+            - decision
+          properties:
+            version:
+              type: string
+              minLength: 1
+              maxLength: 64
+            decision:
+              type: string
+              enum:
+                - granted
+                - declined
     RegisterAccount:
       type: object
       additionalProperties: false
@@ -4048,7 +4280,10 @@ components:
         - email
         - displayName
         - password
+        - agreements
       properties:
+        agreements:
+          '$ref': '#/components/schemas/PolicyVersions'
         email:
           type: string
           format: email

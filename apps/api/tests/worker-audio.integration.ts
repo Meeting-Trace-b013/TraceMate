@@ -41,6 +41,7 @@ import {
 } from '../src/db/schema.js';
 import { createReadAdmission } from '../src/modules/processing/audio-read.js';
 import { buildServer } from '../src/server.js';
+import { currentAgreements } from './agreements.js';
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseUrl)
@@ -200,7 +201,12 @@ describe.skipIf(process.platform === 'win32')(
       const email = `${label}-${++nextUser}@example.test`;
       const password = 'Disposable audio read test password';
       await http(origin, 'POST', '/api/v1/auth/accounts', {
-        body: { email, password, displayName: label },
+        body: {
+          email,
+          password,
+          displayName: label,
+          agreements: currentAgreements,
+        },
       });
       const signedIn = await http<AuthSession>(
         origin,

@@ -26,6 +26,7 @@ import {
 import { readApiConfig } from '../src/config/environment.js';
 import { applyMigrations } from '../src/db/migrations.js';
 import { buildServer } from '../src/server.js';
+import { currentAgreements } from './agreements.js';
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseUrl)
@@ -123,7 +124,7 @@ describe('recorder presence HTTP API (FR-019)', { timeout: 60_000 }, () => {
       'POST',
       '/api/v1/auth/accounts',
       undefined,
-      { email, password, displayName: label },
+      { email, password, displayName: label, agreements: currentAgreements },
     );
     expect(registration.status).toBe(201);
     const signedIn = await request<AuthSession>(

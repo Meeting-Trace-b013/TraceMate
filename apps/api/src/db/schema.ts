@@ -271,6 +271,92 @@ export const consentRecords = pgTable(
 );
 
 /**
+ * The Terms of Service and Privacy Policy, one immutable row per version
+ * (ADR 037, FEAT-01). The recording consent text is a `consent_notices` row.
+ */
+export const policyDocuments = pgTable(
+  'policy_documents',
+  {
+    kind: text({ enum: ['terms', 'privacy'] }).notNull(),
+    version: text().notNull(),
+    text: text().notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.kind, table.version] }),
+    check(
+      'policy_documents_kind_valid',
+      sql`${table.kind} IN ('terms', 'privacy')`,
+    ),
+    check(
+      'policy_documents_text_nonempty',
+      sql`char_length(${table.text}) > 0`,
+    ),
+  ],
+);
+
+/** An account's acceptance of one document version. Append-only. */
+export const policyAcceptances = pgTable(
+  'policy_acceptances',
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id),
+    kind: text({ enum: ['terms', 'privacy'] }).notNull(),
+    version: text().notNull(),
+    acceptedAt: timestamp('accepted_at', { withTimezone: true })
+      .notNull()
+      .default(sql`clock_timestamp()`),
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.kind, table.version],
+      foreignColumns: [policyDocuments.kind, policyDocuments.version],
+      name: 'policy_acceptances_document_fk',
+    }),
+    unique('policy_acceptances_user_document_unique').on(
+      table.userId,
+      table.kind,
+      table.version,
+    ),
+  ],
+);
+
+/**
+ * An account's recording consent history (ADR 037). Append-only. The latest
+ * event is the current answer. `declined` records "no" to the sign-in prompt so
+ * the account is not asked again until the notice changes.
+ */
+export const accountConsents = pgTable(
+  'account_consents',
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id),
+    eventNumber: integer('event_number').notNull(),
+    decision: text({ enum: ['granted', 'declined', 'withdrawn'] }).notNull(),
+    noticeVersion: text('notice_version')
+      .notNull()
+      .references(() => consentNotices.version),
+    recordedAt: timestamp('recorded_at', { withTimezone: true })
+      .notNull()
+      .default(sql`clock_timestamp()`),
+  },
+  (table) => [
+    unique('account_consents_user_event_unique').on(
+      table.userId,
+      table.eventNumber,
+    ),
+    check('account_consents_event_positive', sql`${table.eventNumber} > 0`),
+    check(
+      'account_consents_decision_valid',
+      sql`${table.decision} IN ('granted', 'declined', 'withdrawn')`,
+    ),
+  ],
+);
+
+/**
  * The latest recorder presence report for each participant (Task 3.3, ADR 028).
  * One row, replaced by each newer report. `no_signal` is never stored: the API
  * derives it from `last_heartbeat_at` when it reads the row. Nothing here

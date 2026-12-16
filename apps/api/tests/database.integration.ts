@@ -38,6 +38,7 @@ import type { ApiDatabase } from '../src/db/connection.js';
 import { applyMigrations, migrationsFolder } from '../src/db/migrations.js';
 import { authSessions, users } from '../src/db/schema.js';
 import { buildServer } from '../src/server.js';
+import { currentAgreements } from './agreements.js';
 
 const testUrl = process.env.TEST_DATABASE_URL;
 if (!testUrl)
@@ -57,6 +58,7 @@ const registration = {
   displayName: '  TraceMate member  ',
   email: '  Member@EXAMPLE.TEST  ',
   password: 'test-only-account-password',
+  agreements: currentAgreements,
 } satisfies RegisterAccount;
 const credentials = {
   email: registration.email,
@@ -143,7 +145,7 @@ describe('PostgreSQL persistence', () => {
       .values(accountRow)
       .returning();
     expect(accounts).toEqual([{ ...accountRow, id: expect.any(String) }]);
-    expect((await knownMigrations()).rowCount).toBe(14);
+    expect((await knownMigrations()).rowCount).toBe(15);
 
     await expect(
       database.insert(users).values(accountRow),
@@ -165,7 +167,7 @@ describe('PostgreSQL persistence', () => {
       .returning();
     await applyMigrations(config);
     expect(await database.select().from(users)).toEqual([original]);
-    expect((await knownMigrations()).rowCount).toBe(14);
+    expect((await knownMigrations()).rowCount).toBe(15);
   });
 
   it('upgrades the Task 2.1 schema without modifying existing accounts', async () => {
@@ -198,7 +200,7 @@ describe('PostgreSQL persistence', () => {
       await applyMigrations(config);
       expect(await database.select().from(users)).toEqual([original]);
       expect(await database.select().from(authSessions)).toEqual([]);
-      expect((await knownMigrations()).rowCount).toBe(14);
+      expect((await knownMigrations()).rowCount).toBe(15);
     } finally {
       await rm(folder, { recursive: true, force: true });
     }
@@ -229,7 +231,7 @@ describe('PostgreSQL persistence', () => {
         .returning();
 
       await applyMigrations(config);
-      expect((await knownMigrations()).rowCount).toBe(14);
+      expect((await knownMigrations()).rowCount).toBe(15);
       expect(await database.select().from(users)).toEqual([original]);
       const tables = await database.execute(
         sql`select table_name from information_schema.tables
@@ -284,7 +286,7 @@ describe('PostgreSQL persistence', () => {
       await client.query('RESET session_replication_role');
 
       await applyMigrations(config);
-      expect((await knownMigrations()).rowCount).toBe(14);
+      expect((await knownMigrations()).rowCount).toBe(15);
       const { rows } = await client.query(
         `SELECT status, lease_epoch, previous_job_id, rerun_mode, superseded_at
          FROM processing_jobs WHERE id = $1`,
@@ -383,7 +385,7 @@ describe('PostgreSQL persistence', () => {
       await client.query('RESET session_replication_role');
 
       await applyMigrations(config);
-      expect((await knownMigrations()).rowCount).toBe(14);
+      expect((await knownMigrations()).rowCount).toBe(15);
       const { rows } = await client.query(
         `SELECT job_id = $1 AS first, text, line_number, clock_uncertainty_ms, quality_flags,
                 published_epoch, source_segment_id, media_start_ms, duplicate_of_line
@@ -484,7 +486,7 @@ describe('PostgreSQL persistence', () => {
       await client.query('RESET session_replication_role');
 
       await applyMigrations(config);
-      expect((await knownMigrations()).rowCount).toBe(14);
+      expect((await knownMigrations()).rowCount).toBe(15);
       const { rows } = await client.query(
         `SELECT id, line_number, duplicate_of_line FROM transcript_segments ORDER BY line_number`,
       );
@@ -553,7 +555,7 @@ describe('PostgreSQL persistence', () => {
       await client.query('RESET session_replication_role');
 
       await applyMigrations(config);
-      expect((await knownMigrations()).rowCount).toBe(14);
+      expect((await knownMigrations()).rowCount).toBe(15);
       const sources = await client.query(
         `SELECT task_id, item_id FROM task_source_items`,
       );
@@ -617,7 +619,7 @@ describe('PostgreSQL persistence', () => {
       await client.query('RESET session_replication_role');
 
       await applyMigrations(config);
-      expect((await knownMigrations()).rowCount).toBe(14);
+      expect((await knownMigrations()).rowCount).toBe(15);
       const job = await client.query(
         `SELECT input_coverage, partial_inputs FROM processing_jobs WHERE id = $1`,
         [jobId],
@@ -675,6 +677,65 @@ describe('PostgreSQL persistence', () => {
     }
   });
 
+  it('upgrades the partial-audio schema (0013) to policy acceptance and keeps an existing account (FEAT-01)', async () => {
+    const folder = await mkdtemp(join(tmpdir(), 'tracemate-pre-policy-'));
+    const client = new Client({ connectionString: config.connectionString });
+    try {
+      await mkdir(join(folder, 'meta'));
+      const journal = JSON.parse(
+        await readFile(join(migrationsFolder, 'meta', '_journal.json'), 'utf8'),
+      ) as { entries: { tag: string }[] };
+      const previous = journal.entries.slice(0, 14);
+      expect(previous.at(-1)?.tag).toBe('0013_partial_audio_finalization');
+      await writeFile(
+        join(folder, 'meta', '_journal.json'),
+        JSON.stringify({ ...journal, entries: previous }),
+      );
+      for (const { tag } of previous)
+        await copyFile(
+          join(migrationsFolder, `${tag}.sql`),
+          join(folder, `${tag}.sql`),
+        );
+      await applyMigrations(config, folder);
+      expect((await knownMigrations()).rowCount).toBe(14);
+
+      // An account from the previous release, with no acceptance and no consent.
+      await client.connect();
+      const [account] = (
+        await client.query(
+          `INSERT INTO users (email, display_name, password_hash)
+           VALUES ('earlier@example.test', 'Earlier account', 'synthetic-hash')
+           RETURNING id`,
+        )
+      ).rows as { id: string }[];
+      expect(account).toBeDefined();
+
+      await applyMigrations(config);
+      expect((await knownMigrations()).rowCount).toBe(15);
+      const users = await client.query('SELECT email FROM users');
+      expect(users.rows).toEqual([{ email: 'earlier@example.test' }]);
+      const documents = await client.query(
+        'SELECT kind, version, char_length(text) > 1000 AS long FROM policy_documents ORDER BY kind',
+      );
+      expect(documents.rows).toEqual([
+        { kind: 'privacy', version: 'privacy-v1', long: true },
+        { kind: 'terms', version: 'terms-v1', long: true },
+      ]);
+      const notices = await client.query(
+        'SELECT version FROM consent_notices ORDER BY version',
+      );
+      expect(notices.rows.map((row) => row.version)).toEqual([
+        'recording-v1',
+        'recording-v2',
+      ]);
+      for (const table of ['policy_acceptances', 'account_consents'])
+        expect((await client.query(`SELECT 1 FROM ${table}`)).rowCount).toBe(0);
+    } finally {
+      await client.end().catch(() => undefined);
+      await rm(folder, { recursive: true, force: true });
+    }
+  });
+
   it('times out on a held migration lock despite URL options, closes the session, and retries', async () => {
     const holder = new Client({
       connectionString: config.connectionString,
@@ -720,7 +781,7 @@ describe('PostgreSQL persistence', () => {
     }
 
     await applyMigrations(migrationConfig);
-    expect((await knownMigrations()).rowCount).toBe(14);
+    expect((await knownMigrations()).rowCount).toBe(15);
   }, 15_000);
 
   it('rolls back a failed migration and allows the checked-in migration to run afterward', async () => {
@@ -758,7 +819,7 @@ describe('PostgreSQL persistence', () => {
       expect((await knownMigrations()).rowCount).toBe(0);
 
       await applyMigrations(config);
-      expect((await knownMigrations()).rowCount).toBe(14);
+      expect((await knownMigrations()).rowCount).toBe(15);
     } finally {
       await rm(folder, { recursive: true, force: true });
     }
