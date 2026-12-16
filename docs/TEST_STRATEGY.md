@@ -4064,6 +4064,15 @@ Manual testing showed that a withdrawal threw away audio the person had already 
 
 Tests that encoded the rules ADR 037 reverses were changed, not removed: the transcript rule's expected message, the earlier-grant session in the partial-finalization plan, the upload after a "no" in the recordings suite, and in the processing suite the earlier-grant omission case and the two Task 3.22 cases that stranded an earlier recording. Each now asserts the new rule.
 
+### Local verification (2026-12-16)
+
+| Run                                                             | Result                                                                                                                                                                                                                                                                                 |
+| --------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Linux `test:db` in `node:24-bookworm`, first run                | 15 failed, 332 passed: the older tests described above. Fixed.                                                                                                                                                                                                                         |
+| Linux `test:db` in `node:24-bookworm`, final commit             | 15 files, 348 of 348 passed.                                                                                                                                                                                                                                                           |
+| Concurrent withdrawal test, with the final `NO KEY UPDATE` lock | 8 of 8 runs passed.                                                                                                                                                                                                                                                                    |
+| Windows runner, final commit                                    | Exit 0, 45 checks: 43 passed and the 2 skipped on every Windows run. Unit tests 2,116 passed and 3 skipped; native PostgreSQL 300 passed and 48 skipped; the audio-volume suites in a Linux container 112 of 112; the Electron UI smoke, the deployment smokes and the workers passed. |
+
 ### Manual acceptance
 
 Not run in this step, because the desktop has no Settings screen until the next PR. The routes can be called with any HTTP client against a disposable stack, as the account consent suite does.
