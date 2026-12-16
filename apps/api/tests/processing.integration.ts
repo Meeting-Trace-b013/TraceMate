@@ -2137,10 +2137,11 @@ describe(
         expect(await frozenSession(created.body.id, t.b.sessionId)).toEqual(
           before.session,
         );
+        // The owner reads the list; a member gets none (FIX-08).
         const read = await request<ProcessingJob>(
           'GET',
           `/api/v1/processing-jobs/${created.body.id}`,
-          t.member.token,
+          t.owner.token,
         );
         expect(read.body.partialInputs).toEqual(created.body.partialInputs);
         // The frozen record cannot be rewritten either.
