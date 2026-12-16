@@ -720,7 +720,9 @@ describe('meeting and consent HTTP API', () => {
         ).status,
       ).toBe(401);
     }
-  });
+    // This one creates five accounts (bcrypt, cost 12) and walks every role, so
+    // a loaded Windows machine took longer than the 5 s default once (FIX-07).
+  }, 30_000);
 
   it('lets only the current leader start a meeting after a role change (FIX-05)', async () => {
     const owner = await account('owner');
