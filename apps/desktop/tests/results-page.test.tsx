@@ -27,6 +27,7 @@ import {
   processingJob,
   project,
   user,
+  answeredAgreements,
 } from './fakes/api';
 import { segment, segmentId, summaryFixture } from './fakes/results';
 
@@ -63,6 +64,7 @@ function fakeBridge(
   pages: Record<string, DesktopResult<TranscriptSegmentPage>> = {},
 ) {
   return {
+    getAgreements: vi.fn(async () => ok(answeredAgreements)),
     getSession: vi.fn(async () => ({
       status: 'signed-in' as const,
       session: {

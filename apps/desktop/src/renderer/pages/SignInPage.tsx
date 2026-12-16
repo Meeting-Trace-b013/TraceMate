@@ -5,6 +5,12 @@ import {
   type FormEvent,
   type KeyboardEvent,
 } from 'react';
+import {
+  AgreementTicks,
+  nothingTicked,
+  type AgreementKey,
+  type AgreementTicked,
+} from '../auth/AgreementTicks';
 import type { AuthController } from '../auth/auth-controller';
 import {
   hasErrors,
@@ -14,13 +20,16 @@ import {
   type RegisterFields,
 } from '../auth/validation';
 import { useBackendConnection } from '../hooks/useBackendConnection';
+import { usePolicies } from '../hooks/usePolicies';
 import { connectionSummary } from '../shell/WorkspaceConnection';
 import {
   Button,
+  ErrorState,
   FormField,
   Icon,
   IconButton,
   Input,
+  LoadingState,
   StatusIndicator,
 } from '../ui';
 
@@ -32,6 +41,19 @@ const emptyFields: RegisterFields = {
   email: '',
   password: '',
   confirmPassword: '',
+};
+
+const registerAgreements: readonly AgreementKey[] = [
+  'terms',
+  'privacy',
+  'recording',
+];
+
+const agreementMissing: Record<AgreementKey, string> = {
+  terms: 'Accept the Terms of Service to create an account.',
+  privacy: 'Accept the Privacy Policy to create an account.',
+  recording:
+    'Agree to recording to create an account. TraceMate records your own microphone in meetings.',
 };
 
 /** The order a person reads the fields in, so the first error gets focus. */
@@ -75,6 +97,10 @@ export function SignInPage({
   const [busy, setBusy] = useState(false);
   const [passwordVisible, setPasswordVisible] = useState(false);
   const [capsLock, setCapsLock] = useState(false);
+  const [ticked, setTicked] = useState<AgreementTicked>(nothingTicked);
+  const [tickErrors, setTickErrors] = useState<
+    Partial<Record<AgreementKey, string>>
+  >({});
   const { connection, retry } = useBackendConnection();
   const server = connectionSummary(connection);
 
@@ -86,6 +112,11 @@ export function SignInPage({
 
   const registering = mode === 'register';
   const text = copy[mode];
+  const { state: policies, reload: reloadPolicies } = usePolicies(
+    () => controller.getPolicies(),
+    registering,
+  );
+  const ticks = useRef<HTMLDivElement>(null);
 
   useLayoutEffect(() => {
     if (!focusHeading.current) return;
@@ -113,12 +144,23 @@ export function SignInPage({
     setMode(next);
     setErrors({});
     setFormError(null);
+    setTickErrors({});
     setPasswordVisible(false);
     setFields((previous) => ({
       ...previous,
       password: '',
       confirmPassword: '',
     }));
+  }
+
+  function tick(key: AgreementKey, value: boolean): void {
+    setTicked((previous) => ({ ...previous, [key]: value }));
+    setTickErrors((previous) => {
+      if (!previous[key]) return previous;
+      const next = { ...previous };
+      delete next[key];
+      return next;
+    });
   }
 
   function trackCapsLock(event: KeyboardEvent<HTMLInputElement>): void {
@@ -131,12 +173,35 @@ export function SignInPage({
     const found: FieldErrors<Field> = registering
       ? validateRegister(fields)
       : validateSignIn(fields);
+    // The three agreements are separate, un-pre-ticked and all required.
+    const missing: Partial<Record<AgreementKey, string>> = {};
+    if (registering) {
+      for (const key of registerAgreements) {
+        if (!ticked[key]) missing[key] = agreementMissing[key];
+      }
+    }
     setErrors(found);
+    setTickErrors(missing);
     setFormError(null);
     if (hasErrors(found)) {
       const first = fieldOrder.find((field) => found[field]);
       if (first) focusField(first);
       return;
+    }
+    if (registering) {
+      const firstMissing = registerAgreements.find((key) => missing[key]);
+      if (firstMissing) {
+        ticks.current
+          ?.querySelector<HTMLInputElement>(
+            `input[data-agreement="${firstMissing}"]`,
+          )
+          ?.focus();
+        return;
+      }
+      if (policies.status !== 'ready') {
+        setFormError('Wait for the Terms and Privacy Policy to load.');
+        return;
+      }
     }
 
     submitting.current = true;
@@ -145,13 +210,19 @@ export function SignInPage({
     const email = fields.email.trim();
     let result: Awaited<ReturnType<AuthController['signIn']>>;
     try {
-      result = registering
-        ? await controller.register({
-            email,
-            password: fields.password,
-            displayName: fields.displayName.trim(),
-          })
-        : await controller.signIn({ email, password: fields.password });
+      result =
+        registering && policies.status === 'ready'
+          ? await controller.register({
+              email,
+              password: fields.password,
+              displayName: fields.displayName.trim(),
+              agreements: {
+                termsVersion: policies.policies.terms.version,
+                privacyVersion: policies.policies.privacy.version,
+                recordingVersion: policies.policies.recording.version,
+              },
+            })
+          : await controller.signIn({ email, password: fields.password });
     } catch {
       // The bridge failed outright; keep the form usable.
       result = {
@@ -173,6 +244,13 @@ export function SignInPage({
       setFields((previous) => ({ ...previous, password: '' }));
       setFormError(error.message);
       focusField('password');
+      return;
+    }
+    if (error.code === 'policy_version_stale') {
+      // The text changed while the form was open: show the new text and ask again.
+      setTicked(nothingTicked);
+      reloadPolicies();
+      setFormError(error.message);
       return;
     }
     if (error.kind === 'email-in-use') {
@@ -315,6 +393,33 @@ export function SignInPage({
           </FormField>
         )}
 
+        {registering && (
+          <div ref={ticks} className="agreement-group">
+            {policies.status === 'ready' ? (
+              <AgreementTicks
+                policies={policies.policies}
+                keys={registerAgreements}
+                ticked={ticked}
+                errors={tickErrors}
+                disabled={busy}
+                onChange={tick}
+              />
+            ) : policies.status === 'error' ? (
+              <ErrorState
+                title="Terms and Privacy Policy did not load"
+                description={policies.message}
+                action={
+                  <Button icon="refresh" onClick={reloadPolicies}>
+                    Try again
+                  </Button>
+                }
+              />
+            ) : (
+              <LoadingState title="Loading the Terms and Privacy Policy…" />
+            )}
+          </div>
+        )}
+
         {formError && (
           <div className="auth-error" id="auth-error" role="alert">
             <Icon name="alert" />
@@ -327,6 +432,7 @@ export function SignInPage({
           variant="primary"
           className="auth-submit"
           loading={busy}
+          aria-disabled={registering && policies.status !== 'ready'}
         >
           {busy ? text.busy : text.submit}
         </Button>

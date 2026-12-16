@@ -25,6 +25,7 @@ import {
   project,
   projectId,
   user,
+  answeredAgreements,
 } from './fakes/api';
 import { deferred } from './fakes/deferred';
 
@@ -107,6 +108,7 @@ function server({
 
   const fake = {
     getSession: vi.fn(async () => ({ status: 'signed-in' as const, session })),
+    getAgreements: vi.fn(async () => ok(answeredAgreements)),
     signOut: vi.fn(async () => ok(null)),
     checkBackend: vi.fn(async () => ({
       status: 'connected' as const,

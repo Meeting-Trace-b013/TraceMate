@@ -34,6 +34,9 @@ const accountChannels = [
   bridgeModule.getSessionChannel,
   bridgeModule.signInChannel,
   bridgeModule.registerChannel,
+  bridgeModule.getPoliciesChannel,
+  bridgeModule.getAgreementsChannel,
+  bridgeModule.acceptAgreementsChannel,
   bridgeModule.signOutChannel,
   bridgeModule.listProjectsChannel,
   bridgeModule.createProjectChannel,
@@ -65,6 +68,9 @@ function fakeService(): AccountService &
     getSession: vi.fn(async () => ({ status: 'signed-out' as const })),
     signIn: vi.fn(async () => result),
     register: vi.fn(async () => result),
+    getPolicies: vi.fn(async () => result),
+    getAgreements: vi.fn(async () => result),
+    acceptAgreements: vi.fn(async () => result),
     signOut: vi.fn(async () => result),
     listProjects: vi.fn(async () => result),
     createProject: vi.fn(async () => result),
@@ -144,6 +150,79 @@ describe('account IPC handlers', () => {
     expect(service.listMeetings).toHaveBeenCalledWith(projectId, null);
     expect(service.listProjects).toHaveBeenCalledWith('cursor');
     expect(service.joinMeeting).toHaveBeenCalledWith(validJoin);
+  });
+
+  it('passes the three agreed versions with a registration (ADR 037)', async () => {
+    const service = fakeService();
+    const handlers = createAccountHandlers(service);
+    const call = (channel: string, ...args: unknown[]) =>
+      (handlers[channel] as IpcHandler)(...args);
+    const agreements = {
+      termsVersion: 'terms-v1',
+      privacyVersion: 'privacy-v1',
+      recordingVersion: 'recording-v2',
+    };
+    const registration = {
+      email: 'a@b.test',
+      password: 'a long enough password',
+      displayName: 'Mona',
+      agreements,
+    };
+
+    await call(bridgeModule.registerChannel, registration);
+    expect(service.register).toHaveBeenCalledWith(registration);
+
+    // A registration without all three versions never reaches the API.
+    const two = {
+      termsVersion: agreements.termsVersion,
+      privacyVersion: agreements.privacyVersion,
+    };
+    for (const bad of [
+      { ...registration, agreements: two },
+      { ...registration, agreements: { ...agreements, extra: 'x' } },
+      { ...registration, agreements: { ...agreements, termsVersion: '' } },
+      { ...registration, agreements: undefined },
+      { email: 'a@b.test', password: 'x', displayName: 'Mona' },
+    ]) {
+      expect(await call(bridgeModule.registerChannel, bad)).toEqual(invalid);
+    }
+    expect(service.register).toHaveBeenCalledTimes(1);
+  });
+
+  it('reads the texts and answers the agreements', async () => {
+    const service = fakeService();
+    const handlers = createAccountHandlers(service);
+    const call = (channel: string, ...args: unknown[]) =>
+      (handlers[channel] as IpcHandler)(...args);
+    const answer = {
+      termsVersion: 'terms-v1',
+      privacyVersion: 'privacy-v1',
+      recording: { version: 'recording-v2', decision: 'declined' },
+    };
+
+    await call(bridgeModule.getPoliciesChannel);
+    await call(bridgeModule.getAgreementsChannel);
+    await call(bridgeModule.acceptAgreementsChannel, answer);
+    expect(service.getPolicies).toHaveBeenCalledTimes(1);
+    expect(service.getAgreements).toHaveBeenCalledTimes(1);
+    expect(service.acceptAgreements).toHaveBeenCalledWith(answer);
+
+    for (const bad of [
+      undefined,
+      {},
+      {
+        ...answer,
+        recording: { version: 'recording-v2', decision: 'withdrawn' },
+      },
+      { ...answer, recording: { version: 'recording-v2' } },
+      { ...answer, termsVersion: 7 },
+      { ...answer, extra: true },
+    ]) {
+      expect(await call(bridgeModule.acceptAgreementsChannel, bad)).toEqual(
+        invalid,
+      );
+    }
+    expect(service.acceptAgreements).toHaveBeenCalledTimes(1);
   });
 
   it('refuses malformed arguments before they reach the API', async () => {

@@ -19,6 +19,7 @@ import {
   participant,
   project,
   user,
+  answeredAgreements,
 } from './fakes/api';
 
 // The real recorder needs Web Audio. This stand-in lets each test set the
@@ -76,6 +77,7 @@ function bridge({
   };
   return {
     getSession: vi.fn(async () => ({ status: 'signed-in' as const, session })),
+    getAgreements: vi.fn(async () => ok(answeredAgreements)),
     signOut: vi.fn(async () => ok(null)),
     checkBackend: vi.fn(async () => health),
     listProjects: vi.fn(async () => ok({ items: projects, nextCursor: null })),

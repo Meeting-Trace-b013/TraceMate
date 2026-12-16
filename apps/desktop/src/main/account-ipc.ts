@@ -1,3 +1,4 @@
+import type { AcceptAgreements, PolicyVersions } from '@tracemate/contracts';
 import {
   createProjectChannel,
   getProjectChannel,
@@ -27,6 +28,9 @@ import {
   type TranscriptPageInput,
   listMeetingsChannel,
   listProjectsChannel,
+  acceptAgreementsChannel,
+  getAgreementsChannel,
+  getPoliciesChannel,
   registerChannel,
   signInChannel,
   signOutChannel,
@@ -85,10 +89,43 @@ export function readSignInInput(value: unknown): SignInInput | undefined {
   }
 }
 
-export function readRegisterInput(value: unknown): RegisterInput | undefined {
-  const input = fields(value, ['email', 'password', 'displayName']);
+const versionName = /^[a-z0-9][a-z0-9.-]{0,63}$/u;
+
+function isVersionName(value: unknown): value is string {
+  return typeof value === 'string' && versionName.test(value);
+}
+
+function readPolicyVersions(value: unknown): PolicyVersions | undefined {
+  const input = fields(value, [
+    'termsVersion',
+    'privacyVersion',
+    'recordingVersion',
+  ]);
   if (
     input &&
+    isVersionName(input.termsVersion) &&
+    isVersionName(input.privacyVersion) &&
+    isVersionName(input.recordingVersion)
+  ) {
+    return {
+      termsVersion: input.termsVersion,
+      privacyVersion: input.privacyVersion,
+      recordingVersion: input.recordingVersion,
+    };
+  }
+}
+
+export function readRegisterInput(value: unknown): RegisterInput | undefined {
+  const input = fields(value, [
+    'email',
+    'password',
+    'displayName',
+    'agreements',
+  ]);
+  const agreements = input && readPolicyVersions(input.agreements);
+  if (
+    input &&
+    agreements &&
     boundedString(input.email, 320) &&
     boundedString(input.password, 1024) &&
     boundedString(input.displayName, 400)
@@ -97,6 +134,28 @@ export function readRegisterInput(value: unknown): RegisterInput | undefined {
       email: input.email,
       password: input.password,
       displayName: input.displayName,
+      agreements,
+    };
+  }
+}
+
+export function readAcceptAgreementsInput(
+  value: unknown,
+): AcceptAgreements | undefined {
+  const input = fields(value, ['termsVersion', 'privacyVersion', 'recording']);
+  const recording = input && fields(input.recording, ['version', 'decision']);
+  if (
+    input &&
+    recording &&
+    isVersionName(input.termsVersion) &&
+    isVersionName(input.privacyVersion) &&
+    isVersionName(recording.version) &&
+    (recording.decision === 'granted' || recording.decision === 'declined')
+  ) {
+    return {
+      termsVersion: input.termsVersion,
+      privacyVersion: input.privacyVersion,
+      recording: { version: recording.version, decision: recording.decision },
     };
   }
 }
@@ -244,6 +303,12 @@ export function createAccountHandlers(
     [registerChannel]: async (value) => {
       const input = readRegisterInput(value);
       return input ? service.register(input) : invalidInput();
+    },
+    [getPoliciesChannel]: () => service.getPolicies(),
+    [getAgreementsChannel]: () => service.getAgreements(),
+    [acceptAgreementsChannel]: async (value) => {
+      const input = readAcceptAgreementsInput(value);
+      return input ? service.acceptAgreements(input) : invalidInput();
     },
     [signOutChannel]: () => service.signOut(),
     [listProjectsChannel]: async (cursor) =>

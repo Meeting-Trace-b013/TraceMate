@@ -12,7 +12,13 @@ import type {
 } from '../src/bridge';
 import { App } from '../src/renderer/pages/App';
 import { parseVocabulary } from '../src/renderer/projects/project-fields';
-import { otherUserId, project, projectId, user } from './fakes/api';
+import {
+  otherUserId,
+  project,
+  projectId,
+  user,
+  answeredAgreements,
+} from './fakes/api';
 import { deferred } from './fakes/deferred';
 
 const ok = <T,>(value: T): DesktopResult<T> => ({ ok: true, value });
@@ -51,6 +57,7 @@ function makeBridge(
   role: 'owner' | 'leader' | 'reviewer' | 'member' = 'owner',
 ) {
   return {
+    getAgreements: vi.fn(async () => ok(answeredAgreements)),
     getSession: vi.fn<AccountBridge['getSession']>(async () => ({
       status: 'signed-in',
       session: {

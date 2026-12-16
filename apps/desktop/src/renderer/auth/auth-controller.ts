@@ -1,3 +1,4 @@
+import type { PolicySet } from '@tracemate/contracts';
 import type {
   AccountBridge,
   DesktopResult,
@@ -29,6 +30,8 @@ export interface AuthController {
   signIn(input: SignInInput): Promise<DesktopResult<SessionSummary>>;
   register(input: RegisterInput): Promise<DesktopResult<SessionSummary>>;
   signOut(): Promise<void>;
+  /** The current legal text. Public, so it works before sign-in. */
+  getPolicies(): Promise<DesktopResult<PolicySet>>;
   /**
    * Runs an account request. A signed-out result (expired or revoked session)
    * returns the app to sign-in with a notice.
@@ -153,6 +156,9 @@ export function createAuthController(
     },
     register(input) {
       return authenticate((account) => account.register(input));
+    },
+    getPolicies() {
+      return bridge ? bridge.getPolicies() : Promise.resolve(missingBridge());
     },
     async signOut() {
       if (!bridge || state.status !== 'signed-in') return;

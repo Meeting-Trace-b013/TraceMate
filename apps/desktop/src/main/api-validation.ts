@@ -1,5 +1,6 @@
 import type {
   AccountUser,
+  AgreementStatus,
   APIError,
   AuthSession,
   ConferenceApp,
@@ -12,6 +13,8 @@ import type {
   MeetingRecordingCoverage,
   MeetingSummary,
   PauseReason,
+  PolicyKind,
+  PolicySet,
   ProcessingJob,
   ProcessingRerunMode,
   ProcessingStage,
@@ -22,6 +25,7 @@ import type {
   ProjectPage,
   ProjectRoleKey,
   RecorderPresence,
+  RecordingConsentState,
   TranscriptSegment,
   TranscriptSegmentPage,
 } from '@tracemate/contracts';
@@ -124,6 +128,53 @@ export function isAuthSession(value: unknown): value is AuthSession {
     isText(value.accessToken) &&
     isTimestamp(value.expiresAt) &&
     isAccountUser(value.user)
+  );
+}
+
+const policyKinds: readonly PolicyKind[] = ['terms', 'privacy', 'recording'];
+const recordingConsentStates: readonly RecordingConsentState[] = [
+  'never_asked',
+  'consented',
+  'declined',
+  'withdrawn',
+  'out_of_date',
+];
+
+function isPolicyDocument(
+  value: unknown,
+): value is { version: string; text: string } {
+  return isObject(value) && isText(value.version) && isText(value.text);
+}
+
+export function isPolicySet(value: unknown): value is PolicySet {
+  return (
+    isObject(value) &&
+    isPolicyDocument(value.terms) &&
+    isPolicyDocument(value.privacy) &&
+    isPolicyDocument(value.recording)
+  );
+}
+
+function isAcceptance(
+  value: unknown,
+): value is { version: string; accepted: boolean } {
+  return (
+    isObject(value) &&
+    isText(value.version) &&
+    typeof value.accepted === 'boolean'
+  );
+}
+
+export function isAgreementStatus(value: unknown): value is AgreementStatus {
+  if (!isObject(value) || !isObject(value.recording)) return false;
+  const { version, state } = value.recording;
+  return (
+    isAcceptance(value.terms) &&
+    isAcceptance(value.privacy) &&
+    isText(version) &&
+    recordingConsentStates.some((known) => known === state) &&
+    Array.isArray(value.pending) &&
+    value.pending.every((kind) => policyKinds.some((known) => known === kind))
   );
 }
 

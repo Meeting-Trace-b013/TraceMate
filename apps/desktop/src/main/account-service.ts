@@ -25,6 +25,7 @@ import type {
 import type { ApiRequest, ApiResponse, ApiTransport } from './api-client';
 import {
   isAccountUser,
+  isAgreementStatus,
   isAuthSession,
   isConsentNotice,
   isConsentRecord,
@@ -35,6 +36,7 @@ import {
   isMeetingRecordingCoverage,
   isMeetingSummaryFor,
   isOptionalMeetingEnd,
+  isPolicySet,
   isProcessingJob,
   isProject,
   isProjectAiSettings,
@@ -120,6 +122,8 @@ const conflictMessages: Record<string, string> = {
     'At least one complete recording, or audio that arrived for someone, is needed to process this meeting.',
   processing_already_requested:
     'Processing was already requested for this meeting.',
+  policy_version_stale:
+    'The Terms, Privacy Policy or recording consent changed. Read the new text and answer again.',
 };
 
 const processingBusyMessage =
@@ -597,13 +601,20 @@ export function createAccountService({
           email: input.email,
           password: input.password,
           displayName: input.displayName,
+          agreements: input.agreements,
         },
       });
       if (response.kind === 'ok') {
         if (!isAccountUser(response.body)) return invalidResponse();
-        return signIn(input);
+        return signIn({ email: input.email, password: input.password });
       }
-      if (response.kind === 'error' && response.status === 409) {
+      // Only an email conflict means "sign in instead". A changed text
+      // (policy_version_stale) falls through to its own message.
+      if (
+        response.kind === 'error' &&
+        response.status === 409 &&
+        response.error?.code !== 'policy_version_stale'
+      ) {
         return fail(
           'email-in-use',
           'An account with this email already exists. Sign in instead.',
@@ -611,6 +622,34 @@ export function createAccountService({
         );
       }
       return { ok: false, error: describeFailure(response) };
+    },
+
+    async getPolicies() {
+      // The texts are public: a person reads them before an account exists.
+      const response = await transport({
+        method: 'GET',
+        path: '/api/v1/policies/current',
+      });
+      if (response.kind === 'ok') {
+        return isPolicySet(response.body)
+          ? { ok: true, value: response.body }
+          : invalidResponse();
+      }
+      return { ok: false, error: describeFailure(response) };
+    },
+
+    getAgreements() {
+      return authed(
+        { method: 'GET', path: '/api/v1/users/me/agreements' },
+        isAgreementStatus,
+      );
+    },
+
+    acceptAgreements(input) {
+      return authed(
+        { method: 'POST', path: '/api/v1/users/me/agreements', body: input },
+        isAgreementStatus,
+      );
     },
 
     async signOut() {

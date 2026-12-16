@@ -1,5 +1,7 @@
 import type {
+  AcceptAgreements,
   AccountUser,
+  AgreementStatus,
   ConferenceApp,
   ConsentNotice,
   ConsentRecord,
@@ -10,6 +12,8 @@ import type {
   MeetingSummary,
   MeetingTransition,
   OwnAttendance,
+  PolicySet,
+  PolicyVersions,
   Project,
   ProjectAiSettings,
   ProjectMember,
@@ -338,6 +342,9 @@ export interface RecorderBridge {
 export const getSessionChannel = 'tracemate:get-session';
 export const signInChannel = 'tracemate:sign-in';
 export const registerChannel = 'tracemate:register';
+export const getPoliciesChannel = 'tracemate:get-policies';
+export const getAgreementsChannel = 'tracemate:get-agreements';
+export const acceptAgreementsChannel = 'tracemate:accept-agreements';
 export const signOutChannel = 'tracemate:sign-out';
 export const listProjectsChannel = 'tracemate:list-projects';
 export const createProjectChannel = 'tracemate:create-project';
@@ -403,6 +410,8 @@ export interface SignInInput {
 
 export interface RegisterInput extends SignInInput {
   displayName: string;
+  /** The versions of the three texts the person read and ticked (ADR 037). */
+  agreements: PolicyVersions;
 }
 
 /** A project with the caller's role, read from the project's member list. */
@@ -463,6 +472,14 @@ export interface AccountBridge {
   getSession(): Promise<SessionState>;
   signIn(input: SignInInput): Promise<DesktopResult<SessionSummary>>;
   register(input: RegisterInput): Promise<DesktopResult<SessionSummary>>;
+  /** The current Terms, Privacy Policy and recording consent text. Public. */
+  getPolicies(): Promise<DesktopResult<PolicySet>>;
+  /** What the signed-in account has agreed to and what is still to answer. */
+  getAgreements(): Promise<DesktopResult<AgreementStatus>>;
+  /** Answers the sign-in prompt for an account that has not agreed yet. */
+  acceptAgreements(
+    input: AcceptAgreements,
+  ): Promise<DesktopResult<AgreementStatus>>;
   signOut(): Promise<DesktopResult<null>>;
   listProjects(
     cursor: string | null,

@@ -26,6 +26,22 @@ import {
 } from './fakes/api';
 
 const signInPath = 'POST /api/v1/auth/sessions';
+const agreements = {
+  termsVersion: 'terms-v1',
+  privacyVersion: 'privacy-v1',
+  recordingVersion: 'recording-v2',
+};
+const policySet = {
+  terms: { version: 'terms-v1', text: '## Terms\n\nText.' },
+  privacy: { version: 'privacy-v1', text: '## Privacy\n\nText.' },
+  recording: { version: 'recording-v2', text: '**Recording**\n\nText.' },
+};
+const agreementStatus = {
+  terms: { version: 'terms-v1', accepted: true },
+  privacy: { version: 'privacy-v1', accepted: true },
+  recording: { version: 'recording-v2', state: 'consented' },
+  pending: [],
+};
 const membersPath = `GET /api/v1/projects/${projectId}/members`;
 
 function service(
@@ -135,8 +151,11 @@ describe('sign-in and session state', () => {
       email: user.email,
       password: 'a long enough password',
       displayName: user.displayName,
+      agreements,
     });
     expect(result.ok).toBe(true);
+    // The three agreed versions travel with the registration.
+    expect(requests[0]?.body).toMatchObject({ agreements });
     expect(requests.map((request) => request.path)).toEqual([
       '/api/v1/auth/accounts',
       '/api/v1/auth/sessions',
@@ -154,6 +173,7 @@ describe('sign-in and session state', () => {
       email: user.email,
       password: 'a long enough password',
       displayName: user.displayName,
+      agreements,
     };
     const first = await taken.accounts.register(input);
     expect(!first.ok && first.error.kind).toBe('email-in-use');
@@ -162,6 +182,77 @@ describe('sign-in and session state', () => {
       kind: 'invalid-input',
       message: 'Server says invalid_input',
     });
+  });
+
+  it('names a stale text version so the person reads the new text', async () => {
+    const stale = service({
+      'POST /api/v1/auth/accounts': apiError(409, 'policy_version_stale'),
+    });
+    const result = await stale.accounts.register({
+      email: user.email,
+      password: 'a long enough password',
+      displayName: user.displayName,
+      agreements,
+    });
+    expect(!result.ok && result.error).toMatchObject({
+      kind: 'conflict',
+      code: 'policy_version_stale',
+    });
+    expect(!result.ok && result.error.message).toMatch(/read the new text/i);
+  });
+
+  it('reads the public texts without a session', async () => {
+    const { accounts, requests } = service({
+      'GET /api/v1/policies/current': ok(policySet),
+    });
+    const result = await accounts.getPolicies();
+    expect(result).toEqual({ ok: true, value: policySet });
+    expect(requests[0]?.token).toBeUndefined();
+  });
+
+  it('rejects a malformed or failed text response', async () => {
+    const malformed = service({
+      'GET /api/v1/policies/current': ok({ terms: policySet.terms }),
+    });
+    const down = service({
+      'GET /api/v1/policies/current': apiError(503, 'unavailable'),
+    });
+    const first = await malformed.accounts.getPolicies();
+    expect(!first.ok && first.error.kind).toBe('invalid-response');
+    const second = await down.accounts.getPolicies();
+    expect(second.ok).toBe(false);
+  });
+
+  it('reads and answers the agreements with the session', async () => {
+    const { accounts, requests } = await signedIn({
+      'GET /api/v1/users/me/agreements': ok({
+        ...agreementStatus,
+        pending: ['recording'],
+      }),
+      'POST /api/v1/users/me/agreements': ok(agreementStatus),
+    });
+    const before = await accounts.getAgreements();
+    expect(before.ok && before.value.pending).toEqual(['recording']);
+    const answer = {
+      termsVersion: 'terms-v1',
+      privacyVersion: 'privacy-v1',
+      recording: { version: 'recording-v2', decision: 'declined' as const },
+    };
+    const after = await accounts.acceptAgreements(answer);
+    expect(after.ok && after.value.pending).toEqual([]);
+    expect(requests[1]).toMatchObject({
+      method: 'POST',
+      token: secretToken,
+      body: answer,
+    });
+  });
+
+  it('refuses an agreement response the app cannot read', async () => {
+    const { accounts } = await signedIn({
+      'GET /api/v1/users/me/agreements': ok({ pending: ['other'] }),
+    });
+    const result = await accounts.getAgreements();
+    expect(!result.ok && result.error.kind).toBe('invalid-response');
   });
 
   it('signs out on the server and forgets the session', async () => {
