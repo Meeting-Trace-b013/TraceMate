@@ -145,7 +145,7 @@ async function expireInside(
   settings: WorkerSettings,
   now: Date,
   limit = 50,
-): Promise<number> {
+): Promise<string[]> {
   const expired = await tx
     .select()
     .from(processingJobs)
@@ -159,27 +159,38 @@ async function expireInside(
     .orderBy(asc(processingJobs.leaseUntil))
     .limit(limit)
     .for('update', { skipLocked: true });
+  const moved: string[] = [];
   for (const row of expired) {
     const next = transition(stateOf(row), {
       type: 'lease_expired',
       maxAttempts: settings.maxAttempts,
     });
     if (next.kind !== 'changed') continue;
+    moved.push(row.id);
     await persist(tx, row, next.state, now, {
       lease: 'clear',
       failure: next.failure,
     });
     if (next.failure) await recordJobWithdrawals(tx, row.id);
   }
-  return expired.length;
+  return moved;
 }
 
-export function sweepExpiredLeases(
+/** Expires leases and returns the IDs of the jobs that moved on. */
+export function sweepExpiredLeaseJobs(
+  database: ApiDatabase,
+  settings: WorkerSettings,
+  now: Date,
+): Promise<string[]> {
+  return database.transaction((tx) => expireInside(tx, settings, now));
+}
+
+export async function sweepExpiredLeases(
   database: ApiDatabase,
   settings: WorkerSettings,
   now: Date,
 ): Promise<number> {
-  return database.transaction((tx) => expireInside(tx, settings, now));
+  return (await sweepExpiredLeaseJobs(database, settings, now)).length;
 }
 
 interface PersistOptions {

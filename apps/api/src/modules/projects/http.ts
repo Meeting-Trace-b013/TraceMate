@@ -8,6 +8,7 @@ import type {
 } from 'fastify';
 import type { IdempotentResult, Outcome } from '../idempotency.js';
 import type { ApiDatabase } from '../../db/connection.js';
+import { noEvents, type EventPublisher } from '../events/publisher.js';
 import {
   isUuid,
   requireProjectCapability,
@@ -89,6 +90,7 @@ export function requireKey(request: FastifyRequest, reply: FastifyReply) {
 export function registerProjects(
   app: FastifyInstance,
   database: ApiDatabase | null,
+  events: EventPublisher = noEvents,
 ): void {
   app.decorateRequest('projectAccess', null);
 
@@ -152,6 +154,16 @@ export function registerProjects(
     capability: Parameters<typeof requireProjectCapability>[1],
   ) => [app.authenticate, requireProjectCapability(database, capability)];
 
+  /**
+   * A membership was added or changed (ADR 038). Every member of the project
+   * hears it on `members`. The account itself also hears it on `projects`, so
+   * its project list and its own role update at once.
+   */
+  function announceMembership(projectId: string, userId: string) {
+    events.project(projectId, 'members', { alsoUserIds: [userId] });
+    events.users([userId], 'projects', projectId);
+  }
+
   app.get(
     projectsPath,
     { ...readOptions, preHandler: app.authenticate },
@@ -185,6 +197,9 @@ export function registerProjects(
         !(await isProjectMember(database, result.body.id, actorId))
       ) {
         return sendError(reply, 404, 'project_not_found', 'Project not found.');
+      }
+      if (result.kind === 'success') {
+        events.users([actorId], 'projects', result.body.id);
       }
       return sendIdempotent(reply, result);
     },
@@ -233,16 +248,18 @@ export function registerProjects(
       if (!input) return invalidInput(reply);
       if (input.roleKey === 'owner') return ownershipTransferUnsupported(reply);
 
-      return sendIdempotent(
-        reply,
-        await addMemberByEmail(
-          database,
-          request.projectAccess.userId,
-          request.projectAccess.projectId,
-          input,
-          key,
-        ),
+      const { projectId } = request.projectAccess;
+      const result = await addMemberByEmail(
+        database,
+        request.projectAccess.userId,
+        projectId,
+        input,
+        key,
       );
+      if (result.kind === 'success') {
+        announceMembership(projectId, result.body.userId);
+      }
+      return sendIdempotent(reply, result);
     },
   );
 
@@ -256,15 +273,15 @@ export function registerProjects(
       const input = readMemberUpsert(request.body);
       if (!input) return invalidInput(reply);
 
-      return sendOutcome(
-        reply,
-        await setMembership(
-          database,
-          request.projectAccess.projectId,
-          userId,
-          input.roleKey,
-        ),
+      const { projectId } = request.projectAccess;
+      const outcome = await setMembership(
+        database,
+        projectId,
+        userId,
+        input.roleKey,
       );
+      if (outcome.kind === 'success') announceMembership(projectId, userId);
+      return sendOutcome(reply, outcome);
     },
   );
 

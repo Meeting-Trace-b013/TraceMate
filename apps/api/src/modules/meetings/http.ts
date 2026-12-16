@@ -8,6 +8,11 @@ import type {
 import type { ApiDatabase } from '../../db/connection.js';
 import { meetings, participants } from '../../db/schema.js';
 import {
+  attendanceRoles,
+  noEvents,
+  type EventPublisher,
+} from '../events/publisher.js';
+import {
   authorizeProject,
   isUuid,
   requireProjectCapability,
@@ -82,7 +87,12 @@ export function registerMeetings(
   database: ApiDatabase | null,
   signingKey: Buffer | undefined,
   clock: Clock = systemClock,
+  events: EventPublisher = noEvents,
 ): void {
+  // The last recorder state announced for each participant. A heartbeat that
+  // only moves the chunk counters is not announced: the leader's poll reads
+  // those, and one signal per beat per participant would flood the stream.
+  const announcedPresence = new Map<string, string>();
   const cursors = signingKey ? createMeetingCursors(signingKey) : undefined;
   function authorizeResource(
     resource: 'meeting' | 'participant',
@@ -214,10 +224,9 @@ export function registerMeetings(
       if (!key) return reply;
       const input = readMeetingCreate(request.body);
       if (!input) return badInput(reply);
-      return sendIdempotent(
-        reply,
-        await createMeeting(db, projectId, userId, input, key),
-      );
+      const result = await createMeeting(db, projectId, userId, input, key);
+      if (result.kind === 'success') events.project(projectId, 'meetings');
+      return sendIdempotent(reply, result);
     }),
   );
 
@@ -243,16 +252,19 @@ export function registerMeetings(
     scoped(async (db, { projectId, userId }, request, reply) => {
       const input = readMeetingTransition(request.body);
       if (!input) return badInput(reply);
-      return sendOutcome(
-        reply,
-        await transitionMeeting(
-          db,
-          meetingId(request),
-          projectId,
-          userId,
-          input.status,
-        ),
+      const outcome = await transitionMeeting(
+        db,
+        meetingId(request),
+        projectId,
+        userId,
+        input.status,
       );
+      if (outcome.kind === 'success') {
+        events.project(projectId, 'meetings', {
+          meetingId: meetingId(request),
+        });
+      }
+      return sendOutcome(reply, outcome);
     }),
   );
 
@@ -284,17 +296,21 @@ export function registerMeetings(
     scoped(async (db, { projectId, userId }, request, reply) => {
       const input = readParticipantJoin(request.body);
       if (!input) return badInput(reply);
-      return sendOutcome(
-        reply,
-        await joinMeeting(
-          db,
-          meetingId(request),
-          projectId,
-          userId,
-          input.conferenceApp,
-          clock(),
-        ),
+      const outcome = await joinMeeting(
+        db,
+        meetingId(request),
+        projectId,
+        userId,
+        input.conferenceApp,
+        clock(),
       );
+      if (outcome.kind === 'success') {
+        events.project(projectId, 'attendance', {
+          meetingId: meetingId(request),
+          roles: attendanceRoles,
+        });
+      }
+      return sendOutcome(reply, outcome);
     }),
   );
 
@@ -321,18 +337,28 @@ export function registerMeetings(
     scoped(async (db, { projectId, userId }, request, reply) => {
       const report = readRecordingHeartbeat(request.body);
       if (!report) return badInput(reply);
-      return sendOutcome(
-        reply,
-        await reportPresence(
-          db,
-          meetingId(request),
-          projectId,
-          userId,
-          report,
-          receivedAt.get(request) ?? clock(),
-          clock(),
-        ),
+      const outcome = await reportPresence(
+        db,
+        meetingId(request),
+        projectId,
+        userId,
+        report,
+        receivedAt.get(request) ?? clock(),
+        clock(),
       );
+      if (outcome.kind === 'success') {
+        const who = `${meetingId(request)}:${userId}`;
+        const state = `${outcome.body.status}|${outcome.body.pauseReason ?? ''}|${outcome.body.muteMode}`;
+        if (announcedPresence.get(who) !== state) {
+          if (announcedPresence.size >= 5_000) announcedPresence.clear();
+          announcedPresence.set(who, state);
+          events.project(projectId, 'attendance', {
+            meetingId: meetingId(request),
+            roles: attendanceRoles,
+          });
+        }
+      }
+      return sendOutcome(reply, outcome);
     }),
   );
 
@@ -357,10 +383,9 @@ export function registerMeetings(
       const id = (
         request.params as { participantId: string }
       ).participantId.toLowerCase();
-      return sendIdempotent(
-        reply,
-        await recordConsent(db, id, projectId, userId, input, key),
-      );
+      const result = await recordConsent(db, id, projectId, userId, input, key);
+      if (result.kind === 'success') events.participant(id, 'attendance');
+      return sendIdempotent(reply, result);
     }),
   );
 }

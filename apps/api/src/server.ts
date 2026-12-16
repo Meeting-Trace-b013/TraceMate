@@ -10,6 +10,7 @@ import { createDatabase, type ApiDatabase } from './db/connection.js';
 import { registerAuthentication } from './modules/auth/http.js';
 import { registerServerTime } from './modules/clock/http.js';
 import { loadSigningKey } from './modules/auth/signing-key.js';
+import { registerEvents, type EventOptions } from './modules/events/http.js';
 import { registerMeetings } from './modules/meetings/http.js';
 import type { Clock } from './modules/meetings/presence.js';
 import { registerProcessing } from './modules/processing/http.js';
@@ -45,6 +46,8 @@ export interface ServerOptions {
   workerSweepIntervalMs?: number;
   /** Test seams in the audio read route. Never set in production. */
   workerAudioHooks?: AudioReadHooks;
+  /** Timings and limits of the realtime stream. Tests shorten them. */
+  events?: EventOptions;
 }
 
 export function buildServer(
@@ -85,9 +88,10 @@ export function buildServer(
   const signingKey = database ? loadSigningKey(config.signingKey) : undefined;
   registerAuthentication(app, database, signingKey);
   registerServerTime(app, database);
-  registerProjects(app, database);
-  registerMeetings(app, database, signingKey, options.clock);
-  registerProcessing(app, database);
+  const { publisher: events } = registerEvents(app, database, options.events);
+  registerProjects(app, database, events);
+  registerMeetings(app, database, signingKey, options.clock, events);
+  registerProcessing(app, database, events);
   registerReviews(app, database);
   const recordings = registerRecordings(
     app,
@@ -95,6 +99,7 @@ export function buildServer(
     config.audioStorageDirectory,
     config.audioUploadSlots ?? audioUploadDefaults.slots,
     config.audioBodyTimeoutMs ?? audioUploadDefaults.bodyTimeoutMs,
+    events,
   );
   // The worker listener is a second Fastify instance in this process. It shares
   // the pool and has no route on the public app. It is built only when the
@@ -110,6 +115,7 @@ export function buildServer(
               maxAttempts: config.workerApi.maxAttempts,
             },
             readSlots: config.workerApi.readSlots,
+            events,
             audio: recordings.storage,
             ...(options.workerAudioHooks
               ? { audioHooks: options.workerAudioHooks }

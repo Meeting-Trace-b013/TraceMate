@@ -489,6 +489,108 @@ describe(
     const sweep = () => app.workerApi!.sweep();
 
     // ---------------------------------------------------------------------
+    describe('realtime signals (FIX-07)', () => {
+      /** Opens the event stream and collects what it sends. */
+      async function listen(token: string) {
+        const controller = new AbortController();
+        const response = await fetch(`${origin}/api/v1/events`, {
+          headers: { authorization: `Bearer ${token}` },
+          signal: controller.signal,
+        });
+        expect(response.status).toBe(200);
+        let text = '';
+        const reading = (async () => {
+          const reader = response.body!.getReader();
+          const decoder = new TextDecoder();
+          try {
+            for (;;) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              text += decoder.decode(value, { stream: true });
+            }
+          } catch {
+            // The test aborts the stream when it is done.
+          }
+        })();
+        const processing = (meetingId: string) =>
+          [...text.matchAll(/^data: (.*)$/gmu)]
+            .map((match) => JSON.parse(match[1]!) as Record<string, unknown>)
+            .filter(
+              (data) =>
+                data.topic === 'processing' && data.meetingId === meetingId,
+            ).length;
+        return {
+          ready: async () => {
+            await until(() => text.includes('event: ready'));
+          },
+          processing,
+          close: async () => {
+            controller.abort();
+            await reading;
+          },
+        };
+      }
+      async function until(done: () => boolean, waitMs = 5_000) {
+        const deadline = Date.now() + waitMs;
+        while (!done()) {
+          if (Date.now() > deadline) throw new Error('The signal never came.');
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+      }
+
+      it('tells the project when a job is requested, claimed, worked on and swept', async () => {
+        const stream = await listen(people.member.token);
+        try {
+          await stream.ready();
+          const queued = await finalized();
+          await until(() => stream.processing(queued.meetingId) >= 1);
+
+          const before = stream.processing(queued.meetingId);
+          const held = await claimed();
+          await until(() => stream.processing(queued.meetingId) > before);
+
+          const afterClaim = stream.processing(queued.meetingId);
+          expect(
+            (await stageCall(held.jobId, held.lease, stages[0]!, 'start'))
+              .status,
+          ).toBe(200);
+          await until(() => stream.processing(queued.meetingId) > afterClaim);
+
+          const afterStage = stream.processing(queued.meetingId);
+          expect(
+            (
+              await worker('POST', `/jobs/${held.jobId}/heartbeat`, {
+                lease: held.lease,
+              })
+            ).status,
+          ).toBe(200);
+          // A heartbeat only renews the lease. Nobody needs to hear about it.
+          await new Promise((resolve) => setTimeout(resolve, 600));
+          expect(stream.processing(queued.meetingId)).toBe(afterStage);
+
+          advance(61);
+          expect(await sweep()).toBe(1);
+          await until(() => stream.processing(queued.meetingId) > afterStage);
+        } finally {
+          await stream.close();
+        }
+      }, 30_000);
+
+      it('does not tell an account outside the project', async () => {
+        const stream = await listen(people.outsider.token);
+        try {
+          await stream.ready();
+          const queued = await finalized();
+          await claimed();
+          await new Promise((resolve) => setTimeout(resolve, 600));
+          expect(stream.processing(queued.meetingId)).toBe(0);
+        } finally {
+          await stream.close();
+        }
+      }, 30_000);
+    });
+
+    // ---------------------------------------------------------------------
     describe('the private listener', () => {
       it('refuses a missing, wrong or malformed worker token with 401', async () => {
         for (const attempt of [

@@ -479,6 +479,55 @@ describe('recording and FLAC intake over HTTP and PostgreSQL', () => {
     expect(await db().select().from(audioChunks)).toHaveLength(2);
   });
 
+  it('tells owners and leaders when a recording session is opened (FIX-07)', async () => {
+    const ready = await setReady();
+    const controller = new AbortController();
+    const stream = await fetch(origin + '/api/v1/events', {
+      headers: { authorization: 'Bearer ' + ready.owner.token },
+      signal: controller.signal,
+    });
+    expect(stream.status).toBe(200);
+    let text = '';
+    const reading = (async () => {
+      const reader = stream.body!.getReader();
+      const decoder = new TextDecoder();
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          text += decoder.decode(value, { stream: true });
+        }
+      } catch {
+        // Aborted below.
+      }
+    })();
+    try {
+      const deadline = Date.now() + 5_000;
+      while (!text.includes('event: ready') && Date.now() < deadline)
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(text).toContain('event: ready');
+      // The same key replays the open session. The answer is still a success,
+      // and every successful open is announced to the people who may see it.
+      expect(
+        (
+          await openSession(
+            ready.participantId,
+            ready.owner.token,
+            ready.input,
+            ready.key,
+          )
+        ).status,
+      ).toBe(201);
+      while (!text.includes('"topic":"attendance"') && Date.now() < deadline)
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(text).toContain('"topic":"attendance"');
+      expect(text).toContain(`"meetingId":"${ready.meeting.id}"`);
+    } finally {
+      controller.abort();
+      await reading;
+    }
+  });
+
   it('keeps an open session usable after the same notice is accepted again', async () => {
     const { owner, participantId, input, key, session } = await setReady();
     expect((await upload(session.id, 0, owner.token)).status).toBe(201);

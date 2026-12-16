@@ -7,6 +7,7 @@ import Fastify, {
   type FastifyRequest,
 } from 'fastify';
 import type { ApiDatabase } from '../../db/connection.js';
+import { noEvents, type EventPublisher } from '../events/publisher.js';
 import { isUuid, sendError } from '../projects/authorization.js';
 import type { AudioStorage } from '../recordings/storage.js';
 import {
@@ -35,7 +36,7 @@ import {
   reportProgress,
   saveCheckpoint,
   startStage,
-  sweepExpiredLeases,
+  sweepExpiredLeaseJobs,
   type Clock,
   type Lease,
   type WorkerResult,
@@ -61,6 +62,8 @@ export interface WorkerApiOptions {
   audio: () => AudioStorage | undefined;
   /** Test seams in the audio read. Never set in production. */
   audioHooks?: AudioReadHooks;
+  /** Tells the signed-in desktops that a job moved on (ADR 038). */
+  events?: EventPublisher;
 }
 
 export interface WorkerApi {
@@ -184,6 +187,17 @@ export function buildWorkerApi(
     }
   });
 
+  const events = options.events ?? noEvents;
+  // Every worker call that changes a job announces it once it has answered
+  // successfully. Reads and lease heartbeats change nothing a user can see.
+  app.addHook('onResponse', async (request, reply) => {
+    if (request.method === 'GET' || reply.statusCode >= 300) return;
+    const route = request.routeOptions.url ?? '';
+    if (route.endsWith('/heartbeat')) return;
+    const { jobId } = (request.params ?? {}) as { jobId?: unknown };
+    if (isUuid(jobId)) events.job(jobId.toLowerCase());
+  });
+
   /** Reads the job ID and lease from the request, or answers 400. */
   function leased(
     request: FastifyRequest,
@@ -228,6 +242,7 @@ export function buildWorkerApi(
       );
     const claim = await claimJob(database, settings, clock(), workerId);
     if (!claim) return reply.code(204).send();
+    events.job(claim.claimed.jobId);
     return { ...claim.claimed, rerunMode: claim.rerunMode, workerId };
   });
 
@@ -561,7 +576,11 @@ export function buildWorkerApi(
     );
   });
 
-  const sweep = () => sweepExpiredLeases(database, settings, clock());
+  const sweep = async () => {
+    const moved = await sweepExpiredLeaseJobs(database, settings, clock());
+    for (const jobId of moved) events.job(jobId);
+    return moved.length;
+  };
   let timer: NodeJS.Timeout | undefined;
   let running: Promise<void> | undefined;
   if (options.sweepIntervalMs > 0)

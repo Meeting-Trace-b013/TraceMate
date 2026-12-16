@@ -9,6 +9,7 @@ import {
   sendError,
 } from '../projects/authorization.js';
 import { requireKey, sendIdempotent, sendOutcome } from '../projects/http.js';
+import { noEvents, type EventPublisher } from '../events/publisher.js';
 import { createUploadAdmission } from './admission.js';
 import { createFlacValidator } from './flac.js';
 import {
@@ -71,6 +72,7 @@ export function registerRecordings(
   root: string | undefined,
   uploadSlots: number,
   bodyTimeoutMs: number,
+  events: EventPublisher = noEvents,
 ) {
   let storage: AudioStorage | undefined;
   const validateFlac = createFlacValidator();
@@ -125,6 +127,21 @@ export function registerRecordings(
     );
 
     routes.decorateRequest('recordingOwner', null);
+    // A recorder that opens or seals a session changes what the leader sees
+    // (ADR 038). Chunk uploads are not announced: there are too many of them.
+    routes.addHook('onResponse', async (request, reply) => {
+      const owner = request.recordingOwner;
+      if (!owner || reply.statusCode >= 300) return;
+      const route = request.routeOptions.url;
+      if (
+        (request.method === 'POST' &&
+          route === '/api/v1/participants/:participantId/recording-sessions') ||
+        (request.method === 'PUT' &&
+          route === '/api/v1/recording-sessions/:sessionId/finalization')
+      ) {
+        events.participant(owner.participantId, 'attendance');
+      }
+    });
     function authorizeResource(
       resource: 'participantId' | 'sessionId',
       requireStorage = true,

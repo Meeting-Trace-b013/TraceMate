@@ -2,6 +2,7 @@ import { eq } from 'drizzle-orm';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { ApiDatabase } from '../../db/connection.js';
 import { meetings, processingJobs } from '../../db/schema.js';
+import { noEvents, type EventPublisher } from '../events/publisher.js';
 import { meetingMissing } from '../meetings/store.js';
 import {
   authorizeProject,
@@ -53,6 +54,7 @@ export function withheldFromViewer<
 export function registerProcessing(
   app: FastifyInstance,
   database: ApiDatabase | null,
+  events: EventPublisher = noEvents,
 ) {
   /**
    * Resolves the resource's project, then applies the capability table. An
@@ -191,16 +193,20 @@ export function registerProcessing(
             'Send no body, {} or {"omitParticipantIds": [...], "processAvailableParticipantIds": [...]} with up to 50 distinct participant IDs in each list and none in both.',
           );
         try {
-          return sendIdempotent(
-            reply,
-            await requestProcessing(
-              database,
-              request.params.meetingId.toLowerCase(),
-              request.projectAccess,
-              key,
-              choice,
-            ),
+          const meetingId = request.params.meetingId.toLowerCase();
+          const result = await requestProcessing(
+            database,
+            meetingId,
+            request.projectAccess,
+            key,
+            choice,
           );
+          if (result.kind === 'success') {
+            events.project(request.projectAccess.projectId, 'processing', {
+              meetingId,
+            });
+          }
+          return sendIdempotent(reply, result);
         } catch (error) {
           if (!isRetryableLockError(error)) throw error;
           reply.header('retry-after', '2');
@@ -240,17 +246,17 @@ export function registerProcessing(
             'Send {"mode": "resume_from_checkpoint" | "from_start" | "analysis_only" | "include_late_audio"}.',
           );
         try {
-          return sendIdempotent(
-            reply,
-            await requestRerun(
-              database,
-              request.params.jobId.toLowerCase(),
-              request.projectAccess,
-              mode.mode,
-              key,
-              new Date(),
-            ),
+          const jobId = request.params.jobId.toLowerCase();
+          const result = await requestRerun(
+            database,
+            jobId,
+            request.projectAccess,
+            mode.mode,
+            key,
+            new Date(),
           );
+          if (result.kind === 'success') events.job(jobId);
+          return sendIdempotent(reply, result);
         } catch (error) {
           if (!isRetryableLockError(error)) throw error;
           reply.header('retry-after', '2');
