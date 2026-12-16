@@ -444,16 +444,16 @@ describe('realtime event stream (ADR 038, FIX-07)', () => {
         )
       ).status,
     ).toBe(200);
-    expect(
-      (
-        await request(
-          'PUT',
-          `/api/v1/meetings/${scheduled.body.id}/participants/me`,
-          member.token,
-          { conferenceApp: 'teams' },
-        )
-      ).status,
-    ).toBeLessThan(300);
+    // The member is consented from registration, so joining copies the
+    // grant into the meeting (FEAT-03).
+    const joined = await request<{ consentState: string }>(
+      'PUT',
+      `/api/v1/meetings/${scheduled.body.id}/participants/me`,
+      member.token,
+      { conferenceApp: 'teams' },
+    );
+    expect(joined.status).toBeLessThan(300);
+    expect(joined.body.consentState).toBe('granted');
     // Two devices of the same account, and three other people.
     const heard = {
       device: await listening(member.token),
@@ -463,19 +463,15 @@ describe('realtime event stream (ADR 038, FIX-07)', () => {
       outsider: await listening(outsider.token),
     };
 
-    // The member is consented from registration, and the grant reaches the
-    // meeting they attend without one.
-    const granted = await request(
+    // A withdrawal reaches the meeting they attend.
+    const withdrawn = await request(
       'POST',
       '/api/v1/users/me/recording-consent',
       member.token,
-      {
-        decision: 'granted',
-        noticeVersion: currentAgreements.recordingVersion,
-      },
+      { decision: 'withdrawn' },
       randomUUID(),
     );
-    expect(granted.status).toBe(201);
+    expect(withdrawn.status).toBe(201);
     for (const stream of [heard.device, heard.otherDevice]) {
       const signal = await stream.next(topic('consent'), 'own consent');
       // It names nothing: no project, no meeting, no decision.
@@ -488,16 +484,20 @@ describe('realtime event stream (ADR 038, FIX-07)', () => {
     ).toEqual([]);
     expect(await quiet(heard.outsider)).toEqual([]);
 
-    const withdrawn = await request(
+    // Given again: a new window in the same meeting, heard the same way.
+    const granted = await request(
       'POST',
       '/api/v1/users/me/recording-consent',
       member.token,
-      { decision: 'withdrawn' },
+      {
+        decision: 'granted',
+        noticeVersion: currentAgreements.recordingVersion,
+      },
       randomUUID(),
     );
-    expect(withdrawn.status).toBe(201);
-    await heard.otherDevice.next(topic('consent'), 'withdrawal elsewhere');
-    await heard.leader.next(topic('attendance', projectId), 'withdrawal');
+    expect(granted.status).toBe(201);
+    await heard.otherDevice.next(topic('consent'), 'grant elsewhere');
+    await heard.leader.next(topic('attendance', projectId), 'grant');
   }, 30_000);
 
   it('ends the stream when the session is signed out', async () => {
