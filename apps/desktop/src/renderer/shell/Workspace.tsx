@@ -1,5 +1,12 @@
 import type { Meeting } from '@tracemate/contracts';
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import type { ProjectSummary, SessionSummary } from '../../bridge';
 import type { RecorderStatus } from '../../recorder';
 import type { AuthController } from '../auth/auth-controller';
@@ -13,6 +20,7 @@ import { MembersPage } from '../pages/MembersPage';
 import { ProjectSettingsPage } from '../pages/ProjectSettingsPage';
 import { MeetingsPage } from '../pages/MeetingsPage';
 import { ProjectsPage } from '../pages/ProjectsPage';
+import { runProjectRequest } from '../projects/project-requests';
 import {
   Button,
   Dialog,
@@ -101,6 +109,12 @@ export function Workspace({
   const meetingLabel =
     'meeting' in screen ? meetingScreenLabels[screen.name] : null;
   const server = connectionSummary(connection);
+  const projectId = summary?.project.id ?? null;
+  const meetingId = meeting?.id ?? null;
+  // Which page is open. A role read again below keeps the same page.
+  const page = `${screen.name}:${projectId ?? ''}:${meetingId ?? ''}`;
+  const [roleCheck, setRoleCheck] = useState(0);
+  const recheckRole = useCallback(() => setRoleCheck((count) => count + 1), []);
 
   // Each page starts at the top with focus on its title.
   useLayoutEffect(() => {
@@ -108,7 +122,32 @@ export function Workspace({
     if (!content) return;
     content.scrollTop = 0;
     content.querySelector<HTMLElement>('h1')?.focus({ preventScroll: true });
-  }, [screen]);
+  }, [page]);
+
+  // The project list's role can be out of date: an owner may have changed it
+  // since. Each project page, and each refused Live status read, asks the
+  // server again, so a lost role hides what it no longer allows (FIX-06).
+  useEffect(() => {
+    if (!projectId) return;
+    let current = true;
+    void runProjectRequest(controller, (bridge) =>
+      bridge.getProjectSummary(projectId),
+    ).then((result) => {
+      if (!current || !result.ok) return;
+      const fresh = result.value;
+      setScreen((now) =>
+        now.name === 'projects' ||
+        now.summary.project.id !== projectId ||
+        (now.summary.role === fresh.role &&
+          now.summary.project.name === fresh.project.name)
+          ? now
+          : { ...now, summary: fresh },
+      );
+    });
+    return () => {
+      current = false;
+    };
+  }, [controller, projectId, page, roleCheck]);
 
   function navigate(next: Screen): void {
     if (sameScreen(screen, next)) {
@@ -432,6 +471,7 @@ export function Workspace({
               controller={controller}
               summary={screen.summary}
               meeting={screen.meeting}
+              onAccessLost={recheckRole}
             />
           )}
           {screen.name === 'finalize' && (

@@ -11,8 +11,9 @@
  *   three-second timeout of its own.
  * - The server decides No signal. Main passes the status through.
  * - 401 ends the sign-in, as any rejected request does. 401, 403, 404, 409 and
- *   an ended meeting stop polling. Anything else keeps the last rows, marks
- *   them stale and tries again at the next cycle.
+ *   an ended meeting stop polling. 401, 403 and 404 also drop the rows, so a
+ *   viewer who lost access keeps nothing (FIX-06). Anything else keeps the
+ *   last rows, marks them stale and tries again at the next cycle.
  * - The token stays here. Logs carry outcome classes and status codes only.
  */
 import {
@@ -277,7 +278,9 @@ export function createLiveStatusPoller({
     httpStatus: number | null,
   ): void {
     emit({ event: 'stopped', reason: state, httpStatus });
-    push(target, { state });
+    // A viewer who lost access keeps no one's rows (FIX-06). An ended
+    // meeting keeps the last rows for the viewer who could see them.
+    push(target, state === 'ended' ? { state } : { state, rows: [] });
     finish(target);
   }
 

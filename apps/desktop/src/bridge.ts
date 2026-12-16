@@ -328,6 +328,7 @@ export const signOutChannel = 'tracemate:sign-out';
 export const listProjectsChannel = 'tracemate:list-projects';
 export const createProjectChannel = 'tracemate:create-project';
 export const getProjectChannel = 'tracemate:get-project';
+export const getProjectSummaryChannel = 'tracemate:get-project-summary';
 export const listProjectMembersChannel = 'tracemate:list-project-members';
 export const addProjectMemberChannel = 'tracemate:add-project-member';
 export const updateProjectMemberRoleChannel =
@@ -456,6 +457,8 @@ export interface AccountBridge {
     input: CreateProjectInput,
   ): Promise<DesktopResult<ProjectSummary>>;
   getProject(projectId: string): Promise<DesktopResult<Project>>;
+  /** The project with the caller's current role, read again from the server. */
+  getProjectSummary(projectId: string): Promise<DesktopResult<ProjectSummary>>;
   listProjectMembers(
     projectId: string,
     cursor: string | null,

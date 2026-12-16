@@ -288,10 +288,13 @@ export function LiveStatusPage({
   controller,
   summary,
   meeting,
+  onAccessLost,
 }: {
   controller: AuthController;
   summary: ProjectSummary;
   meeting: Meeting;
+  /** The server refused the view, so the caller's role is read again. */
+  onAccessLost?: () => void;
 }) {
   const allowed = canSeeLiveStatus(summary.role);
   return (
@@ -303,7 +306,11 @@ export function LiveStatusPage({
       />
       <section className="live-status" aria-labelledby="live-status-title">
         {allowed ? (
-          <LiveStatusBody controller={controller} meetingId={meeting.id} />
+          <LiveStatusBody
+            controller={controller}
+            meetingId={meeting.id}
+            onAccessLost={onAccessLost}
+          />
         ) : (
           <p className="live-status-state" data-tone="stopped" role="status">
             Live status is not available for your role in this project. Owners
@@ -318,13 +325,22 @@ export function LiveStatusPage({
 function LiveStatusBody({
   controller,
   meetingId,
+  onAccessLost,
 }: {
   controller: AuthController;
   meetingId: string;
+  onAccessLost?: () => void;
 }) {
   const { snapshot, failed } = useLiveStatus(meetingId);
   const nowMs = useNow();
   const signedOut = snapshot.state === 'signed_out';
+  const refused =
+    snapshot.state === 'forbidden' || snapshot.state === 'not_found';
+
+  // A role change or removal reaches the rest of the workspace too (FIX-06).
+  useEffect(() => {
+    if (refused) onAccessLost?.();
+  }, [refused, onAccessLost]);
 
   useEffect(() => {
     // Main already ended the sign-in. This read fails locally with

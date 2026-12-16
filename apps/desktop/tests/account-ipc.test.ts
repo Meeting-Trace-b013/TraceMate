@@ -38,6 +38,7 @@ const accountChannels = [
   bridgeModule.listProjectsChannel,
   bridgeModule.createProjectChannel,
   bridgeModule.getProjectChannel,
+  bridgeModule.getProjectSummaryChannel,
   bridgeModule.listProjectMembersChannel,
   bridgeModule.addProjectMemberChannel,
   bridgeModule.updateProjectMemberRoleChannel,
@@ -68,6 +69,7 @@ function fakeService(): AccountService &
     listProjects: vi.fn(async () => result),
     createProject: vi.fn(async () => result),
     getProject: vi.fn(async () => result),
+    getProjectSummary: vi.fn(async () => result),
     listProjectMembers: vi.fn(async () => result),
     addProjectMember: vi.fn(async () => result),
     updateProjectMemberRole: vi.fn(async () => result),
@@ -185,6 +187,8 @@ describe('account IPC handlers', () => {
       (handlers[channel] as IpcHandler)(...args);
     const invalidCalls = [
       [bridgeModule.getProjectChannel, '../projects'],
+      [bridgeModule.getProjectSummaryChannel, '../projects'],
+      [bridgeModule.getProjectSummaryChannel, projectId, 'extra'],
       [bridgeModule.listProjectMembersChannel, projectId, ''],
       [
         bridgeModule.addProjectMemberChannel,
@@ -218,11 +222,14 @@ describe('account IPC handlers', () => {
       expect(await call(channel, ...args)).toEqual(invalid);
     }
     expect(service.getProject).not.toHaveBeenCalled();
+    expect(service.getProjectSummary).not.toHaveBeenCalled();
     expect(service.listProjectMembers).not.toHaveBeenCalled();
     expect(service.addProjectMember).not.toHaveBeenCalled();
     expect(service.updateProjectMemberRole).not.toHaveBeenCalled();
     expect(service.updateProjectSettings).not.toHaveBeenCalled();
     await call(bridgeModule.getProjectChannel, projectId);
+    await call(bridgeModule.getProjectSummaryChannel, projectId);
+    expect(service.getProjectSummary).toHaveBeenCalledWith(projectId);
     await call(bridgeModule.listProjectMembersChannel, projectId, 'cursor');
     await call(bridgeModule.addProjectMemberChannel, projectId, addMember);
     await call(
@@ -608,6 +615,7 @@ describe('preload bridge', () => {
     await bridge.listMeetings(projectId, null);
     await bridge.getConsentNotice(meetingId);
     await bridge.getProject(projectId);
+    await bridge.getProjectSummary(projectId);
     await bridge.listProjectMembers(projectId, 'cursor');
     await bridge.addProjectMember(projectId, addMember);
     await bridge.updateProjectMemberRole(projectId, userId, 'leader');
@@ -637,6 +645,7 @@ describe('preload bridge', () => {
       [bridgeModule.listMeetingsChannel, projectId, null],
       [bridgeModule.getConsentNoticeChannel, meetingId],
       [bridgeModule.getProjectChannel, projectId],
+      [bridgeModule.getProjectSummaryChannel, projectId],
       [bridgeModule.listProjectMembersChannel, projectId, 'cursor'],
       [bridgeModule.addProjectMemberChannel, projectId, addMember],
       [

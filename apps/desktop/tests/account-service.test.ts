@@ -425,6 +425,51 @@ describe('projects', () => {
     expect(requests[4]?.body).toEqual(settings);
   });
 
+  it('reads the project and the caller’s current role again (FIX-06)', async () => {
+    const own = (roleKey: string) => ({
+      projectId,
+      userId,
+      displayName: user.displayName,
+      roleKey,
+      joinedAt: project().createdAt,
+    });
+    let role = 'leader';
+    const { accounts, requests } = await signedIn({
+      [`GET /api/v1/projects/${projectId}`]: ok(project()),
+      [membersPath]: () => ok({ items: [own(role)], nextCursor: null }),
+    });
+    expect(await accounts.getProjectSummary(projectId)).toEqual({
+      ok: true,
+      value: { project: project(), role: 'leader' },
+    });
+    // An owner changed the role since. Nothing is cached.
+    role = 'member';
+    expect(await accounts.getProjectSummary(projectId)).toEqual({
+      ok: true,
+      value: { project: project(), role: 'member' },
+    });
+    expect(requests).toHaveLength(4);
+    expect(requests.every((request) => request.token === secretToken)).toBe(
+      true,
+    );
+  });
+
+  it('reports a lost project and a missing session from the role read', async () => {
+    const { accounts } = await signedIn({
+      [`GET /api/v1/projects/${projectId}`]: apiError(404, 'project_not_found'),
+      [membersPath]: apiError(404, 'project_not_found'),
+    });
+    expect(await accounts.getProjectSummary(projectId)).toMatchObject({
+      ok: false,
+      error: { code: 'project_not_found' },
+    });
+    const signedOut = service({});
+    expect(await signedOut.accounts.getProjectSummary(projectId)).toMatchObject(
+      { ok: false, error: { kind: 'signed-out' } },
+    );
+    expect(signedOut.requests).toHaveLength(0);
+  });
+
   it('rejects another project in a roster response and invalidates a revoked session', async () => {
     const { accounts, vault } = await signedIn({
       [membersPath]: ok({
