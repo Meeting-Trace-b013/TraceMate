@@ -2383,9 +2383,13 @@ describe(
             inputCoverage: 'partial',
             omissions,
           });
+          // Who was left out is for the owner and the leader (FIX-08).
+          expect(
+            await publicJob(response.body.id, t.owner.token),
+          ).toMatchObject({ inputCoverage: 'partial', omissions });
           expect(
             await publicJob(response.body.id, t.member.token),
-          ).toMatchObject({ inputCoverage: 'partial', omissions });
+          ).toMatchObject({ inputCoverage: 'partial', omissions: [] });
           return response.body.id;
         }
 
