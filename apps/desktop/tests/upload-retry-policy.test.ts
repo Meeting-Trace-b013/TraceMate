@@ -112,7 +112,8 @@ describe('chunk response classes', () => {
     [
       403,
       'recording_consent_required',
-      { kind: 'session', reason: 'consent_not_current' },
+      // Outside every consent window: this chunk only (ADR 037, FEAT-03).
+      { kind: 'chunk', reason: 'outside_consent_window' },
     ],
     [403, 'forbidden', { kind: 'session', reason: 'not_permitted' }],
     [
@@ -180,7 +181,8 @@ describe('recording session open response classes', () => {
     [
       403,
       'recording_consent_required',
-      { kind: 'session', reason: 'consent_not_current' },
+      // The caller blocks the session: an open has no single chunk to fail.
+      { kind: 'chunk', reason: 'outside_consent_window' },
     ],
     [401, undefined, { kind: 'sign-in' }],
     [429, undefined, { kind: 'transient', reason: 'server_busy' }],
@@ -197,7 +199,8 @@ describe('sealing response classes', () => {
     [
       403,
       'recording_consent_required',
-      { kind: 'session', reason: 'consent_not_current' },
+      // The server no longer refuses a seal for consent: a plain refusal.
+      { kind: 'manifest', reason: 'rejected' },
     ],
     [403, 'forbidden', { kind: 'session', reason: 'not_permitted' }],
     [

@@ -1,35 +1,27 @@
 /**
- * The desktop seal check when consent is given again (Task 3.22): the real
- * journal and upload manager against the fake API of the queue tests. The
- * queue compares the grant it last stored with the one the API session was
- * opened under.
+ * The desktop seal check when consent is withdrawn and given again (Task
+ * 3.22, ADR 037, FEAT-03): the real journal and upload manager against the
+ * fake API of the queue tests.
  *
- * The same-grant cases are what the server now answers for a repeated accept.
- * The new-grant and stored-decline cases record behavior the task did not
- * change.
+ * One API recording session takes the audio of every consent window of the
+ * meeting. The queue no longer compares grants: a later grant neither blocks
+ * the session nor holds back its seal, and a withdrawal keeps the audio
+ * recorded before it (C4).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { JoinMeetingInput } from '../src/bridge';
-import { meetingId, participant, userId } from './fakes/api';
+import { ownParticipant } from './fakes/api';
 import {
   consentId,
   createHarness,
-  scope,
   scopeInput,
   sessionOne,
+  sessionTwo,
   settle,
   type Harness,
 } from './fakes/upload-harness';
 
 const t0 = Date.parse('2026-12-10T10:30:00.000Z');
 const newGrantId = '77777777-7777-4777-8777-777777777777';
-const decline: JoinMeetingInput = {
-  meetingId,
-  conferenceApp: 'teams',
-  decision: 'declined',
-  noticeVersion: 'recording-v1',
-  requestId: 'decline-1',
-};
 
 describe('consent given again and the seal check', () => {
   let h: Harness;
@@ -63,106 +55,54 @@ describe('consent given again and the seal check', () => {
     return manager;
   }
 
-  const grant = (manager: ReturnType<Harness['manager']>, id: string) =>
-    manager.recordGrant(
-      { accountId: userId, meetingId, participantId: scope.participantId },
-      { id, recordedAt: '2026-12-10T10:20:00.000Z' },
-    );
-
   async function endAndSettle() {
     h.state.meetingStatus = 'ended';
     await turn(61_000);
     await turn(61_000);
   }
 
-  it('seals when the repeated accept returns the grant already stored', async () => {
+  it('seals one session holding the audio of both windows after a withdrawal and a new grant', async () => {
     const manager = await uploaded();
-    grant(manager, consentId);
+    // Withdrawn, then given again: the recorder starts a new local session
+    // under the new grant.
+    await h.record({
+      sessionId: sessionTwo,
+      count: 2,
+      startedAt: '2026-12-10T10:05:00.000Z',
+      openedAt: '2026-12-10T10:05:00.000Z',
+      consentId: newGrantId,
+    });
+    manager.notifyChunk(sessionTwo);
+    await settle(() => h.api.stored().length === 4);
+    await endAndSettle();
+    expect(
+      h.api
+        .posts()
+        .filter((request) => request.path.endsWith('/recording-sessions')),
+    ).toHaveLength(1);
+    expect(h.api.posts()[0]!.body).toMatchObject({ consentId });
+    expect(h.api.seals()).toHaveLength(1);
+    expect(await manager.status(scopeInput)).toMatchObject({
+      seal: 'sealed',
+      failed: 0,
+    });
+  });
+
+  it('seals the audio recorded before a withdrawal', async () => {
+    const manager = await uploaded();
+    h.state.consent = ownParticipant({ consentState: 'withdrawn' });
     await endAndSettle();
     expect(h.api.seals()).toHaveLength(1);
     expect(await manager.status(scopeInput)).toMatchObject({ seal: 'sealed' });
   });
 
-  it('seals an open recording when the accept during it returns the same grant', async () => {
-    const manager = await uploaded(false);
-    grant(manager, consentId);
+  it('seals an open recording after a restart', async () => {
+    await uploaded(false);
     await h.restart();
     const next = h.manager();
     await next.start();
     await endAndSettle();
     expect(h.api.seals()).toHaveLength(1);
     expect(await next.status(scopeInput)).toMatchObject({ seal: 'sealed' });
-  });
-
-  it('does not seal when a different grant arrives before the seal', async () => {
-    const manager = await uploaded();
-    grant(manager, newGrantId);
-    await endAndSettle();
-    expect(h.api.seals()).toHaveLength(0);
-    expect(await manager.status(scopeInput)).toMatchObject({
-      phase: 'blocked',
-      reason: 'consent_not_current',
-    });
-  });
-
-  it('stays sealed when a different grant arrives after the seal', async () => {
-    const manager = await uploaded();
-    await endAndSettle();
-    expect(h.api.seals()).toHaveLength(1);
-    grant(manager, newGrantId);
-    await turn(61_000);
-    expect(h.api.seals()).toHaveLength(1);
-    expect(await manager.status(scopeInput)).toMatchObject({ seal: 'sealed' });
-  });
-
-  it('does not seal the earlier recording after a delivered decline and a new grant', async () => {
-    const manager = await uploaded();
-    manager.holdConsentChange(decline, { accountId: userId });
-    h.state.consent = participant({ consentState: 'declined' });
-    manager.consentChangeDelivered(decline, { accountId: userId });
-    await turn();
-
-    h.state.consent = participant({ consentState: 'granted' });
-    grant(manager, newGrantId);
-    await endAndSettle();
-    expect(h.api.seals()).toHaveLength(0);
-    expect(await manager.status(scopeInput)).toMatchObject({
-      phase: 'blocked',
-      reason: 'consent_not_current',
-    });
-  });
-
-  it('never sends a stored decline when agreeing afterwards returns a new record', async () => {
-    const manager = await uploaded();
-    manager.holdConsentChange(decline, { accountId: userId });
-    manager.consentDeliveryFailed(decline, { accountId: userId });
-    grant(manager, newGrantId);
-    h.accounts.deliverConsent.mockClear();
-    await turn(600_000);
-    expect(h.accounts.deliverConsent).not.toHaveBeenCalled();
-  });
-
-  it('still sends a stored decline when agreeing afterwards returns no record', async () => {
-    const manager = await uploaded();
-    manager.holdConsentChange(decline, { accountId: userId });
-    manager.consentDeliveryFailed(decline, { accountId: userId });
-    // The server already showed "granted", so the account service returned no
-    // consent record and nothing called `recordGrant` to clear the decline.
-    h.accounts.deliverConsent.mockImplementation(async () => ({
-      ok: true,
-      value: {
-        participant: participant({ consentState: 'declined' }),
-        consent: null,
-      },
-    }));
-    await turn(600_000);
-    expect(h.accounts.deliverConsent).toHaveBeenCalledWith(
-      expect.objectContaining({
-        decision: 'declined',
-        requestId: 'decline-1',
-      }),
-    );
-    await endAndSettle();
-    expect(h.api.seals()).toHaveLength(0);
   });
 });

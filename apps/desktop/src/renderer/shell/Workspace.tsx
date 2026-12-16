@@ -19,6 +19,7 @@ import { ResultsPage } from '../pages/ResultsPage';
 import { MembersPage } from '../pages/MembersPage';
 import { ProjectSettingsPage } from '../pages/ProjectSettingsPage';
 import { MeetingsPage } from '../pages/MeetingsPage';
+import { PrivacyPage } from '../pages/PrivacyPage';
 import { ProjectsPage } from '../pages/ProjectsPage';
 import { runProjectRequest } from '../projects/project-requests';
 import { useRealtime } from '../realtime/useRealtime';
@@ -38,6 +39,8 @@ import './workspace.css';
 
 export type Screen =
   | { name: 'projects' }
+  /** The account's Privacy & recording settings (ADR 037, FEAT-03). */
+  | { name: 'privacy' }
   | { name: 'meetings'; summary: ProjectSummary; created?: boolean }
   | { name: 'members' | 'project-settings'; summary: ProjectSummary }
   | {
@@ -61,7 +64,8 @@ const meetingScreenLabels: Record<
 
 function sameScreen(a: Screen, b: Screen): boolean {
   if (a.name !== b.name) return false;
-  if (a.name === 'projects' || b.name === 'projects') return true;
+  if (a.name === 'projects' || a.name === 'privacy') return true;
+  if (b.name === 'projects' || b.name === 'privacy') return true;
   if (a.summary.project.id !== b.summary.project.id) return false;
   return (
     !('meeting' in a) || !('meeting' in b) || a.meeting.id === b.meeting.id
@@ -99,7 +103,10 @@ export function Workspace({
   const stayButton = useRef<HTMLButtonElement>(null);
 
   const capturing = screen.name === 'join' && recorderPhase !== 'idle';
-  const summary = screen.name === 'projects' ? null : screen.summary;
+  const summary =
+    screen.name === 'projects' || screen.name === 'privacy'
+      ? null
+      : screen.summary;
   const projectDestination =
     screen.name === 'members'
       ? 'Members'
@@ -162,6 +169,7 @@ export function Workspace({
       const fresh = result.value;
       setScreen((now) =>
         now.name === 'projects' ||
+        now.name === 'privacy' ||
         now.summary.project.id !== projectId ||
         (now.summary.role === fresh.role &&
           now.summary.project.name === fresh.project.name)
@@ -240,6 +248,13 @@ export function Workspace({
               onSelect={() => navigate(projectsScreen)}
             >
               Projects
+            </NavItem>
+            <NavItem
+              icon="microphone"
+              current={screen.name === 'privacy'}
+              onSelect={() => navigate({ name: 'privacy' })}
+            >
+              Privacy & recording
             </NavItem>
             {summary && (
               <div
@@ -444,6 +459,7 @@ export function Workspace({
               }
             />
           )}
+          {screen.name === 'privacy' && <PrivacyPage controller={controller} />}
           {screen.name === 'members' && (
             <MembersPage
               key={screen.summary.project.id}
@@ -489,6 +505,7 @@ export function Workspace({
                   })
                 }
                 onBack={() => openProject(screen.summary)}
+                onPrivacy={() => navigate({ name: 'privacy' })}
               />
             </RecordingActivityContext>
           )}

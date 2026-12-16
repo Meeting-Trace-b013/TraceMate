@@ -31,13 +31,9 @@ export const reasonCopy: Record<UploadReason, { text: string; next: string }> =
       text: 'Sign in again to continue uploading. Saved audio is kept.',
       next: 'Sign in with the same account. Uploads continue after that.',
     },
-    consent_change_pending: {
-      text: 'Uploads are paused until your consent choice reaches the server.',
-      next: 'Stay connected. Uploads continue once the server has your choice.',
-    },
     consent_not_current: {
-      text: 'Uploads are paused because recording consent is not current for this meeting.',
-      next: 'Go back to the meeting and check your consent choice, then choose Retry now.',
+      text: 'Uploads are paused because the server no longer shows you in this meeting.',
+      next: 'Go back to the meeting, then choose Retry now.',
     },
     consent_withdrawn: {
       text: 'You withdrew consent, so this audio will not be uploaded. It stays on this computer.',
@@ -46,6 +42,10 @@ export const reasonCopy: Record<UploadReason, { text: string; next: string }> =
     consent_reference_missing: {
       text: 'TraceMate has no record of your consent for this recording. The audio is kept.',
       next: 'Ask your project leader. Do not delete the recordings folder.',
+    },
+    outside_consent_window: {
+      text: 'Part of this recording was captured while your recording consent was off, so the server did not take it. It stays on this computer.',
+      next: 'Nothing to do. The rest of the recording keeps uploading.',
     },
     not_permitted: {
       text: 'Your project role does not allow this upload. The audio is kept.',
@@ -112,7 +112,6 @@ export interface SealMessage {
 /** Why the queue itself is stopped, so "it closes later" would be untrue. */
 const sealHeldBy: readonly UploadReason[] = [
   'signed_out',
-  'consent_change_pending',
   'consent_not_current',
   'consent_withdrawn',
   'consent_reference_missing',

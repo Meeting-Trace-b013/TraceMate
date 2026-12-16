@@ -1,18 +1,14 @@
 import type {
   ConferenceApp,
-  ConsentNotice,
   Meeting,
   MeetingParticipant,
 } from '@tracemate/contracts';
 import { useId, useRef, type FormEvent, type ReactNode } from 'react';
-import {
-  ConsentChoice,
-  ConsentNoticeText,
-  consentSummary,
-} from '../components/ConsentChoice';
+import type { AuthController } from '../auth/auth-controller';
+import { RecordingConsentPanel } from '../consent/RecordingConsentPanel';
+import type { RecordingConsentController } from '../consent/useRecordingConsent';
 import { Button, Icon } from '../ui';
 import { conferenceAppOptions, formatDateTime } from './labels';
-import type { ConsentDecision } from './useMeetingRoom';
 
 type Progress = 'done' | 'current' | 'upcoming' | 'off';
 
@@ -168,128 +164,78 @@ export function JoinStep({
   );
 }
 
+/** This meeting's record of the account's consent, in words. */
+const meetingConsentLabels: Record<MeetingParticipant['consentState'], string> =
+  {
+    granted: 'Consented',
+    withdrawn: 'Withdrawn',
+    declined: 'No consent',
+    pending: 'No consent',
+  };
+
+/**
+ * Recording consent belongs to the account (ADR 037, FEAT-03). While the
+ * meeting is live, the step shows it with its one action, so a member can
+ * agree, or withdraw during a recording, without leaving the room. After the
+ * meeting it says what this meeting recorded.
+ */
 export function ConsentStep({
   meeting,
   participant,
-  notice,
-  reviewing,
-  writing,
-  error,
-  onDecide,
-  onReview,
+  controller,
+  consent,
+  onChanged,
+  onOpenSettings,
 }: {
   meeting: Meeting;
   participant: MeetingParticipant | null;
-  notice: ConsentNotice | null;
-  reviewing: boolean;
-  writing: ConsentDecision | 'attend' | null;
-  error: string | null;
-  onDecide: (decision: ConsentDecision) => void;
-  onReview: (reviewing: boolean) => void;
+  controller: AuthController;
+  consent: RecordingConsentController;
+  onChanged: () => void;
+  onOpenSettings?: () => void;
 }) {
   const live = meeting.status === 'in_progress';
   const state = participant?.consentState;
-  const choosing =
-    live &&
-    !!notice &&
-    (state === 'pending' || (state === 'declined' && reviewing));
-  const decided =
-    state === 'granted' || state === 'declined' || state === 'withdrawn';
-  const progress: Progress = choosing
-    ? 'current'
-    : decided
+  const progress: Progress = live
+    ? state === 'granted' && consent.consented
       ? 'done'
-      : participant || !live
-        ? 'off'
-        : 'upcoming';
-  const statusLabel =
-    state === 'granted'
-      ? 'Agreed'
-      : state === 'declined'
-        ? 'Declined'
-        : state === 'withdrawn'
-          ? 'Withdrawn'
-          : undefined;
-  const busy = writing === 'granted' || writing === 'declined' ? writing : null;
+      : participant
+        ? 'current'
+        : 'upcoming'
+    : state === 'granted' || state === 'withdrawn'
+      ? 'done'
+      : 'off';
 
   return (
     <MeetingStep
       index={2}
       progress={progress}
       title="Recording consent"
-      status={statusLabel}
+      status={
+        participant ? meetingConsentLabels[participant.consentState] : undefined
+      }
       data-step="consent"
       data-consent={state}
     >
-      {/* One persistent status line, so each decision is announced. */}
-      <p className="meeting-step-text" role="status">
-        {!participant
-          ? live
-            ? 'After you join, read the recording notice and choose whether TraceMate records your microphone.'
-            : 'No recording decision was made.'
-          : choosing
-            ? reviewing
-              ? 'Read the notice again, then choose.'
-              : 'Read the notice, then choose whether TraceMate records your microphone.'
-            : consentSummary(participant.consentState, meeting.status)}
-      </p>
-      {choosing && notice && (
-        <ConsentChoice
-          notice={notice}
-          busy={busy}
-          onAgree={() => onDecide('granted')}
-          onDecline={() => onDecide('declined')}
+      {live ? (
+        <RecordingConsentPanel
+          controller={controller}
+          consent={consent}
+          compact
+          headingId="meeting-step-consent"
+          onChanged={onChanged}
+          onOpenSettings={onOpenSettings}
         />
-      )}
-      {error && (
-        <p className="tm-field-error" role="alert">
-          {error}
+      ) : (
+        <p className="meeting-step-text">
+          {!participant
+            ? 'No recording decision was made.'
+            : state === 'granted'
+              ? 'You consented to recording in this meeting. The meeting has ended, so your microphone is off.'
+              : state === 'withdrawn'
+                ? 'You withdrew recording consent during this meeting. Audio recorded before that is kept.'
+                : 'Your account did not agree to recording, so nothing was recorded for you.'}
         </p>
-      )}
-      {choosing && reviewing && (
-        <div className="meeting-step-actions">
-          <Button
-            variant="ghost"
-            disabled={busy !== null}
-            onClick={() => onReview(false)}
-          >
-            Keep my decision
-          </Button>
-        </div>
-      )}
-      {state === 'granted' && (
-        <div className="meeting-step-actions">
-          <Button
-            loading={writing === 'withdrawn'}
-            disabled={writing !== null && writing !== 'withdrawn'}
-            onClick={() => onDecide('withdrawn')}
-          >
-            {writing === 'withdrawn'
-              ? 'Withdrawing…'
-              : 'Withdraw recording consent'}
-          </Button>
-          <p className="meeting-step-hint">
-            {live
-              ? 'Withdrawing turns recording off on this computer and is final for this meeting.'
-              : 'Withdrawing is final for this meeting.'}
-          </p>
-        </div>
-      )}
-      {state === 'declined' && live && !reviewing && (
-        <div className="meeting-step-actions">
-          <Button onClick={() => onReview(true)}>
-            Review recording consent
-          </Button>
-        </div>
-      )}
-      {decided && notice && !choosing && (
-        <details className="consent-notice-disclosure">
-          <summary>
-            <Icon name="chevron-right" />
-            Read the recording notice
-          </summary>
-          <ConsentNoticeText notice={notice} />
-        </details>
       )}
     </MeetingStep>
   );
@@ -332,18 +278,16 @@ export function RecordingStep({
   }
 
   const state = participant?.consentState;
-  const refused = state === 'declined' || state === 'withdrawn';
+  const refused = state === 'withdrawn';
   const text = !live
     ? granted
       ? 'The meeting has ended, so your microphone is off. Audio already saved on this computer keeps uploading.'
       : 'Recording is off.'
-    : state === 'declined'
-      ? 'Available only if you agree to recording.'
+    : blocked && granted
+      ? 'Recording is off on this computer.'
       : state === 'withdrawn'
-        ? 'Recording stays off for the rest of this meeting.'
-        : blocked
-          ? 'Recording is off on this computer.'
-          : 'Available after you agree to recording. TraceMate asks for your microphone only then.';
+        ? 'Recording is off because you withdrew consent. If you agree again, start recording here.'
+        : 'Available after you agree to recording. TraceMate asks for your microphone only then.';
 
   return (
     <MeetingStep

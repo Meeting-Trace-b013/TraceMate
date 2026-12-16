@@ -4,11 +4,10 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ApiRequest, ApiResponse } from '../src/main/api-client';
-import type { JoinMeetingInput } from '../src/bridge';
 import {
   meetingId,
   otherUserId,
-  participant,
+  ownParticipant,
   participantId,
   userId,
 } from './fakes/api';
@@ -337,7 +336,7 @@ describe('upload manager', () => {
     });
 
     it('does not retry a 403 and keeps the audio', async () => {
-      h.api.scriptWhen(isPut, err(403, 'recording_consent_required'));
+      h.api.scriptWhen(isPut, err(403, 'forbidden'));
       const manager = await start(2);
       await settle(() => h.api.puts().length === 1);
       await drainAll(3);
@@ -346,7 +345,7 @@ describe('upload manager', () => {
       const status = await manager.status(scopeInput);
       expect(status).toMatchObject({
         phase: 'blocked',
-        reason: 'consent_not_current',
+        reason: 'not_permitted',
         waiting: 0,
         failed: 2,
       });
@@ -523,7 +522,7 @@ describe('upload manager', () => {
         ok: true,
         value: {
           meetingStatus: 'in_progress',
-          participant: participant({
+          participant: ownParticipant({
             meetingId: id,
             id: participants.find((item) => item.meetingId === id)!
               .participantId,
@@ -614,28 +613,18 @@ describe('upload manager', () => {
     });
   });
 
-  describe('consent and withdrawal', () => {
-    it('sends nothing when the server shows consent withdrawn, and never retries it', async () => {
-      h.state.consent = participant({ consentState: 'withdrawn' });
-      const manager = await start(2);
-      await drainAll(3);
-      expect(h.api.requests).toHaveLength(0);
-      expect(await manager.status(scopeInput)).toMatchObject({
-        phase: 'blocked',
-        reason: 'consent_withdrawn',
-      });
-    });
-
-    it.each(['declined', 'pending'] as const)(
-      'never uploads when consent is %s',
+  describe('consent (ADR 037, FEAT-03)', () => {
+    it.each(['withdrawn', 'declined', 'pending'] as const)(
+      'uploads audio already saved when the server now shows consent %s',
       async (state) => {
-        h.state.consent = participant({ consentState: state });
+        // The recorder saved these chunks while consent was granted. The
+        // server judges each by the consent window it was captured in.
+        h.state.consent = ownParticipant({ consentState: state });
         const manager = await start(2);
-        await drainAll(2);
-        expect(h.api.requests).toHaveLength(0);
+        await settle(() => h.api.stored().length === 2);
+        expect(await counts()).toMatchObject({ uploaded: 2, failed: 0 });
         expect(await manager.status(scopeInput)).toMatchObject({
-          phase: 'blocked',
-          reason: 'consent_not_current',
+          reason: null,
         });
       },
     );
@@ -645,7 +634,11 @@ describe('upload manager', () => {
       const manager = await start(1);
       await drainAll(1);
       expect(h.api.requests).toHaveLength(0);
-      h.state.consent = participant({
+      expect(await manager.status(scopeInput)).toMatchObject({
+        phase: 'blocked',
+        reason: 'consent_not_current',
+      });
+      h.state.consent = ownParticipant({
         consentState: 'granted',
         userId: otherUserId,
       });
@@ -654,7 +647,30 @@ describe('upload manager', () => {
       expect(h.api.requests).toHaveLength(0);
     });
 
-    it('never uploads without a remembered consent reference, then starts once it is recorded', async () => {
+    it('opens one API session with the grant the first local session began under', async () => {
+      const laterGrant = '77777777-7777-4777-8777-777777777777';
+      await h.record({ sessionId: sessionOne, count: 2 });
+      // Withdrawn and given again: a later local session, a later window.
+      await h.record({
+        sessionId: sessionTwo,
+        count: 2,
+        startedAt: '2026-12-10T10:05:00.000Z',
+        openedAt: '2026-12-10T10:05:00.000Z',
+        consentId: laterGrant,
+      });
+      const manager = h.manager();
+      await manager.start();
+      await settle(() => h.api.stored().length === 4);
+      expect(
+        h.api
+          .posts()
+          .filter((request) => request.path.endsWith('/recording-sessions')),
+      ).toHaveLength(1);
+      expect(h.api.posts()[0]!.body).toMatchObject({ consentId });
+      expect(await counts()).toMatchObject({ uploaded: 4, failed: 0 });
+    });
+
+    it('uses the grant an older build remembered for a session from before schema v8', async () => {
       await h.record({ sessionId: sessionOne, count: 1, grant: false });
       const manager = h.manager();
       await manager.start();
@@ -664,15 +680,38 @@ describe('upload manager', () => {
         phase: 'blocked',
         reason: 'consent_reference_missing',
       });
-      manager.recordGrant(
-        { accountId: userId, meetingId, participantId },
-        { id: consentId, recordedAt: '2026-12-10T09:59:00.000Z' },
+      (await journal()).recordGrant(
+        scope,
+        consentId,
+        '2026-12-10T09:59:00.000Z',
       );
+      await manager.retryNow(scopeInput);
       await settle(() => h.api.stored().length === 1);
       expect(h.api.posts()[0]!.body).toMatchObject({ consentId });
     });
 
-    it('reads consent again after a restart before the first send', async () => {
+    it('fails only a chunk captured outside every consent window and sends the rest', async () => {
+      // The server refuses the first chunk: it lies in the gap between a
+      // withdrawal and a new grant.
+      h.api.scriptWhen(isPut, err(403, 'recording_consent_required'));
+      const manager = await start(3);
+      await drainAll(3);
+      expect(await counts()).toMatchObject({
+        uploaded: 2,
+        failed: 1,
+        waiting: 0,
+      });
+      expect(h.api.puts()).toHaveLength(3);
+      expect(await manager.status(scopeInput)).toMatchObject({
+        phase: 'failed',
+        reason: 'outside_consent_window',
+        failed: 1,
+      });
+      // Its audio stays on this computer.
+      await expect(readFile(chunkPath(0))).resolves.toBeDefined();
+    });
+
+    it('reads attendance again after a restart before the first send', async () => {
       await start(1);
       await settle(() => h.api.stored().length === 1);
       expect(h.accounts.attendance).toHaveBeenCalledTimes(1);
@@ -684,21 +723,22 @@ describe('upload manager', () => {
         openedAt: '2026-12-10T10:05:00.000Z',
       });
       const second = h.manager();
-      h.state.consent = participant({ consentState: 'withdrawn' });
+      h.state.consent = null;
       await second.start();
       await drainAll(2);
       expect(h.accounts.attendance).toHaveBeenCalledTimes(2);
       expect(h.api.puts()).toHaveLength(1);
     });
 
-    it('rechecks consent after it goes stale during a long upload', async () => {
+    it('rechecks attendance after it goes stale during a long upload', async () => {
       const manager = await start(3, { consentRecheckMs: 1_000 });
       await settle(() => h.api.stored().length === 3);
       expect(h.accounts.attendance.mock.calls.length).toBeGreaterThanOrEqual(1);
       const before = h.accounts.attendance.mock.calls.length;
-      // Withdrawn before the chunk is saved: the sealing recheck of a live
-      // meeting also wakes the queue, so no earlier read may still say yes.
-      h.state.consent = participant({ consentState: 'withdrawn' });
+      // Gone from the meeting before the chunk is saved: the sealing recheck
+      // of a live meeting also wakes the queue, so no earlier read may still
+      // say yes.
+      h.state.consent = null;
       await h.record({
         sessionId: sessionTwo,
         count: 1,
@@ -712,118 +752,7 @@ describe('upload manager', () => {
       expect(h.api.stored()).toHaveLength(3);
     });
 
-    const withdrawal: JoinMeetingInput = {
-      meetingId,
-      conferenceApp: 'zoom',
-      decision: 'withdrawn',
-      noticeVersion: '2026-12-05',
-      requestId: 'withdraw-1',
-    };
-
-    it('blocks queued sends at once for an offline withdrawal and delivers it before any further upload', async () => {
-      const order: string[] = [];
-      let signal: AbortSignal | undefined;
-      const gate = deferred<ApiResponse>();
-      h.api.scriptWhen(isPut, (request) => {
-        signal = request.signal;
-        return gate.promise;
-      });
-      const manager = await start(3);
-      await settle(() => h.api.puts().length === 1);
-      expect(signal?.aborted).toBe(false);
-
-      h.accounts.deliverConsent.mockImplementation(async () => {
-        order.push(`deliver after ${h.api.puts().length} puts`);
-        return { ok: false, error: { kind: 'network', message: 'offline' } };
-      });
-      // The participant chooses to withdraw while offline.
-      manager.holdConsentChange(withdrawal, { accountId: userId });
-      expect(signal?.aborted).toBe(true);
-      expect((await manager.status(scopeInput)).reason).toBe(
-        'consent_change_pending',
-      );
-      gate.resolve({ kind: 'network' });
-      manager.consentDeliveryFailed(withdrawal, { accountId: userId });
-
-      await drainAll(4);
-      expect(h.api.puts()).toHaveLength(1);
-      expect(h.accounts.deliverConsent.mock.calls.length).toBeGreaterThan(1);
-      expect(
-        h.accounts.deliverConsent.mock.calls.every((call: unknown[]) => {
-          const input = call[0] as JoinMeetingInput;
-          return (
-            input.requestId === 'withdraw-1' && input.decision === 'withdrawn'
-          );
-        }),
-      ).toBe(true);
-      expect(order.every((entry) => entry === 'deliver after 1 puts')).toBe(
-        true,
-      );
-      expect(await manager.status(scopeInput)).toMatchObject({
-        phase: 'blocked',
-        reason: 'consent_change_pending',
-      });
-
-      // The connection returns and the server records the withdrawal.
-      h.accounts.deliverConsent.mockImplementation(async () => ({
-        ok: true,
-        value: {
-          participant: participant({ consentState: 'withdrawn' }),
-          consent: null,
-        },
-      }));
-      await drainAll(2);
-      expect(h.api.puts()).toHaveLength(1);
-      expect(await manager.status(scopeInput)).toMatchObject({
-        phase: 'blocked',
-        reason: 'consent_withdrawn',
-      });
-      expect((await journal()).holdFor(scope)).toBeNull();
-    });
-
-    it.each([
-      ['a 429 reported as invalid-response', false],
-      ['a thrown error', true],
-    ])(
-      'retries a withdrawal after %s until the server has it',
-      async (_name, thrown) => {
-        const gate = deferred<ApiResponse>();
-        h.api.scriptWhen(isPut, () => gate.promise);
-        const manager = await start(3);
-        await settle(() => h.api.puts().length === 1);
-        let calls = 0;
-        h.accounts.deliverConsent.mockImplementation(async () => {
-          calls += 1;
-          if (calls < 3) {
-            if (thrown) throw new Error('boom');
-            return {
-              ok: false,
-              error: { kind: 'invalid-response', message: 'HTTP 429' },
-            };
-          }
-          return {
-            ok: true,
-            value: {
-              participant: participant({ consentState: 'withdrawn' }),
-              consent: null,
-            },
-          };
-        });
-        manager.holdConsentChange(withdrawal, { accountId: userId });
-        gate.resolve({ kind: 'network' });
-        manager.consentDeliveryFailed(withdrawal, { accountId: userId });
-        await drainAll(4);
-        expect(calls).toBe(3);
-        expect(h.api.puts()).toHaveLength(1);
-        expect(await manager.status(scopeInput)).toMatchObject({
-          phase: 'blocked',
-          reason: 'consent_withdrawn',
-        });
-        expect((await journal()).holdFor(scope)).toBeNull();
-      },
-    );
-
-    it('retries the consent check after a 429 instead of blocking the queue', async () => {
+    it('retries the attendance check after a 429 instead of blocking the queue', async () => {
       h.accounts.attendance
         .mockImplementationOnce(async () => ({
           ok: false,
@@ -839,118 +768,6 @@ describe('upload manager', () => {
       expect(await manager.status(scopeInput)).toMatchObject({
         phase: 'idle',
         reason: null,
-      });
-    });
-
-    it('keeps an undelivered withdrawal across a restart and delivers it before the first send', async () => {
-      await h.record({ sessionId: sessionOne, count: 2 });
-      const first = h.manager();
-      await first.start();
-      await settle(() => h.api.stored().length === 2);
-      await h.record({
-        sessionId: sessionTwo,
-        count: 2,
-        startedAt: '2026-12-10T10:05:00.000Z',
-        openedAt: '2026-12-10T10:05:00.000Z',
-      });
-      first.holdConsentChange(withdrawal, { accountId: userId });
-      const putsBefore = h.api.puts().length;
-      await h.restart();
-
-      const delivered: number[] = [];
-      h.accounts.deliverConsent.mockImplementation(async () => {
-        delivered.push(h.api.puts().length);
-        return { ok: false, error: { kind: 'network', message: 'offline' } };
-      });
-      const second = h.manager();
-      await second.start();
-      await drainAll(3);
-      expect(delivered.length).toBeGreaterThan(0);
-      expect(h.api.puts()).toHaveLength(putsBefore);
-      expect((await journal()).holdFor(scope)).toMatchObject({
-        decision: 'withdrawn',
-        requestId: 'withdraw-1',
-      });
-    });
-
-    it('blocks uploads for a decline until the server has it, and never uploads afterwards', async () => {
-      const manager = await start(2);
-      await settle(() => h.api.stored().length === 2);
-      await h.record({
-        sessionId: sessionTwo,
-        count: 1,
-        startedAt: '2026-12-10T10:05:00.000Z',
-        openedAt: '2026-12-10T10:05:00.000Z',
-        grant: false,
-      });
-      const decline: JoinMeetingInput = {
-        ...withdrawal,
-        decision: 'declined',
-        requestId: 'decline-1',
-      };
-      manager.holdConsentChange(decline, { accountId: userId });
-      manager.notifyChunk(sessionTwo);
-      await drainAll(2);
-      expect(h.api.puts()).toHaveLength(2);
-      h.state.consent = participant({ consentState: 'declined' });
-      h.accounts.deliverConsent.mockImplementation(async () => ({
-        ok: true,
-        value: {
-          participant: participant({ consentState: 'declined' }),
-          consent: null,
-        },
-      }));
-      manager.consentChangeDelivered(decline, { accountId: userId });
-      await drainAll(2);
-      expect(h.api.puts()).toHaveLength(2);
-      expect(await manager.status(scopeInput)).toMatchObject({
-        phase: 'blocked',
-        reason: 'consent_not_current',
-      });
-    });
-
-    it('clears a pending decline when a newer grant is confirmed', async () => {
-      const manager = await start(1);
-      await settle(() => h.api.stored().length === 1);
-      manager.holdConsentChange(
-        { ...withdrawal, decision: 'declined', requestId: 'd' },
-        { accountId: userId },
-      );
-      expect((await journal()).holdFor(scope)).not.toBeNull();
-      manager.recordGrant(
-        { accountId: userId, meetingId, participantId },
-        {
-          id: '77777777-7777-4777-8777-777777777777',
-          recordedAt: '2026-12-10T10:31:00.000Z',
-        },
-      );
-      expect((await journal()).holdFor(scope)).toBeNull();
-    });
-
-    it('does not use a consent record that no longer matches the open API session', async () => {
-      await start(1);
-      await settle(() => h.api.stored().length === 1);
-      const manager = h.manager();
-      await h.record({
-        sessionId: sessionTwo,
-        count: 1,
-        startedAt: '2026-12-10T10:05:00.000Z',
-        openedAt: '2026-12-10T10:05:00.000Z',
-        grant: false,
-      });
-      manager.recordGrant(
-        { accountId: userId, meetingId, participantId },
-        {
-          id: '77777777-7777-4777-8777-777777777777',
-          recordedAt: '2026-12-10T10:31:00.000Z',
-        },
-      );
-      await manager.start();
-      await drainAll(2);
-      expect(h.api.puts()).toHaveLength(1);
-      expect(await manager.status(scopeInput)).toMatchObject({
-        phase: 'blocked',
-        reason: 'consent_not_current',
       });
     });
   });
@@ -1208,10 +1025,11 @@ describe('upload manager', () => {
         err(409, 'recording_already_open'),
         'session_conflict',
       ],
+      // The grant's window does not hold the session start (ADR 037).
       [
         'recording_consent_required',
         err(403, 'recording_consent_required'),
-        'consent_not_current',
+        'outside_consent_window',
       ],
     ])(
       'reports %s once and does not retry the open request',

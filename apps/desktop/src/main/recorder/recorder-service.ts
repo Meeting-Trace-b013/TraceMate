@@ -49,7 +49,8 @@ export interface RecorderServiceOptions {
   authorization: Pick<
     ReturnType<typeof createRecordingAuthorization>,
     'refresh' | 'currentIdentity'
-  >;
+  > &
+    Partial<Pick<ReturnType<typeof createRecordingAuthorization>, 'consentId'>>;
   monotonicNow?: () => number;
   chunkDuration: ChunkDurationSetting;
   /** Wall clock in milliseconds since the epoch. */
@@ -919,6 +920,7 @@ export function createRecorderService({
         openedAt: new Date(openedWallTime).toISOString(),
         chunkDurationMs: durationMs,
         muteMode: policy.snapshot().mode,
+        consentId: authorization.consentId?.(input.participantId) ?? null,
       });
     } catch (error) {
       await policy.stop();

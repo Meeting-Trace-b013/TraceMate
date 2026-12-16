@@ -1,14 +1,16 @@
 import type {
   AuthSession,
   Meeting,
-  MeetingParticipant,
   MeetingParticipantPage,
   OwnAttendance,
+  OwnParticipant,
   ProcessingJob,
   Project,
   ProjectMember,
   ProjectMemberPage,
   ProjectRoleKey,
+  RecordingConsentChange,
+  RecordingConsentStatus,
 } from '@tracemate/contracts';
 import type {
   AccountBridge,
@@ -27,15 +29,13 @@ import {
   isAccountUser,
   isAgreementStatus,
   isAuthSession,
-  isConsentNotice,
-  isConsentRecord,
   isListedParticipantPage,
   isMeeting,
   isMeetingPage,
-  isMeetingParticipant,
   isMeetingRecordingCoverage,
   isMeetingSummaryFor,
   isOptionalMeetingEnd,
+  isOwnParticipant,
   isPolicySet,
   isProcessingJob,
   isProject,
@@ -43,11 +43,15 @@ import {
   isProjectMember,
   isProjectMemberPage,
   isProjectPage,
+  isRecordingConsentStatus,
   isTranscriptSegmentPageFor,
 } from './api-validation';
 import { apiOriginMessage } from './backend-health';
 import type { SessionVault } from './session-vault';
 import type { TransportDiagnostic } from './transport-diagnostic';
+
+/** Settings → Privacy & Recording on the server (ADR 037). */
+const recordingConsentPath = '/api/v1/users/me/recording-consent';
 
 /** The account operations main performs for the renderer. */
 export type AccountService = AccountBridge & FinalizeBridge & ResultsBridge;
@@ -105,10 +109,6 @@ const invalidResponseMessage =
 
 const conflictMessages: Record<string, string> = {
   meeting_not_live: 'This meeting is not live. Refresh the meeting list.',
-  stale_consent_notice:
-    'The recording notice has changed. Read the new notice, then choose again.',
-  consent_withdrawn:
-    'Recording consent was withdrawn for this attendance and cannot be granted again yet.',
   invalid_meeting_transition:
     'This meeting has already moved to another state. Refresh to see its current status.',
   idempotency_key_conflict:
@@ -216,7 +216,12 @@ export function describeFailure(response: ApiResponse): DesktopError {
   }
   if (status === 401) return withCode('signed-out', signedOutMessage);
   if (status === 403) {
-    return withCode('forbidden', 'Your project role does not allow this.');
+    return withCode(
+      'forbidden',
+      code === 'policy_acceptance_required'
+        ? 'Accept the current Terms and Privacy Policy before you agree to recording.'
+        : 'Your project role does not allow this.',
+    );
   }
   if (status === 404) {
     return withCode(
@@ -257,6 +262,11 @@ export function createAccountService({
     observe?: (observation: AttendanceObservation) => void,
     options?: AttendanceRequestOptions,
   ): Promise<DesktopResult<OwnAttendance>>;
+  /** Sends one recording consent change with its Idempotency-Key (ADR 037). */
+  sendRecordingConsent(
+    change: RecordingConsentChange,
+    requestId: string,
+  ): Promise<DesktopResult<RecordingConsentStatus>>;
 } {
   let current: AuthSession | null = null;
   let remembered = false;
@@ -494,7 +504,7 @@ export function createAccountService({
             meetingStatus === 'ended') &&
           isOptionalMeetingEnd(meetingEndedAt) &&
           (participant === null ||
-            (isMeetingParticipant(participant) &&
+            (isOwnParticipant(participant) &&
               participant.meetingId === meetingId.toLowerCase()))
         );
       },
@@ -560,8 +570,24 @@ export function createAccountService({
     return { ok: true, value: names };
   }
 
+  function sendRecordingConsent(
+    change: RecordingConsentChange,
+    requestId: string,
+  ) {
+    return authed(
+      {
+        method: 'POST',
+        path: recordingConsentPath,
+        body: change,
+        idempotencyKey: requestId,
+      },
+      isRecordingConsentStatus,
+    );
+  }
+
   return {
     getOwnAttendance,
+    sendRecordingConsent,
     async getRecordingAccount() {
       const session = await activeSession();
       return session
@@ -827,12 +853,36 @@ export function createAccountService({
           path: `/api/v1/meetings/${encodeURIComponent(meetingId)}/participants/me`,
           body: { conferenceApp },
         },
-        (body): body is MeetingParticipant =>
-          isMeetingParticipant(body) &&
+        (body): body is OwnParticipant =>
+          isOwnParticipant(body) &&
           body.userId === account.user.id &&
           body.meetingId === meetingId.toLowerCase(),
         account,
       );
+    },
+
+    // Main wraps both: it adds the withdrawal kept on this computer, and turns
+    // the microphone off before a withdrawal is sent.
+    async getRecordingConsent() {
+      const read = await authed(
+        { method: 'GET', path: recordingConsentPath },
+        isRecordingConsentStatus,
+      );
+      return read.ok
+        ? { ok: true, value: { status: read.value, withdrawalPending: false } }
+        : read;
+    },
+
+    async changeRecordingConsent(input) {
+      const sent = await sendRecordingConsent(
+        input.decision === 'granted'
+          ? { decision: 'granted', noticeVersion: input.noticeVersion }
+          : { decision: 'withdrawn' },
+        input.requestId,
+      );
+      return sent.ok
+        ? { ok: true, value: { status: sent.value, withdrawalPending: false } }
+        : sent;
     },
 
     getMeeting(meetingId) {
@@ -842,16 +892,6 @@ export function createAccountService({
           path: `/api/v1/meetings/${encodeURIComponent(meetingId)}`,
         },
         isMeeting,
-      );
-    },
-
-    getConsentNotice(meetingId) {
-      return authed(
-        {
-          method: 'GET',
-          path: `/api/v1/meetings/${encodeURIComponent(meetingId)}/consent-notice`,
-        },
-        isConsentNotice,
       );
     },
 
@@ -986,79 +1026,6 @@ export function createAccountService({
         },
         isTranscriptSegmentPageFor(jobId, meetingId),
       );
-    },
-
-    async joinMeeting(input) {
-      const account = await activeSession();
-      if (!account) return fail('signed-out', signedOutMessage);
-      const attendance = await getOwnAttendance(input.meetingId);
-      if (!attendance.ok) return attendance;
-      let participant = attendance.value.participant;
-      if (!participant) {
-        if (input.decision === 'withdrawn')
-          return fail(
-            'not-found',
-            'Join the meeting before withdrawing consent.',
-          );
-        const joined = await authed(
-          {
-            method: 'PUT',
-            path: `/api/v1/meetings/${encodeURIComponent(input.meetingId)}/participants/me`,
-            body: { conferenceApp: input.conferenceApp },
-          },
-          isMeetingParticipant,
-        );
-        if (!joined.ok) return joined;
-        participant = joined.value;
-      }
-      if (
-        participant.userId !== account.user.id ||
-        participant.meetingId !== input.meetingId.toLowerCase()
-      )
-        return invalidResponse();
-      if (
-        participant.consentState === input.decision ||
-        participant.consentState === 'withdrawn'
-      ) {
-        return { ok: true, value: { participant, consent: null } };
-      }
-
-      const consent = await authed(
-        {
-          method: 'POST',
-          path: `/api/v1/participants/${encodeURIComponent(participant.id)}/consents`,
-          body: {
-            decision: input.decision,
-            noticeVersion: input.noticeVersion,
-          },
-          idempotencyKey: input.requestId,
-        },
-        isConsentRecord,
-      );
-      if (!consent.ok) return consent;
-      // An idempotent response can describe an older event. Show current state.
-      const latest = await getOwnAttendance(input.meetingId);
-      if (!latest.ok) return latest;
-      const confirmed = latest.value.participant;
-      if (
-        !confirmed ||
-        confirmed.id !== participant.id ||
-        confirmed.userId !== account.user.id
-      )
-        return invalidResponse();
-      if (
-        input.decision !== 'granted' &&
-        confirmed.consentState === 'granted'
-      ) {
-        return fail(
-          'conflict',
-          'Your choice could not be confirmed. The microphone is off. Try again.',
-        );
-      }
-      return {
-        ok: true,
-        value: { participant: confirmed, consent: consent.value },
-      };
     },
   };
 }

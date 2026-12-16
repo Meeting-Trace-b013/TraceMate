@@ -201,6 +201,54 @@ const migrations = [
     rtt_ms INTEGER NOT NULL CHECK (rtt_ms >= 0),
     PRIMARY KEY (session_id, offset_ms)
   ) STRICT;`,
+  // Schema v8 (FEAT-03, ADR 037): recording consent belongs to the account,
+  // and is withdrawn in Settings. A withdrawal made on this computer is kept
+  // here until the server has it, so it survives a restart and is never lost
+  // offline. One row per account: a second withdrawal before the first
+  // arrives keeps the first, which closed the window earlier. `decided_at` is
+  // the decision time on the server clock, or NULL when it was not known. The
+  // retired per-meeting route left decisions in upload_holds that never
+  // reached the server: each account's earliest becomes its withdrawal, with
+  // a new key and no decision time, and the holds are cleared. The hold's
+  // time is left out on purpose: it was read from this laptop's clock, maybe
+  // days ago, and the server closes every window of a meeting that ended
+  // after a withdrawal's time, so it could cut off audio the account later
+  // recorded with consent, on any device. Capture on this computer already
+  // stopped when the person decided, so the server's receipt time loses
+  // nothing. A held decline
+  // becomes one too: the person said no to recording, and only a withdrawal
+  // of the account's consent says that now. Each local recording session
+  // keeps the grant that opened the consent window it began in, and the API
+  // session opens with the first session's (NULL for an older session, which
+  // still uses upload_grants). A session an older
+  // build blocked as `consent_not_current` (a new grant, or a chunk refused
+  // after a withdrawal) is released: the server now takes the audio of every
+  // window into the one session and refuses only a chunk outside them, so
+  // audio the old rule stranded uploads. Nothing else is touched. No token,
+  // header, response, audio or content.
+  `CREATE TABLE consent_withdrawals (
+    api_origin TEXT NOT NULL,
+    account_id TEXT NOT NULL,
+    request_id TEXT NOT NULL,
+    decided_at TEXT,
+    requested_at TEXT NOT NULL,
+    PRIMARY KEY (api_origin, account_id)
+  ) STRICT;
+
+  ALTER TABLE recording_sessions ADD COLUMN consent_id TEXT;
+
+  INSERT OR IGNORE INTO consent_withdrawals
+    (api_origin, account_id, request_id, decided_at, requested_at)
+  SELECT api_origin, account_id, lower(hex(randomblob(16))), NULL, requested_at
+  FROM upload_holds ORDER BY requested_at;
+
+  DELETE FROM upload_holds;
+
+  UPDATE upload_sessions SET blocked_reason = NULL
+  WHERE blocked_reason = 'consent_not_current';
+
+  UPDATE upload_manifests SET blocked_reason = NULL
+  WHERE blocked_reason = 'consent_not_current' AND sealed_at IS NULL;`,
 ];
 
 /** The schema version this build writes. */

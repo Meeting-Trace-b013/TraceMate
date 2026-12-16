@@ -6,7 +6,8 @@ import { createRecordingAuthorization } from '../src/main/recorder/consent-gate'
 import {
   authSession,
   meetingId,
-  participant,
+  grantId,
+  ownParticipant,
   participantId,
 } from './fakes/api';
 import { deferred } from './fakes/deferred';
@@ -17,7 +18,7 @@ const granted = {
   ok: true,
   value: {
     meetingStatus: 'in_progress',
-    participant: participant({ consentState: 'granted' }),
+    participant: ownParticipant({ consentState: 'granted' }),
   },
 } as const;
 
@@ -110,7 +111,7 @@ describe('microphone authorization', () => {
           ok: true,
           value: {
             meetingStatus: 'in_progress',
-            participant: participant({ consentState: 'withdrawn' }),
+            participant: ownParticipant({ consentState: 'withdrawn' }),
           },
         });
       if (scenario === 'ended')
@@ -118,7 +119,7 @@ describe('microphone authorization', () => {
           ok: true,
           value: {
             meetingStatus: 'ended',
-            participant: participant({ consentState: 'granted' }),
+            participant: ownParticipant({ consentState: 'granted' }),
           },
         });
       if (scenario === 'account') accountChanged();
@@ -156,7 +157,7 @@ describe('microphone authorization', () => {
       ok: true,
       value: {
         meetingStatus: 'in_progress',
-        participant: participant({ consentState: 'granted' }),
+        participant: ownParticipant({ consentState: 'granted' }),
       },
     } as const;
     await authorization.enable(scope);
@@ -294,7 +295,7 @@ describe('microphone authorization', () => {
       ...granted,
       value: {
         ...granted.value,
-        participant: participant({ consentState: 'withdrawn' }),
+        participant: ownParticipant({ consentState: 'withdrawn' }),
       },
     });
     expect((await resume).ok).toBe(false);
@@ -380,7 +381,7 @@ describe('conferencing app for the mute checks (Task 2.15)', () => {
       ok: true,
       value: {
         meetingStatus: 'in_progress',
-        participant: participant({
+        participant: ownParticipant({
           consentState: 'granted',
           conferenceApp: 'google_meet',
         }),
@@ -413,7 +414,7 @@ describe('conferencing app for the mute checks (Task 2.15)', () => {
         value: {
           meetingStatus: 'ended',
           meetingEndedAt: endedAt,
-          participant: participant({ consentState: 'granted' }),
+          participant: ownParticipant({ consentState: 'granted' }),
         },
       });
       await vi.advanceTimersByTimeAsync(1_000);
@@ -473,7 +474,7 @@ describe('conferencing app for the mute checks (Task 2.15)', () => {
         ok: true,
         value: {
           meetingStatus: 'in_progress',
-          participant: participant({ consentState: 'withdrawn' }),
+          participant: ownParticipant({ consentState: 'withdrawn' }),
         },
       });
       await authorization.refresh(participantId);
@@ -500,5 +501,119 @@ describe('conferencing app for the mute checks (Task 2.15)', () => {
         meetingEndedAt: endedAt,
       });
     });
+  });
+});
+
+describe('account recording consent (ADR 037, FEAT-03)', () => {
+  const laterGrant = '77777777-7777-4777-8777-77777777aaaa';
+
+  function gate(blocked?: (accountId: string) => boolean) {
+    const account = authSession();
+    const getOwnAttendance = vi
+      .fn<() => Promise<DesktopResult<OwnAttendance>>>()
+      .mockResolvedValue(granted);
+    const onLost = vi.fn();
+    const authorization = createRecordingAuthorization(
+      {
+        getRecordingAccount: async () => ({
+          userId: account.user.id,
+          isCurrent: () => true,
+          isExpired: () => false,
+        }),
+        getOwnAttendance,
+      },
+      apiOrigin,
+      onLost,
+      () => 0,
+      undefined,
+      {
+        suspend: () => false,
+        prepareRetry: () => () => undefined,
+        ...(blocked ? { blocked } : {}),
+      },
+    );
+    return { authorization, getOwnAttendance, onLost, account };
+  }
+
+  it('names the grant the recording is under', async () => {
+    const { authorization } = gate();
+    expect(authorization.consentId(participantId)).toBeNull();
+    await authorization.enable(scope);
+    expect(authorization.consentId(participantId)).toBe(grantId);
+    expect(
+      authorization.consentId('55555555-5555-4555-9555-555555555556'),
+    ).toBeNull();
+    authorization.clear();
+    expect(authorization.consentId(participantId)).toBeNull();
+  });
+
+  it('stops when consent was withdrawn and given again between two checks', async () => {
+    const { authorization, getOwnAttendance, onLost } = gate();
+    await authorization.enable(scope);
+    // The audio since the last check may lie in the gap between the windows.
+    getOwnAttendance.mockResolvedValue({
+      ok: true,
+      value: {
+        meetingStatus: 'in_progress',
+        participant: ownParticipant({
+          consentState: 'granted',
+          consentId: laterGrant,
+        }),
+      },
+    });
+    expect((await authorization.refresh(participantId)).ok).toBe(false);
+    expect(onLost).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ reason: 'consent_withdrawn' }),
+    );
+    // A new lease starts in the new window.
+    expect(await authorization.enable(scope)).toEqual({
+      ok: true,
+      value: null,
+    });
+    expect(authorization.consentId(participantId)).toBe(laterGrant);
+  });
+
+  it('refuses a grant the server does not name', async () => {
+    const { authorization, getOwnAttendance } = gate();
+    getOwnAttendance.mockResolvedValue({
+      ok: true,
+      value: {
+        meetingStatus: 'in_progress',
+        participant: ownParticipant({
+          consentState: 'granted',
+          consentId: null,
+        }),
+      },
+    });
+    expect((await authorization.enable(scope)).ok).toBe(false);
+    expect(authorization.valid()).toBe(false);
+  });
+
+  it('does not record while a withdrawal made here waits for the server', async () => {
+    let pending = false;
+    const blocked = vi.fn(() => pending);
+    const { authorization, onLost, account } = gate(blocked);
+    await authorization.enable(scope);
+    expect(blocked).toHaveBeenCalledWith(account.user.id);
+    pending = true;
+    expect((await authorization.refresh(participantId)).ok).toBe(false);
+    expect(onLost).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ reason: 'consent_withdrawn' }),
+    );
+    expect((await authorization.enable(scope)).ok).toBe(false);
+    pending = false;
+    expect(await authorization.enable(scope)).toEqual({
+      ok: true,
+      value: null,
+    });
+  });
+
+  it('does not record when the withdrawal state cannot be read', async () => {
+    const { authorization } = gate(() => {
+      throw new Error('journal closed');
+    });
+    expect((await authorization.enable(scope)).ok).toBe(false);
   });
 });

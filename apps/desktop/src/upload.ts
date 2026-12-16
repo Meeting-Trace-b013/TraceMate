@@ -15,11 +15,13 @@ export type UploadReason =
   | 'server_unavailable'
   | 'server_busy'
   | 'signed_out'
-  | 'consent_change_pending'
   | 'consent_not_current'
   // Permanent for the session or chunk. Audio stays on this computer.
+  // `consent_withdrawn` is kept by sessions an older version blocked.
   | 'consent_withdrawn'
   | 'consent_reference_missing'
+  // One chunk captured between two consent windows (ADR 037, FEAT-03).
+  | 'outside_consent_window'
   | 'not_permitted'
   | 'window_closed'
   | 'meeting_not_live'
@@ -41,7 +43,6 @@ export const temporaryUploadReasons: readonly UploadReason[] = [
   'server_unavailable',
   'server_busy',
   'signed_out',
-  'consent_change_pending',
   'consent_not_current',
 ];
 

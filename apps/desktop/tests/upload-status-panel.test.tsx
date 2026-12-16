@@ -103,6 +103,8 @@ describe('upload status messages', () => {
   const permanent: UploadReason[] = [
     'consent_withdrawn',
     'consent_reference_missing',
+    // A chunk captured between two consent windows (ADR 037, FEAT-03).
+    'outside_consent_window',
     'not_permitted',
     'window_closed',
     'meeting_not_live',
@@ -138,18 +140,17 @@ describe('upload status messages', () => {
     },
   );
 
-  it.each([
-    'signed_out',
-    'consent_change_pending',
-    'consent_not_current',
-  ] as const)('a temporary %s pause is polite, not an alert', (reason) => {
-    const message = uploadMessage(status({ phase: 'blocked', reason }))!;
-    expect(message.urgent).toBe(false);
-    expect(message.label).toBe('Paused');
-    expect(html(status({ phase: 'blocked', reason }))).toMatch(
-      /<div role="status"[^>]*><p dir="auto"><strong>Paused\./u,
-    );
-  });
+  it.each(['signed_out', 'consent_not_current'] as const)(
+    'a temporary %s pause is polite, not an alert',
+    (reason) => {
+      const message = uploadMessage(status({ phase: 'blocked', reason }))!;
+      expect(message.urgent).toBe(false);
+      expect(message.label).toBe('Paused');
+      expect(html(status({ phase: 'blocked', reason }))).toMatch(
+        /<div role="status"[^>]*><p dir="auto"><strong>Paused\./u,
+      );
+    },
+  );
 
   it('offers Retry now only where a retry can help', () => {
     for (const phase of ['offline', 'retrying', 'waiting'] as const)
@@ -199,10 +200,10 @@ describe('richer upload status (Task 3.8)', () => {
         'server_unavailable',
         'server_busy',
         'signed_out',
-        'consent_change_pending',
         'consent_not_current',
         'consent_withdrawn',
         'consent_reference_missing',
+        'outside_consent_window',
         'not_permitted',
         'window_closed',
         'meeting_not_live',
@@ -488,7 +489,6 @@ describe('closing a recording (manifest sealing)', () => {
 
   it.each([
     'signed_out',
-    'consent_change_pending',
     'consent_not_current',
     'consent_withdrawn',
     'consent_reference_missing',

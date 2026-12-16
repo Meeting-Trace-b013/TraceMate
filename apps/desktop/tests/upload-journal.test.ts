@@ -12,7 +12,7 @@ import {
   createUploadJournal,
   type UploadScope,
 } from '../src/main/upload/upload-journal';
-import { meetingId, participantId, userId } from './fakes/api';
+import { meetingId, otherUserId, participantId, userId } from './fakes/api';
 import { readFile } from 'node:fs/promises';
 
 const origin = 'https://api.example';
@@ -39,7 +39,10 @@ const chunk = (
 const a = 'aaaaaaaa-0000-4000-8000-00000000000a';
 const b = 'bbbbbbbb-0000-4000-8000-00000000000b';
 
-const dropV7 = `
+const dropV8 = `
+  DROP TABLE consent_withdrawals;
+  ALTER TABLE recording_sessions DROP COLUMN consent_id;`;
+const dropV7 = `${dropV8}
   DROP TABLE recording_clock_samples;
   ALTER TABLE recording_sessions DROP COLUMN clock_source;`;
 const dropV5 = `${dropV7}
@@ -64,13 +67,18 @@ describe('schema v5 migration', () => {
     migrateRecordingDatabase(db);
 
     expect(db.prepare('PRAGMA user_version').get()).toEqual({
-      user_version: 7,
+      user_version: 8,
     });
     expect(
       db.prepare('SELECT * FROM recording_chunks ORDER BY sequence').all(),
     ).toEqual(before);
     expect(db.prepare('SELECT * FROM recording_sessions').all()).toEqual(
-      sessions.map((row) => ({ ...row, mute_mode: null, clock_source: null })),
+      sessions.map((row) => ({
+        ...row,
+        mute_mode: null,
+        clock_source: null,
+        consent_id: null,
+      })),
     );
     expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
     for (const table of [
@@ -97,7 +105,7 @@ describe('schema v5 migration', () => {
     db.exec(chunk(a, 1, 'x/1.flac', 'pending'));
     migrateRecordingDatabase(db);
     expect(db.prepare('PRAGMA user_version').get()).toEqual({
-      user_version: 7,
+      user_version: 8,
     });
     expect(
       db
@@ -319,36 +327,55 @@ describe('journal behavior', () => {
     expect(journal.counts(id).lastUploadedAt).toBe('2026-12-10T10:00:09.000Z');
   });
 
-  it('keeps a withdrawal hold over a later decline, and clears holds on a newer grant', () => {
+  it('keeps the first withdrawal until the server has that one (FEAT-03)', () => {
     const journal = createUploadJournal(db, root);
-    const id = { apiOrigin: origin, accountId: userId, meetingId };
-    journal.setHold(id, {
-      decision: 'withdrawn',
-      noticeVersion: 'v',
-      requestId: 'w',
-      conferenceApp: 'zoom',
+    expect(journal.withdrawal(origin, userId)).toBeNull();
+    journal.setWithdrawal(origin, userId, {
+      requestId: 'w1',
+      decidedAt: '2026-12-10T10:00:00.000Z',
       requestedAt: '1',
     });
-    journal.setHold(id, {
-      decision: 'declined',
-      noticeVersion: 'v',
-      requestId: 'd',
-      conferenceApp: 'zoom',
+    // A second withdrawal before the first arrives keeps the first: it
+    // closed the windows earlier.
+    journal.setWithdrawal(origin, userId, {
+      requestId: 'w2',
+      decidedAt: null,
       requestedAt: '2',
     });
-    expect(journal.holdFor(id)).toMatchObject({
-      decision: 'withdrawn',
-      requestId: 'w',
+    expect(journal.withdrawal(origin, userId)).toEqual({
+      requestId: 'w1',
+      decidedAt: '2026-12-10T10:00:00.000Z',
+      requestedAt: '1',
     });
-    journal.clearHold(id, 'other');
-    expect(journal.holdFor(id)).not.toBeNull();
+    // Another account and another server are separate.
+    expect(journal.withdrawal(origin, otherUserId)).toBeNull();
+    expect(journal.withdrawal('https://other.example', userId)).toBeNull();
+    journal.clearWithdrawal(origin, userId, 'w2');
+    expect(journal.withdrawal(origin, userId)).not.toBeNull();
+    journal.clearWithdrawal(origin, userId, 'w1');
+    expect(journal.withdrawal(origin, userId)).toBeNull();
+  });
+
+  it('opens the API session with the grant its first local session began under', () => {
+    const journal = createUploadJournal(db, root);
+    // An older session carries no grant: the one remembered for it is used.
+    db.exec(session(a, '2026-12-10T10:00:00Z'));
+    expect(journal.anchor(scope)).toMatchObject({ id: a, consentId: null });
     journal.recordGrant(scope, 'consent-1', '2026-12-10T10:00:00Z');
-    expect(journal.holdFor(id)).toBeNull();
+    journal.recordGrant(scope, 'consent-2', '2026-12-10T10:01:00Z');
+    // The first stays: one API session takes every window (ADR 037).
     expect(journal.grantFor(scope)).toBe('consent-1');
-    journal.recordGrant(scope, 'older', '2026-12-09T10:00:00Z');
-    expect(journal.grantFor(scope)).toBe('consent-1');
-    journal.recordGrant(scope, 'newer', '2026-12-10T10:01:00Z');
-    expect(journal.grantFor(scope)).toBe('newer');
+    db.exec(
+      `UPDATE recording_sessions SET consent_id = 'grant-a' WHERE id = '${a}'`,
+    );
+    db.exec(session(b, '2026-12-10T10:05:00Z'));
+    db.exec(
+      `UPDATE recording_sessions SET consent_id = 'grant-b' WHERE id = '${b}'`,
+    );
+    expect(journal.anchor(scope)).toMatchObject({
+      id: a,
+      consentId: 'grant-a',
+    });
   });
 
   it('reads only verified bytes and never leaves the audio directory', async () => {
@@ -450,12 +477,30 @@ describe('schema v6 migration', () => {
     migrateRecordingDatabase(db);
 
     expect(db.prepare('PRAGMA user_version').get()).toEqual({
-      user_version: 7,
+      user_version: 8,
     });
-    // Schema v7 adds recording_sessions.clock_source, NULL for older rows.
+    // Schemas v7 and v8 add recording_sessions.clock_source and consent_id,
+    // NULL for older rows. Schema v8 turns the held decline into a
+    // withdrawal of the account's consent (FEAT-03).
     expect(dump()).toEqual([
-      before[0]!.map((row) => ({ ...row, clock_source: null })),
-      ...before.slice(1),
+      before[0]!.map((row) => ({
+        ...row,
+        clock_source: null,
+        consent_id: null,
+      })),
+      ...before.slice(1, 6),
+      [],
+      ...before.slice(7),
+    ]);
+    expect(db.prepare('SELECT * FROM consent_withdrawals').all()).toEqual([
+      {
+        api_origin: origin,
+        account_id: userId,
+        request_id: expect.stringMatching(/^[0-9a-f]{32}$/u),
+        // Sent without a time: the server uses its receipt time (schema v8).
+        decided_at: null,
+        requested_at: 'now',
+      },
     ]);
     expect(
       db.prepare('SELECT count(*) AS n FROM upload_manifests').get(),
@@ -549,5 +594,107 @@ describe('schema v6 migration', () => {
     db.exec("UPDATE upload_sessions SET blocked_reason = 'window_closed'");
     expect(journal.unsealedScopes(origin, userId)).toEqual([scope]);
     expect(journal.readyToSeal(scope)).toBe(true);
+  });
+});
+
+describe('schema v8 migration (FEAT-03, ADR 037)', () => {
+  const hold = (
+    account: string,
+    meeting: string,
+    decision: string,
+    at: string,
+  ) =>
+    `INSERT INTO upload_holds VALUES ('${origin}', '${account}', '${meeting}', '${decision}', '2026-12-05', 'r-${meeting}', 'zoom', '${at}')`;
+
+  it('turns held decisions into one withdrawal per account and releases audio the old rule stranded', () => {
+    using db = new DatabaseSync(':memory:');
+    migrateRecordingDatabase(db);
+    db.exec(`${dropV8} PRAGMA user_version = 7;`);
+    db.exec(session(a, '2026-12-10T10:00:00Z'));
+    db.exec(chunk(a, 0, 'x/0.flac', 'uploaded'));
+    db.exec(`
+      ${hold(userId, 'meeting-2', 'declined', '2026-12-10T10:05:00Z')};
+      ${hold(userId, 'meeting-1', 'withdrawn', '2026-12-10T10:01:00Z')};
+      ${hold(otherUserId, 'meeting-1', 'withdrawn', '2026-12-10T10:03:00Z')};
+      ${insertUploadSession(participantId, 'api-1')};
+      ${insertUploadSession('stranded', 'api-2')};
+      ${insertUploadSession('quarantined', 'api-3')};
+      ${insertManifest(participantId, 'api-1', { blocked: 'consent_not_current' })};
+      ${insertManifest('quarantined', 'api-3', { sealed: 'then' })};
+      UPDATE upload_sessions SET blocked_reason = 'consent_not_current' WHERE participant_id IN ('${participantId}', 'stranded');
+      UPDATE upload_sessions SET blocked_reason = 'consent_withdrawn' WHERE participant_id = 'quarantined';
+    `);
+    const sessions = db.prepare('SELECT * FROM recording_sessions').all();
+    const chunks = db.prepare('SELECT * FROM recording_chunks').all();
+
+    migrateRecordingDatabase(db);
+
+    expect(db.prepare('PRAGMA user_version').get()).toEqual({
+      user_version: 8,
+    });
+    // Each account's earliest decision, with a new key and no decision time:
+    // the hold's laptop time could be days old and would close the windows of
+    // meetings the account recorded later with consent.
+    expect(
+      db.prepare('SELECT * FROM consent_withdrawals ORDER BY account_id').all(),
+    ).toEqual(
+      [
+        { account: userId, at: '2026-12-10T10:01:00Z' },
+        { account: otherUserId, at: '2026-12-10T10:03:00Z' },
+      ]
+        .sort((x, y) => x.account.localeCompare(y.account))
+        .map(({ account, at }) => ({
+          api_origin: origin,
+          account_id: account,
+          request_id: expect.stringMatching(/^[0-9a-f]{32}$/u),
+          decided_at: null,
+          requested_at: at,
+        })),
+    );
+    expect(db.prepare('SELECT count(*) AS n FROM upload_holds').get()).toEqual({
+      n: 0,
+    });
+    // Released: the server now judges each chunk by its consent window. A
+    // session the server quarantined stays blocked.
+    expect(
+      db
+        .prepare(
+          'SELECT participant_id, blocked_reason FROM upload_sessions ORDER BY participant_id',
+        )
+        .all(),
+    ).toEqual(
+      [
+        { participant_id: participantId, blocked_reason: null },
+        { participant_id: 'quarantined', blocked_reason: 'consent_withdrawn' },
+        { participant_id: 'stranded', blocked_reason: null },
+      ].sort((x, y) => x.participant_id.localeCompare(y.participant_id)),
+    );
+    // A manifest held back by the old rule seals now. A sealed one is kept.
+    expect(
+      db
+        .prepare(
+          'SELECT participant_id, sealed_at, blocked_reason FROM upload_manifests ORDER BY participant_id',
+        )
+        .all(),
+    ).toEqual(
+      [
+        {
+          participant_id: participantId,
+          sealed_at: null,
+          blocked_reason: null,
+        },
+        {
+          participant_id: 'quarantined',
+          sealed_at: 'then',
+          blocked_reason: null,
+        },
+      ].sort((x, y) => x.participant_id.localeCompare(y.participant_id)),
+    );
+    // Recordings are untouched. An older session carries no grant.
+    expect(db.prepare('SELECT * FROM recording_sessions').all()).toEqual(
+      sessions.map((row) => ({ ...row, consent_id: null })),
+    );
+    expect(db.prepare('SELECT * FROM recording_chunks').all()).toEqual(chunks);
+    expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
   });
 });

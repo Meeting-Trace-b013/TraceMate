@@ -3,15 +3,13 @@ import type {
   AccountUser,
   AgreementStatus,
   ConferenceApp,
-  ConsentNotice,
-  ConsentRecord,
   Meeting,
   MeetingPage,
-  MeetingParticipant,
   MeetingRecordingCoverage,
   MeetingSummary,
   MeetingTransition,
   OwnAttendance,
+  OwnParticipant,
   PolicySet,
   PolicyVersions,
   Project,
@@ -20,6 +18,7 @@ import type {
   ProjectMemberPage,
   ProcessingJob,
   ProjectRoleKey,
+  RecordingConsentStatus,
   TranscriptSegmentPage,
   UtcTimestamp,
 } from '@tracemate/contracts';
@@ -360,9 +359,10 @@ export const createMeetingChannel = 'tracemate:create-meeting';
 export const transitionMeetingChannel = 'tracemate:transition-meeting';
 export const getOwnAttendanceChannel = 'tracemate:get-own-attendance';
 export const getMeetingChannel = 'tracemate:get-meeting';
-export const getConsentNoticeChannel = 'tracemate:get-consent-notice';
 export const attendMeetingChannel = 'tracemate:attend-meeting';
-export const joinMeetingChannel = 'tracemate:join-meeting';
+export const getRecordingConsentChannel = 'tracemate:get-recording-consent';
+export const changeRecordingConsentChannel =
+  'tracemate:change-recording-consent';
 
 /**
  * Why a desktop request failed. `signed-out` means the session is missing,
@@ -452,20 +452,24 @@ export interface CreateMeetingInput {
 /** The two lifecycle moves: scheduled to live, and live to ended. */
 export type MeetingTransitionTarget = MeetingTransition['status'];
 
-export interface JoinMeetingInput {
-  meetingId: string;
-  conferenceApp: ConferenceApp;
-  decision: ConsentRecord['decision'];
-  /** The notice version the member read. */
-  noticeVersion: string;
-  /** Reused for retries of the same decision (Idempotency-Key). */
-  requestId: string;
-}
+/**
+ * A change made in Settings → Privacy & Recording (ADR 037, FEAT-03). A grant
+ * names the notice version that was shown. The request ID is reused for
+ * retries of the same change (Idempotency-Key).
+ */
+export type RecordingConsentInput =
+  | { decision: 'granted'; noticeVersion: string; requestId: string }
+  | { decision: 'withdrawn'; requestId: string };
 
-export interface JoinMeetingResult {
-  participant: MeetingParticipant;
-  /** The decision recorded now, or null when the attendance already had one. */
-  consent: ConsentRecord | null;
+/** The account's recording consent as Settings shows it. */
+export interface RecordingConsentView {
+  /** The server's answer, or null when a withdrawal could not reach it yet. */
+  status: RecordingConsentStatus | null;
+  /**
+   * A withdrawal made on this computer that the server does not have yet.
+   * Recording stays off, and the withdrawal is sent again until it arrives.
+   */
+  withdrawalPending: boolean;
 }
 
 export interface AccountBridge {
@@ -527,21 +531,24 @@ export interface AccountBridge {
   ): Promise<DesktopResult<Meeting>>;
   getMeeting(meetingId: string): Promise<DesktopResult<Meeting>>;
   getOwnAttendance(meetingId: string): Promise<DesktopResult<OwnAttendance>>;
-  getConsentNotice(meetingId: string): Promise<DesktopResult<ConsentNotice>>;
   /**
-   * Joins a live meeting without a recording decision (FR-006). Consent stays
-   * pending and no microphone is requested. A repeat returns the existing
-   * attendance, also after the meeting ends.
+   * Joins a live meeting (FR-006). No microphone is requested. With the
+   * account's recording consent the server grants the attendance at once
+   * (ADR 037). A repeat returns the existing attendance, also after the
+   * meeting ends.
    */
   attendMeeting(
     meetingId: string,
     conferenceApp: ConferenceApp,
-  ): Promise<DesktopResult<MeetingParticipant>>;
+  ): Promise<DesktopResult<OwnParticipant>>;
+  /** Settings → Privacy & Recording: the account's recording consent. */
+  getRecordingConsent(): Promise<DesktopResult<RecordingConsentView>>;
   /**
-   * Records a grant, decline or withdrawal, joining first when the member has
-   * no attendance yet.
+   * Gives or withdraws the account's recording consent. A withdrawal turns the
+   * microphone off first, and is kept on this computer until the server has
+   * it, so it is never lost offline.
    */
-  joinMeeting(
-    input: JoinMeetingInput,
-  ): Promise<DesktopResult<JoinMeetingResult>>;
+  changeRecordingConsent(
+    input: RecordingConsentInput,
+  ): Promise<DesktopResult<RecordingConsentView>>;
 }

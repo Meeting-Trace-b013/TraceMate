@@ -1,0 +1,109 @@
+/* The account's recording consent (FEAT-03, ADR 037): Settings and the
+   meeting room's consent step. Only existing tokens. */
+
+.consent-panel {
+  display: grid;
+  gap: var(--space-3);
+  max-inline-size: 40rem;
+}
+
+.consent-panel-state {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-1);
+}
+
+.consent-panel-text {
+  margin: 0;
+  color: var(--text-secondary);
+  font: var(--weight-normal) var(--type-body) var(--font-ui);
+}
+
+.consent-panel-hint {
+  margin: 0;
+  color: var(--text-muted);
+  font: var(--weight-normal) var(--type-meta) var(--font-ui);
+}
+
+/* A withdrawal waiting for the server, or a failed read. */
+.consent-panel-alert {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-inline-start: 2px solid var(--status-warning);
+  border-radius: var(--radius-control);
+  background: var(--surface-inset);
+  color: var(--text-primary);
+  font: var(--weight-normal) var(--type-body) var(--font-ui);
+}
+
+.consent-panel-alert > .tm-icon {
+  flex: 0 0 auto;
+  margin-block-start: 0.125rem;
+  color: var(--status-warning);
+}
+
+.consent-panel-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-6);
+  margin: 0;
+  padding-block: var(--space-3);
+  border-block: var(--border-width) solid var(--border-subtle);
+}
+
+.consent-panel-facts div {
+  display: grid;
+  gap: 0.125rem;
+}
+
+.consent-panel-facts dt {
+  color: var(--text-muted);
+  font: var(--weight-medium) var(--type-meta) var(--font-ui);
+}
+
+.consent-panel-facts dd {
+  margin: 0;
+  font: var(--weight-normal) var(--type-body) var(--font-ui);
+  font-variant-numeric: tabular-nums;
+}
+
+.consent-panel-actions,
+.consent-dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+.consent-dialog-actions {
+  justify-content: flex-end;
+  margin-block-start: var(--space-4);
+}
+
+.privacy-page {
+  display: grid;
+  gap: var(--space-6);
+}
+
+.privacy-section {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.privacy-section h2 {
+  margin: 0;
+  font: var(--weight-semibold) var(--type-section) var(--font-ui);
+}
+
+.privacy-list {
+  display: grid;
+  gap: var(--space-2);
+  max-inline-size: 40rem;
+  margin: 0;
+  padding-inline-start: var(--space-5);
+  color: var(--text-secondary);
+  font: var(--weight-normal) var(--type-body) var(--font-ui);
+}

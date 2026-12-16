@@ -14,11 +14,11 @@ import {
   transitionMeetingChannel,
   type CreateMeetingInput,
   type MeetingTransitionTarget,
-  getConsentNoticeChannel,
   getMeetingChannel,
   getOwnAttendanceChannel,
   getSessionChannel,
-  joinMeetingChannel,
+  getRecordingConsentChannel,
+  changeRecordingConsentChannel,
   getFinalizeOverviewChannel,
   getLatestProcessingJobChannel,
   requestProcessingChannel,
@@ -36,7 +36,7 @@ import {
   signOutChannel,
   type CreateProjectInput,
   type DesktopResult,
-  type JoinMeetingInput,
+  type RecordingConsentInput,
   type RegisterInput,
   type SignInInput,
 } from '../bridge';
@@ -245,37 +245,33 @@ function isTransitionTarget(value: unknown): value is MeetingTransitionTarget {
   return value === 'in_progress' || value === 'ended';
 }
 
-export function readJoinMeetingInput(
+/** A change made in Settings → Privacy & Recording (ADR 037). */
+export function readRecordingConsentInput(
   value: unknown,
-): JoinMeetingInput | undefined {
-  const input = fields(value, [
-    'meetingId',
-    'conferenceApp',
-    'decision',
-    'noticeVersion',
-    'requestId',
-  ]);
+): RecordingConsentInput | undefined {
+  const grant = fields(value, ['decision', 'noticeVersion', 'requestId']);
   if (
-    input &&
-    isEntityId(input.meetingId) &&
-    isConferenceApp(input.conferenceApp) &&
-    (input.decision === 'granted' ||
-      input.decision === 'declined' ||
-      input.decision === 'withdrawn') &&
-    typeof input.noticeVersion === 'string' &&
-    input.noticeVersion.length > 0 &&
-    input.noticeVersion.length <= 128 &&
-    typeof input.requestId === 'string' &&
-    requestId.test(input.requestId)
-  ) {
+    grant &&
+    grant.decision === 'granted' &&
+    typeof grant.noticeVersion === 'string' &&
+    grant.noticeVersion.length > 0 &&
+    grant.noticeVersion.length <= 64 &&
+    typeof grant.requestId === 'string' &&
+    requestId.test(grant.requestId)
+  )
     return {
-      meetingId: input.meetingId,
-      conferenceApp: input.conferenceApp,
-      decision: input.decision,
-      noticeVersion: input.noticeVersion,
-      requestId: input.requestId,
+      decision: 'granted',
+      noticeVersion: grant.noticeVersion,
+      requestId: grant.requestId,
     };
-  }
+  const withdrawal = fields(value, ['decision', 'requestId']);
+  if (
+    withdrawal &&
+    withdrawal.decision === 'withdrawn' &&
+    typeof withdrawal.requestId === 'string' &&
+    requestId.test(withdrawal.requestId)
+  )
+    return { decision: 'withdrawn', requestId: withdrawal.requestId };
 }
 
 function invalidInput(): DesktopResult<never> {
@@ -376,17 +372,14 @@ export function createAccountHandlers(
       isEntityId(meetingId)
         ? service.getOwnAttendance(meetingId)
         : invalidInput(),
-    [getConsentNoticeChannel]: async (meetingId) =>
-      isEntityId(meetingId)
-        ? service.getConsentNotice(meetingId)
-        : invalidInput(),
     [attendMeetingChannel]: async (meetingId, conferenceApp) =>
       isEntityId(meetingId) && isConferenceApp(conferenceApp)
         ? service.attendMeeting(meetingId, conferenceApp)
         : invalidInput(),
-    [joinMeetingChannel]: async (value) => {
-      const input = readJoinMeetingInput(value);
-      return input ? service.joinMeeting(input) : invalidInput();
+    [getRecordingConsentChannel]: () => service.getRecordingConsent(),
+    [changeRecordingConsentChannel]: async (value) => {
+      const input = readRecordingConsentInput(value);
+      return input ? service.changeRecordingConsent(input) : invalidInput();
     },
     [getFinalizeOverviewChannel]: async (meetingId) =>
       isEntityId(meetingId)

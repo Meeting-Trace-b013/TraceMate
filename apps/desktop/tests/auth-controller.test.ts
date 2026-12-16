@@ -64,8 +64,8 @@ function fakeBridge(
     createProject: vi.fn(),
     listMeetings: vi.fn(),
     getMeeting: vi.fn(),
-    getConsentNotice: vi.fn(),
-    joinMeeting: vi.fn(),
+    getRecordingConsent: vi.fn(),
+    changeRecordingConsent: vi.fn(),
     ...overrides,
   } as ControlledBridge;
 }

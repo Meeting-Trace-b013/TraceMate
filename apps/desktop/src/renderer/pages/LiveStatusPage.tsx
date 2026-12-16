@@ -267,8 +267,8 @@ export function LiveStatusView({
             <div>
               <dt>Not recorded</dt>
               <dd>
-                They declined or withdrew consent, so TraceMate does not record
-                them.
+                Their account does not agree to recording, or they withdrew it,
+                so TraceMate does not record them.
               </dd>
             </div>
           </dl>

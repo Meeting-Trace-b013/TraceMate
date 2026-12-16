@@ -158,39 +158,18 @@ async function smoke(origin, directory) {
     assert.equal(
       await read('Boolean(document.querySelector("#microphone-title"))'),
       false,
-      'Microphone controls require consent.',
+      'Microphone controls require joining.',
     );
     await click(
       'Other conferencing app',
       `document.querySelector('input[name="conference-app"][value="other"]')`,
     );
-    // Joining is its own step: no recording decision is offered before it.
-    assert.equal(
-      await read('Boolean(document.querySelector("[data-decision]"))'),
-      false,
-      'Joining must come before the recording decision.',
-    );
     await click('Join meeting');
+    // The account agreed at registration, so joining copies its consent
+    // into the meeting (ADR 037, FEAT-03). There is no decision to make here.
     await wait(
-      'joined with consent pending',
-      `Boolean(document.querySelector('[data-consent="pending"]'))`,
-    );
-    await click(
-      'Decline',
-      `document.querySelector('[data-decision="declined"]:enabled')`,
-    );
-    await wait(
-      'declined consent',
-      `Boolean(document.querySelector('[data-consent="declined"]'))`,
-    );
-    assert.equal(
-      await read('Boolean(document.querySelector("#microphone-title"))'),
-      false,
-    );
-    await click('Review recording consent');
-    await click(
-      'Agree',
-      `document.querySelector('[data-decision="granted"]:enabled')`,
+      'joined with account consent',
+      `Boolean(document.querySelector('[data-consent="granted"]'))`,
     );
     await click('Enable microphone');
     // Use the named Chromium fake device. Checking real OS default mute is a separate physical case.
@@ -225,7 +204,13 @@ async function smoke(origin, directory) {
       'completed recording',
       'window.traceMate.getRecorderState().then(s => s.status === "idle" && s.chunksSaved >= 2)',
     );
+    // Withdrawn from the meeting room, asked once. It is the account's
+    // consent, so it reaches this meeting at once.
     await click('Withdraw recording consent');
+    await click(
+      'Withdraw',
+      `[...document.querySelectorAll('dialog[open] button')].find(b => b.textContent.trim() === 'Withdraw')`,
+    );
     await wait(
       'withdrawn consent',
       `Boolean(document.querySelector('[data-consent="withdrawn"]'))`,
@@ -233,6 +218,12 @@ async function smoke(origin, directory) {
     assert.equal(
       await read('Boolean(document.querySelector("#microphone-title"))'),
       false,
+    );
+    // Given again: a new window in the same meeting.
+    await click('Agree to recording');
+    await wait(
+      'consent given again',
+      `Boolean(document.querySelector('[data-consent="granted"]')) && Boolean(document.querySelector("#microphone-title"))`,
     );
   } finally {
     client?.close();

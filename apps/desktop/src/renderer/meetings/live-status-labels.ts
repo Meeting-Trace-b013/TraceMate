@@ -96,9 +96,12 @@ export function pauseReasonText(reason: LivePauseReason): PauseReasonCopy {
 
 export const consentLabels: Record<MeetingParticipant['consentState'], string> =
   {
-    pending: 'Pending',
-    granted: 'Granted',
-    declined: 'Declined',
+    // Consent belongs to the account (ADR 037): a member who joins with it
+    // is consented, and one without it has none. `declined` is an answer
+    // only the retired per-meeting step gave.
+    pending: 'No consent',
+    granted: 'Consented',
+    declined: 'No consent',
     withdrawn: 'Withdrawn',
   };
 
@@ -149,8 +152,9 @@ export const waitingUploadsNote =
 
 /**
  * How the leader's table marks a row (FE-07). Consent comes first: a
- * participant who declined or withdrew cannot be recorded, whatever their
- * laptop last reported. Otherwise the server's recorder status decides:
+ * participant without consent in this meeting cannot be recorded, whatever
+ * their laptop last reported. Joining copies the account's consent
+ * (ADR 037), so a pending row is an account that has not agreed. Otherwise the server's recorder status decides:
  * `connected` is a laptop that reports while idle, `stale` one with No signal,
  * and `waiting` a participant whose laptop has never reported.
  */
@@ -158,8 +162,7 @@ export type LiveRowTone =
   'recording' | 'paused' | 'connected' | 'stale' | 'waiting' | 'unavailable';
 
 export function liveRowTone(row: LiveStatusRow): LiveRowTone {
-  if (row.consentState === 'declined' || row.consentState === 'withdrawn')
-    return 'unavailable';
+  if (row.consentState !== 'granted') return 'unavailable';
   switch (row.recorder) {
     case 'recording':
       return 'recording';
@@ -174,27 +177,27 @@ export function liveRowTone(row: LiveStatusRow): LiveRowTone {
   }
 }
 
-const consentOrder: readonly MeetingParticipant['consentState'][] = [
-  'granted',
-  'pending',
-  'declined',
-  'withdrawn',
+/** The summary's consent words, in order. Pending and declined share one. */
+const consentOrder: readonly string[] = [
+  'Consented',
+  'No consent',
+  'Withdrawn',
 ];
 
 /**
  * Attendance and recording readiness in one sentence: everyone who joined,
- * then consent by state, with Granted always named and empty states left out.
+ * then consent by its words, with Consented always named and empty ones left
+ * out.
  */
 export function attendanceText(rows: readonly LiveStatusRow[]): string {
-  const counts = new Map<MeetingParticipant['consentState'], number>();
-  for (const row of rows)
-    counts.set(row.consentState, (counts.get(row.consentState) ?? 0) + 1);
+  const counts = new Map<string, number>();
+  for (const row of rows) {
+    const label = consentLabels[row.consentState];
+    counts.set(label, (counts.get(label) ?? 0) + 1);
+  }
   const consent = consentOrder
-    .filter((state) => state === 'granted' || (counts.get(state) ?? 0) > 0)
-    .map(
-      (state) =>
-        `${counts.get(state) ?? 0} ${consentLabels[state].toLowerCase()}`,
-    )
+    .filter((label) => label === 'Consented' || (counts.get(label) ?? 0) > 0)
+    .map((label) => `${counts.get(label) ?? 0} ${label.toLowerCase()}`)
     .join(', ');
   return `${rows.length} joined. Recording consent: ${consent}.`;
 }
