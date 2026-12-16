@@ -1,14 +1,14 @@
 # Legal text for TraceMate (drafts)
 
-These are the three texts a person accepts at registration and at their next sign-in ([ADR 037](../decisions/037-account-recording-consent.md)). They are **drafts**. Nothing here is shown to a user, shipped in the app or seeded into the database until the maintainer approves the exact wording and the placeholders are filled.
+These are the three texts a person accepts at registration and at their next sign-in ([ADR 037](../decisions/037-account-recording-consent.md)). The maintainer **approved the wording on 2026-12-16** (their reply "approve" to the drafts in the planning review, recorded in [PR #96](https://github.com/Meeting-Trace-b013/TraceMate/pull/96)). The text still holds **placeholders**. Nothing here is shown to a user, shipped in the app or seeded into the database until they are filled with real values. Filling them changes no wording, but it is made in a commit that the maintainer reviews, and a change to any sentence needs approval again.
 
 **This is not legal advice.** The drafts describe what TraceMate does today, as the repository records it. Before real participants use TraceMate, someone with authority over the project (and, if the university requires it, its ethics or data-protection office) should read them.
 
-| Document                                         | Draft                                        | Becomes                                      | Status                  |
-| ------------------------------------------------ | -------------------------------------------- | -------------------------------------------- | ----------------------- |
-| Terms of Service                                 | [terms-of-service.md](terms-of-service.md)   | `policy_documents` kind `terms`, version 1   | **Draft, not approved** |
-| Privacy Policy                                   | [privacy-policy.md](privacy-policy.md)       | `policy_documents` kind `privacy`, version 1 | **Draft, not approved** |
-| Recording consent (the notice shown in Settings) | [recording-consent.md](recording-consent.md) | `consent_notices` version `recording-v2`     | **Draft, not approved** |
+| Document                                         | Draft                                        | Becomes                                      | Status                                             |
+| ------------------------------------------------ | -------------------------------------------- | -------------------------------------------- | -------------------------------------------------- |
+| Terms of Service                                 | [terms-of-service.md](terms-of-service.md)   | `policy_documents` kind `terms`, version 1   | **Wording approved 2026-12-16, placeholders open** |
+| Privacy Policy                                   | [privacy-policy.md](privacy-policy.md)       | `policy_documents` kind `privacy`, version 1 | **Wording approved 2026-12-16, placeholders open** |
+| Recording consent (the notice shown in Settings) | [recording-consent.md](recording-consent.md) | `consent_notices` version `recording-v2`     | **Wording approved 2026-12-16, placeholders open** |
 
 ## How approval is recorded
 

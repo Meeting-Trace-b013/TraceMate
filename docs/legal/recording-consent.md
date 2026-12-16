@@ -1,6 +1,6 @@
 # TraceMate recording consent
 
-**DRAFT notice version `recording-v2` · not approved · not legal advice.** Replace every `[PLACEHOLDER]` before approval. See the [README](README.md).
+**Notice version `recording-v2` · WORDING APPROVED on 2026-12-16 by the maintainer · placeholders not yet filled · not legal advice.** Replace every `[PLACEHOLDER]` before FEAT-01 seeds this text. See the [README](README.md).
 
 This is the text shown next to the "I agree to recording" box at registration and in **Settings → Privacy & Recording**. It replaces `recording-v1`, which described a choice made again in every meeting. Its text is stored word for word, and a change makes a new version.
 

@@ -1,6 +1,6 @@
 # ADR 037 · Account-level recording consent
 
-**Status** Accepted for the decisions marked **Decided** (C1 to C6 by the maintainer on 2026-12-15, C8 and C11 on 2026-12-16, when the maintainer answered the five open questions in the planning review). The other decisions are design choices inside those and are confirmed in the PR that implements them. The [legal text](../legal/README.md) is **not** approved yet. This ADR is a requirements and design record only: **nothing in it is implemented yet**. Each [delivery step](#delivery-plan) is a separate PR.
+**Status** Accepted for the decisions marked **Decided** (C1 to C6 by the maintainer on 2026-12-15, C8 and C11 on 2026-12-16, when the maintainer answered the five open questions in the planning review). The other decisions are design choices inside those and are confirmed in the PR that implements them. The maintainer approved the wording of the [legal text](../legal/README.md) on 2026-12-16. Its placeholders (operator, contact, governing law, minimum age, deletion address) are still to be filled. This ADR is a requirements and design record only: **nothing in it is implemented yet**. Each [delivery step](#delivery-plan) is a separate PR.
 
 It amends [ADR 015](015-meetings-and-consent.md), [ADR 018](018-audio-chunk-intake.md), [ADR 030](030-processing-jobs.md), [ADR 033](033-results-persistence.md) and [ADR 034](034-leader-orchestrated-recording.md) ([below](#what-changes-in-earlier-records)). [FR-003](../requirements/SRS.md#fr-003), [FR-006](../requirements/SRS.md#fr-006) to [FR-008](../requirements/SRS.md#fr-008), [FR-039](../requirements/SRS.md#fr-039), [FR-040](../requirements/SRS.md#fr-040), [FR-041](../requirements/SRS.md#fr-041), [FR-042](../requirements/SRS.md#fr-042), [NFR-003](../requirements/SRS.md#nfr-003) and [NFR-004](../requirements/SRS.md#nfr-004) apply. The design keeps [ADR 001](001-participant-recording.md): each consenting desktop records only its own participant's microphone as a separate track, with no meeting bot.
 
@@ -178,7 +178,7 @@ Each change lands in its own PR and needs approval there, under the same rule as
 
 | Step            | Scope                                                                                                                                                                           | Areas                              |
 | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
-| ADR 037         | This ADR, the requirement and traceability updates and the [legal drafts](../legal/README.md). Documentation only.                                                              | Documentation                      |
+| ADR 037         | This ADR, the requirement and traceability updates and the [legal texts](../legal/README.md). Documentation only.                                                              | Documentation                      |
 | FEAT-01         | Legal documents, acceptances and the account consent history. Acceptance at registration and at next sign-in. Recording behaviour does **not** change yet.                      | API, contracts, migration, desktop |
 | FEAT-02+03      | The consent lifecycle (withdraw, grant, windows, linked sessions, kept audio), the meeting-record writes, Settings → Privacy & Recording. May be split in two PRs if too large. | API, contracts, migration, desktop |
 | FEAT-04         | Consent-change notifications to owners and leaders of all the person's projects.                                                                                                | API, contracts, migration, desktop |
@@ -205,6 +205,6 @@ The five questions this ADR asked were answered in the planning review:
 4. **Placeholders.** Accepted as placeholders for now. The operator name, contact email, governing law, minimum age and deletion-request address still need real values before the text is approved.
 5. **Roster visibility.** Owners and leaders see each current member's derived consent, also for members who have not joined. Confirmed.
 
-Still open: the **approval of the legal text itself**, and its read by someone responsible at the university. See [docs/legal](../legal/README.md).
+Also approved on 2026-12-16: the **wording of the legal text**. Still open: the values for its placeholders, and its read by someone responsible at the university. See [docs/legal](../legal/README.md).
 
-[SRS](../requirements/SRS.md#approved-deviations-from-features), [traceability](../requirements/TRACEABILITY.md#account-recording-consent-adr-037), the [legal drafts](../legal/README.md) and the [decision register](README.md)
+[SRS](../requirements/SRS.md#approved-deviations-from-features), [traceability](../requirements/TRACEABILITY.md#account-recording-consent-adr-037), the [legal texts](../legal/README.md) and the [decision register](README.md)

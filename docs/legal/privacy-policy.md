@@ -1,6 +1,6 @@
 # TraceMate Privacy Policy
 
-**DRAFT version 1 · not approved · not legal advice.** Replace every `[PLACEHOLDER]` before approval. See the [README](README.md).
+**WORDING APPROVED on 2026-12-16 by the maintainer · placeholders not yet filled · not legal advice.** Replace every `[PLACEHOLDER]` before FEAT-01 seeds this text. See the [README](README.md).
 
 _Last updated: [DATE OF APPROVAL]_
 
