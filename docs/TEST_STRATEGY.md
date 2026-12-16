@@ -3968,6 +3968,7 @@ A trial with the check relaxed (not kept) showed that only two Windows differenc
 - The API refuses `API_AUDIO_STORAGE_DIRECTORY` on Windows when it reads its settings and says to run it in Docker. Before, it failed later, at start-up, with the misleading message above. The privacy check itself is unchanged.
 - [platform.ts](../apps/api/tests/platform.ts) holds one flag for the suites that need the volume. `recordings`, `worker-audio`, the audio-lock test in `worker-api` and the two clock tests that upload audio skip on Windows. The two clock tests that only read the server's time no longer configure the volume and now run on Windows.
 - On Windows the [acceptance runner](../scripts/acceptance/run.mjs) finds every file that uses the flag and runs those files in a `node:24-bookworm` container on the disposable stack's network, with FFmpeg and FLAC installed as CI does. The database URL is passed through the environment, so the disposable password is not written into the report.
+- The runner allows the native PostgreSQL suite 25 minutes, as it already did for the Linux container step. See the verification below.
 
 ### Automated checks
 
@@ -3976,9 +3977,20 @@ A trial with the check relaxed (not kept) showed that only two Windows differenc
 | [server.test.ts](../apps/api/tests/server.test.ts)             | The audio directory is refused on Windows with the Docker advice, the API still configures without it on Windows, and Linux and macOS keep the volume. |
 | [clock.integration.ts](../apps/api/tests/clock.integration.ts) | The server-time tests run on every platform; the two upload tests run where the volume is supported.                                                   |
 
+### Local verification (2026-12-16)
+
+| Run                                        | Result                                                                                                                                                                                                                                                  |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Linux `test:db` in `node:24-bookworm`      | 333 of 333 passed.                                                                                                                                                                                                                                      |
+| Windows runner, first commit               | Exit 0, 45 checks: 43 passed and 2 skipped as on every Windows run (the encrypted backup prerequisite needs POSIX permissions; Silero VAD needs `--local`). Native PostgreSQL 288 passed and 45 skipped; the Linux container 109 of 109.                |
+| Windows runner, after the plain-output fix | One failure: the Electron UI smoke stopped with "Runtime.evaluate failed" while other database tests ran on the same laptop. FIX-09 does not touch the desktop; the check passed alone in the run before and in both runs after.                        |
+| Windows runner, rerun alone                | One failure: the native PostgreSQL suite was stopped at the runner's 600-second default before it printed results. It had taken 515 s and 567 s in the two runs before, so the limit, not a test, failed. The runner now allows it 1,500 s.             |
+| Windows runner, final commit               | Exit 0, 45 checks: 43 passed, the same 2 skipped. Native PostgreSQL 288 passed and 45 skipped in 540 s; the Linux container 109 of 109; the Electron UI smoke and the PostgreSQL outage and recovery check passed. No known failures remain on Windows. |
+
 ### Deferred verification
 
 - Hosted CI (TraceMate CI), when the Actions quota returns.
+- macOS: Blocked, no Mac is available. The change refuses the volume only on Windows.
 
 ## Policy acceptance (FEAT-01)
 
