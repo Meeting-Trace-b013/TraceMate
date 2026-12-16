@@ -456,6 +456,23 @@ describe(
         expect((await request('GET', path, t.leader.token)).status).toBe(200);
         expect((await request('GET', path, t.reviewer.token)).status).toBe(403);
         expect((await request('GET', path, t.outsider.token)).status).toBe(404);
+        // Another member never reads someone else's recording status (FIX-06).
+        const other = await account('member-two');
+        expect(
+          (
+            await request(
+              'POST',
+              `/api/v1/projects/${t.projectId}/members`,
+              t.owner.token,
+              { email: other.email, roleKey: 'member' },
+              randomUUID(),
+            )
+          ).status,
+        ).toBe(201);
+        expect(await request('GET', path, other.token)).toMatchObject({
+          status: 403,
+          body: { code: 'forbidden' },
+        });
       });
 
       it('quarantines a sealed session on withdrawal and changes nothing else', async () => {
