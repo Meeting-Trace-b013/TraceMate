@@ -4,14 +4,17 @@
 
 ## Accounts and sessions
 
-| Operation                              | Success                                                     |
-| -------------------------------------- | ----------------------------------------------------------- |
-| `POST /api/v1/auth/accounts`           | `201` with account identity                                 |
-| `POST /api/v1/auth/sessions`           | `201` with an access token, UTC expiry and account identity |
-| `GET /api/v1/users/me`                 | `200` with account identity                                 |
-| `DELETE /api/v1/auth/sessions/current` | `204` with an empty body                                    |
+| Operation                              | Success                                                                      |
+| -------------------------------------- | ---------------------------------------------------------------------------- |
+| `POST /api/v1/auth/accounts`           | `201` with account identity                                                  |
+| `POST /api/v1/auth/sessions`           | `201` with an access token, UTC expiry and account identity                  |
+| `GET /api/v1/users/me`                 | `200` with account identity                                                  |
+| `GET /api/v1/policies/current`         | `200` with the exact text and version of each document, public, never cached |
+| `GET /api/v1/users/me/agreements`      | `200` with what the account accepted and what is still pending               |
+| `POST /api/v1/users/me/agreements`     | `200` with the updated status                                                |
+| `DELETE /api/v1/auth/sessions/current` | `204` with an empty body                                                     |
 
-Account requests accept JSON. The server trims and lowercases emails, returns `409` for a duplicate, and uses a generic `401` for incorrect credentials. Send JWTs using the `Authorization: Bearer <token>` header. Missing, invalid, expired or revoked sessions return `401` when authentication storage is configured. Account operations require PostgreSQL. Account responses use `Cache-Control: no-store` and never include password hashes. The server administrator uses a host-side command to reset passwords. [ADR 012](../decisions/012-account-sessions.md) and [runbook](../development/README.md#administrator-password-reset)
+Registration also carries `agreements`, the three versions of the Terms of Service, the Privacy Policy and the recording consent that the person read, and all three must be the current ones ([ADR 037](../decisions/037-account-recording-consent.md#feat-01-as-delivered-2026-12-16)). A version that is no longer current returns `409 policy_version_stale`, which is not a duplicate email, so a client must tell the two apart. The meeting recording grant returns `403 policy_acceptance_required` until the account has accepted the current Terms and Privacy Policy. Account requests accept JSON. The server trims and lowercases emails, returns `409 email_in_use` for a duplicate, and uses a generic `401` for incorrect credentials. Send JWTs using the `Authorization: Bearer <token>` header. Missing, invalid, expired or revoked sessions return `401` when authentication storage is configured. Account operations require PostgreSQL. Account responses use `Cache-Control: no-store` and never include password hashes. The server administrator uses a host-side command to reset passwords. [ADR 012](../decisions/012-account-sessions.md) and [runbook](../development/README.md#administrator-password-reset)
 
 ## Projects and membership
 
