@@ -157,6 +157,47 @@ paths:
           '$ref': '#/components/responses/Unavailable'
         default:
           '$ref': '#/components/responses/Unexpected'
+  '/events':
+    get:
+      operationId: streamEvents
+      tags:
+        - Notifications
+      summary: Follow changes as they happen
+      description: >-
+        Open a server-sent-events stream (ADR 038). The server sends `event:
+        ready` once when the stream is live, then `event: signal` whenever
+        something changes that the caller may read. A signal is JSON with a
+        `topic` (`projects`, `members`, `meetings`, `attendance` or
+        `processing`) and, when they apply, a `projectId` and a `meetingId`.
+        It carries no other data: the client reads the new state from the
+        normal routes, which apply the caller's role. `attendance` reaches
+        only owners and leaders of the project. A comment line (`:
+        keepalive`) arrives every 15 seconds. The stream ends when the
+        session is revoked or expires, when the same account opens more than
+        eight streams (the oldest ends), when the client reads too slowly, and
+        when the server stops. Nothing is replayed: a client reads everything
+        again each time it connects.
+      x-tracemate-status: implemented
+      x-authorization: Authenticated user
+      responses:
+        '200':
+          description: An event stream.
+          content:
+            text/event-stream:
+              schema:
+                type: string
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                enum:
+                  - no-store, no-transform
+        '401':
+          '$ref': '#/components/responses/Unauthenticated'
+        '503':
+          '$ref': '#/components/responses/Unavailable'
+        default:
+          '$ref': '#/components/responses/Unexpected'
   '/projects':
     get:
       operationId: listProjects
