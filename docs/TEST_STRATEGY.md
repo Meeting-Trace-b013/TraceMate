@@ -3953,6 +3953,33 @@ Use a disposable stack and two Windows or macOS laptops signed in as an owner an
 - Several API instances ([ADR 038](decisions/038-realtime-events.md), E12).
 - Hosted CI (TraceMate CI), when the Actions quota returns.
 
+## Audio tests on a Windows machine (FIX-09)
+
+[ADR 018](decisions/018-audio-chunk-intake.md#storage-and-crash-recovery) records the decision. Status: **Implemented.**
+
+### Finding
+
+Every run of the database suite on a Windows machine failed the same tests, 25 since FIX-07 added one (24 before), 4 in `clock` and 21 in `recordings`, with "Audio storage requires a private directory". The API's audio volume is a private POSIX directory, and its privacy check compares the directory's owner with the process user and requires that group and others have no access. Windows has no process user ID, and Node reports Windows permissions as mode bits that always look open, so the check could never pass. The failures were expected, but they were reported as failures in every pull request, so a real regression in those tests could not be seen on Windows. CI runs this suite on Linux only and was not affected.
+
+A trial with the check relaxed (not kept) showed that only two Windows differences stand between the storage code and Windows: this check and flushing a directory to disk, which Windows does not allow and which the desktop already skips. The maintainer chose to keep the volume POSIX only rather than add a Windows access-list check.
+
+### Changes
+
+- The API refuses `API_AUDIO_STORAGE_DIRECTORY` on Windows when it reads its settings and says to run it in Docker. Before, it failed later, at start-up, with the misleading message above. The privacy check itself is unchanged.
+- [platform.ts](../apps/api/tests/platform.ts) holds one flag for the suites that need the volume. `recordings`, `worker-audio`, the audio-lock test in `worker-api` and the two clock tests that upload audio skip on Windows. The two clock tests that only read the server's time no longer configure the volume and now run on Windows.
+- On Windows the [acceptance runner](../scripts/acceptance/run.mjs) finds every file that uses the flag and runs those files in a `node:24-bookworm` container on the disposable stack's network, with FFmpeg and FLAC installed as CI does. The database URL is passed through the environment, so the disposable password is not written into the report.
+
+### Automated checks
+
+| File                                                           | Covers                                                                                                                                                 |
+| -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| [server.test.ts](../apps/api/tests/server.test.ts)             | The audio directory is refused on Windows with the Docker advice, the API still configures without it on Windows, and Linux and macOS keep the volume. |
+| [clock.integration.ts](../apps/api/tests/clock.integration.ts) | The server-time tests run on every platform; the two upload tests run where the volume is supported.                                                   |
+
+### Deferred verification
+
+- Hosted CI (TraceMate CI), when the Actions quota returns.
+
 ## Policy acceptance (FEAT-01)
 
 [ADR 037](decisions/037-account-recording-consent.md#feat-01-as-delivered-2026-12-16) records the design. Status: **Implemented, not Verified on physical devices.**

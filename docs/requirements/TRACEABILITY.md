@@ -1,6 +1,6 @@
 # Requirements traceability matrix
 
-**Requirements baseline 0.17.1.** [TraceMate — Features (November 30, 2026)](TraceMate-Features-2026-11-30.pdf) supplies product scope. Page links refer to the PDF's printed page numbers. Foundation entries retain their prior evidence. **Planned** means implementation or acceptance evidence is pending. **Implemented** means inspectable code exists. **Verified** means passing evidence covers the stated acceptance condition.
+**Requirements baseline 0.17.2.** [TraceMate — Features (November 30, 2026)](TraceMate-Features-2026-11-30.pdf) supplies product scope. Page links refer to the PDF's printed page numbers. Foundation entries retain their prior evidence. **Planned** means implementation or acceptance evidence is pending. **Implemented** means inspectable code exists. **Verified** means passing evidence covers the stated acceptance condition.
 
 Implementation work packages below are descriptions for planning. Replace them with issue and PR links as work lands. A passing OpenAPI schema test verifies draft shape consistency. It does not verify the proposed feature. The [test strategy](../TEST_STRATEGY.md) describes the future run conditions.
 
@@ -232,6 +232,10 @@ The upload queue now seals each participant's API recording session ([FR-011](SR
 ## FIX-07 · Changes appear as they happen
 
 **Implemented, not Verified on physical devices.** A change made by one person now reaches every other signed-in desktop without a click or Refresh ([FR-005](SRS.md#fr-005), [FR-019](SRS.md#fr-019), [NFR-002](SRS.md#nfr-002)). Manual testing found five stale screens: a started or ended meeting, a project that was gained or lost, a newly added member, the Members page and a role change all waited for a manual reload. [ADR 038](../decisions/038-realtime-events.md) adds one server-sent-events stream per signed-in desktop. The API announces each change after it is saved with a signal that names a topic and, when they apply, a project and a meeting, and that carries no data. The desktop reads the changed list again from the normal route, so every role check still applies. `attendance` reaches owners and leaders only. The stream ends with the session, reconnects after a loss and reads everything again each time it connects. The workspace returns to the project list with a notice when access to the open project is lost. FIX-07 found that the product has no way to remove a member or leave a project, so the stale "removed member" case cannot happen yet. [Evidence](../TEST_STRATEGY.md#realtime-updates-fix-07)
+
+## FIX-09 · Audio tests on a Windows machine
+
+**Implemented.** The API's audio volume is a private POSIX directory ([ADR 018](../decisions/018-audio-chunk-intake.md#storage-and-crash-recovery)), and its privacy check reads owner and mode bits that Windows does not have. On a Windows machine the database suite therefore failed 25 tests in `clock` and `recordings` (24 before FIX-07 added one) with "Audio storage requires a private directory", every run, which hid any real failure among them ([FR-010](SRS.md#fr-010), [NFR-003](SRS.md#nfr-003)). The API now refuses the audio directory on Windows when it reads its settings and says to run it in Docker. The suites that need the volume skip on Windows through one shared flag, and the Windows acceptance runner finds them by that flag and runs them in a Linux container. The two clock-reading tests that never needed the volume now run on Windows too. The privacy check is unchanged. [Evidence](../TEST_STRATEGY.md#audio-tests-on-a-windows-machine-fix-09)
 
 ## Task 3.7 · Clock sync between each laptop and the server
 
