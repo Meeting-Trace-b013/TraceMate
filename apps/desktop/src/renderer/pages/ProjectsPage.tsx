@@ -7,6 +7,7 @@ import { formatProjectDate, submissionKey } from '../projects/project-fields';
 import { ProjectListFeedback } from '../projects/ProjectListFeedback';
 import { runProjectRequest } from '../projects/project-requests';
 import { useProjectList } from '../projects/useProjectList';
+import { useRealtime } from '../realtime/useRealtime';
 import {
   Button,
   Dialog,
@@ -15,6 +16,7 @@ import {
   Icon,
   Input,
   PageHeader,
+  StatusIndicator,
 } from '../ui';
 import '../projects/projects.css';
 
@@ -22,10 +24,13 @@ const identify = (item: ProjectSummary) => item.project.id;
 
 export function ProjectsPage({
   controller,
+  notice,
   onOpen,
   onCreated,
 }: {
   controller: AuthController;
+  /** Why the open project was closed, when it was. */
+  notice?: string | null;
   onOpen: (project: ProjectSummary) => void;
   onCreated: (project: ProjectSummary) => void;
 }) {
@@ -34,7 +39,13 @@ export function ProjectsPage({
       runProjectRequest(controller, (bridge) => bridge.listProjects(cursor)),
     [controller],
   );
-  const { page, pending, failure, load } = useProjectList(read, identify);
+  const { page, pending, failure, load, reload } = useProjectList(
+    read,
+    identify,
+  );
+  // A project you are added to, or a role that changes, shows at once. So does
+  // a project that is created on another of your devices (ADR 038).
+  useRealtime(['projects', 'members'], {}, reload);
   const [open, setOpen] = useState(false);
   const projects = page?.items.toSorted(
     (a, b) => Date.parse(b.project.createdAt) - Date.parse(a.project.createdAt),
@@ -45,6 +56,13 @@ export function ProjectsPage({
       <PageHeader
         id="projects-title"
         title="Projects"
+        description={
+          notice ? (
+            <StatusIndicator tone="warning" announce>
+              {notice}
+            </StatusIndicator>
+          ) : undefined
+        }
         actions={
           <>
             <Button

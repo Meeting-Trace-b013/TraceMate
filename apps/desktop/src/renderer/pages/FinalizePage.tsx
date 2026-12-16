@@ -43,6 +43,7 @@ import {
 } from '../meetings/finalize-model';
 import { canManageMeetings } from '../meetings/meeting-fields';
 import { runProjectRequest } from '../projects/project-requests';
+import { useRealtime } from '../realtime/useRealtime';
 import { newRequestId } from '../services/request-id';
 import {
   Button,
@@ -145,6 +146,14 @@ function FinalizeBody({
       generation.current += 1;
     };
   }, [read]);
+
+  // Coverage changes as people finish, join or leave, and a job moves on
+  // while processing. The page reads again as it happens (ADR 038).
+  useRealtime(
+    ['meetings', 'attendance', 'processing'],
+    { projectId: meeting.projectId, meetingId: meeting.id },
+    () => void read(),
+  );
 
   const job = load.status === 'ready' ? load.overview.latestJob : null;
 

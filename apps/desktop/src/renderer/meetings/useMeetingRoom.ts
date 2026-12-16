@@ -15,6 +15,7 @@ import type {
 import type { AuthController } from '../auth/auth-controller';
 import { runProjectRequest } from '../projects/project-requests';
 import { newRequestId } from '../services/request-id';
+import { useRealtime } from '../realtime/useRealtime';
 import { laterMeeting, withStatus } from './meeting-fields';
 
 export type ConsentDecision = 'granted' | 'declined' | 'withdrawn';
@@ -145,6 +146,12 @@ export function useMeetingRoom(controller: AuthController, listed: Meeting) {
       active.current = false;
     };
   }, [refresh]);
+
+  // A meeting that is started or ended by someone else shows at once, and a
+  // reconnect of the realtime stream reads the room again (ADR 038).
+  useRealtime(['meetings'], { projectId: listed.projectId, meetingId }, () => {
+    void refresh({ quiet: true });
+  });
 
   // Main revokes microphone authorization when consent or the meeting
   // changes. Re-read so the page shows why.
