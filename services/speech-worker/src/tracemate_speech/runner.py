@@ -5,7 +5,9 @@ preparing      read the manifest and download every chunk into the private scrat
 transcribing   join each run of consecutive chunks of a session in sequence order and run the
                speech stage on it with the fallback chain (FR-027). A job that processes the
                audio a participant has (FIX-04) can miss chunks: audio is never joined across a
-               missing chunk, so no line spans it. A session is transcribed once per process.
+               missing chunk, so no line spans it. Nor across a break in capture (a pause, or the
+               time between a withdrawal and a new grant, ADR 037), so no line spans one either.
+               A session is transcribed once per process.
 synchronizing  merge the tracks into one numbered timeline with the guards (Tasks 3.13, 3.14),
                publish the lines and complete the stage, which seals the transcript (ADR 033).
 extracting     run ``tm-extract stage`` for the same claim (ADR 035).
@@ -200,7 +202,12 @@ class JobRunner:
                     kept.path.unlink(missing_ok=True)
                 continue
             state.files.setdefault(session, []).append(
-                _Piece(path, int(chunk["sequence"]), float(chunk.get("durationMs") or 0))
+                _Piece(
+                    path,
+                    int(chunk["sequence"]),
+                    float(chunk.get("durationMs") or 0),
+                    float(chunk.get("startOffsetMs") or 0),
+                )
             )
             if state.progress_stage == "preparing" and done % 10 == 0:
                 self.api.progress(state.job, "preparing", done / total)
@@ -219,8 +226,9 @@ class JobRunner:
             if not files:
                 continue  # no audio, or a withdrawn participant
             runs = _runs(files)
-            # A partial session (FIX-04) holds every run's times inside the run: audio can be
-            # missing after any of them, the last one included. A complete one is as before.
+            # A partial session (FIX-04), or one with a break in capture (ADR 037), holds every
+            # run's times inside the run: audio can be missing after any of them, the last one
+            # included, and the next run starts later in the meeting. One run is as before.
             partial = len(runs) > 1 or bool(info.get("missingIntervals")) or info.get("expectedChunkCount") is None
             segments[session] = [
                 _placed(seg, start_s, length_s if partial else None)
@@ -283,33 +291,44 @@ class JobRunner:
 
 # How far inside a run a time before a missing chunk is held: well under the API's tolerance.
 _EDGE_S = 0.001
+# A chunk that starts more than this after the previous one ends follows a break in capture. The
+# chunks of one stretch of capture follow each other to the millisecond.
+_BREAK_MS = 500.0
 
 
 @dataclass(frozen=True)
 class _Piece:
-    """One downloaded chunk: its file, sequence number and manifest duration."""
+    """One downloaded chunk: its file, sequence number, manifest duration and media offset."""
 
     path: Path
     sequence: int
     duration_ms: float
+    start_offset_ms: float = 0.0
 
 
 def _runs(pieces: Sequence[_Piece]) -> list[tuple[float, float, list[_Piece]]]:
-    """A session's chunks split at each missing sequence number: each run's start and length in
-    seconds on the session's track, and its chunks. The track is the manifest's chunks joined in
-    sequence order, as ``TrackMap`` reads it, so a segment of a run shifted by that start maps to
-    the run's own media offsets. A complete session is one run that starts at 0."""
+    """A session's chunks split at each missing sequence number and at each break in capture (a
+    chunk that starts well after the previous one ends: a pause, or a withdrawal followed by a new
+    grant, ADR 037): each run's start and length in seconds on the session's track, and its chunks.
+    The track is the manifest's chunks joined in sequence order, as ``TrackMap`` reads it, so a
+    segment of a run shifted by that start maps to the run's own media offsets. The speech engine
+    hears each run on its own, so no line can join speech from both sides of a break and stretch
+    across it. A session captured in one stretch is one run that starts at 0."""
     runs: list[tuple[float, float, list[_Piece]]] = []
     position_ms = 0.0
-    previous: int | None = None
+    previous: _Piece | None = None
     for piece in sorted(pieces, key=lambda p: p.sequence):
-        if previous is None or piece.sequence != previous + 1:
+        if (
+            previous is None
+            or piece.sequence != previous.sequence + 1
+            or piece.start_offset_ms > previous.start_offset_ms + previous.duration_ms + _BREAK_MS
+        ):
             runs.append((position_ms / 1000.0, 0.0, []))
         start_s, length_s, run = runs[-1]
         run.append(piece)
         runs[-1] = (start_s, length_s + piece.duration_ms / 1000.0, run)
         position_ms += piece.duration_ms
-        previous = piece.sequence
+        previous = piece
     return runs
 
 
