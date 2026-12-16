@@ -12,9 +12,10 @@ export interface JobWithdrawal {
 /**
  * Who withdrew consent after a job's inputs were frozen (ADR 030, D5).
  *
- * A participant is listed when their current consent is withdrawn or when any
- * of their frozen sessions is quarantined. Freeze-time consent was granted for
- * everyone in the inputs, so anyone listed withdrew after the freeze.
+ * A participant is listed when any of their frozen sessions is quarantined,
+ * which only a withdrawal made in the meeting does. A withdrawal made in
+ * Settings quarantines nothing: the audio before it is kept and processed
+ * (ADR 037, C4), so it is not listed and holds nothing back.
  *
  * **Every route that publishes text, items or summaries derived by a job must
  * call this first.** D5 keeps text derived before the withdrawal and forbids
@@ -42,13 +43,10 @@ export async function findWithdrawalsSinceFreeze(
       ) AS at
     FROM participants p
     WHERE p.id IN (SELECT participant_id FROM job_input_sessions WHERE job_id = ${jobId})
-      AND (
-        p.consent_state = 'withdrawn'
-        OR EXISTS (
-          SELECT 1 FROM job_input_sessions j
-            JOIN recording_sessions s ON s.id = j.session_id
-          WHERE j.job_id = ${jobId} AND j.participant_id = p.id AND s.status = 'quarantined'
-        )
+      AND EXISTS (
+        SELECT 1 FROM job_input_sessions j
+          JOIN recording_sessions s ON s.id = j.session_id
+        WHERE j.job_id = ${jobId} AND j.participant_id = p.id AND s.status = 'quarantined'
       )
     ORDER BY p.id
   `);

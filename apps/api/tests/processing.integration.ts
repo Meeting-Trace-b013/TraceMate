@@ -1157,25 +1157,6 @@ describe(
           reason: 'participant_omitted' as const,
           prepare: (t: Team) => recorded(t.meetingId, t.leader, 0),
         },
-        {
-          name: 'a participant whose sealed session has an earlier consent grant',
-          reason: 'participant_omitted' as const,
-          prepare: async (t: Team) => {
-            const person = await recorded(t.meetingId, t.leader, 2);
-            // A decline followed by a new agreement makes a new grant.
-            for (const decision of ['declined', 'granted']) {
-              const changed = await request<ConsentRecord>(
-                'POST',
-                `/api/v1/participants/${person.participantId}/consents`,
-                t.leader.token,
-                { decision, noticeVersion },
-                randomUUID(),
-              );
-              expect(changed.status).toBe(201);
-            }
-            return person;
-          },
-        },
       ])('leaves out $name as $reason', async ({ reason, prepare }) => {
         const t = await team();
         const kept = await recorded(t.meetingId, t.owner, 3);
@@ -1202,6 +1183,39 @@ describe(
           chunkSessions: [kept.sessionId, kept.sessionId, kept.sessionId],
         });
         await expectReadsToShow(t, created.body.id, 'partial', omissions);
+      });
+
+      // ADR 037 reverses the earlier rule that a sealed session from an
+      // earlier grant had to be left out: audio recorded under a grant stays
+      // usable after a later decision, so the meeting needs no omission.
+      it('keeps a sealed session from an earlier consent grant without an omission (ADR 037)', async () => {
+        const t = await team();
+        const kept = await recorded(t.meetingId, t.owner, 3);
+        const person = await recorded(t.meetingId, t.leader, 2);
+        // A decline followed by a new agreement makes a new grant.
+        for (const decision of ['declined', 'granted']) {
+          const changed = await request<ConsentRecord>(
+            'POST',
+            `/api/v1/participants/${person.participantId}/consents`,
+            t.leader.token,
+            { decision, noticeVersion },
+            randomUUID(),
+          );
+          expect(changed.status).toBe(201);
+        }
+        await endMeeting(t.meetingId, t.owner.token);
+
+        const created = await finalize(t.meetingId, t.owner.token);
+        expect(created.status).toBe(202);
+        expect(created.body).toMatchObject({
+          inputCoverage: 'complete',
+          omissions: [],
+        });
+        const inputs = await frozen(created.body.id);
+        expect([...inputs.sessions].sort()).toEqual(
+          [kept.sessionId, person.sessionId].sort(),
+        );
+        expect(inputs.chunkSessions).toHaveLength(5);
       });
 
       it('leaves out every session of a participant, the complete one too', async () => {
@@ -2553,9 +2567,11 @@ describe(
         });
       });
 
-      // The cases below record today's behavior. Task 3.22 did not change it.
+      // Task 3.22 left the two cases below stranding the earlier recording.
+      // ADR 037 (FEAT-02) reverses that: audio recorded under a grant stays
+      // usable, so the earlier session still seals and counts complete.
 
-      it('makes a new grant for a newer notice, and the earlier recording counts incomplete', async () => {
+      it('makes a new grant for a newer notice, and the earlier recording still counts complete (ADR 037)', async () => {
         const t = await team();
         const person = await join(t.meetingId, t.owner, 'pending');
         // The API serves one version, so an earlier agreement is seeded.
@@ -2586,26 +2602,25 @@ describe(
         expect(newer.body.noticeVersion).toBe(noticeVersion);
         expect(await history(person.participantId)).toHaveLength(2);
         expect((await seal(sessionId, t.owner.token, manifest(2))).status).toBe(
-          403,
+          200,
         );
         await endMeeting(t.meetingId, t.owner.token);
-        expect(await statuses(t.meetingId, t.owner.token)).toEqual({
-          [person.participantId]: 'incomplete',
-        });
-        expect((await finalize(t.meetingId, t.owner.token)).body.code).toBe(
-          'recordings_incomplete',
-        );
+        await expectAllComplete(t.meetingId, t.owner.token, [
+          person.participantId,
+        ]);
       });
 
-      it('excludes a participant who declined, and strands the earlier recording if they accept again', async () => {
+      it('keeps the recording of a participant who declined and then accepted again (ADR 037)', async () => {
         const t = await team();
         const kept = await recorded(t.meetingId, t.leader, 2);
         const person = await recorded(t.meetingId, t.owner, 2);
         expect(
           (await decline(person.participantId, t.owner.token)).status,
         ).toBe(201);
+        // The decline keeps the audio already recorded under the grant.
         expect(await statuses(t.meetingId, t.owner.token)).toEqual({
           [kept.participantId]: 'complete',
+          [person.participantId]: 'complete',
         });
 
         const again = await accept(person.participantId, t.owner.token);
@@ -2613,13 +2628,10 @@ describe(
         expect(again.body.id).not.toBe(person.consentId);
         expect(await history(person.participantId)).toHaveLength(3);
         await endMeeting(t.meetingId, t.owner.token);
-        expect(await statuses(t.meetingId, t.owner.token)).toEqual({
-          [kept.participantId]: 'complete',
-          [person.participantId]: 'incomplete',
-        });
-        expect((await finalize(t.meetingId, t.owner.token)).body.code).toBe(
-          'recordings_incomplete',
-        );
+        await expectAllComplete(t.meetingId, t.owner.token, [
+          kept.participantId,
+          person.participantId,
+        ]);
       });
 
       it('refuses to accept after a withdrawal and leaves the recording excluded', async () => {

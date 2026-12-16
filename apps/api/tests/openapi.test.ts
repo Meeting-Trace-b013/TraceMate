@@ -25,6 +25,8 @@ import {
   type ProjectMemberPage,
   type ProjectPage,
   type RecorderPresence,
+  type RecordingConsentChange,
+  type RecordingConsentStatus,
   type RecordingHeartbeat,
   type RecordingSession,
   type RegisterAccount,
@@ -206,6 +208,7 @@ const examples = {
     status: 'open',
     expectedChunkCount: null,
     captureGaps: [],
+    continuesSessionId: null,
   } satisfies RecordingSession,
   AudioChunkMetadata: {
     sessionId: id,
@@ -333,6 +336,11 @@ const examples = {
     message: 'Revision changed.',
     code: 'revision_conflict',
   } satisfies APIError,
+  RecordingConsentStatus: {
+    noticeVersion: 'recording-v2',
+    state: 'consented',
+    decidedAt: now,
+  } satisfies RecordingConsentStatus,
 };
 
 describe('v1 design contracts', () => {
@@ -383,9 +391,36 @@ describe('v1 design contracts', () => {
       'meetings',
       'attendance',
       'processing',
+      'consent',
     ]) {
       expect(operation?.description).toContain(topic);
     }
+  });
+
+  it('accepts only a grant with a notice or a withdrawal with an optional time (ADR 037)', () => {
+    const accepted: RecordingConsentChange[] = [
+      { decision: 'granted', noticeVersion: 'recording-v2' },
+      { decision: 'withdrawn' },
+      { decision: 'withdrawn', decidedAt: now },
+    ];
+    for (const value of accepted)
+      expect(validate('RecordingConsentChange', value)).toBe(true);
+    for (const value of [
+      { decision: 'granted' },
+      { decision: 'granted', noticeVersion: '' },
+      { decision: 'granted', noticeVersion: 'recording-v2', decidedAt: now },
+      { decision: 'withdrawn', noticeVersion: 'recording-v2' },
+      { decision: 'declined', noticeVersion: 'recording-v2' },
+      { decision: 'withdrawn', decidedAt: 'yesterday' },
+    ])
+      expect(validate('RecordingConsentChange', value)).toBe(false);
+    expect(
+      validate('RecordingConsentStatus', {
+        noticeVersion: 'recording-v2',
+        state: 'never_asked',
+        decidedAt: null,
+      }),
+    ).toBe(true);
   });
 
   it('documents server time as an uncached authenticated reading in UTC', () => {
@@ -436,6 +471,8 @@ describe('v1 design contracts', () => {
       'getAgreements',
       'acceptAgreements',
       'getCurrentPolicies',
+      'getRecordingConsent',
+      'changeRecordingConsent',
       'listProjects',
       'createProject',
       'getProject',

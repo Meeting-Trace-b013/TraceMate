@@ -26,12 +26,10 @@ function session(
   participantId: string,
   expectedChunkCount: number | null,
   received: ReceivedChunk[],
-  currentGrant = true,
 ): UsableSession {
   return {
     sessionId: randomUUID(),
     participantId,
-    currentGrant,
     expectedChunkCount,
     startedAt: new Date('2026-12-15T10:00:00.000Z'),
     clockUncertaintyMs: 40,
@@ -46,7 +44,6 @@ function coverageOf(usable: UsableSession): RecordingSessionCoverage {
   const missing = knownMissingRanges(usable.expectedChunkCount, usable.chunks);
   return usable.expectedChunkCount !== null &&
     missing.length === 0 &&
-    usable.currentGrant &&
     usable.chunks.length === usable.expectedChunkCount
     ? {
         sessionId: usable.sessionId,
@@ -255,7 +252,9 @@ describe('planFinalize with processing available audio (FIX-04)', () => {
     const sealedWhole = session(id, 2, chunks(0, 1));
     const gappy = session(id, 3, chunks(1));
     const empty = session(id, 2, []);
-    const earlierGrant = session(id, 2, chunks(0, 1), false);
+    // Opened under an earlier grant, before a withdrawal and a new grant. It
+    // was stranded before ADR 037 and is now part of the same track (C3, C4).
+    const earlierGrant = session(id, 2, chunks(0, 1));
     const plan = planFinalize(
       [participant(sealedWhole, gappy, empty, earlierGrant)],
       { omit: [], available: [id] },
@@ -263,7 +262,10 @@ describe('planFinalize with processing available audio (FIX-04)', () => {
     );
     expect(plan.kind).toBe('freeze');
     if (plan.kind !== 'freeze') return;
-    expect(plan.sessionIds).toEqual([sealedWhole.sessionId]);
+    expect(plan.sessionIds).toEqual([
+      sealedWhole.sessionId,
+      earlierGrant.sessionId,
+    ]);
     expect(plan.partial.map((p) => p.session.sessionId)).toEqual([
       gappy.sessionId,
     ]);
@@ -273,44 +275,49 @@ describe('planFinalize with processing available audio (FIX-04)', () => {
         sessionId: empty.sessionId,
         reason: 'missing_chunks',
       },
-      {
-        participantId: id,
-        sessionId: earlierGrant.sessionId,
-        reason: 'participant_omitted',
-      },
     ]);
   });
 
   it('gives one refusal for a named participant without usable audio', () => {
     const kept = session(randomUUID(), 1, chunks(0));
     const empty = session(randomUUID(), 2, []);
-    const stale = session(randomUUID(), 2, chunks(0), false);
     const absentId = randomUUID();
     const expected = [
       participant(kept),
       participant(empty),
-      participant(stale),
       {
         participantId: absentId,
         uploadStatus: 'missing',
         sessions: [],
       } satisfies ExpectedRecordingParticipant,
     ];
-    const usable = new Map([
-      [empty.participantId, [empty]],
-      [stale.participantId, [stale]],
-    ]);
+    const usable = new Map([[empty.participantId, [empty]]]);
     for (const available of [
       [kept.participantId], // complete
       [randomUUID()], // unknown, declined, pending or withdrawn
       [empty.participantId], // no chunk
-      [stale.participantId], // only an earlier grant
       [absentId], // no session at all
     ])
       expect(
         planFinalize(expected, { omit: [], available }, usable),
         JSON.stringify(available),
       ).toEqual({ kind: 'invalid_omission' });
+  });
+
+  it('processes the available audio of a session from an earlier grant (ADR 037)', () => {
+    // Before ADR 037 this participant was refused: their only audio was opened
+    // under a grant that a later one replaced.
+    const earlier = session(randomUUID(), 2, chunks(0));
+    const plan = planFinalize(
+      [participant(earlier)],
+      { omit: [], available: [earlier.participantId] },
+      new Map([[earlier.participantId, [earlier]]]),
+    );
+    expect(plan.kind).toBe('freeze');
+    if (plan.kind !== 'freeze') return;
+    expect(plan.partial.map((p) => p.session.sessionId)).toEqual([
+      earlier.sessionId,
+    ]);
   });
 
   it('keeps the earlier answers when nobody is processed', () => {

@@ -418,6 +418,88 @@ describe('realtime event stream (ADR 038, FIX-07)', () => {
     expect(memberHeard).toEqual([]);
   }, 30_000);
 
+  it('tells only the account itself about its consent, and owners and leaders about the meeting (ADR 037)', async () => {
+    await start();
+    const owner = await account('owner');
+    const leader = await account('leader');
+    const member = await account('member');
+    const outsider = await account('outsider');
+    const projectId = await projectOf(owner);
+    await addAs(projectId, owner, leader, 'leader');
+    await addAs(projectId, owner, member, 'member');
+    const scheduled = await request<Meeting>(
+      'POST',
+      `${projectsPath}/${projectId}/meetings`,
+      leader.token,
+      { title: 'Weekly', startsAt: '2026-12-20T17:00:00.000Z' },
+      randomUUID(),
+    );
+    expect(
+      (
+        await request(
+          'PATCH',
+          `/api/v1/meetings/${scheduled.body.id}`,
+          leader.token,
+          { status: 'in_progress' },
+        )
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await request(
+          'PUT',
+          `/api/v1/meetings/${scheduled.body.id}/participants/me`,
+          member.token,
+          { conferenceApp: 'teams' },
+        )
+      ).status,
+    ).toBeLessThan(300);
+    // Two devices of the same account, and three other people.
+    const heard = {
+      device: await listening(member.token),
+      otherDevice: await listening(member.token),
+      leader: await listening(leader.token),
+      owner: await listening(owner.token),
+      outsider: await listening(outsider.token),
+    };
+
+    // The member is consented from registration, and the grant reaches the
+    // meeting they attend without one.
+    const granted = await request(
+      'POST',
+      '/api/v1/users/me/recording-consent',
+      member.token,
+      {
+        decision: 'granted',
+        noticeVersion: currentAgreements.recordingVersion,
+      },
+      randomUUID(),
+    );
+    expect(granted.status).toBe(201);
+    for (const stream of [heard.device, heard.otherDevice]) {
+      const signal = await stream.next(topic('consent'), 'own consent');
+      // It names nothing: no project, no meeting, no decision.
+      expect(signal.data).toEqual({ topic: 'consent' });
+    }
+    await heard.leader.next(topic('attendance', projectId), 'leader');
+    await heard.owner.next(topic('attendance', projectId), 'owner');
+    expect(
+      (await quiet(heard.leader)).filter((frame) => topic('consent')(frame)),
+    ).toEqual([]);
+    expect(await quiet(heard.outsider)).toEqual([]);
+
+    const withdrawn = await request(
+      'POST',
+      '/api/v1/users/me/recording-consent',
+      member.token,
+      { decision: 'withdrawn' },
+      randomUUID(),
+    );
+    expect(withdrawn.status).toBe(201);
+    await heard.otherDevice.next(topic('consent'), 'withdrawal elsewhere');
+    await heard.leader.next(topic('attendance', projectId), 'withdrawal');
+  }, 30_000);
+
   it('ends the stream when the session is signed out', async () => {
     await start({ coalesceMs: 20, revalidateMs: 100, heartbeatMs: 50 });
     const user = await account('owner');

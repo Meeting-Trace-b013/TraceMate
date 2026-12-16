@@ -702,8 +702,8 @@ export interface WorkerTranscriptLine {
 
 /**
  * The job's sealed lines that analysis may use: not suppressed (ADR 033 R4),
- * and, failing closed, from a participant whose consent is granted now and a
- * session that is not quarantined (R2, R12).
+ * and, failing closed, from a participant that exists and a session that is
+ * not quarantined (R2, R12 as amended by ADR 037).
  */
 export async function eligibleLines(tx: Transaction, jobId: string) {
   const rows = await tx
@@ -713,7 +713,6 @@ export async function eligibleLines(tx: Transaction, jobId: string) {
       speaker: transcriptSegments.speakerName,
       text: transcriptSegments.text,
       userId: participants.userId,
-      consent: participants.consentState,
       session: recordingSessions.status,
     })
     .from(transcriptSegments)
@@ -738,7 +737,7 @@ export async function eligibleLines(tx: Transaction, jobId: string) {
     .orderBy(asc(transcriptSegments.lineNumber));
   const eligible = rows.filter(
     (line) =>
-      line.consent === 'granted' &&
+      line.userId !== null &&
       line.session !== null &&
       line.session !== 'quarantined',
   );
@@ -748,8 +747,8 @@ export async function eligibleLines(tx: Transaction, jobId: string) {
 /**
  * The job's sealed transcript for the analysis stages (ADR 035, E1). It leaves
  * out suppressed duplicates (ADR 033 R4) and, failing closed, every line whose
- * participant's consent is not granted now or whose session is quarantined, so
- * no text from withdrawn audio is analysed again after a withdrawal (R2, R12).
+ * session is quarantined (R2, R12). Text from audio recorded before a
+ * withdrawal is kept and analysed (ADR 037, C4).
  * It answers only how many lines were withheld, never which.
  */
 export function readTranscript(

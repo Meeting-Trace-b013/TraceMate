@@ -76,6 +76,28 @@ export interface AcceptAgreements {
   recording: { version: string; decision: 'granted' | 'declined' };
 }
 
+/**
+ * The account's recording consent as Settings shows it (ADR 037). Only
+ * `consented` lets a device record.
+ */
+export interface RecordingConsentStatus {
+  /** The active recording consent notice. */
+  noticeVersion: string;
+  state: RecordingConsentState;
+  /** When the latest answer was given, or null when the account never answered. */
+  decidedAt: UtcTimestamp | null;
+}
+
+/**
+ * A change made in Settings. A grant names the notice version that was shown.
+ * A withdrawal may carry the moment the person decided, measured on the server
+ * clock, for a decision made offline. The server uses the earlier of that and
+ * the moment it received the request.
+ */
+export type RecordingConsentChange =
+  | { decision: 'granted'; noticeVersion: string }
+  | { decision: 'withdrawn'; decidedAt?: UtcTimestamp };
+
 export interface AuthSession {
   accessToken: string;
   expiresAt: UtcTimestamp;
@@ -251,6 +273,12 @@ export interface RecordingSession {
   status: 'open' | 'finalized' | 'quarantined';
   expectedChunkCount: number | null;
   captureGaps: CaptureGap[];
+  /**
+   * The participant's earlier session in this meeting when this one was opened
+   * under a later grant (ADR 037). The time between them is a consent gap, not
+   * missing audio. Null otherwise.
+   */
+  continuesSessionId: EntityId | null;
 }
 
 export type RecordingSessionCreate = Pick<

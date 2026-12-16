@@ -239,15 +239,18 @@ async function authorize(
         'unreadable',
       );
 
-    // 3. The participant's CURRENT consent and the session's quarantine state,
-    // under the shared meeting and participant locks.
+    // 3. The session's quarantine state, under the shared meeting and
+    // participant locks. Consent that stands now is no longer asked: every
+    // stored chunk lies inside a consent window, which the upload checked, so
+    // a job that began before a withdrawal finishes with the audio it froze
+    // (ADR 037, C4).
     const [meeting] = await tx
       .select({ id: meetings.id })
       .from(meetings)
       .where(eq(meetings.id, job.meetingId))
       .for('share');
     const [participant] = await tx
-      .select({ consentState: participants.consentState })
+      .select({ id: participants.id })
       .from(participants)
       .where(eq(participants.id, input.participantId))
       .for('share');
@@ -256,12 +259,8 @@ async function authorize(
       .from(recordingSessions)
       .where(eq(recordingSessions.id, read.sessionId));
     if (!meeting || !participant || !session) return chunkMissing();
-    // Anything other than a standing grant, or any quarantine, ends the read.
-    if (
-      participant.consentState !== 'granted' ||
-      session.status === 'quarantined'
-    )
-      return { kind: 'blocked' };
+    // A quarantine ends the read.
+    if (session.status === 'quarantined') return { kind: 'blocked' };
     return {
       kind: 'authorized',
       chunk: {

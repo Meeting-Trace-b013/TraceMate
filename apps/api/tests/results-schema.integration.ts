@@ -784,7 +784,7 @@ describe(
       );
     });
 
-    it('R12: refuses a new line after a withdrawal or a quarantine and keeps earlier lines and rerun copies', async () => {
+    it('R12: refuses a new line after a withdrawal made in the meeting or a quarantine and keeps earlier lines and rerun copies', async () => {
       const m = await meeting();
       const earlier = await sealedJob(m);
       // A job stores one line while consent stands. A meeting has one active
@@ -797,9 +797,7 @@ describe(
 
       // No worker line is accepted once the withdrawal has committed.
       await expect(line(db, m, running, { line: 2 })).rejects.toMatchObject(
-        refused(
-          'A transcript line needs current recording consent and an unquarantined session',
-        ),
+        refused('A transcript line needs an unquarantined session'),
       );
       // The earlier line stays and can still be sealed and corrected (D5).
       await seal(db, running, 1);
@@ -827,11 +825,45 @@ describe(
         sourceId: earlier.echo,
       });
       await expect(line(db, m, rerun, { line: 3 })).rejects.toMatchObject(
-        refused('needs current recording consent'),
+        refused('needs an unquarantined session'),
       );
       await seal(db, rerun, 2);
 
       // A quarantined session is refused even while consent still reads granted.
+      const other = await meeting();
+      const quarantinedJob = await job(other, { status: 'queued' });
+      await db.query(
+        `UPDATE recording_sessions SET status = 'quarantined' WHERE id = $1`,
+        [other.sessionId],
+      );
+      await expect(
+        line(db, other, quarantinedJob, { line: 1 }),
+      ).rejects.toMatchObject(refused('an unquarantined session'));
+    });
+
+    it('R12 as amended by ADR 037: keeps deriving lines from audio recorded before a Settings withdrawal', async () => {
+      const m = await meeting();
+      const running = await job(m);
+      await line(db, m, running, { line: 1 });
+      // A Settings withdrawal writes the meeting record as the account and
+      // quarantines nothing (migration 0015).
+      await db.query(
+        `INSERT INTO consent_records (participant_id, event_number, decision, notice_version, source)
+       VALUES ($1, 2, 'withdrawn', 'results-fixture', 'account')`,
+        [m.participantId],
+      );
+      await db.query(
+        `UPDATE participants SET consent_state = 'withdrawn', consent_event_number = 2 WHERE id = $1`,
+        [m.participantId],
+      );
+      await line(db, m, running, { line: 2 });
+      await seal(db, running, 2);
+      const { rows } = await db.query(
+        `SELECT count(*)::int AS lines FROM transcript_segments WHERE job_id = $1`,
+        [running],
+      );
+      expect(rows).toEqual([{ lines: 2 }]);
+      // A quarantine still refuses, whatever the consent reads.
       const other = await meeting();
       const quarantinedJob = await job(other, { status: 'queued' });
       await db.query(
@@ -889,7 +921,7 @@ describe(
         );
         await lockWaiter(monitor);
         await withdrawer.query('COMMIT');
-        expect(await writing).toContain('needs current recording consent');
+        expect(await writing).toContain('needs an unquarantined session');
         await writer.query('ROLLBACK');
       } finally {
         await writer.query('ROLLBACK').catch(() => undefined);

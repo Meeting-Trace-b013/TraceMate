@@ -9,6 +9,7 @@ import {
 import { createDatabase, type ApiDatabase } from './db/connection.js';
 import { registerAuthentication } from './modules/auth/http.js';
 import { registerServerTime } from './modules/clock/http.js';
+import { registerRecordingConsent } from './modules/consent/http.js';
 import { loadSigningKey } from './modules/auth/signing-key.js';
 import { registerEvents, type EventOptions } from './modules/events/http.js';
 import { registerMeetings } from './modules/meetings/http.js';
@@ -89,6 +90,7 @@ export function buildServer(
   registerAuthentication(app, database, signingKey);
   registerServerTime(app, database);
   const { publisher: events } = registerEvents(app, database, options.events);
+  registerRecordingConsent(app, database, events);
   registerProjects(app, database, events);
   registerMeetings(app, database, signingKey, options.clock, events);
   registerProcessing(app, database, events);

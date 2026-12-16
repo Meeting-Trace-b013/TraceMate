@@ -146,8 +146,8 @@ export function requestRerun(
             session,
             complete: partialInputOf(session) === undefined,
           }));
-        // A session that is gone, quarantined or under another grant has a
-        // withdrawal behind it, which the check above already refused.
+        // A session that is gone or quarantined has a withdrawal made in the
+        // meeting behind it, which the check above already refused.
         if (
           refrozen.length !== frozen.size ||
           !refrozen.every(({ session }) => isUsable(session))

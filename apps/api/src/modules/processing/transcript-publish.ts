@@ -161,15 +161,16 @@ export interface TranscriptPublishSummary {
   jobId: string;
   /** Lines stored for this claim. */
   lineCount: number;
-  /** Lines left out because their participant's consent is not granted now or the session is quarantined. Never which. */
+  /** Lines left out because their session is quarantined. Never which. */
   withheldLineCount: number;
 }
 
 /**
  * The job's input sessions with the speaker name to publish and whether their
- * text may be published now. The participants are read FOR SHARE after the job
- * row lock, the order the R12 trigger uses, so a withdrawal either commits
- * first and the lines are withheld, or waits for this transaction.
+ * text may be published now: the session is not quarantined (R12 as amended by
+ * ADR 037). The participants are read FOR SHARE after the job row lock, the
+ * order the R12 trigger uses, so a quarantine made in the meeting either
+ * commits first and the lines are withheld, or waits for this transaction.
  */
 async function inputSessions(tx: Transaction, jobId: string) {
   const rows = await tx
@@ -177,7 +178,6 @@ async function inputSessions(tx: Transaction, jobId: string) {
       sessionId: jobInputSessions.sessionId,
       participantId: jobInputSessions.participantId,
       name: users.displayName,
-      consent: participants.consentState,
       status: recordingSessions.status,
     })
     .from(jobInputSessions)
@@ -197,10 +197,7 @@ async function inputSessions(tx: Transaction, jobId: string) {
       row.sessionId,
       {
         name: row.name,
-        eligible:
-          row.consent === 'granted' &&
-          row.status !== null &&
-          row.status !== 'quarantined',
+        eligible: row.status !== null && row.status !== 'quarantined',
       },
     ]),
   );
@@ -255,8 +252,7 @@ export async function linesCrossingMissingAudio(
  * a retry replaces rather than adds. The synchronizing stage must be running,
  * and completing it seals the lines.
  *
- * A line of a participant whose consent is not granted now, or of a quarantined
- * session, is withheld and leaves a gap in the numbering (R2, R12). So is a
+ * A line of a quarantined session is withheld and leaves a gap in the numbering (R2, R12). So is a
  * suppressed line whose canonical line was withheld, which keeps every stored
  * duplicate pointing at a stored line (R10). The speaker name is the account
  * name of the frozen session's participant, never the worker's (R5).

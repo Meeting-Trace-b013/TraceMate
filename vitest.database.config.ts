@@ -22,6 +22,7 @@ export default defineConfig({
       'apps/api/tests/worker-audio.integration.ts',
       'apps/api/tests/events.integration.ts',
       'apps/api/tests/agreements.integration.ts',
+      'apps/api/tests/account-consent.integration.ts',
     ],
   },
 });
