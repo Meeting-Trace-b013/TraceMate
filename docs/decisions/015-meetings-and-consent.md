@@ -39,6 +39,10 @@ The own-attendance read uses the existing `meetings.join` capability and exposes
 
 [ADR 034](034-leader-orchestrated-recording.md) has the details and delivery steps.
 
+## Amended by ADR 037
+
+[ADR 037](037-account-recording-consent.md) (proposed 2026-12-16) moves consent to the account. When it is delivered, the participant no longer writes consent: the server writes each meeting's grant and withdrawal from the account's recording consent. A withdrawal stops capture and is no longer terminal, and a later grant opens a new window, which closes the open re-grant decision above. Audio recorded before a withdrawal is kept. Until the delivery steps land, this ADR and ADR 034 describe what the code does.
+
 ## Amended by FIX-05
 
 Only the leader starts a meeting, as [FR-005](../requirements/SRS.md#fr-005) states. The owner kept the start through `meetings.manage` until December 2026 manual testing found it. The new `meetings.start` capability ([ADR 014](014-project-authorization.md)) is checked again under the meeting row lock. Scheduling and ending are unchanged.
