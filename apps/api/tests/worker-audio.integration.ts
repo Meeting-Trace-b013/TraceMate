@@ -44,6 +44,7 @@ import {
 import { createReadAdmission } from '../src/modules/processing/audio-read.js';
 import { buildServer } from '../src/server.js';
 import { currentAgreements } from './agreements.js';
+import { audioVolumeSupported } from './platform.js';
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseUrl)
@@ -86,9 +87,10 @@ interface Recorded {
  * Live HTTP against disposable PostgreSQL with a real audio volume: the checked
  * audio read on the worker listener (ADR 030). Chunks are uploaded through the
  * real recording route, so the files, receipts and digests are real. The audio
- * volume needs POSIX file ownership and FFmpeg, so the suite runs on Linux.
+ * volume needs POSIX file ownership and FFmpeg, so the suite runs on Linux,
+ * and in a Linux container on a Windows machine (FIX-09).
  */
-describe.skipIf(process.platform === 'win32')(
+describe.skipIf(!audioVolumeSupported)(
   'the checked audio read on the worker listener',
   { timeout: 120_000 },
   () => {

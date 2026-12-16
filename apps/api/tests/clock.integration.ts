@@ -39,6 +39,7 @@ import { readApiConfig } from '../src/config/environment.js';
 import { applyMigrations } from '../src/db/migrations.js';
 import { buildServer } from '../src/server.js';
 import { currentAgreements } from './agreements.js';
+import { audioVolumeSupported } from './platform.js';
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseUrl)
@@ -73,7 +74,8 @@ describe('server time and clock alignment over HTTP and PostgreSQL', () => {
       DATABASE_URL: url.href,
       JWT_SECRET: jwt,
       API_LOG_LEVEL: 'silent',
-      API_AUDIO_STORAGE_DIRECTORY: root,
+      // The /time tests also run on Windows, where the API has no volume.
+      ...(audioVolumeSupported && { API_AUDIO_STORAGE_DIRECTORY: root }),
     });
   }
 
@@ -277,7 +279,7 @@ describe('server time and clock alignment over HTTP and PostgreSQL', () => {
     );
   });
 
-  it.each([
+  it.skipIf(!audioVolumeSupported).each([
     ['ahead', 120_000],
     ['behind', -120_000],
   ])(

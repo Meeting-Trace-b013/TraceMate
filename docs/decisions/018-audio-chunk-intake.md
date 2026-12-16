@@ -26,6 +26,8 @@ One API instance owns a dedicated private POSIX volume. A dedicated PostgreSQL s
 
 On API startup an exclusive advisory transaction lock excludes active audio writers while the service removes staging files and final objects without receipts from its namespace. An upload that cannot confirm commit leaves its final object for reconciliation. A known failed receipt write can clean up immediately. Restarts retain every referenced object, including quarantined ones. The deployment should back up PostgreSQL and its audio volume together once the backup and deletion policy is approved.
 
+**Windows hosts (FIX-09, decided by the maintainer on 2026-12-16).** The volume stays POSIX only. On Windows the API refuses `API_AUDIO_STORAGE_DIRECTORY` when it reads its settings, before it reaches the database, and says to run the API in Docker. The privacy check is not relaxed and no Windows access-list check is added. The database suites that need the volume skip on Windows, and the Windows acceptance runner runs them in a Linux container against its disposable PostgreSQL, so a Windows machine still runs them, as CI does on Linux.
+
 ## Upgrade and Task 2.6 handoff
 
 Migration 0005 adds the binding field and preserves the existing namespace and all receipts. On first startup with no database binding, the API can adopt a legacy volume only after it verifies every committed file against its receipt. On a fresh database it initializes the designated private volume. After binding, retain the marker, namespace and receipt files together. If the identity or original volume is unavailable, stop and recover the existing matching volume through an approved operational procedure. Do not regenerate the marker or clear the database binding.
