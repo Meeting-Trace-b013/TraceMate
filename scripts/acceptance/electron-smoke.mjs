@@ -219,11 +219,17 @@ async function smoke(origin, directory) {
       await read('Boolean(document.querySelector("#microphone-title"))'),
       false,
     );
-    // Given again: a new window in the same meeting.
+    // Given again: a new window in the same meeting. Until the leader's
+    // Start Recording lands, the person enables the microphone again.
     await click('Agree to recording');
     await wait(
       'consent given again',
-      `Boolean(document.querySelector('[data-consent="granted"]')) && Boolean(document.querySelector("#microphone-title"))`,
+      `Boolean(document.querySelector('[data-consent="granted"]'))`,
+    );
+    await click('Enable microphone');
+    await wait(
+      'microphone available again',
+      'Boolean(document.querySelector("#microphone-title"))',
     );
   } finally {
     client?.close();

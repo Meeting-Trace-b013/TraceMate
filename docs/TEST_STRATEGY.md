@@ -4116,6 +4116,7 @@ Manual testing showed a per-meeting consent card that had to be answered in ever
 - In the meeting room, "retries a failed decision" becomes "retries a failed withdrawal", and "asks for a new choice when the notice changed" becomes "asks to read the notice again".
 - In the upload journal, the hold test becomes the withdrawal tests.
 - **Found by the first full Linux run.** The realtime test of who hears a consent change granted in Settings after joining and expected 201. Since joining now copies the grant, that request changes nothing and correctly answers 200. The test now checks the join's grant, then withdraws and grants again, and still asserts the same audiences: both of the account's devices hear `consent`, the owner and leader hear `attendance`, the leader hears no `consent` and an outsider hears nothing. 352 of 353 passed in that run; this was the only failure.
+- **Found by the first Windows acceptance run.** Two checks that only the runner executes were out of date. The packaged-app check expected local journal schema 7; it now expects 8 and checks that `consent_withdrawals` exists and starts empty. The Electron UI smoke waited for the microphone panel to appear by itself after agreeing again; by design the person enables the microphone again (until the leader's Start Recording), so the smoke now presses **Enable microphone** and then waits for the panel. Neither was a product defect.
 
 **Defects found while building it.**
 
