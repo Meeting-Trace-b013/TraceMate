@@ -1,5 +1,9 @@
 # Documentation change history
 
+## 2026-12-16 · Development worker in the quick stack
+
+The development Compose overlay gains a `worker` service and `npm run deploy:quick -- up` starts it, so a finalized meeting is processed without running the worker by hand. It is for the disposable development stack only and does not change [ADR 036](decisions/036-worker-job-loop.md), whose production `workers` profile stays undone. Updated the [deployment guide](development/DEPLOYMENT.md) and the [speech worker README](../services/speech-worker/README.md). No API, contract or migration changes.
+
 ## 2026-12-16 · FIX-06 Live status for owners and leaders only
 
 Records the second fix from the December manual testing. The server already kept Live status to owners and leaders. The desktop kept the role read with the project list, so a leader demoted to member still saw Live status. [ADR 029](decisions/029-leader-live-status.md#role-changes-fix-06) gains a section on reading the role again and dropping rows when the view is refused. Updated the SRS delivery note, [traceability](requirements/TRACEABILITY.md#fix-06--live-status-for-owners-and-leaders-only), the [test strategy](TEST_STRATEGY.md#live-status-for-owners-and-leaders-only-fix-06) and the thesis implementation and evaluation chapters. Also adds the missing blank line after the FIX-05 entry, and repairs the [ADR 014](decisions/014-project-authorization.md) capability tables. Merging FIX-05 with the results read routes had left a second copy of the review rows, with the results paragraph inside the table as a row, which also failed `format:check` on `dev`. No API contract, capability or migration changes. Implemented, not Verified on physical devices; FR-019 does not change status. Requested by the team after manual testing.
