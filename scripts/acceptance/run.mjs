@@ -318,6 +318,9 @@ if (dockerOk && composeOk) {
     if (started && installed && ffmpegOk) {
       run('PostgreSQL integration tests', [...npm, 'run', 'test:db'], {
         env: { TEST_DATABASE_URL: stack.databaseUrl() },
+        // The whole suite takes 8.5 to 9.5 minutes on a Windows laptop, close
+        // to the 10-minute default, and grows with each feature.
+        timeout: 1_500_000,
       });
     } else {
       skipped(
