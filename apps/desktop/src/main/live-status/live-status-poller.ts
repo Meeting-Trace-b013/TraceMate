@@ -31,6 +31,11 @@ import type { ApiResponse, ApiTransport } from '../api-client';
 import { isListedParticipantPage, isMeeting } from '../api-validation';
 
 export const liveStatusRequestTimeoutMs = 3_000;
+/**
+ * The shortest time between two reads that signals ask for (ADR 038). A burst
+ * of attendance signals makes one read, not one per signal.
+ */
+export const liveStatusPokeGapMs = 400;
 /** 100 pages of 50 is far beyond any project meeting. Stops a cursor loop. */
 export const maxLiveStatusPages = 100;
 
@@ -66,6 +71,7 @@ export interface LiveStatusPollerOptions {
   intervalMs?: number;
   timeoutMs?: number;
   maxPages?: number;
+  pokeGapMs?: number;
   /** A monotonic clock in milliseconds, for the cadence. */
   now?: () => number;
   /** This laptop's wall clock, for the "last updated" text only. */
@@ -80,6 +86,12 @@ export interface LiveStatusPoller {
   unwatch(): void;
   /** The meeting being watched, if any. */
   watching(): string | null;
+  /**
+   * Reads now instead of at the next five-second tick, because a signal said
+   * something changed (ADR 038). Several pokes in a row make one read. Does
+   * nothing when no meeting is watched.
+   */
+  poke(): void;
 }
 
 type Read<T> =
@@ -91,6 +103,10 @@ interface Run {
   snapshot: LiveStatusSnapshot;
   timer: ReturnType<typeof setTimeout> | null;
   inFlight: boolean;
+  /** A poke arrived while a read was running. Read once more when it ends. */
+  again: boolean;
+  /** When the last read began, on the monotonic clock. */
+  beganAt: number;
   abort: AbortController | null;
   loggedFailure: string | null;
   stopped: boolean;
@@ -103,6 +119,7 @@ export function createLiveStatusPoller({
   intervalMs = recorderHeartbeatIntervalMs,
   timeoutMs = liveStatusRequestTimeoutMs,
   maxPages = maxLiveStatusPages,
+  pokeGapMs = liveStatusPokeGapMs,
   now = () => performance.now(),
   wallClock = () => Date.now(),
   log = () => undefined,
@@ -264,7 +281,11 @@ export function createLiveStatusPoller({
   function schedule(target: Run, beganAt: number): void {
     if (target.stopped) return;
     // From the previous start, so the cadence holds while requests are quick.
-    const delay = Math.max(0, beganAt + intervalMs - now());
+    // A poke that came during the read asks for the next one as soon as the
+    // gap allows.
+    const wait = target.again ? pokeGapMs : intervalMs;
+    target.again = false;
+    const delay = Math.max(0, beganAt + wait - now());
     target.timer = setTimeout(() => {
       target.timer = null;
       void cycle(target);
@@ -288,6 +309,7 @@ export function createLiveStatusPoller({
     if (target.stopped || target.inFlight) return;
     target.inFlight = true;
     const beganAt = now();
+    target.beganAt = beganAt;
     try {
       const current = await account();
       if (target.stopped) return;
@@ -342,6 +364,8 @@ export function createLiveStatusPoller({
         },
         timer: null,
         inFlight: false,
+        again: false,
+        beganAt: Number.NEGATIVE_INFINITY,
         abort: null,
         loggedFailure: null,
         stopped: false,
@@ -355,6 +379,21 @@ export function createLiveStatusPoller({
     },
     watching() {
       return run && !run.stopped ? run.meetingId : null;
+    },
+    poke() {
+      const target = run;
+      if (!target || target.stopped) return;
+      if (target.inFlight) {
+        target.again = true;
+        return;
+      }
+      if (target.timer !== null) clearTimeout(target.timer);
+      const delay = Math.max(0, target.beganAt + pokeGapMs - now());
+      target.timer = setTimeout(() => {
+        target.timer = null;
+        void cycle(target);
+      }, delay);
+      target.timer.unref?.();
     },
   };
 }

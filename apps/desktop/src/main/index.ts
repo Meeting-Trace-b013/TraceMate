@@ -26,6 +26,7 @@ import {
   requestMicrophoneAccessChannel,
   uploadStatusChangedChannel,
   liveStatusChangedChannel,
+  realtimeSignalChannel,
 } from '../bridge';
 import {
   createAccountHandlers,
@@ -94,6 +95,10 @@ import {
   type LiveStatusLogEvent,
 } from './live-status/live-status-poller';
 import { createUploadManager } from './upload/upload-manager';
+import {
+  createRealtimeClient,
+  type RealtimeLogEvent,
+} from './realtime/realtime-client';
 import {
   canEncryptSessions,
   createEncryptedVault,
@@ -229,6 +234,15 @@ function logLiveStatus(event: LiveStatusLogEvent): void {
     console.warn('[live-status]', JSON.stringify(event));
   } else if (process.env.TRACEMATE_RECORDING_DIAGNOSTICS === '1') {
     console.info('[live-status]', JSON.stringify(event));
+  }
+}
+
+/** Realtime logs carry outcome classes and status codes only. */
+function logRealtime(event: RealtimeLogEvent): void {
+  if (event.event === 'disconnected') {
+    console.warn('[realtime]', JSON.stringify(event));
+  } else if (process.env.TRACEMATE_RECORDING_DIAGNOSTICS === '1') {
+    console.info('[realtime]', JSON.stringify(event));
   }
 }
 
@@ -539,6 +553,24 @@ async function launch(): Promise<void> {
     log: logLiveStatus,
   });
 
+  // The realtime stream (ADR 038). A signal reaches the renderer, and also
+  // asks the live status panel to read now instead of at its next tick.
+  const realtime = createRealtimeClient({
+    origin: apiOrigin,
+    account: () => signedInAccounts.getUploadAccount(),
+    publish: (signal) => {
+      broadcast(realtimeSignalChannel, signal);
+      if (
+        signal.kind === 'resync' ||
+        signal.topic === 'attendance' ||
+        signal.topic === 'meetings'
+      ) {
+        liveStatus.poke();
+      }
+    },
+    log: logRealtime,
+  });
+
   function canOpenMicrophone() {
     const { status } = recorder.snapshot();
     return (
@@ -635,23 +667,31 @@ async function launch(): Promise<void> {
           // Uploads stop before the old session is revoked, and the queue is
           // rebuilt for whoever is signed in afterwards.
           liveStatus.unwatch();
+          realtime.stop();
           uploads.suspend();
           releaseMicrophone();
           await recorder.stop('signed-out');
           recorder.forgetLastSession();
           try {
-            return await signedInAccounts.signIn(input);
+            const result = await signedInAccounts.signIn(input);
+            // For whoever is signed in now. Nobody means nothing to connect.
+            realtime.restart();
+            return result;
           } finally {
             uploads.accountChanged();
           }
         },
         async register(input) {
           liveStatus.unwatch();
+          realtime.stop();
           uploads.suspend();
           presence.stop();
           clockSync.deactivate();
           try {
-            return await signedInAccounts.register(input);
+            const result = await signedInAccounts.register(input);
+            // For whoever is signed in now. Nobody means nothing to connect.
+            realtime.restart();
+            return result;
           } finally {
             uploads.accountChanged();
           }
@@ -711,6 +751,7 @@ async function launch(): Promise<void> {
         },
         async signOut() {
           liveStatus.unwatch();
+          realtime.stop();
           uploads.suspend();
           releaseMicrophone();
           broadcast(
@@ -788,6 +829,7 @@ async function launch(): Promise<void> {
       hintNetworkOnline() {
         uploads.hintNetworkOnline();
         clockSync.resample('network');
+        realtime.nudge();
       },
     }),
     assertTrustedSender,
@@ -823,6 +865,7 @@ async function launch(): Promise<void> {
     if (quitting) return;
     quitting = true;
     liveStatus.unwatch();
+    realtime.stop();
     presence.dispose();
     clockSync.dispose();
     authorization.clear();
@@ -839,6 +882,7 @@ async function launch(): Promise<void> {
       });
   });
 
+  realtime.start();
   // A closed, crashed or navigated window also ends the live status view.
   await openWindow(recorder, () => {
     liveStatus.unwatch();

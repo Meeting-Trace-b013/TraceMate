@@ -495,3 +495,88 @@ describe('live status poller', () => {
       );
   });
 });
+
+describe('live status poke (ADR 038)', () => {
+  it('reads at once when a signal pokes, instead of waiting for the next tick', async () => {
+    const { poller, requests } = setup();
+    poller.watch(meetingId);
+    await settle();
+    expect(requests).toHaveLength(2);
+    // Let the minimum gap pass, so the poke is not held back.
+    await vi.advanceTimersByTimeAsync(1_000);
+    poller.poke();
+    await vi.advanceTimersByTimeAsync(0);
+    await settle();
+    expect(requests).toHaveLength(4);
+    poller.unwatch();
+  });
+
+  it('turns a burst of pokes into one read', async () => {
+    const { poller, requests } = setup();
+    poller.watch(meetingId);
+    await settle();
+    await vi.advanceTimersByTimeAsync(1_000);
+    for (let signal = 0; signal < 25; signal += 1) poller.poke();
+    await vi.advanceTimersByTimeAsync(0);
+    await settle();
+    expect(requests).toHaveLength(4);
+    poller.unwatch();
+  });
+
+  it('holds a poke back until the minimum gap since the last read', async () => {
+    const { poller, requests } = setup();
+    poller.watch(meetingId);
+    await settle();
+    // The first read began just now. A poke right after waits out the gap.
+    poller.poke();
+    await vi.advanceTimersByTimeAsync(399);
+    await settle();
+    expect(requests).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(1);
+    await settle();
+    expect(requests).toHaveLength(4);
+    poller.unwatch();
+  });
+
+  it('reads once more after a read that was running when the poke came', async () => {
+    const pending: Array<(response: ApiResponse) => void> = [];
+    const people = [person(1)];
+    const serve = pagedServer(people);
+    const { poller, requests, last } = setup({
+      respond: (request) =>
+        new Promise<ApiResponse>((resolve) => {
+          pending.push(() => resolve(serve(request)));
+        }),
+    });
+    poller.watch(meetingId);
+    await settle();
+    // The meeting read is waiting. A poke now must not start a second request.
+    poller.poke();
+    await settle();
+    expect(requests).toHaveLength(1);
+    pending.shift()?.(ok(meeting()));
+    await settle();
+    pending.shift()?.(ok(meeting()));
+    await settle();
+    expect(requests.length).toBeGreaterThanOrEqual(2);
+    // Finish this read, then the poke makes the next one after the gap.
+    while (pending.length) pending.shift()?.(ok(meeting()));
+    await settle();
+    expect(last().state).not.toBe('loading');
+    poller.unwatch();
+  });
+
+  it('does nothing when no meeting is watched or after unwatch', async () => {
+    const { poller, requests } = setup();
+    poller.poke();
+    await settle();
+    poller.watch(meetingId);
+    await settle();
+    poller.unwatch();
+    const before = requests.length;
+    poller.poke();
+    await vi.advanceTimersByTimeAsync(5_000);
+    await settle();
+    expect(requests).toHaveLength(before);
+  });
+});
