@@ -178,7 +178,7 @@ Each change lands in its own PR and needs approval there, under the same rule as
 
 | Step            | Scope                                                                                                                                                                           | Areas                              |
 | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
-| ADR 037         | This ADR, the requirement and traceability updates and the [legal texts](../legal/README.md). Documentation only.                                                              | Documentation                      |
+| ADR 037         | This ADR, the requirement and traceability updates and the [legal texts](../legal/README.md). Documentation only.                                                               | Documentation                      |
 | FEAT-01         | Legal documents, acceptances and the account consent history. Acceptance at registration and at next sign-in. Recording behaviour does **not** change yet.                      | API, contracts, migration, desktop |
 | FEAT-02+03      | The consent lifecycle (withdraw, grant, windows, linked sessions, kept audio), the meeting-record writes, Settings → Privacy & Recording. May be split in two PRs if too large. | API, contracts, migration, desktop |
 | FEAT-04         | Consent-change notifications to owners and leaders of all the person's projects.                                                                                                | API, contracts, migration, desktop |
