@@ -82,6 +82,20 @@ describe('meeting results model', () => {
     });
   });
 
+  it('warns without counts when the lists are withheld (FIX-08)', () => {
+    // Members and reviewers get a partial job without the lists.
+    expect(
+      coverageWarning({
+        inputCoverage: 'partial',
+        omissions: [],
+        partialInputs: [],
+      }),
+    ).toEqual({
+      title: 'Some audio is missing',
+      text: 'Part of the meeting audio was not processed, so some of what was said is not in this transcript or summary. The project owner or leader can see whose audio is missing.',
+    });
+  });
+
   it('says how many people have missing audio, never who (FIX-04)', () => {
     const gap = {
       participantId: otherParticipantId,
