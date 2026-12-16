@@ -183,7 +183,10 @@ export function registerRecordings(
           missing,
         );
         if (reply.sent) return;
-        if (row.consentState !== 'granted')
+        // Opening a session needs consent that stands now. A chunk or a seal of
+        // an existing session is judged by its own consent window in the store,
+        // so audio captured before a withdrawal still arrives (ADR 037).
+        if (resource === 'participantId' && row.consentState !== 'granted')
           return sendError(
             reply,
             403,

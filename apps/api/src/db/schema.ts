@@ -252,6 +252,13 @@ export const consentRecords = pgTable(
     recordedAt: timestamp('recorded_at', { withTimezone: true })
       .notNull()
       .default(sql`clock_timestamp()`),
+    /**
+     * Who caused the record (ADR 037). `participant` for a decision made in the
+     * meeting, `account` for one the server copied from the account's consent.
+     */
+    source: text({ enum: ['participant', 'account'] })
+      .notNull()
+      .default('participant'),
   },
   (table) => [
     unique('consent_records_id_participant_unique').on(
@@ -266,6 +273,10 @@ export const consentRecords = pgTable(
     check(
       'consent_records_decision_valid',
       sql`${table.decision} IN ('granted', 'declined', 'withdrawn')`,
+    ),
+    check(
+      'consent_records_source_valid',
+      sql`${table.source} IN ('participant', 'account')`,
     ),
   ],
 );
@@ -447,6 +458,11 @@ export const recordingSessions = pgTable(
       .$type<RecordingClockSample[]>()
       .notNull()
       .default(sql`'[]'::jsonb`),
+    /**
+     * The participant's earlier session in this meeting, when this one was
+     * opened under a later grant (ADR 037). The time between is a consent gap.
+     */
+    continuesSessionId: uuid('continues_session_id'),
   },
   (table) => [
     foreignKey({
@@ -454,6 +470,20 @@ export const recordingSessions = pgTable(
       columns: [table.consentId, table.participantId],
       foreignColumns: [consentRecords.id, consentRecords.participantId],
     }),
+    unique('recording_sessions_id_participant_unique').on(
+      table.id,
+      table.participantId,
+    ),
+    // A link stays inside one participant's attendance, so inside one meeting.
+    foreignKey({
+      name: 'recording_sessions_continues_fk',
+      columns: [table.continuesSessionId, table.participantId],
+      foreignColumns: [table.id, table.participantId],
+    }),
+    check(
+      'recording_sessions_continues_other',
+      sql`${table.continuesSessionId} IS NULL OR ${table.continuesSessionId} <> ${table.id}`,
+    ),
     index('recording_sessions_participant_idx').on(table.participantId),
     uniqueIndex('recording_sessions_one_open')
       .on(table.participantId)

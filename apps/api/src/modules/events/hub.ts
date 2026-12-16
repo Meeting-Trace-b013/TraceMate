@@ -14,6 +14,9 @@ export const eventTopics = [
   'meetings',
   'attendance',
   'processing',
+  // The account's own recording consent changed (ADR 037). Sent only to that
+  // account's devices, with no project or meeting.
+  'consent',
 ] as const;
 
 export type EventTopic = (typeof eventTopics)[number];

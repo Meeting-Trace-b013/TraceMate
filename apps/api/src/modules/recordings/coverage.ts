@@ -4,7 +4,7 @@ import type {
   RecordingSessionCoverage,
   SequenceRange,
 } from '@tracemate/contracts';
-import { and, asc, eq, ne } from 'drizzle-orm';
+import { and, asc, eq, exists, ne } from 'drizzle-orm';
 import {
   audioChunks,
   consentRecords,
@@ -41,11 +41,16 @@ export function missingSequenceRanges(
 /**
  * Derives meeting coverage from rows (ADR 005, ADR 030).
  *
- * Only a participant whose current consent is granted is expected. A declined,
- * pending or withdrawn participant is outside the expected set, so the result
- * says nothing about who withdrew. A quarantined session is never an input.
- * A deliberate pause and an interrupted capture are timeline gaps, so neither
- * keeps a sealed session from being complete (a crashed laptop can finalize).
+ * A participant who had consent at some time in this meeting is expected
+ * (ADR 037): someone who withdrew after twenty minutes is in it with their
+ * twenty minutes, under every grant they gave, and a session opened under an
+ * earlier grant still counts. Someone who never had consent here is outside
+ * it. So is someone who withdrew with nothing left to process: nothing
+ * recorded, or everything quarantined by a withdrawal made in the meeting
+ * before ADR 037. The result says nothing about who withdrew. A quarantined
+ * session is never an input. A deliberate pause, an interrupted capture and the
+ * gap between two consent windows are timeline gaps, so none keeps a sealed
+ * session from being complete (a crashed laptop can finalize).
  *
  * The caller holds the meeting lock when it must freeze the result. The
  * coverage route reads inside a repeatable-read snapshot instead.
@@ -58,19 +63,11 @@ export async function readMeetingCoverage(
   const rows = await tx
     .select({
       participantId: participants.id,
-      grantId: consentRecords.id,
+      consentState: participants.consentState,
       session: recordingSessions,
       sequence: audioChunks.sequence,
     })
     .from(participants)
-    .innerJoin(
-      consentRecords,
-      and(
-        eq(consentRecords.participantId, participants.id),
-        eq(consentRecords.eventNumber, participants.consentEventNumber),
-        eq(consentRecords.decision, 'granted'),
-      ),
-    )
     .leftJoin(
       recordingSessions,
       and(
@@ -82,7 +79,17 @@ export async function readMeetingCoverage(
     .where(
       and(
         eq(participants.meetingId, meeting.id),
-        eq(participants.consentState, 'granted'),
+        exists(
+          tx
+            .select({ id: consentRecords.id })
+            .from(consentRecords)
+            .where(
+              and(
+                eq(consentRecords.participantId, participants.id),
+                eq(consentRecords.decision, 'granted'),
+              ),
+            ),
+        ),
       ),
     )
     .orderBy(
@@ -94,7 +101,7 @@ export async function readMeetingCoverage(
   const tracks = new Map<
     string,
     {
-      grantId: string;
+      withdrawn: boolean;
       sessions: Map<
         string,
         {
@@ -107,7 +114,10 @@ export async function readMeetingCoverage(
   for (const row of rows) {
     let track = tracks.get(row.participantId);
     if (!track) {
-      track = { grantId: row.grantId, sessions: new Map() };
+      track = {
+        withdrawn: row.consentState !== 'granted',
+        sessions: new Map(),
+      };
       tracks.set(row.participantId, track);
     }
     if (!row.session) continue;
@@ -125,6 +135,8 @@ export async function readMeetingCoverage(
     { uploadStatus: 'complete' }
   >[] = [];
   for (const [participantId, track] of tracks) {
+    // Withdrawn with nothing left to process: not expected, not missing.
+    if (track.withdrawn && track.sessions.size === 0) continue;
     const sessions: RecordingSessionCoverage[] = [];
     const completeSessions: Extract<
       RecordingSessionCoverage,
@@ -139,7 +151,6 @@ export async function readMeetingCoverage(
       };
       if (
         session.status === 'finalized' &&
-        session.consentId === track.grantId &&
         expectedChunkCount !== null &&
         missing.length === 0 &&
         chunks.length === expectedChunkCount

@@ -10,7 +10,6 @@ import type {
 import { and, asc, eq, inArray, ne } from 'drizzle-orm';
 import {
   audioChunks,
-  consentRecords,
   participants,
   recordingSessions,
 } from '../../db/schema.js';
@@ -20,8 +19,8 @@ import { omissionReason, omissionsFor } from './omissions.js';
 
 /**
  * Partial audio finalization (FIX-04). For a participant the leader names, the
- * job takes the verified chunks of each session that was opened under the
- * participant's current consent grant and is not quarantined, keeps their
+ * job takes the verified chunks of each session that is not quarantined,
+ * under any grant the participant gave in the meeting (ADR 037), keeps their
  * own sequence numbers and offsets, and records what is missing. Nothing is
  * ever joined across a missing stretch: the manifest names it, and the
  * transcript route refuses a line that crosses it.
@@ -37,8 +36,6 @@ export interface ReceivedChunk {
 export interface UsableSession {
   sessionId: string;
   participantId: string;
-  /** Opened under the participant's current grant (ADR 030, Task 3.22). */
-  currentGrant: boolean;
   expectedChunkCount: number | null;
   startedAt: Date;
   clockUncertaintyMs: number;
@@ -110,9 +107,9 @@ export function partialInputOf(
   };
 }
 
-/** A session the job may take as it is: current grant and at least one chunk. */
+/** A session the job may take as it is: at least one chunk. */
 export function isUsable(session: UsableSession): boolean {
-  return session.currentGrant && session.chunks.length > 0;
+  return session.chunks.length > 0;
 }
 
 export interface FinalizeChoice {
@@ -211,9 +208,10 @@ export function planFinalize(
 }
 
 /**
- * The non-quarantined sessions and receipts of these participants, with
- * whether each session was opened under the participant's current grant. The
- * caller holds the meeting lock, as for the coverage it was read beside.
+ * The non-quarantined sessions and receipts of these participants. Each was
+ * opened under a grant, and its chunks were checked against that grant's
+ * window when they arrived (ADR 037). The caller holds the meeting lock, as
+ * for the coverage it was read beside.
  */
 export async function readUsableSessions(
   tx: Transaction,
@@ -225,7 +223,6 @@ export async function readUsableSessions(
   const rows = await tx
     .select({
       participantId: participants.id,
-      grantId: consentRecords.id,
       session: recordingSessions,
       chunk: {
         sequence: audioChunks.sequence,
@@ -234,14 +231,6 @@ export async function readUsableSessions(
       },
     })
     .from(participants)
-    .innerJoin(
-      consentRecords,
-      and(
-        eq(consentRecords.participantId, participants.id),
-        eq(consentRecords.eventNumber, participants.consentEventNumber),
-        eq(consentRecords.decision, 'granted'),
-      ),
-    )
     .innerJoin(
       recordingSessions,
       and(
@@ -253,7 +242,6 @@ export async function readUsableSessions(
     .where(
       and(
         eq(participants.meetingId, meetingId),
-        eq(participants.consentState, 'granted'),
         inArray(participants.id, [...participantIds]),
       ),
     )
@@ -269,7 +257,6 @@ export async function readUsableSessions(
       session = {
         sessionId: row.session.id,
         participantId: row.participantId,
-        currentGrant: row.session.consentId === row.grantId,
         expectedChunkCount: row.session.expectedChunkCount,
         startedAt: row.session.startedAt,
         clockUncertaintyMs: row.session.clockUncertaintyMs,

@@ -6,7 +6,7 @@ import type {
   RecordingSessionCreate,
   RecordingStatus,
 } from '@tracemate/contracts';
-import { and, asc, eq, gte, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, gte, ne, sql } from 'drizzle-orm';
 import type { ApiDatabase } from '../../db/connection.js';
 import {
   audioChunks,
@@ -110,6 +110,7 @@ export function sessionResponse(
     channelCount: 1,
     expectedChunkCount: session.expectedChunkCount,
     captureGaps: session.captureGaps,
+    continuesSessionId: session.continuesSessionId,
   };
 }
 
@@ -140,6 +141,49 @@ function invalidTiming() {
     'invalid_recording_timing',
     'Recording timestamps fall outside the allowed capture interval.',
   );
+}
+
+/**
+ * How far a chunk's estimated capture end may pass the end of its consent
+ * window, on top of the session's clock uncertainty (ADR 037).
+ */
+export const consentWindowToleranceMs = 2_000;
+
+/**
+ * The consent window a session belongs to (ADR 037): from the grant it was
+ * opened under to the first later record of the attendance that is not a
+ * grant, or open when there is none. A later grant does not close it, as
+ * consent never lapsed. Undefined when the grant cannot be found.
+ */
+async function consentWindow(
+  tx: Transaction,
+  session: typeof recordingSessions.$inferSelect,
+) {
+  const [grant] = await tx
+    .select()
+    .from(consentRecords)
+    .where(
+      and(
+        eq(consentRecords.id, session.consentId),
+        eq(consentRecords.participantId, session.participantId),
+        eq(consentRecords.decision, 'granted'),
+      ),
+    );
+  if (!grant) return;
+  const [closing] = await tx
+    .select({ recordedAt: consentRecords.recordedAt })
+    .from(consentRecords)
+    .where(
+      and(
+        eq(consentRecords.participantId, session.participantId),
+        gt(consentRecords.eventNumber, grant.eventNumber),
+        // A withdrawal, or a "no" sent through the meeting route after a grant.
+        ne(consentRecords.decision, 'granted'),
+      ),
+    )
+    .orderBy(asc(consentRecords.eventNumber))
+    .limit(1);
+  return { grant, closesAt: closing?.recordedAt.getTime() };
 }
 
 function captureLowerBound(
@@ -184,11 +228,26 @@ export function openRecordingSession(
         start > (await serverTime(tx))
       )
         return invalidTiming();
+      // The first session of a new consent window continues the participant's
+      // earlier one, so both are one track with a consent gap between (ADR 037).
+      const [previous] = await tx
+        .select({
+          id: recordingSessions.id,
+          consentId: recordingSessions.consentId,
+        })
+        .from(recordingSessions)
+        .where(eq(recordingSessions.participantId, scope.participantId))
+        .orderBy(desc(recordingSessions.startedAt), desc(recordingSessions.id))
+        .limit(1);
       const [row] = await tx
         .insert(recordingSessions)
         .values({
           participantId: scope.participantId,
           consentId: input.consentId,
+          continuesSessionId:
+            previous && previous.consentId !== input.consentId
+              ? previous.id
+              : null,
           startedAt: new Date(input.startedAt),
           clockUncertaintyMs: input.clockUncertaintyMs,
           muteMode: input.muteMode,
@@ -242,12 +301,13 @@ export async function storeChunk(
       );
     if (!session)
       return failure(404, recordingMissing.code, recordingMissing.message);
-    // A sealed session still accepts its missing sequences (ADR 005).
-    if (
-      session.status === 'quarantined' ||
-      locked.grant?.id !== session.consentId
-    )
-      return noConsent();
+    // A sealed session still accepts its missing sequences (ADR 005). A chunk
+    // is judged by the consent window of its session, not by the consent that
+    // stands now, so audio captured before a withdrawal still arrives after it
+    // (ADR 037, C4).
+    if (session.status === 'quarantined') return noConsent();
+    const window = await consentWindow(tx, session);
+    if (!window) return noConsent();
     if (
       session.expectedChunkCount !== null &&
       input.sequence >= session.expectedChunkCount
@@ -258,7 +318,7 @@ export async function storeChunk(
         'This sequence is outside the sealed manifest.',
       );
 
-    const { meeting, grant } = locked;
+    const { meeting } = locked;
     const now = await serverTime(tx);
     const end = meeting.endedAt?.getTime();
     if (
@@ -271,8 +331,16 @@ export async function storeChunk(
         'The recording upload window is closed.',
       );
     const start = session.startedAt.getTime() + input.startOffsetMs;
+    // Audio captured after the window closed is never stored (ADR 037).
     if (
-      start - session.clockUncertaintyMs < captureLowerBound(meeting, grant) ||
+      window.closesAt !== undefined &&
+      start + exactDurationMs >
+        window.closesAt + session.clockUncertaintyMs + consentWindowToleranceMs
+    )
+      return noConsent();
+    if (
+      start - session.clockUncertaintyMs <
+        captureLowerBound(meeting, window.grant) ||
       start + exactDurationMs > Math.min(now, end ?? Infinity)
     )
       return invalidTiming();
@@ -360,8 +428,8 @@ export function sealRecordingSession(
   return database.transaction(async (tx) => {
     await tx.execute(sql`SET LOCAL lock_timeout = '5s'`);
     await tx.execute(sql`SET LOCAL synchronous_commit = on`);
-    const locked = await lockOwner(tx, scope);
-    if (!locked?.grant) return noConsent();
+    // The owner's locks order the seal against a consent change.
+    if (!(await lockOwner(tx, scope))) return noConsent();
     const [session] = await tx
       .select()
       .from(recordingSessions)
@@ -373,10 +441,10 @@ export function sealRecordingSession(
       );
     if (!session)
       return failure(404, recordingMissing.code, recordingMissing.message);
-    if (
-      session.status === 'quarantined' ||
-      locked.grant.id !== session.consentId
-    )
+    // A session closed by a withdrawal is sealed after it, like any other, so
+    // the part recorded before the withdrawal is never counted as missing
+    // (ADR 037). Each chunk was checked against the window when it arrived.
+    if (session.status === 'quarantined' || !(await consentWindow(tx, session)))
       return noConsent();
 
     const conflict = () =>

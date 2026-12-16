@@ -79,12 +79,14 @@ export function isCurrent(versions: PolicyVersions): boolean {
   );
 }
 
-async function latestRecordingEvent(database: Executor, userId: string) {
+/** The account's latest recording consent event, the current answer. */
+export async function latestRecordingEvent(database: Executor, userId: string) {
   const [event] = await database
     .select({
       eventNumber: accountConsents.eventNumber,
       decision: accountConsents.decision,
       noticeVersion: accountConsents.noticeVersion,
+      recordedAt: accountConsents.recordedAt,
     })
     .from(accountConsents)
     .where(eq(accountConsents.userId, userId))
@@ -93,7 +95,7 @@ async function latestRecordingEvent(database: Executor, userId: string) {
   return event;
 }
 
-function recordingState(
+export function recordingState(
   event: Awaited<ReturnType<typeof latestRecordingEvent>>,
 ): RecordingConsentState {
   if (!event) return 'never_asked';

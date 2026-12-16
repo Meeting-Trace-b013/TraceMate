@@ -21,12 +21,14 @@ import type {
   ConsentRecord,
   Meeting,
   MeetingParticipant,
+  MeetingRecordingCoverage,
   RecordingSession,
   RecordingSessionCreate,
+  RecordingStatus,
 } from '@tracemate/contracts';
 import { encodeFlac } from '@tracemate/shared';
 import { hash } from 'bcrypt';
-import { eq, sql } from 'drizzle-orm';
+import { desc, eq, sql } from 'drizzle-orm';
 import { Client } from 'pg';
 import {
   afterAll,
@@ -706,7 +708,7 @@ describe('recording and FLAC intake over HTTP and PostgreSQL', () => {
     ).toBe(201);
   });
 
-  it('requires authenticated ownership and current consent without exposing other projects', async () => {
+  it('requires authenticated ownership and judges uploads by the consent window without exposing other projects', async () => {
     const { owner, meeting, participantId, session, input } = await setReady();
     const outsider = await account();
     expect((await openSession(participantId, undefined, input)).status).toBe(
@@ -728,13 +730,23 @@ describe('recording and FLAC intake over HTTP and PostgreSQL', () => {
       (await openSession(otherParticipant, outsider.token, input)).status,
     ).toBe(403);
     await decide(participantId, owner.token, 'declined');
-    expect((await upload(session.id, 0, owner.token)).status).toBe(403);
+    // ADR 037 replaced "every upload after a no is refused": audio captured
+    // before the decision is kept (C4), and audio captured after it is refused.
+    expect((await upload(session.id, 0, owner.token)).status).toBe(201);
+    const afterWindow = { 'x-chunk-start-ms': '130000' };
+    expect(
+      (await upload(session.id, 1, owner.token, flac, afterWindow)).status,
+    ).toBe(403);
+    // A new session needs consent that stands now.
     expect((await openSession(participantId, owner.token, input)).status).toBe(
       403,
     );
     const grantAgain = await decide(participantId, owner.token, 'granted');
     expect(grantAgain.status).toBe(201);
-    expect((await upload(session.id, 0, owner.token)).status).toBe(403);
+    // The session stays in its own window, which the decision closed.
+    expect(
+      (await upload(session.id, 1, owner.token, flac, afterWindow)).status,
+    ).toBe(403);
     expect(
       (await request('GET', `/meetings/${meeting.id}`, outsider.token)).status,
     ).toBe(404);
@@ -775,6 +787,165 @@ describe('recording and FLAC intake over HTTP and PostgreSQL', () => {
         )
       ).status,
     ).toBe(404);
+  });
+
+  const changeConsent = (token: string, body: unknown) =>
+    request<{ state: string }>(
+      'POST',
+      '/users/me/recording-consent',
+      token,
+      body,
+      keyed(),
+    );
+  const seal = (sessionId: string, token: string, expectedChunkCount: number) =>
+    request<RecordingStatus>(
+      'PUT',
+      `/recording-sessions/${sessionId}/finalization`,
+      token,
+      { expectedChunkCount, captureGaps: [], clockSamples: [] },
+    );
+  async function endedCoverage(meetingId: string, token: string) {
+    await db()
+      .update(meetings)
+      .set({ status: 'ended', endedAt: new Date() })
+      .where(eq(meetings.id, meetingId));
+    const coverage = await request<MeetingRecordingCoverage>(
+      'GET',
+      `/meetings/${meetingId}/recording-coverage`,
+      token,
+    );
+    expect(coverage.status).toBe(200);
+    return coverage.body;
+  }
+
+  it('keeps audio captured before a Settings withdrawal, refuses audio after it and counts the session complete (ADR 037)', async () => {
+    const { owner, meeting, participantId, session, input } = await setReady();
+    expect((await upload(session.id, 0, owner.token)).status).toBe(201);
+    // Decided offline one second into the recording: that moment closes it.
+    const decidedAt = new Date(
+      Date.parse(session.startedAt) + 1_000,
+    ).toISOString();
+    const withdrawn = await changeConsent(owner.token, {
+      decision: 'withdrawn',
+      decidedAt,
+    });
+    expect(withdrawn.status).toBe(201);
+    // Nothing is quarantined, and the attendance reads withdrawn.
+    expect(await db().select().from(recordingSessions)).toMatchObject([
+      { status: 'open' },
+    ]);
+    expect(
+      await db()
+        .select({ state: participants.consentState })
+        .from(participants),
+    ).toEqual([{ state: 'withdrawn' }]);
+
+    // Captured before the decision and delivered after it, as an offline
+    // queue or a restart does: accepted.
+    expect(
+      (
+        await upload(session.id, 1, owner.token, alternateFlac, {
+          'x-chunk-start-ms': '100',
+        })
+      ).status,
+    ).toBe(201);
+    // Inside the clock uncertainty and the 2-second tolerance: accepted.
+    expect(
+      (
+        await upload(session.id, 2, owner.token, flac, {
+          'x-chunk-start-ms': '2800',
+        })
+      ).status,
+    ).toBe(201);
+    // Past them: refused with the consent error, and nothing is stored.
+    const after = await upload(session.id, 3, owner.token, flac, {
+      'x-chunk-start-ms': '3000',
+    });
+    expect(after.status).toBe(403);
+    expect(after.body).toMatchObject({ code: 'recording_consent_required' });
+    expect(await db().select().from(audioChunks)).toHaveLength(3);
+    // A new session needs consent that stands now.
+    expect((await openSession(participantId, owner.token, input)).status).toBe(
+      403,
+    );
+
+    // The desktop seals what it kept, after the withdrawal.
+    const sealed = await seal(session.id, owner.token, 3);
+    expect(sealed.status).toBe(200);
+    expect(sealed.body).toMatchObject({
+      session: { status: 'finalized', continuesSessionId: null },
+      missingSequenceRanges: [],
+    });
+    // The part before the withdrawal is complete, not missing audio.
+    expect(await endedCoverage(meeting.id, owner.token)).toMatchObject({
+      uploadReady: true,
+      eligibleForFinalization: true,
+      expectedParticipants: [{ participantId, uploadStatus: 'complete' }],
+    });
+  });
+
+  it('opens a linked session after a new grant in the same meeting and counts both (ADR 037)', async () => {
+    const { owner, meeting, participantId, session } = await setReady();
+    expect((await upload(session.id, 0, owner.token)).status).toBe(201);
+    const decidedAt = new Date(
+      Date.parse(session.startedAt) + 1_000,
+    ).toISOString();
+    expect(
+      (await changeConsent(owner.token, { decision: 'withdrawn', decidedAt }))
+        .status,
+    ).toBe(201);
+    expect((await seal(session.id, owner.token, 1)).status).toBe(200);
+
+    const granted = await changeConsent(owner.token, {
+      decision: 'granted',
+      noticeVersion: currentAgreements.recordingVersion,
+    });
+    expect(granted.status).toBe(201);
+    expect(granted.body.state).toBe('consented');
+    const [grant] = await db()
+      .select()
+      .from(consentRecords)
+      .where(eq(consentRecords.participantId, participantId))
+      .orderBy(desc(consentRecords.eventNumber))
+      .limit(1);
+    expect(grant).toMatchObject({
+      decision: 'granted',
+      source: 'account',
+      noticeVersion: currentAgreements.recordingVersion,
+    });
+
+    // The new window starts at the new grant, with no backfill of the gap.
+    await delay(200);
+    const tooEarly = await openSession(
+      participantId,
+      owner.token,
+      recordingInput(grant!.id, decidedAt),
+    );
+    expect(tooEarly.status).toBe(422);
+    const reopened = await openSession(
+      participantId,
+      owner.token,
+      recordingInput(
+        grant!.id,
+        new Date(grant!.recordedAt.getTime() + 1).toISOString(),
+      ),
+    );
+    expect(reopened.status).toBe(201);
+    expect(reopened.body.continuesSessionId).toBe(session.id);
+    expect((await upload(reopened.body.id, 0, owner.token)).status).toBe(201);
+    expect((await seal(reopened.body.id, owner.token, 1)).status).toBe(200);
+
+    // One participant track of two complete sessions with a consent gap.
+    const coverage = await endedCoverage(meeting.id, owner.token);
+    expect(coverage).toMatchObject({ uploadReady: true });
+    expect(coverage.expectedParticipants).toHaveLength(1);
+    expect(coverage.expectedParticipants[0]).toMatchObject({
+      participantId,
+      uploadStatus: 'complete',
+    });
+    expect(
+      coverage.expectedParticipants[0]!.sessions.map((s) => s.sessionId).sort(),
+    ).toEqual([session.id, reopened.body.id].sort());
   });
 
   it('checks the server cutoff and reported meeting and consent bounds', async () => {

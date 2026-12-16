@@ -206,22 +206,20 @@ async function checkEvidence(tx: Transaction, jobId: string, ids: string[]) {
     );
   if (sources.length !== ids.length) return false;
 
-  // Consent withdrawal locks the participant before quarantining sessions.
-  // Hold the participant lock through commit, then read the session state.
+  // A withdrawal made in the meeting locks the participant before it
+  // quarantines sessions. Hold the participant lock through commit, then read
+  // the session state. A withdrawal made in Settings quarantines nothing, and
+  // evidence from audio recorded before it stays citable (ADR 037, C4).
   const participantIds = [
     ...new Set(sources.map((source) => source.participantId)),
   ];
   const people = await tx
-    .select({ state: participants.consentState })
+    .select({ id: participants.id })
     .from(participants)
     .where(inArray(participants.id, participantIds))
     .orderBy(participants.id)
     .for('share');
-  if (
-    people.length !== participantIds.length ||
-    people.some((person) => person.state !== 'granted')
-  )
-    return false;
+  if (people.length !== participantIds.length) return false;
   const sessions = await tx
     .select({ status: recordingSessions.status })
     .from(recordingSessions)

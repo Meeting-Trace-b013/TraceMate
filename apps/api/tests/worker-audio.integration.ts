@@ -36,6 +36,8 @@ import { applyMigrations } from '../src/db/migrations.js';
 import {
   audioChunks,
   audioStorageIdentity,
+  meetings,
+  participants,
   processingJobs,
   recordingSessions,
 } from '../src/db/schema.js';
@@ -996,6 +998,45 @@ describe.skipIf(process.platform === 'win32')(
         expect((await jobRow(t.jobId)).status).toBe('queued');
       });
 
+      it('keeps serving audio recorded before a Settings withdrawal (ADR 037)', async () => {
+        const t = await running(2, 1);
+        // Decided while the meeting was live, after the audio was recorded and
+        // sent later (an offline device): it reaches this meeting. It closes
+        // the window and quarantines nothing.
+        const [ended] = await db()
+          .select({ endedAt: meetings.endedAt })
+          .from(meetings)
+          .where(eq(meetings.id, t.meetingId));
+        const withdrawn = await request(
+          'POST',
+          '/api/v1/users/me/recording-consent',
+          t.owner.token,
+          {
+            decision: 'withdrawn',
+            decidedAt: new Date(ended!.endedAt!.getTime() - 1).toISOString(),
+          },
+          randomUUID(),
+        );
+        expect(withdrawn.status).toBe(201);
+        const [row] = await db()
+          .select({ state: participants.consentState })
+          .from(participants)
+          .where(eq(participants.id, t.a.participantId));
+        expect(row?.state).toBe('withdrawn');
+        // The job that began before it finishes with the audio it froze.
+        for (const sequence of [0, 1]) {
+          const response = await audio(
+            t.jobId,
+            t.a.sessionId,
+            sequence,
+            t.lease,
+          );
+          expect(response.status).toBe(200);
+          expect(response.buffer.equals(t.a.bytes[sequence]!)).toBe(true);
+        }
+        expect((await jobRow(t.jobId)).internalWithdrawals).toEqual([]);
+      });
+
       it('stops a read that a withdrawal overtakes before the bytes are sent', async () => {
         const t = await running(2, 1);
         const notice = await noticeOf(t.meetingId, t.owner);
@@ -1039,8 +1080,15 @@ describe.skipIf(process.platform === 'win32')(
           await new Promise((resolve) => setTimeout(resolve, 600));
           // The read waits for the participant lock instead of reading around it.
           expect(settled).toBe(false);
+          // What a withdrawal made in the meeting does under that lock: the
+          // state and the quarantine. Since ADR 037 the quarantine is what
+          // refuses the read; the state alone no longer does.
           await locker.query(
             "UPDATE participants SET consent_state = 'withdrawn' WHERE id = $1",
+            [t.a.participantId],
+          );
+          await locker.query(
+            "UPDATE recording_sessions SET status = 'quarantined' WHERE participant_id = $1",
             [t.a.participantId],
           );
           await locker.query('COMMIT');
