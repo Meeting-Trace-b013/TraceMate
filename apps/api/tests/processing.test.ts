@@ -1,4 +1,6 @@
+import type { FastifyRequest } from 'fastify';
 import { describe, expect, it } from 'vitest';
+import { withheldFromViewer } from '../src/modules/processing/http.js';
 import { missingSequenceRanges } from '../src/modules/recordings/coverage.js';
 import { readRecordingFinalize } from '../src/modules/recordings/inputs.js';
 import {
@@ -12,6 +14,40 @@ import {
 
 const chunks = (...sequences: number[]) =>
   sequences.map((sequence) => ({ sequence }));
+
+describe('withheldFromViewer (FIX-08)', () => {
+  const body = {
+    inputCoverage: 'partial' as const,
+    omissions: [{ participantId: 'p1', sessionId: null, reason: 'no_audio' }],
+    partialInputs: [{ participantId: 'p2' }],
+  };
+  const asRole = (role?: string) =>
+    ({
+      projectAccess: role ? { projectId: 'x', userId: 'y', role } : undefined,
+    }) as unknown as FastifyRequest;
+
+  it('gives the lists to an owner and a leader', () => {
+    for (const role of ['owner', 'leader'])
+      expect(withheldFromViewer(asRole(role), body)).toBe(body);
+  });
+
+  it('keeps the coverage and empties the lists for anyone else', () => {
+    for (const role of ['reviewer', 'member', undefined])
+      expect(withheldFromViewer(asRole(role), body)).toEqual({
+        inputCoverage: 'partial',
+        omissions: [],
+        partialInputs: [],
+      });
+  });
+
+  it('does not add partial inputs to a summary, which has none', () => {
+    const summary = { inputCoverage: 'partial' as const, omissions: [] };
+    expect(withheldFromViewer(asRole('member'), summary)).toEqual(summary);
+    expect(withheldFromViewer(asRole('member'), summary)).not.toHaveProperty(
+      'partialInputs',
+    );
+  });
+});
 
 describe('missingSequenceRanges', () => {
   it('reports nothing for an unsealed manifest', () => {
