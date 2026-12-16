@@ -6,7 +6,7 @@ import type {
   RecordingSessionCreate,
   RecordingStatus,
 } from '@tracemate/contracts';
-import { and, asc, desc, eq, gt, gte, ne, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, sql } from 'drizzle-orm';
 import type { ApiDatabase } from '../../db/connection.js';
 import {
   audioChunks,
@@ -71,20 +71,7 @@ async function lockOwner(tx: Transaction, scope: OwnerScope) {
     .where(owner)
     .for('update');
   if (!participant) return;
-  const [grant] = await tx
-    .select()
-    .from(consentRecords)
-    .where(
-      and(
-        eq(consentRecords.participantId, scope.participantId),
-        eq(consentRecords.eventNumber, participant.consentEventNumber),
-        eq(consentRecords.decision, 'granted'),
-      ),
-    );
-  return {
-    meeting,
-    grant: participant.consentState === 'granted' ? grant : undefined,
-  };
+  return { meeting };
 }
 
 async function serverTime(tx: Transaction) {
@@ -150,17 +137,16 @@ function invalidTiming() {
 export const consentWindowToleranceMs = 2_000;
 
 /**
- * The consent window a session belongs to (ADR 037): from the grant it was
- * opened under to the first later record of the attendance that is not a
- * grant, or open when there is none. A later grant does not close it, as
- * consent never lapsed. Undefined when the grant cannot be found.
+ * Whether a session's consent reference is a grant of its own attendance. A
+ * session keeps it after that grant's window closes: its earlier audio is
+ * kept (ADR 037), and each chunk is judged by the window it was captured in.
  */
-async function consentWindow(
+async function hasOwnGrant(
   tx: Transaction,
   session: typeof recordingSessions.$inferSelect,
-) {
+): Promise<boolean> {
   const [grant] = await tx
-    .select()
+    .select({ id: consentRecords.id })
     .from(consentRecords)
     .where(
       and(
@@ -169,21 +155,67 @@ async function consentWindow(
         eq(consentRecords.decision, 'granted'),
       ),
     );
-  if (!grant) return;
-  const [closing] = await tx
-    .select({ recordedAt: consentRecords.recordedAt })
+  return grant !== undefined;
+}
+
+/** One stretch of consent: a grant and, once closed, when it closed. */
+interface ConsentSpan {
+  grant: typeof consentRecords.$inferSelect;
+  closesAt: number | undefined;
+}
+
+/**
+ * Every consent window of an attendance row, in order (ADR 037). A window
+ * opens at a grant and closes at the first later record that is not a grant;
+ * a grant inside an open window does not start another. A person who
+ * withdraws and grants again in one meeting has several windows, and the
+ * desktop keeps recording into the same session across them, with the time
+ * between as a break in capture.
+ */
+async function consentSpans(
+  tx: Transaction,
+  participantId: string,
+): Promise<ConsentSpan[]> {
+  const records = await tx
+    .select()
     .from(consentRecords)
-    .where(
-      and(
-        eq(consentRecords.participantId, session.participantId),
-        gt(consentRecords.eventNumber, grant.eventNumber),
-        // A withdrawal, or a "no" sent through the meeting route after a grant.
-        ne(consentRecords.decision, 'granted'),
-      ),
-    )
-    .orderBy(asc(consentRecords.eventNumber))
-    .limit(1);
-  return { grant, closesAt: closing?.recordedAt.getTime() };
+    .where(eq(consentRecords.participantId, participantId))
+    .orderBy(asc(consentRecords.eventNumber));
+  const spans: ConsentSpan[] = [];
+  let open: typeof consentRecords.$inferSelect | undefined;
+  for (const record of records) {
+    if (record.decision === 'granted') {
+      open ??= record;
+    } else if (open) {
+      spans.push({ grant: open, closesAt: record.recordedAt.getTime() });
+      open = undefined;
+    }
+  }
+  if (open) spans.push({ grant: open, closesAt: undefined });
+  return spans;
+}
+
+/**
+ * The window a capture that began at `earliestStart` (its start less the
+ * clock uncertainty) belongs to: the latest one opened by then. Undefined
+ * before the first grant.
+ */
+function spanAt(spans: ConsentSpan[], earliestStart: number) {
+  return spans.findLast(
+    ({ grant }) => grant.recordedAt.getTime() <= earliestStart,
+  );
+}
+
+/** Whether a capture ending at `end` closed inside its window. */
+function insideSpan(
+  span: ConsentSpan,
+  end: number,
+  clockUncertaintyMs: number,
+): boolean {
+  return (
+    span.closesAt === undefined ||
+    end <= span.closesAt + clockUncertaintyMs + consentWindowToleranceMs
+  );
 }
 
 function captureLowerBound(
@@ -214,17 +246,27 @@ export function openRecordingSession(
       digest: digestRequest(input),
     },
     async (tx) => {
-      if (!locked?.grant) return noConsent();
+      if (!locked) return noConsent();
       if (locked.meeting.status !== 'in_progress')
         return failure(
           409,
           'meeting_not_live',
           'The meeting must be live to open a recording session.',
         );
+      // The session names the grant that opened one of this attendance's
+      // consent windows, and starts inside that window. Not necessarily the
+      // window that stands now: audio captured offline before a withdrawal
+      // still reaches the server after it (ADR 037).
+      const span = (await consentSpans(tx, scope.participantId)).find(
+        ({ grant }) => grant.id === input.consentId,
+      );
+      if (!span) return noConsent();
       const start = Date.parse(input.startedAt);
+      if (!insideSpan(span, start, input.clockUncertaintyMs))
+        return noConsent();
       if (
         start - input.clockUncertaintyMs <
-          captureLowerBound(locked.meeting, locked.grant) ||
+          captureLowerBound(locked.meeting, span.grant) ||
         start > (await serverTime(tx))
       )
         return invalidTiming();
@@ -267,7 +309,7 @@ export function openRecordingSession(
       await tx.execute(lockAudioWrite);
       await storage.assertOwned(tx);
       locked = await lockOwner(tx, scope);
-      if (locked?.grant?.id !== input.consentId) return noConsent();
+      if (!locked) return noConsent();
     },
   );
 }
@@ -306,8 +348,7 @@ export async function storeChunk(
     // stands now, so audio captured before a withdrawal still arrives after it
     // (ADR 037, C4).
     if (session.status === 'quarantined') return noConsent();
-    const window = await consentWindow(tx, session);
-    if (!window) return noConsent();
+    if (!(await hasOwnGrant(tx, session))) return noConsent();
     if (
       session.expectedChunkCount !== null &&
       input.sequence >= session.expectedChunkCount
@@ -331,16 +372,20 @@ export async function storeChunk(
         'The recording upload window is closed.',
       );
     const start = session.startedAt.getTime() + input.startOffsetMs;
-    // Audio captured after the window closed is never stored (ADR 037).
-    if (
-      window.closesAt !== undefined &&
-      start + exactDurationMs >
-        window.closesAt + session.clockUncertaintyMs + consentWindowToleranceMs
-    )
+    // A chunk belongs to the consent window it began in, which may be a later
+    // one than the session's own after a withdrawal and a new grant. Audio
+    // captured outside every window, after one closed and before the next
+    // opened, is never stored (ADR 037).
+    const span = spanAt(
+      await consentSpans(tx, session.participantId),
+      start - session.clockUncertaintyMs,
+    );
+    if (!span) return invalidTiming();
+    if (!insideSpan(span, start + exactDurationMs, session.clockUncertaintyMs))
       return noConsent();
     if (
       start - session.clockUncertaintyMs <
-        captureLowerBound(meeting, window.grant) ||
+        captureLowerBound(meeting, span.grant) ||
       start + exactDurationMs > Math.min(now, end ?? Infinity)
     )
       return invalidTiming();
@@ -444,7 +489,7 @@ export function sealRecordingSession(
     // A session closed by a withdrawal is sealed after it, like any other, so
     // the part recorded before the withdrawal is never counted as missing
     // (ADR 037). Each chunk was checked against the window when it arrived.
-    if (session.status === 'quarantined' || !(await consentWindow(tx, session)))
+    if (session.status === 'quarantined' || !(await hasOwnGrant(tx, session)))
       return noConsent();
 
     const conflict = () =>

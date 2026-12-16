@@ -838,9 +838,15 @@ paths:
       summary: Join meeting
       description: >-
         Create or return the actor’s participant record with the conferencing app
-        used for the meeting. Joining leaves consent pending and does not request
-        microphone permission. First attendance requires a live meeting. A
-        retry returns the same participant and its current consent state.
+        used for the meeting. Joining does not request microphone permission.
+        First attendance requires a live meeting. When the account has
+        recording consent (`consented`, with the current Terms and Privacy
+        Policy accepted), joining a live meeting also gives the attendance a
+        grant, written as the account, unless it already holds a current one
+        (ADR 037, FEAT-03). Without it the attendance stays as it is, `pending`
+        on a first join. A retry returns the same participant, its current
+        consent state and the grant a recording names, and appends no second
+        grant. Owners and leaders receive an `attendance` signal.
       x-tracemate-status: implemented
       x-authorization: Project member permitted to join
       responses:
@@ -849,13 +855,13 @@ paths:
           content:
             application/json:
               schema:
-                '$ref': '#/components/schemas/MeetingParticipant'
+                '$ref': '#/components/schemas/OwnParticipant'
         '201':
           description: Participant joined.
           content:
             application/json:
               schema:
-                '$ref': '#/components/schemas/MeetingParticipant'
+                '$ref': '#/components/schemas/OwnParticipant'
         '400':
           '$ref': '#/components/responses/BadRequest'
         '401':
@@ -921,98 +927,6 @@ paths:
           '$ref': '#/components/responses/Unavailable'
         default:
           '$ref': '#/components/responses/Unexpected'
-  '/meetings/{meetingId}/consent-notice':
-    parameters:
-      - name: meetingId
-        in: path
-        required: true
-        schema:
-          '$ref': '#/components/schemas/EntityId'
-    get:
-      operationId: getConsentNotice
-      tags:
-        - Consent
-      summary: Get consent notice
-      description:
-        Return the current recording and processing notice to display before
-        requesting consent. The version identifies the immutable notice text.
-      x-tracemate-status: implemented
-      x-authorization: Project member permitted to join
-      responses:
-        '200':
-          description: Success.
-          content:
-            application/json:
-              schema:
-                '$ref': '#/components/schemas/ConsentNotice'
-        '400':
-          '$ref': '#/components/responses/BadRequest'
-        '401':
-          '$ref': '#/components/responses/Unauthenticated'
-        '403':
-          '$ref': '#/components/responses/Forbidden'
-        '404':
-          '$ref': '#/components/responses/NotFound'
-        '503':
-          '$ref': '#/components/responses/Unavailable'
-        default:
-          '$ref': '#/components/responses/Unexpected'
-  '/participants/{participantId}/consents':
-    parameters:
-      - name: participantId
-        in: path
-        required: true
-        schema:
-          '$ref': '#/components/schemas/EntityId'
-    post:
-      operationId: recordConsent
-      tags:
-        - Consent
-      summary: Record consent
-      description:
-        Append an explicit grant, decline or withdrawal against the notice
-        version and update the participant’s current consent state atomically.
-        A grant for the notice version the current grant already covers appends
-        nothing and returns that existing record. Stale notices conflict. Grants and declines require a live meeting.
-        A withdrawal remains effective for the attendance record and can be
-        delivered after the meeting ends. A replay returns the original
-        historical decision. Future capture and upload services must check
-        current consent before accepting audio.
-      x-tracemate-status: implemented
-      x-authorization: Participant owner with current project membership
-      parameters:
-        - '$ref': '#/components/parameters/IdempotencyKey'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              '$ref': '#/components/schemas/ConsentWrite'
-      responses:
-        '201':
-          description: Resource created or original response replayed.
-          content:
-            application/json:
-              schema:
-                '$ref': '#/components/schemas/ConsentRecord'
-        '400':
-          '$ref': '#/components/responses/BadRequest'
-        '401':
-          '$ref': '#/components/responses/Unauthenticated'
-        '403':
-          '$ref': '#/components/responses/Forbidden'
-        '404':
-          '$ref': '#/components/responses/NotFound'
-        '409':
-          '$ref': '#/components/responses/Conflict'
-        '413':
-          '$ref': '#/components/responses/TooLarge'
-        '415':
-          '$ref': '#/components/responses/UnsupportedMediaType'
-        '503':
-          '$ref': '#/components/responses/Unavailable'
-        default:
-          '$ref': '#/components/responses/Unexpected'
   '/participants/{participantId}/recording-sessions':
     parameters:
       - name: participantId
@@ -1025,13 +939,18 @@ paths:
       tags:
         - Recording
       summary: Open recording session
-      description:
-        Open a track for an in_progress meeting with a current participant grant.
-        Start time is the estimated server UTC epoch of the first sample.
-        Use one open session per participant. A replay requires current matching consent.
+      description: >-
+        Open a track for an in_progress meeting. `consentId` names a grant
+        that opened one of the attendance's consent windows, and the start
+        must fall inside that window (403 otherwise). It need not be the window
+        that stands now: audio captured offline before a withdrawal still
+        reaches the server after it (ADR 037). Start time is the estimated
+        server UTC epoch of the first sample. Use one open session per
+        participant: the desktop keeps that one session across a withdrawal
+        and a new grant (FEAT-03). A replay returns the original answer.
         Unsupported formats return 422.
       x-tracemate-status: implemented
-      x-authorization: Participant owner with current matching consent
+      x-authorization: Participant owner
       parameters:
         - '$ref': '#/components/parameters/IdempotencyKey'
       requestBody:
@@ -1126,15 +1045,20 @@ paths:
         - Audio
       summary: Upload audio chunk
       description: >-
-        Store an immutable zero-indexed chunk for an open session with current
-        matching consent. New uploads and retries close 24 hours after meeting
-        end using server time. A duplicate with identical bytes and timing
-        returns the original verified receipt. An incompatible use of the same
-        sequence returns 409. The API verifies FLAC content, duration and SHA-256,
-        and acknowledges only after durable file and PostgreSQL receipt commits.
-        Reported timing is checked against the meeting and consent interval.
+        Store an immutable zero-indexed chunk of a session that is not
+        quarantined. A chunk belongs to the consent window its capture began
+        in, which may be a later window of the same session after a withdrawal
+        and a new grant (ADR 037, FEAT-03). It must end inside that window,
+        within the clock uncertainty and a 2-second tolerance; audio captured
+        between two windows returns 403 `recording_consent_required`. New
+        uploads and retries close 24 hours after meeting end using server
+        time. A duplicate with identical bytes and timing returns the original
+        verified receipt. An incompatible use of the same sequence returns 409.
+        The API verifies FLAC content, duration and SHA-256, and acknowledges
+        only after durable file and PostgreSQL receipt commits. Reported timing
+        is checked against the meeting and the consent window.
       x-tracemate-status: implemented
-      x-authorization: Participant owner with current matching consent
+      x-authorization: Participant owner
       responses:
         '200':
           description: Existing receipt.
@@ -2811,58 +2735,6 @@ components:
           enum:
             - in_progress
             - ended
-    ConsentDecision:
-      type: string
-      enum:
-        - granted
-        - declined
-        - withdrawn
-    ConsentNotice:
-      type: object
-      additionalProperties: false
-      required:
-        - version
-        - text
-      properties:
-        version:
-          type: string
-          minLength: 1
-        text:
-          type: string
-          minLength: 1
-    ConsentWrite:
-      type: object
-      additionalProperties: false
-      required:
-        - decision
-        - noticeVersion
-      properties:
-        decision:
-          '$ref': '#/components/schemas/ConsentDecision'
-        noticeVersion:
-          type: string
-          minLength: 1
-    ConsentRecord:
-      type: object
-      additionalProperties: false
-      required:
-        - id
-        - participantId
-        - decision
-        - noticeVersion
-        - recordedAt
-      properties:
-        id:
-          '$ref': '#/components/schemas/EntityId'
-        participantId:
-          '$ref': '#/components/schemas/EntityId'
-        decision:
-          '$ref': '#/components/schemas/ConsentDecision'
-        noticeVersion:
-          type: string
-          minLength: 1
-        recordedAt:
-          '$ref': '#/components/schemas/UtcTimestamp'
     OwnAttendance:
       type: object
       required: [meetingStatus, participant]
@@ -2880,8 +2752,26 @@ components:
             - type: 'null'
         participant:
           oneOf:
-            - '$ref': '#/components/schemas/MeetingParticipant'
+            - '$ref': '#/components/schemas/OwnParticipant'
             - type: 'null'
+    OwnParticipant:
+      description: >-
+        The caller's own attendance (ADR 037, FEAT-03): the participant record
+        with the grant that opened its current consent window. The desktop
+        names this grant when it opens a recording session. The participant
+        list never carries it.
+      allOf:
+        - '$ref': '#/components/schemas/MeetingParticipant'
+        - type: object
+          required: [consentId]
+          properties:
+            consentId:
+              description: >-
+                The grant of the current consent window, or null when the
+                attendance holds no current grant.
+              oneOf:
+                - '$ref': '#/components/schemas/EntityId'
+                - type: 'null'
     MeetingParticipant:
       type: object
       additionalProperties: false

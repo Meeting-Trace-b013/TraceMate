@@ -12,9 +12,8 @@ import { tmpdir } from 'node:os';
 import { join as joinPath } from 'node:path';
 import type {
   AuthSession,
-  ConsentRecord,
   Meeting,
-  MeetingParticipant,
+  OwnParticipant,
   ProcessingJob,
   RecordingSession,
   RecordingStatus,
@@ -36,6 +35,7 @@ import { applyMigrations } from '../src/db/migrations.js';
 import {
   audioChunks,
   audioStorageIdentity,
+  consentRecords,
   meetings,
   participants,
   processingJobs,
@@ -44,6 +44,7 @@ import {
 import { createReadAdmission } from '../src/modules/processing/audio-read.js';
 import { buildServer } from '../src/server.js';
 import { currentAgreements } from './agreements.js';
+import { legacyDecision } from './legacy-consent.js';
 import { audioVolumeSupported } from './platform.js';
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
@@ -289,35 +290,28 @@ describe.skipIf(!audioVolumeSupported)(
          WHERE status NOT IN ('succeeded', 'failed', 'cancelled')`);
     });
 
-    /** Joins, consents, opens a recording session and returns what an upload needs. */
+    /** Joins with consent, opens a recording session and returns what an upload needs. */
     async function open(meetingId: string, person: Person) {
-      const attendance = await request<MeetingParticipant>(
+      // Joining with the account's consent grants the attendance (ADR 037).
+      const attendance = await request<OwnParticipant>(
         'PUT',
         `/api/v1/meetings/${meetingId}/participants/me`,
         person.token,
         { conferenceApp: 'teams' },
       );
       expect(attendance.status).toBe(201);
-      const notice = await request<{ version: string }>(
-        'GET',
-        `/api/v1/meetings/${meetingId}/consent-notice`,
-        person.token,
-      );
-      const granted = await request<ConsentRecord>(
-        'POST',
-        `/api/v1/participants/${attendance.body.id}/consents`,
-        person.token,
-        { decision: 'granted', noticeVersion: notice.body.version },
-        randomUUID(),
-      );
-      expect(granted.status).toBe(201);
+      const [granted] = await db()
+        .select()
+        .from(consentRecords)
+        .where(eq(consentRecords.id, attendance.body.consentId!));
+      expect(granted?.decision).toBe('granted');
       const session = await request<RecordingSession>(
         'POST',
         `/api/v1/participants/${attendance.body.id}/recording-sessions`,
         person.token,
         {
-          consentId: granted.body.id,
-          startedAt: granted.body.recordedAt,
+          consentId: granted!.id,
+          startedAt: granted!.recordedAt.toISOString(),
           clockUncertaintyMs: 0,
           mediaType: 'audio/flac',
           channelCount: 1,
@@ -330,7 +324,6 @@ describe.skipIf(!audioVolumeSupported)(
       return {
         participantId: attendance.body.id,
         sessionId: session.body.id,
-        noticeVersion: notice.body.version,
         person,
       };
     }
@@ -493,27 +486,13 @@ describe.skipIf(!audioVolumeSupported)(
       };
     }
 
-    const withdraw = (
-      participantId: string,
-      person: Person,
-      noticeVersion: string,
-    ) =>
-      request<ConsentRecord>(
-        'POST',
-        `/api/v1/participants/${participantId}/consents`,
-        person.token,
-        { decision: 'withdrawn', noticeVersion },
-        randomUUID(),
-      );
-    async function noticeOf(meetingId: string, person: Person) {
-      return (
-        await request<{ version: string }>(
-          'GET',
-          `/api/v1/meetings/${meetingId}/consent-notice`,
-          person.token,
-        )
-      ).body.version;
-    }
+    /**
+     * A withdrawal made in the meeting before FEAT-03, which quarantined the
+     * attendance's sessions. Data from before FEAT-03 still holds them; a
+     * withdrawal in Settings quarantines nothing (ADR 037).
+     */
+    const legacyWithdraw = (participantId: string) =>
+      legacyDecision(db(), participantId, 'withdrawn');
     const jobRow = async (jobId: string) => {
       const [stored] = await db()
         .select()
@@ -947,10 +926,7 @@ describe.skipIf(!audioVolumeSupported)(
     describe('a withdrawal or a quarantine', () => {
       it('answers 409 consent_withdrawn, keeps the job running and notes it internally', async () => {
         const t = await running(2, 1);
-        const notice = await noticeOf(t.meetingId, t.owner);
-        expect(
-          (await withdraw(t.a.participantId, t.owner, notice)).status,
-        ).toBe(201);
+        await legacyWithdraw(t.a.participantId);
         // The file is gone too. A consent answer proves no disk read came first.
         await unlink(await fileOf(t.a.sessionId, 0));
         const blocked = await audio(t.jobId, t.a.sessionId, 0, t.lease);
@@ -1037,11 +1013,26 @@ describe.skipIf(!audioVolumeSupported)(
           expect(response.buffer.equals(t.a.bytes[sequence]!)).toBe(true);
         }
         expect((await jobRow(t.jobId)).internalWithdrawals).toEqual([]);
+        // The accounts are shared by every test here, and joining needs the
+        // account's consent (FEAT-03): give it again.
+        expect(
+          (
+            await request(
+              'POST',
+              '/api/v1/users/me/recording-consent',
+              t.owner.token,
+              {
+                decision: 'granted',
+                noticeVersion: currentAgreements.recordingVersion,
+              },
+              randomUUID(),
+            )
+          ).status,
+        ).toBe(201);
       });
 
       it('stops a read that a withdrawal overtakes before the bytes are sent', async () => {
         const t = await running(2, 1);
-        const notice = await noticeOf(t.meetingId, t.owner);
         const verified = gate();
         const paused = gate();
         gates.afterVerify = async () => {
@@ -1051,9 +1042,7 @@ describe.skipIf(!audioVolumeSupported)(
         const read = audio(t.jobId, t.a.sessionId, 0, t.lease);
         await paused.opened;
         // The bytes are verified in memory. The withdrawal commits now.
-        expect(
-          (await withdraw(t.a.participantId, t.owner, notice)).status,
-        ).toBe(201);
+        await legacyWithdraw(t.a.participantId);
         verified.open();
         const response = await read;
         expect(response.status).toBe(409);
@@ -1171,7 +1160,6 @@ describe.skipIf(!audioVolumeSupported)(
 
       it('can still send a chunk authorized just before a withdrawal commits (the residual window)', async () => {
         const t = await running(2, 1);
-        const notice = await noticeOf(t.meetingId, t.owner);
         const paused = gate();
         const release = gate();
         gates.afterRecheck = async () => {
@@ -1181,9 +1169,7 @@ describe.skipIf(!audioVolumeSupported)(
         const read = audio(t.jobId, t.a.sessionId, 0, t.lease);
         await paused.opened;
         // The second check has passed. A withdrawal now commits.
-        expect(
-          (await withdraw(t.a.participantId, t.owner, notice)).status,
-        ).toBe(201);
+        await legacyWithdraw(t.a.participantId);
         release.open();
         const response = await read;
         // This is the documented residual window: nothing can recall the bytes

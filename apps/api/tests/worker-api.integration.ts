@@ -6,9 +6,8 @@ import { join as joinPath, resolve } from 'node:path';
 import {
   healthPath,
   type AuthSession,
-  type ConsentRecord,
   type Meeting,
-  type MeetingParticipant,
+  type OwnParticipant,
   type ProcessingJob,
   type RecordingFinalize,
   type RecordingStatus,
@@ -40,6 +39,7 @@ import {
 import { findWithdrawalsSinceFreeze } from '../src/modules/processing/withdrawals.js';
 import { buildServer, type ServerOptions } from '../src/server.js';
 import { currentAgreements } from './agreements.js';
+import { legacyDecision } from './legacy-consent.js';
 import { audioVolumeSupported } from './platform.js';
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
@@ -49,7 +49,6 @@ const admin = new Client({ connectionString: databaseUrl });
 const jwtSecret = randomBytes(32).toString('base64url');
 // A random token for this run only. It is never printed.
 const workerToken = randomBytes(32).toString('base64url');
-const noticeVersion = 'recording-v1';
 const fakeWorkerScript = resolve(
   import.meta.dirname,
   '../../../scripts/dev/fake-worker.mjs',
@@ -338,32 +337,27 @@ describe(
     }
 
     async function join(meetingId: string, person: Person) {
-      const attendance = await request<MeetingParticipant>(
+      const attendance = await request<OwnParticipant>(
         'PUT',
         `/api/v1/meetings/${meetingId}/participants/me`,
         person.token,
         { conferenceApp: 'teams' },
       );
+      // Joining with the account's consent grants the attendance (ADR 037).
       expect(attendance.status).toBe(201);
-      const granted = await request<ConsentRecord>(
-        'POST',
-        `/api/v1/participants/${attendance.body.id}/consents`,
-        person.token,
-        { decision: 'granted', noticeVersion },
-        randomUUID(),
-      );
-      expect(granted.status).toBe(201);
-      return { participantId: attendance.body.id, consentId: granted.body.id };
+      expect(attendance.body.consentId).not.toBeNull();
+      return {
+        participantId: attendance.body.id,
+        consentId: attendance.body.consentId!,
+      };
     }
 
-    const withdraw = (participantId: string, token: string) =>
-      request<ConsentRecord>(
-        'POST',
-        `/api/v1/participants/${participantId}/consents`,
-        token,
-        { decision: 'withdrawn', noticeVersion },
-        randomUUID(),
-      );
+    /**
+     * A withdrawal made in the meeting before FEAT-03, which quarantined the
+     * attendance's sessions. Data from before FEAT-03 still holds them.
+     */
+    const legacyWithdraw = (participantId: string) =>
+      legacyDecision(db(), participantId, 'withdrawn');
 
     async function seedSession(
       participantId: string,
@@ -1218,9 +1212,7 @@ describe(
         const { lease, jobId } = await claimed();
         await runStages(jobId, lease, 2);
         expect(await findWithdrawalsSinceFreeze(db(), jobId)).toEqual([]);
-        expect((await withdraw(t.b.participantId, t.leader.token)).status).toBe(
-          201,
-        );
+        await legacyWithdraw(t.b.participantId);
         // The worker keeps working: the manifest is the frozen one.
         const manifest = await worker<{ chunks: unknown[] }>(
           'GET',
@@ -1263,7 +1255,7 @@ describe(
       it('also records the withdrawals of a job that fails', async () => {
         const t = await finalized();
         const { lease, jobId } = await claimed();
-        await withdraw(t.a.participantId, t.owner.token);
+        await legacyWithdraw(t.a.participantId);
         await worker('POST', `/jobs/${jobId}/fail`, {
           lease,
           body: { stage: 'preparing', code: 'x_code', message: 'Stopped.' },
@@ -1444,9 +1436,7 @@ describe(
 
       it('withholds the lines of a participant who withdrew, and a duplicate of them, and says only how many', async () => {
         const { t, lease, jobId } = await synchronizing();
-        expect((await withdraw(t.b.participantId, t.leader.token)).status).toBe(
-          201,
-        );
+        await legacyWithdraw(t.b.participantId);
         const published = await publishLines(jobId, lease, [
           timelineLine(1, t.a.sessionId),
           timelineLine(2, t.b.sessionId),
@@ -1683,9 +1673,7 @@ describe(
           { line: 2, sessionId: t.b.sessionId, speaker: 'Leader' },
           { line: 3, sessionId: t.b.sessionId, speaker: 'Leader' },
         ]);
-        expect((await withdraw(t.b.participantId, t.leader.token)).status).toBe(
-          201,
-        );
+        await legacyWithdraw(t.b.participantId);
         const transcript = await worker<Transcript>(
           'GET',
           `/jobs/${jobId}/transcript`,
@@ -2327,9 +2315,7 @@ describe(
       it('refuses from_start after a withdrawal but still allows resume and analysis', async () => {
         const t = await finalized();
         expect((await fakeWorker()).code).toBe(0);
-        expect((await withdraw(t.b.participantId, t.leader.token)).status).toBe(
-          201,
-        );
+        await legacyWithdraw(t.b.participantId);
         const blocked = await rerun(t.job.id, t.leader.token, 'from_start');
         expect(blocked.status).toBe(409);
         expect(blocked.body.code).toBe('rerun_blocked_by_withdrawal');
@@ -2532,9 +2518,7 @@ describe(
 
         // The left-out participant's audio is no input, so their withdrawal
         // does not block a fresh run, and the omission stays.
-        expect((await withdraw(participantId, t.member.token)).status).toBe(
-          201,
-        );
+        await legacyWithdraw(participantId);
         const fresh = await rerunPartial(analysis, 'from_start');
         await claimPartial(fresh);
       });

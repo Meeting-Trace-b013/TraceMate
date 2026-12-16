@@ -1,37 +1,32 @@
 import type {
   ConferenceApp,
-  ConsentRecord,
-  ConsentWrite,
   Meeting,
   MeetingCreate,
   MeetingParticipant,
   MeetingTransition,
   OwnAttendance,
+  OwnParticipant,
 } from '@tracemate/contracts';
-import { and, asc, eq, gt, inArray, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, max, ne, sql } from 'drizzle-orm';
 import type { ApiDatabase } from '../../db/connection.js';
 import {
-  consentNotices,
   consentRecords,
   meetings,
   participants,
   projectMembers,
   recorderPresence,
-  recordingSessions,
   users,
 } from '../../db/schema.js';
+import { accountMayRecord, grantAttendance } from '../consent/store.js';
 import {
   digestRequest,
   failure,
   runIdempotent,
   type Outcome,
 } from '../idempotency.js';
-import { hasAcceptedCurrentPolicies } from '../auth/policies.js';
 import { hasCapability, isProjectRole } from '../projects/capabilities.js';
 import { pageSize } from '../projects/inputs.js';
 import { derivePresence, readPresence } from './presence.js';
-
-const noticeVersion = 'recording-v1';
 
 export const meetingMissing = {
   code: 'meeting_not_found',
@@ -69,14 +64,40 @@ function toParticipant(
   };
 }
 
-function toConsent(row: typeof consentRecords.$inferSelect): ConsentRecord {
-  return {
-    id: row.id,
-    participantId: row.participantId,
-    decision: row.decision,
-    noticeVersion: row.noticeVersion,
-    recordedAt: row.recordedAt.toISOString(),
-  };
+/**
+ * The consent record of the grant that opened the attendance's current window,
+ * which the person's desktop names when it opens a recording session (ADR 037).
+ */
+async function currentGrantId(
+  database: Pick<ApiDatabase, 'select'>,
+  row: typeof participants.$inferSelect,
+): Promise<string | null> {
+  if (row.consentState !== 'granted') return null;
+  // The first grant after the latest decline or withdrawal opened the window.
+  // A later grant inside an open window (a newer notice accepted in the
+  // meeting before FEAT-03) opened none, and the recording names the opener.
+  const [closed] = await database
+    .select({ eventNumber: max(consentRecords.eventNumber) })
+    .from(consentRecords)
+    .where(
+      and(
+        eq(consentRecords.participantId, row.id),
+        ne(consentRecords.decision, 'granted'),
+      ),
+    );
+  const [grant] = await database
+    .select({ id: consentRecords.id })
+    .from(consentRecords)
+    .where(
+      and(
+        eq(consentRecords.participantId, row.id),
+        eq(consentRecords.decision, 'granted'),
+        gt(consentRecords.eventNumber, closed?.eventNumber ?? 0),
+      ),
+    )
+    .orderBy(asc(consentRecords.eventNumber))
+    .limit(1);
+  return grant?.id ?? null;
 }
 
 export function meetingScope(id: string, projectId: string) {
@@ -85,8 +106,6 @@ export function meetingScope(id: string, projectId: string) {
 
 const missingMeeting = () =>
   failure(404, meetingMissing.code, meetingMissing.message);
-const missingParticipant = () =>
-  failure(404, participantMissing.code, participantMissing.message);
 const notLive = () =>
   failure(409, 'meeting_not_live', 'The meeting must be live for this action.');
 
@@ -138,7 +157,15 @@ export async function getOwnAttendance(
     meetingEndedAt: row.meetingEndedAt?.toISOString() ?? null,
     participant:
       row.participant && row.displayName !== null
-        ? toParticipant(row.participant, row.displayName, row.presence, nowMs)
+        ? {
+            ...toParticipant(
+              row.participant,
+              row.displayName,
+              row.presence,
+              nowMs,
+            ),
+            consentId: await currentGrantId(database, row.participant),
+          }
         : null,
   };
 }
@@ -262,6 +289,14 @@ export function transitionMeeting(
   });
 }
 
+/**
+ * Joins a meeting, or returns the attendance that already exists. In a live
+ * meeting an account that may record is granted from its own consent, as the
+ * account, in the same transaction (ADR 037): joining never asks for consent.
+ * Locks follow the ADR 037 order, the account row first, so a withdrawal or a
+ * grant made at the same moment is ordered before or after the join, never
+ * between its read of the account and its write.
+ */
 export function joinMeeting(
   database: ApiDatabase,
   meetingId: string,
@@ -269,27 +304,31 @@ export function joinMeeting(
   userId: string,
   conferenceApp: ConferenceApp,
   nowMs: number,
-): Promise<Outcome<MeetingParticipant>> {
+): Promise<Outcome<OwnParticipant>> {
   return database.transaction(async (tx) => {
+    const [account] = await tx
+      .select({ displayName: users.displayName })
+      .from(users)
+      .where(eq(users.id, userId))
+      .for('share');
+    // The authentication hook already found this account.
+    const displayName = account?.displayName ?? '';
     const [meeting] = await tx
       .select({ status: meetings.status })
       .from(meetings)
       .where(meetingScope(meetingId, projectId))
       .for('share');
     if (!meeting) return missingMeeting();
-    const [account] = await tx
-      .select({ displayName: users.displayName })
-      .from(users)
-      .where(eq(users.id, userId));
-    // The authentication hook already found this account.
-    const displayName = account?.displayName ?? '';
 
     const scope = and(
       eq(participants.meetingId, meetingId),
       eq(participants.userId, userId),
     );
-    if (meeting.status === 'in_progress') {
-      const [created] = await tx
+    const live = meeting.status === 'in_progress';
+    let row: typeof participants.$inferSelect | undefined;
+    let status: 200 | 201 = 200;
+    if (live) {
+      [row] = await tx
         .insert(participants)
         .values({
           meetingId,
@@ -302,26 +341,32 @@ export function joinMeeting(
           target: [participants.meetingId, participants.userId],
         })
         .returning();
-      if (created)
-        return {
-          kind: 'success',
-          status: 201,
-          body: toParticipant(created, displayName, null, nowMs),
-        };
+      if (row) status = 201;
     }
-    const [existing] = await tx.select().from(participants).where(scope);
-    if (existing) {
-      const presence = await readPresence(tx, existing.id, nowMs);
-      return {
-        kind: 'success',
-        status: 200,
-        body: {
-          ...toParticipant(existing, displayName, null, nowMs),
-          recorderPresence: presence,
-        },
-      };
+    row ??= live
+      ? (await tx.select().from(participants).where(scope).for('update'))[0]
+      : (await tx.select().from(participants).where(scope))[0];
+    if (!row) return notLive();
+    if (live && (await accountMayRecord(tx, userId))) {
+      if (await grantAttendance(tx, row)) {
+        [row] = await tx
+          .select()
+          .from(participants)
+          .where(eq(participants.id, row.id));
+        if (!row) throw new Error('Granted attendance was not found.');
+      }
     }
-    return notLive();
+    const presence =
+      status === 201 ? null : await readPresence(tx, row.id, nowMs);
+    return {
+      kind: 'success',
+      status,
+      body: {
+        ...toParticipant(row, displayName, null, nowMs),
+        recorderPresence: presence,
+        consentId: await currentGrantId(tx, row),
+      },
+    };
   });
 }
 
@@ -364,139 +409,4 @@ export async function listParticipants(
     items,
     nextCursor: rows.length > pageSize && last ? encodeNext(last.id) : null,
   };
-}
-
-export async function getConsentNotice(database: ApiDatabase) {
-  const [notice] = await database
-    .select()
-    .from(consentNotices)
-    .where(eq(consentNotices.version, noticeVersion));
-  return notice;
-}
-
-export function recordConsent(
-  database: ApiDatabase,
-  participantId: string,
-  projectId: string,
-  actorId: string,
-  input: ConsentWrite,
-  key: string,
-) {
-  return runIdempotent<ConsentRecord>(
-    database,
-    {
-      actorId,
-      operation: 'recordConsent',
-      resource: participantId,
-      key,
-      digest: digestRequest(input),
-    },
-    async (tx) => {
-      if (input.decision === 'withdrawn') {
-        await tx.execute(sql`SET LOCAL synchronous_commit = on`);
-      }
-      const participantScope = and(
-        eq(participants.id, participantId),
-        eq(participants.projectId, projectId),
-        eq(participants.userId, actorId),
-      );
-      const [attendance] = await tx
-        .select({ meetingId: participants.meetingId })
-        .from(participants)
-        .where(participantScope);
-      if (!attendance) return missingParticipant();
-
-      // Match join's lock order and exclude a concurrent end while recording a decision.
-      const [meeting] = await tx
-        .select({ status: meetings.status })
-        .from(meetings)
-        .where(meetingScope(attendance.meetingId, projectId))
-        .for('share');
-      if (!meeting) return missingMeeting();
-      const [participant] = await tx
-        .select()
-        .from(participants)
-        .where(participantScope)
-        .for('update');
-      if (!participant) return missingParticipant();
-
-      // The account must have accepted the current Terms and Privacy Policy
-      // before it can agree to recording (ADR 037, FEAT-01).
-      if (
-        input.decision === 'granted' &&
-        !(await hasAcceptedCurrentPolicies(tx, actorId))
-      ) {
-        return failure(
-          403,
-          'policy_acceptance_required',
-          'Accept the current Terms and Privacy Policy before agreeing to recording.',
-        );
-      }
-
-      if (input.noticeVersion !== noticeVersion) {
-        return failure(
-          409,
-          'stale_consent_notice',
-          'Read the current recording notice before recording a decision.',
-        );
-      }
-      if (meeting.status !== 'in_progress' && input.decision !== 'withdrawn')
-        return notLive();
-      if (
-        participant.consentState === 'withdrawn' &&
-        input.decision !== 'withdrawn'
-      ) {
-        return failure(
-          409,
-          'consent_withdrawn',
-          'Recording consent has been withdrawn for this attendance record.',
-        );
-      }
-
-      // Accepting the same notice again keeps the current grant (Task 3.22,
-      // ADR 030). Recording sessions stay bound to the grant that opened them,
-      // so a second grant would strand the earlier recordings. The participant
-      // lock above makes a racing first accept see the grant that won.
-      if (
-        input.decision === 'granted' &&
-        participant.consentState === 'granted'
-      ) {
-        const [current] = await tx
-          .select()
-          .from(consentRecords)
-          .where(
-            and(
-              eq(consentRecords.participantId, participantId),
-              eq(consentRecords.eventNumber, participant.consentEventNumber),
-            ),
-          );
-        if (current?.noticeVersion === input.noticeVersion)
-          return { kind: 'success', status: 201, body: toConsent(current) };
-      }
-
-      const eventNumber = participant.consentEventNumber + 1;
-      const [event] = await tx
-        .insert(consentRecords)
-        .values({ participantId, eventNumber, ...input })
-        .returning();
-      if (!event) throw new Error('Consent insert returned no row.');
-      await tx
-        .update(participants)
-        .set({ consentState: event.decision, consentEventNumber: eventNumber })
-        .where(participantScope);
-      if (event.decision === 'withdrawn') {
-        await tx
-          .update(recordingSessions)
-          .set({ status: 'quarantined' })
-          .where(
-            and(
-              eq(recordingSessions.participantId, participantId),
-              // A sealed session is quarantined too (Task 3.2, ADR 030).
-              inArray(recordingSessions.status, ['open', 'finalized']),
-            ),
-          );
-      }
-      return { kind: 'success', status: 201, body: toConsent(event) };
-    },
-  );
 }

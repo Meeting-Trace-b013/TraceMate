@@ -1,5 +1,4 @@
 import type {
-  ConsentWrite,
   MeetingCreate,
   MeetingTransition,
   MuteMode,
@@ -61,20 +60,6 @@ export function readParticipantJoin(
     case 'discord':
     case 'other':
       return { conferenceApp };
-  }
-}
-
-export function readConsentWrite(value: unknown): ConsentWrite | undefined {
-  const body = fields(value, ['decision', 'noticeVersion']);
-  if (!body || typeof body.noticeVersion !== 'string' || !body.noticeVersion)
-    return;
-  const { decision, noticeVersion } = body;
-  if (
-    decision === 'granted' ||
-    decision === 'declined' ||
-    decision === 'withdrawn'
-  ) {
-    return { decision, noticeVersion };
   }
 }
 

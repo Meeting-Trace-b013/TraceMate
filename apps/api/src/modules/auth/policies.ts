@@ -8,6 +8,7 @@ import type {
   RecordingConsentState,
 } from '@tracemate/contracts';
 import type { ApiDatabase } from '../../db/connection.js';
+import type { Transaction } from '../idempotency.js';
 import {
   accountConsents,
   consentNotices,
@@ -193,6 +194,12 @@ export async function acceptAgreements(
   database: ApiDatabase,
   userId: string,
   input: AcceptAgreements,
+  /**
+   * Runs in the same transaction, with the account row locked, after a new
+   * grant is recorded, so the grant reaches the live meetings the person
+   * already attends (ADR 037).
+   */
+  onGranted?: (transaction: Transaction) => Promise<void>,
 ): Promise<AgreementStatus | PolicyFailure> {
   if (
     input.termsVersion !== currentPolicyVersions.termsVersion ||
@@ -229,6 +236,8 @@ export async function acceptAgreements(
         decision: input.recording.decision,
         noticeVersion: input.recording.version,
       });
+      if (input.recording.decision === 'granted')
+        await onGranted?.(transaction);
     }
     return readAgreementStatus(transaction, userId);
   });

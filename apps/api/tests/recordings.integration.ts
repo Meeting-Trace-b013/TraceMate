@@ -18,7 +18,6 @@ import { promisify } from 'node:util';
 import type {
   AudioChunkMetadata,
   AuthSession,
-  ConsentRecord,
   Meeting,
   MeetingParticipant,
   MeetingRecordingCoverage,
@@ -65,6 +64,7 @@ const jwt = randomBytes(32).toString('base64url');
 const digest = (bytes: Buffer) =>
   createHash('sha256').update(bytes).digest('hex');
 const noticeVersion = 'recording-v1';
+const accountNotice = currentAgreements.recordingVersion;
 
 describe.skipIf(!audioVolumeSupported)(
   'recording and FLAC intake over HTTP and PostgreSQL',
@@ -303,19 +303,46 @@ describe.skipIf(!audioVolumeSupported)(
       return response.body.id;
     }
 
-    const decide = (
-      participantId: string,
-      token: string,
-      decision: string,
-      key = randomUUID(),
-    ) =>
-      request<ConsentRecord>(
+    /**
+     * Attendance written straight into an older schema. Joining reads the
+     * account's consent (ADR 037), whose tables that schema does not have yet.
+     */
+    async function seedAttendance(
+      meeting: { id: string; projectId: string },
+      userId: string,
+    ) {
+      const { rows } = await db().execute<{ id: string }>(
+        sql`INSERT INTO participants (meeting_id, project_id, user_id, conference_app)
+          VALUES (${meeting.id}, ${meeting.projectId}, ${userId}, 'teams')
+          RETURNING id`,
+      );
+      return rows[0]!.id;
+    }
+
+    // Consent is given and withdrawn in Settings, for the account (ADR 037).
+    // Joining a live meeting with it copies a grant into the attendance.
+    const changeConsent = (token: string, body: unknown, key = randomUUID()) =>
+      request<{ state: string }>(
         'POST',
-        `/participants/${participantId}/consents`,
+        '/users/me/recording-consent',
         token,
-        { decision, noticeVersion },
+        body,
         keyed(key),
       );
+    const regrant = { decision: 'granted', noticeVersion: accountNotice };
+    const withdrawal = { decision: 'withdrawn' };
+
+    /** The attendance's latest grant: the one a recording names. */
+    async function latestGrant(participantId: string) {
+      const [grant] = await db()
+        .select()
+        .from(consentRecords)
+        .where(eq(consentRecords.participantId, participantId))
+        .orderBy(desc(consentRecords.eventNumber))
+        .limit(1);
+      expect(grant?.decision).toBe('granted');
+      return grant!;
+    }
 
     function recordingInput(
       consentId: string,
@@ -346,16 +373,18 @@ describe.skipIf(!audioVolumeSupported)(
         keyed(key),
       );
 
-    async function setReady() {
+    /** A live meeting attended with a grant two minutes old, not recording yet. */
+    async function prepare(grantedAt = new Date(Date.now() - 120_000)) {
       const owner = await account();
       const meeting = await liveMeeting(owner.token);
+      // Move capture timing away from the wall clock so immediate uploads
+      // remain deterministic. The attendance's only grant is seeded directly,
+      // two minutes back, in this disposable database. The account withdraws
+      // first so joining copies no grant of its own, and agrees again after,
+      // which copies none either: the attendance already has a current one.
+      expect((await changeConsent(owner.token, withdrawal)).status).toBe(201);
       const participantId = await attend(meeting.id, owner.token);
-      const grant = await decide(participantId, owner.token, 'granted');
-      expect(grant.status).toBe(201);
-
-      // Move capture timing away from the wall clock so immediate uploads remain deterministic.
-      // Seed the earlier grant directly in this disposable database without mutating history.
-      const startedAt = new Date(Date.now() - 120_000);
+      const startedAt = grantedAt;
       await db()
         .update(meetings)
         .set({ startedAt })
@@ -364,17 +393,30 @@ describe.skipIf(!audioVolumeSupported)(
         .insert(consentRecords)
         .values({
           participantId,
-          eventNumber: 2,
+          eventNumber: 1,
           decision: 'granted',
-          noticeVersion,
+          noticeVersion: accountNotice,
+          source: 'account',
           recordedAt: startedAt,
         })
         .returning();
       await db()
         .update(participants)
-        .set({ consentEventNumber: 2 })
+        .set({ consentState: 'granted', consentEventNumber: 1 })
         .where(eq(participants.id, participantId));
+      expect((await changeConsent(owner.token, regrant)).status).toBe(201);
+      expect(
+        await db()
+          .select({ id: consentRecords.id })
+          .from(consentRecords)
+          .where(eq(consentRecords.participantId, participantId)),
+      ).toEqual([{ id: backdated!.id }]);
       const input = recordingInput(backdated!.id, startedAt.toISOString());
+      return { owner, meeting, participantId, input };
+    }
+
+    async function setReady(grantedAt?: Date) {
+      const { owner, meeting, participantId, input } = await prepare(grantedAt);
       const key = randomUUID();
       const opened = await openSession(participantId, owner.token, input, key);
       expect(opened.status).toBe(201);
@@ -484,18 +526,15 @@ describe.skipIf(!audioVolumeSupported)(
         keyed(),
       );
       expect(added.status).toBe(201);
+      // Joining with the account's consent grants the attendance (ADR 037).
       const theirParticipant = await attend(meeting.id, member.token);
-      const theirGrant = await decide(
-        theirParticipant,
-        member.token,
-        'granted',
-      );
-      expect(theirGrant.status).toBe(201);
+      const theirGrant = await latestGrant(theirParticipant);
+      expect(theirGrant.source).toBe('account');
       // The database validates capture timing on its own clock. The runner and
       // a Docker-hosted PostgreSQL can disagree even during an immediate replay.
       const theirInput = recordingInput(
-        theirGrant.body.id,
-        theirGrant.body.recordedAt,
+        theirGrant.id,
+        theirGrant.recordedAt.toISOString(),
       );
       const other = await openSession(
         theirParticipant,
@@ -568,13 +607,17 @@ describe.skipIf(!audioVolumeSupported)(
       }
     });
 
-    it('keeps an open session usable after the same notice is accepted again', async () => {
+    it('keeps an open session usable after consent is given again while it stands', async () => {
       const { owner, participantId, input, key, session } = await setReady();
       expect((await upload(session.id, 0, owner.token)).status).toBe(201);
 
-      const again = await decide(participantId, owner.token, 'granted');
-      expect(again.status).toBe(201);
-      expect.soft(again.body.id).toBe(input.consentId);
+      // A second device or a double click changes nothing: no new window.
+      const again = await changeConsent(owner.token, regrant);
+      expect(again).toMatchObject({
+        status: 200,
+        body: { state: 'consented' },
+      });
+      expect((await latestGrant(participantId)).id).toBe(input.consentId);
 
       expect(
         await openSession(participantId, owner.token, input, key),
@@ -747,14 +790,17 @@ describe.skipIf(!audioVolumeSupported)(
       expect((await upload(session.id, 0, outsider.token)).status).toBe(404);
       const otherMeeting = await liveMeeting(outsider.token);
       const otherParticipant = await attend(otherMeeting.id, outsider.token);
+      // A session names a grant of its own attendance.
       expect(
         (await openSession(otherParticipant, outsider.token, input)).status,
       ).toBe(403);
-      await decide(otherParticipant, outsider.token, 'declined');
+      expect((await changeConsent(outsider.token, withdrawal)).status).toBe(
+        201,
+      );
       expect(
         (await openSession(otherParticipant, outsider.token, input)).status,
       ).toBe(403);
-      await decide(participantId, owner.token, 'declined');
+      expect((await changeConsent(owner.token, withdrawal)).status).toBe(201);
       // ADR 037 replaced "every upload after a no is refused": audio captured
       // before the decision is kept (C4), and audio captured after it is refused.
       expect((await upload(session.id, 0, owner.token)).status).toBe(201);
@@ -762,48 +808,56 @@ describe.skipIf(!audioVolumeSupported)(
       expect(
         (await upload(session.id, 1, owner.token, flac, afterWindow)).status,
       ).toBe(403);
-      // A new session needs consent that stands now.
+      // The participant keeps one open session.
       expect(
-        (await openSession(participantId, owner.token, input)).status,
-      ).toBe(403);
-      const grantAgain = await decide(participantId, owner.token, 'granted');
-      expect(grantAgain.status).toBe(201);
-      // The session stays in its own window, which the decision closed.
-      expect(
-        (await upload(session.id, 1, owner.token, flac, afterWindow)).status,
-      ).toBe(403);
+        await openSession(participantId, owner.token, input),
+      ).toMatchObject({
+        status: 409,
+        body: { code: 'recording_already_open' },
+      });
       expect(
         (await request('GET', `/meetings/${meeting.id}`, outsider.token))
           .status,
       ).toBe(404);
     });
 
-    it('serializes withdrawal with uploads, quarantines committed audio, and blocks all retries after restart', async () => {
+    it('serializes a withdrawal with uploads and keeps the audio captured before it across a restart (ADR 037)', async () => {
       const { owner, participantId, session, input, key } = await setReady();
       const first = await upload(session.id, 0, owner.token);
       expect(first.status).toBe(201);
-      const [withdrawal, competing] = await Promise.all([
-        decide(participantId, owner.token, 'withdrawn'),
-        upload(session.id, 1, owner.token),
+      const [withdrawn, competing] = await Promise.all([
+        changeConsent(owner.token, withdrawal),
+        upload(session.id, 1, owner.token, alternateFlac, {
+          'x-chunk-start-ms': '100',
+        }),
       ]);
-      expect(withdrawal.status).toBe(201);
-      expect([201, 403]).toContain(competing.status);
+      expect(withdrawn.status).toBe(201);
+      // Captured two minutes before the withdrawal, whichever commits first.
+      expect(competing.status).toBe(201);
       expect(await db().select().from(recordingSessions)).toMatchObject([
-        { status: 'quarantined' },
+        { status: 'open' },
       ]);
-      expect(await db().select().from(audioChunks)).toHaveLength(
-        competing.status === 201 ? 2 : 1,
-      );
+      expect(await db().select().from(audioChunks)).toHaveLength(2);
       const retained = await readdir(await namespace());
-      expect(retained).toHaveLength(competing.status === 201 ? 2 : 1);
+      expect(retained).toHaveLength(2);
       await app.close();
       await start();
       expect(await readdir(await namespace())).toEqual(retained);
-      expect((await upload(session.id, 0, owner.token)).status).toBe(403);
-      expect((await upload(session.id, 2, owner.token)).status).toBe(403);
+      expect(await upload(session.id, 0, owner.token)).toMatchObject({
+        status: 200,
+        body: first.body,
+      });
+      // Captured after it: refused.
       expect(
-        (await openSession(participantId, owner.token, input, key)).status,
+        (
+          await upload(session.id, 2, owner.token, flac, {
+            'x-chunk-start-ms': '130000',
+          })
+        ).status,
       ).toBe(403);
+      expect(
+        await openSession(participantId, owner.token, input, key),
+      ).toMatchObject({ status: 201, body: session });
       expect(
         (
           await request(
@@ -815,14 +869,6 @@ describe.skipIf(!audioVolumeSupported)(
       ).toBe(404);
     });
 
-    const changeConsent = (token: string, body: unknown) =>
-      request<{ state: string }>(
-        'POST',
-        '/users/me/recording-consent',
-        token,
-        body,
-        keyed(),
-      );
     const seal = (
       sessionId: string,
       token: string,
@@ -895,10 +941,10 @@ describe.skipIf(!audioVolumeSupported)(
       expect(after.status).toBe(403);
       expect(after.body).toMatchObject({ code: 'recording_consent_required' });
       expect(await db().select().from(audioChunks)).toHaveLength(3);
-      // A new session needs consent that stands now.
+      // The participant keeps the one session it opened.
       expect(
         (await openSession(participantId, owner.token, input)).status,
-      ).toBe(403);
+      ).toBe(409);
 
       // The desktop seals what it kept, after the withdrawal.
       const sealed = await seal(session.id, owner.token, 3);
@@ -915,6 +961,94 @@ describe.skipIf(!audioVolumeSupported)(
       });
     });
 
+    it('takes audio of a later consent window into the same session and refuses the gap between (ADR 037, FEAT-03)', async () => {
+      const { owner, meeting, participantId, session } = await setReady();
+      const started = Date.parse(session.startedAt);
+      expect((await upload(session.id, 0, owner.token)).status).toBe(201);
+      // Withdrawn one second in, decided offline, then given again in Settings.
+      expect(
+        (
+          await changeConsent(owner.token, {
+            ...withdrawal,
+            decidedAt: new Date(started + 1_000).toISOString(),
+          })
+        ).status,
+      ).toBe(201);
+      expect((await changeConsent(owner.token, regrant)).status).toBe(201);
+      const grant = await latestGrant(participantId);
+      expect(grant).toMatchObject({ eventNumber: 3, source: 'account' });
+      const reopensAt = grant.recordedAt.getTime() - started;
+
+      // Captured in the gap, past the tolerance: refused, and nothing stored.
+      expect(
+        await upload(session.id, 1, owner.token, flac, {
+          'x-chunk-start-ms': '60000',
+        }),
+      ).toMatchObject({
+        status: 403,
+        body: { code: 'recording_consent_required' },
+      });
+      // Begun just before the new grant: it belongs to the closed window.
+      expect(
+        (
+          await upload(session.id, 1, owner.token, flac, {
+            'x-chunk-start-ms': String(reopensAt - 50),
+          })
+        ).status,
+      ).toBe(403);
+      // Captured after the new grant: the same session takes it.
+      await delay(300);
+      expect(
+        (
+          await upload(session.id, 1, owner.token, alternateFlac, {
+            'x-chunk-start-ms': String(reopensAt + 50),
+          })
+        ).status,
+      ).toBe(201);
+      expect(await db().select().from(recordingSessions)).toHaveLength(1);
+      expect(await db().select().from(audioChunks)).toHaveLength(2);
+
+      // One complete track. The gap is a pause in consent, not missing audio.
+      expect((await seal(session.id, owner.token, 2)).status).toBe(200);
+      expect(await endedCoverage(meeting.id, owner.token)).toMatchObject({
+        uploadReady: true,
+        expectedParticipants: [
+          {
+            participantId,
+            uploadStatus: 'complete',
+            sessions: [{ sessionId: session.id }],
+          },
+        ],
+      });
+    });
+
+    it('opens a session after a withdrawal for audio captured before it, as an offline desktop does (ADR 037)', async () => {
+      const { owner, participantId, input } = await prepare();
+      const started = Date.parse(input.startedAt);
+      expect(
+        (
+          await changeConsent(owner.token, {
+            ...withdrawal,
+            decidedAt: new Date(started + 1_000).toISOString(),
+          })
+        ).status,
+      ).toBe(201);
+      // Begun after the window closed: refused.
+      expect(
+        await openSession(participantId, owner.token, {
+          ...input,
+          startedAt: new Date(started + 5_000).toISOString(),
+        }),
+      ).toMatchObject({
+        status: 403,
+        body: { code: 'recording_consent_required' },
+      });
+      // Begun inside it: opened, and its audio is taken.
+      const opened = await openSession(participantId, owner.token, input);
+      expect(opened.status).toBe(201);
+      expect((await upload(opened.body.id, 0, owner.token)).status).toBe(201);
+    });
+
     it('opens a linked session after a new grant in the same meeting and counts both (ADR 037)', async () => {
       const { owner, meeting, participantId, session } = await setReady();
       expect((await upload(session.id, 0, owner.token)).status).toBe(201);
@@ -927,10 +1061,7 @@ describe.skipIf(!audioVolumeSupported)(
       ).toBe(201);
       expect((await seal(session.id, owner.token, 1)).status).toBe(200);
 
-      const granted = await changeConsent(owner.token, {
-        decision: 'granted',
-        noticeVersion: currentAgreements.recordingVersion,
-      });
+      const granted = await changeConsent(owner.token, regrant);
       expect(granted.status).toBe(201);
       expect(granted.body.state).toBe('consented');
       const [grant] = await db()
@@ -982,34 +1113,13 @@ describe.skipIf(!audioVolumeSupported)(
     });
 
     it('checks the server cutoff and reported meeting and consent bounds', async () => {
-      const { owner, meeting, input, session } = await setReady();
+      // Granted, started and recording since two days ago.
+      const old = new Date(Date.now() - 48 * 60 * 60 * 1000);
+      const { owner, meeting, input, session } = await setReady(old);
       const tooFar = { 'x-chunk-start-ms': '9007199254740800' };
       expect(
         (await upload(session.id, 0, owner.token, flac, tooFar)).status,
       ).toBe(422);
-      const old = new Date(Date.now() - 48 * 60 * 60 * 1000);
-      const [grant] = await db()
-        .insert(consentRecords)
-        .values({
-          participantId: session.participantId,
-          eventNumber: 3,
-          decision: 'granted',
-          noticeVersion,
-          recordedAt: old,
-        })
-        .returning();
-      await db()
-        .update(participants)
-        .set({ consentEventNumber: 3 })
-        .where(eq(participants.id, session.participantId));
-      await db()
-        .update(meetings)
-        .set({ startedAt: old })
-        .where(eq(meetings.id, meeting.id));
-      await db()
-        .update(recordingSessions)
-        .set({ startedAt: old, consentId: grant!.id })
-        .where(eq(recordingSessions.id, session.id));
       const end = Date.now() - 24 * 60 * 60 * 1_000 + 2_000;
       await db()
         .update(meetings)
@@ -1032,12 +1142,7 @@ describe.skipIf(!audioVolumeSupported)(
         ).status,
       ).toBe(422);
       expect(
-        (
-          await openSession(session.participantId, owner.token, {
-            ...input,
-            consentId: grant!.id,
-          })
-        ).status,
+        (await openSession(session.participantId, owner.token, input)).status,
       ).toBe(409);
       await db()
         .update(meetings)
@@ -1270,8 +1375,8 @@ describe.skipIf(!audioVolumeSupported)(
       await start();
     });
 
-    it('forces synchronous commit of withdrawal and quarantine with asynchronous database defaults', async () => {
-      const { owner, session, participantId } = await setReady();
+    it('forces synchronous commit of a withdrawal with asynchronous database defaults', async () => {
+      const { owner, session } = await setReady();
       expect((await upload(session.id, 0, owner.token)).status).toBe(201);
       const url = new URL(config().database!.connectionString);
       url.searchParams.set('options', '-c synchronous_commit=off');
@@ -1287,35 +1392,32 @@ describe.skipIf(!audioVolumeSupported)(
       $$;
       CREATE TRIGGER observe_withdrawal AFTER INSERT ON consent_records
       FOR EACH ROW WHEN (NEW.decision = 'withdrawn') EXECUTE FUNCTION observe_withdrawal_commit();
-      CREATE TRIGGER observe_quarantine AFTER UPDATE ON recording_sessions
-      FOR EACH ROW WHEN (NEW.status = 'quarantined') EXECUTE FUNCTION observe_withdrawal_commit();
     `);
       const baseline = await db().execute<{ synchronous_commit: string }>(
         sql`SHOW synchronous_commit`,
       );
       expect(baseline.rows[0]?.synchronous_commit).toBe('off');
       const key = randomUUID();
-      const first = await decide(participantId, owner.token, 'withdrawn', key);
+      const first = await changeConsent(owner.token, withdrawal, key);
       expect(first.status).toBe(201);
-      expect(
-        await decide(participantId, owner.token, 'withdrawn', key),
-      ).toMatchObject({ status: 201, body: first.body });
+      expect(await changeConsent(owner.token, withdrawal, key)).toMatchObject({
+        status: 201,
+        body: first.body,
+      });
       expect(
         (
           await db().execute(
             sql`SELECT * FROM withdrawal_commit_observations ORDER BY source`,
           )
         ).rows,
-      ).toEqual([
-        { source: 'consent_records', setting: 'on' },
-        { source: 'recording_sessions', setting: 'on' },
-      ]);
+      ).toEqual([{ source: 'consent_records', setting: 'on' }]);
       await app.close();
       await start({ DATABASE_URL: url.href });
+      // A withdrawal quarantines nothing: the audio before it is kept (C4).
       expect(await db().select().from(recordingSessions)).toMatchObject([
-        { status: 'quarantined' },
+        { status: 'open' },
       ]);
-      expect((await upload(session.id, 0, owner.token)).status).toBe(403);
+      expect((await upload(session.id, 0, owner.token)).status).toBe(200);
     });
 
     it('runs a controlled decoder wrapper without parent credentials or configuration', async () => {
@@ -1470,7 +1572,7 @@ describe.skipIf(!audioVolumeSupported)(
       await migrateLegacy(4);
       const owner = await account();
       const meeting = await liveMeeting(owner.token);
-      const participantId = await attend(meeting.id, owner.token);
+      const participantId = await seedAttendance(meeting, owner.userId);
       // The grant is written directly: the consent route checks the policy
       // tables, which this older schema does not have yet.
       const recordedAt = new Date();
@@ -1511,7 +1613,7 @@ describe.skipIf(!audioVolumeSupported)(
       await migrateLegacy(5);
       const owner = await account();
       const meeting = await liveMeeting(owner.token);
-      const participantId = await attend(meeting.id, owner.token);
+      const participantId = await seedAttendance(meeting, owner.userId);
       const startedAt = new Date(Date.now() - 60_000);
       await db()
         .update(meetings)

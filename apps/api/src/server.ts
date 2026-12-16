@@ -12,6 +12,7 @@ import { registerServerTime } from './modules/clock/http.js';
 import { registerRecordingConsent } from './modules/consent/http.js';
 import { loadSigningKey } from './modules/auth/signing-key.js';
 import { registerEvents, type EventOptions } from './modules/events/http.js';
+import { noEvents, type EventPublisher } from './modules/events/publisher.js';
 import { registerMeetings } from './modules/meetings/http.js';
 import type { Clock } from './modules/meetings/presence.js';
 import { registerProcessing } from './modules/processing/http.js';
@@ -87,9 +88,12 @@ export function buildServer(
   }
   registerHealthRoute(app, version);
   const signingKey = database ? loadSigningKey(config.signingKey) : undefined;
-  registerAuthentication(app, database, signingKey);
+  // The sign-in prompt publishes once the realtime module below exists.
+  const realtime: { publisher: EventPublisher } = { publisher: noEvents };
+  registerAuthentication(app, database, signingKey, () => realtime.publisher);
   registerServerTime(app, database);
   const { publisher: events } = registerEvents(app, database, options.events);
+  realtime.publisher = events;
   registerRecordingConsent(app, database, events);
   registerProjects(app, database, events);
   registerMeetings(app, database, signingKey, options.clock, events);

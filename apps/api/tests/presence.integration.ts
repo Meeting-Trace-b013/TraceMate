@@ -142,6 +142,16 @@ describe('recorder presence HTTP API (FR-019)', { timeout: 60_000 }, () => {
   }
 
   /** A live meeting with an owner, a leader, two members and a reviewer. */
+  /** A withdrawal in Settings → Privacy & Recording (ADR 037). */
+  const withdraw = (user: { token: string }) =>
+    request(
+      'POST',
+      '/api/v1/users/me/recording-consent',
+      user.token,
+      { decision: 'withdrawn' },
+      { key: randomUUID() },
+    );
+
   async function liveMeeting() {
     const [owner, leader, a, b, reviewer, outsider] = await Promise.all(
       ['owner', 'leader', 'member-a', 'member-b', 'reviewer', 'outsider'].map(
@@ -187,12 +197,16 @@ describe('recorder presence HTTP API (FR-019)', { timeout: 60_000 }, () => {
     const transition = (token: string, status: string) =>
       request<Meeting>('PATCH', path, token, { status });
     expect((await transition(leader.token, 'in_progress')).status).toBe(200);
-    const notice = await request<{ version: string }>(
-      'GET',
-      `${path}/consent-notice`,
-      a.token,
-    );
-    async function join(user: { token: string }, decision?: string) {
+    /**
+     * Joins in the given consent state. Joining with the account's consent
+     * grants the attendance (ADR 037). Pending is a join after a withdrawal in
+     * Settings, and withdrawn is a withdrawal after the join.
+     */
+    async function join(
+      user: { token: string },
+      state: 'granted' | 'pending' | 'withdrawn' = 'pending',
+    ) {
+      if (state === 'pending') expect((await withdraw(user)).status).toBe(201);
       const joined = await request<MeetingParticipant>(
         'PUT',
         `${path}/participants/me`,
@@ -200,18 +214,11 @@ describe('recorder presence HTTP API (FR-019)', { timeout: 60_000 }, () => {
         { conferenceApp: 'zoom' },
       );
       expect(joined.status).toBe(201);
-      if (decision)
-        expect(
-          (
-            await request(
-              'POST',
-              `/api/v1/participants/${joined.body.id}/consents`,
-              user.token,
-              { decision, noticeVersion: notice.body.version },
-              { key: randomUUID() },
-            )
-          ).status,
-        ).toBe(201);
+      expect(joined.body.consentState).toBe(
+        state === 'pending' ? 'pending' : 'granted',
+      );
+      if (state === 'withdrawn')
+        expect((await withdraw(user)).status).toBe(201);
       return joined.body;
     }
     return {
@@ -224,7 +231,6 @@ describe('recorder presence HTTP API (FR-019)', { timeout: 60_000 }, () => {
       path,
       transition,
       join,
-      notice: notice.body.version,
     };
   }
 
@@ -555,13 +561,13 @@ describe('recorder presence HTTP API (FR-019)', { timeout: 60_000 }, () => {
       body: { code: 'participant_not_found' },
     });
 
-    // Pending, declined and withdrawn consent each stop the report.
+    // Pending and withdrawn consent each stop the report.
     await meeting.join(meeting.a);
     expect(await report(meeting.path, meeting.a.token)).toMatchObject({
       status: 403,
       body: { code: 'recording_consent_required' },
     });
-    await meeting.join(meeting.b, 'declined');
+    await meeting.join(meeting.b, 'withdrawn');
     expect(await report(meeting.path, meeting.b.token)).toMatchObject({
       status: 403,
       body: { code: 'recording_consent_required' },
@@ -592,19 +598,10 @@ describe('recorder presence HTTP API (FR-019)', { timeout: 60_000 }, () => {
 
   it('stops a withdrawn participant and a meeting that has not started', async () => {
     const meeting = await liveMeeting();
-    const a = await meeting.join(meeting.a, 'granted');
+    await meeting.join(meeting.a, 'granted');
     expect((await report(meeting.path, meeting.a.token)).status).toBe(200);
-    expect(
-      (
-        await request(
-          'POST',
-          `/api/v1/participants/${a.id}/consents`,
-          meeting.a.token,
-          { decision: 'withdrawn', noticeVersion: meeting.notice },
-          { key: randomUUID() },
-        )
-      ).status,
-    ).toBe(201);
+    // Withdrawn in Settings, for every meeting (ADR 037).
+    expect((await withdraw(meeting.a)).status).toBe(201);
     expect(await report(meeting.path, meeting.a.token)).toMatchObject({
       status: 403,
       body: { code: 'recording_consent_required' },

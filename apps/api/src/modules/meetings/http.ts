@@ -23,7 +23,6 @@ import type { Capability } from '../projects/capabilities.js';
 import { requireKey, sendIdempotent, sendOutcome } from '../projects/http.js';
 import { createMeetingCursors } from '../projects/inputs.js';
 import {
-  readConsentWrite,
   readMeetingCreate,
   readMeetingTransition,
   readParticipantJoin,
@@ -32,7 +31,6 @@ import {
 import { reportPresence, systemClock, type Clock } from './presence.js';
 import {
   createMeeting,
-  getConsentNotice,
   getMeeting,
   getOwnAttendance,
   joinMeeting,
@@ -40,7 +38,6 @@ import {
   listParticipants,
   meetingMissing,
   participantMissing,
-  recordConsent,
   transitionMeeting,
 } from './store.js';
 
@@ -359,33 +356,6 @@ export function registerMeetings(
         }
       }
       return sendOutcome(reply, outcome);
-    }),
-  );
-
-  app.get(
-    '/api/v1/meetings/:meetingId/consent-notice',
-    options(authorizeResource('meeting', 'meetings.join')),
-    scoped(async (db, _access, _request, reply) => {
-      const notice = await getConsentNotice(db);
-      if (!notice) return unavailable(reply);
-      return reply.send(notice);
-    }),
-  );
-
-  app.post(
-    '/api/v1/participants/:participantId/consents',
-    options(authorizeResource('participant', 'meetings.join'), true),
-    scoped(async (db, { projectId, userId }, request, reply) => {
-      const key = requireKey(request, reply);
-      if (!key) return reply;
-      const input = readConsentWrite(request.body);
-      if (!input) return badInput(reply);
-      const id = (
-        request.params as { participantId: string }
-      ).participantId.toLowerCase();
-      const result = await recordConsent(db, id, projectId, userId, input, key);
-      if (result.kind === 'success') events.participant(id, 'attendance');
-      return sendIdempotent(reply, result);
     }),
   );
 }

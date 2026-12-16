@@ -1,12 +1,12 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import type {
   AuthSession,
-  ConsentRecord,
   Meeting,
-  MeetingParticipant,
   MeetingRecordingCoverage,
+  OwnParticipant,
   ProcessingBlocked,
   ProcessingJob,
+  RecordingConsentStatus,
   RecordingFinalize,
   RecordingStatus,
 } from '@tracemate/contracts';
@@ -29,19 +29,20 @@ import {
   consentRecords,
   jobInputs,
   jobInputSessions,
+  meetings,
   participants,
   processingJobs,
   recordingSessions,
 } from '../src/db/schema.js';
 import { buildServer } from '../src/server.js';
 import { currentAgreements } from './agreements.js';
+import { legacyDecision, pendingAttendance } from './legacy-consent.js';
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseUrl)
   throw new Error('TEST_DATABASE_URL must point to disposable PostgreSQL.');
 const admin = new Client({ connectionString: databaseUrl });
 const secret = randomBytes(32).toString('base64url');
-const noticeVersion = 'recording-v1';
 
 /** Runs against disposable PostgreSQL. Chunk receipts are seeded directly, so
  * no audio volume or FFmpeg is needed: Finalize reads rows and never a file. */
@@ -197,43 +198,61 @@ describe(
         status: 'ended',
       });
 
+    /**
+     * Joins a live meeting. Joining with the account's consent grants the
+     * attendance (ADR 037), so `granted` and `withdrawn` (withdrawn later by
+     * the test) join over HTTP. `pending` and `declined` are attendance a join
+     * no longer makes: one from before the account answered, and a "no" given
+     * in the meeting before FEAT-03. They are written directly.
+     */
     async function join(
       meetingId: string,
       person: Person,
       decision: 'granted' | 'declined' | 'withdrawn' | 'pending' = 'granted',
     ) {
-      const attendance = await request<MeetingParticipant>(
+      if (decision === 'pending' || decision === 'declined') {
+        const participantId = await pendingAttendance(
+          db(),
+          meetingId,
+          person.id,
+        );
+        if (decision === 'declined')
+          await legacyDecision(db(), participantId, 'declined');
+        return { participantId, consentId: undefined };
+      }
+      const attendance = await request<OwnParticipant>(
         'PUT',
         `/api/v1/meetings/${meetingId}/participants/me`,
         person.token,
         { conferenceApp: 'teams' },
       );
       expect(attendance.status).toBe(201);
-      let consentId: string | undefined;
-      if (decision !== 'pending') {
-        const granted = await request<ConsentRecord>(
-          'POST',
-          `/api/v1/participants/${attendance.body.id}/consents`,
-          person.token,
-          {
-            decision: decision === 'withdrawn' ? 'granted' : decision,
-            noticeVersion,
-          },
-          randomUUID(),
-        );
-        expect(granted.status).toBe(201);
-        consentId = granted.body.id;
-      }
-      return { participantId: attendance.body.id, consentId };
+      expect(attendance.body.consentState).toBe('granted');
+      return {
+        participantId: attendance.body.id,
+        consentId: attendance.body.consentId ?? undefined,
+      };
     }
 
-    const withdraw = (participantId: string, token: string) =>
-      request<ConsentRecord>(
+    /** A withdrawal made in the meeting before FEAT-03: it quarantined. */
+    const legacyWithdraw = (participantId: string) =>
+      legacyDecision(db(), participantId, 'withdrawn');
+
+    /** Settings → Privacy & Recording, for the whole account (ADR 037). */
+    const changeConsent = (
+      person: Person,
+      decision: 'granted' | 'withdrawn',
+      key: string = randomUUID(),
+      decidedAt?: string,
+    ) =>
+      request<RecordingConsentStatus & { code?: string }>(
         'POST',
-        `/api/v1/participants/${participantId}/consents`,
-        token,
-        { decision: 'withdrawn', noticeVersion },
-        randomUUID(),
+        '/api/v1/users/me/recording-consent',
+        person.token,
+        decision === 'granted'
+          ? { decision, noticeVersion: currentAgreements.recordingVersion }
+          : { decision, ...(decidedAt && { decidedAt }) },
+        key,
       );
 
     /** Seeds an open session with receipts 0..chunks-1, as the upload route would. */
@@ -489,9 +508,7 @@ describe(
         );
         const declined = await join(t.meetingId, t.reviewer, 'declined');
 
-        expect(
-          (await withdraw(sealedOne.participantId, t.owner.token)).status,
-        ).toBe(201);
+        await legacyWithdraw(sealedOne.participantId);
         const rows = await db().select().from(recordingSessions);
         const status = (id: string) => rows.find((row) => row.id === id)!;
         // The fix: a sealed session is quarantined and keeps its sealed count.
@@ -502,11 +519,13 @@ describe(
         // Nothing else changed: other sessions keep their state.
         expect(status(sealedTwo.sessionId).status).toBe('finalized');
         expect(status(openSession).status).toBe('open');
-        expect(declined.consentId).toBeDefined();
+        const [declinedRow] = await db()
+          .select()
+          .from(participants)
+          .where(eq(participants.id, declined.participantId));
+        expect(declinedRow?.consentState).toBe('declined');
         // An open session is still quarantined by its own participant's withdrawal.
-        expect(
-          (await withdraw(open.participantId, t.member.token)).status,
-        ).toBe(201);
+        await legacyWithdraw(open.participantId);
         expect(
           (await db().select().from(recordingSessions)).find(
             (row) => row.id === openSession,
@@ -626,7 +645,7 @@ describe(
         const leaver = await recorded(t.meetingId, t.leader, 2);
         const declined = await join(t.meetingId, t.reviewer, 'declined');
         const pending = await join(t.meetingId, t.member, 'pending');
-        await withdraw(leaver.participantId, t.leader.token);
+        await legacyWithdraw(leaver.participantId);
         const result = await coverage(t.meetingId, t.owner.token);
         const ids = result.body.expectedParticipants.map(
           ({ participantId }) => participantId,
@@ -837,7 +856,7 @@ describe(
         const stays = await recorded(t.meetingId, t.owner, 2);
         const leaves = await recorded(t.meetingId, t.leader, 4);
         const declined = await join(t.meetingId, t.member, 'declined');
-        await withdraw(leaves.participantId, t.leader.token);
+        await legacyWithdraw(leaves.participantId);
         await endMeeting(t.meetingId, t.owner.token);
 
         const created = await finalize(t.meetingId, t.owner.token);
@@ -865,7 +884,7 @@ describe(
         const t = await team();
         await recorded(t.meetingId, t.owner, 2, { seal: false });
         const leaves = await recorded(t.meetingId, t.leader, 4);
-        await withdraw(leaves.participantId, t.leader.token);
+        await legacyWithdraw(leaves.participantId);
         await endMeeting(t.meetingId, t.owner.token);
         const blocked = await finalize(t.meetingId, t.owner.token);
         expect(blocked.status).toBe(409);
@@ -877,7 +896,7 @@ describe(
       it('keeps the job frozen when a withdrawal arrives after the freeze', async () => {
         const t = await ready(3, 2);
         const created = await finalize(t.meetingId, t.owner.token);
-        await withdraw(t.b.participantId, t.leader.token);
+        await legacyWithdraw(t.b.participantId);
         // The frozen snapshot is unchanged and the job keeps running (D5).
         expect(
           await db()
@@ -904,7 +923,7 @@ describe(
           const t = await ready(2, 2);
           const [result] = await Promise.all([
             finalize(t.meetingId, t.owner.token),
-            withdraw(t.b.participantId, t.leader.token),
+            legacyWithdraw(t.b.participantId),
           ]);
           // Whichever commits first, the owner's own track keeps Finalize valid.
           expect(result.status).toBe(202);
@@ -922,6 +941,42 @@ describe(
           // Withdrawal after the freeze keeps the frozen rows; before it, none.
           expect(inputs).toHaveLength(withdrawn ? 4 : 2);
           expect(sessions).toContain(t.a.sessionId);
+        }
+      });
+
+      it('keeps the audio of a Settings withdrawal that races with Finalize, without a deadlock (ADR 037)', async () => {
+        for (let round = 0; round < 3; round++) {
+          const t = await ready(2, 2);
+          // Decided offline before the end, so it closes the ended meeting's
+          // grant and takes the same rows as Finalize.
+          const [meeting] = await db()
+            .select({ endedAt: meetings.endedAt })
+            .from(meetings)
+            .where(eq(meetings.id, t.meetingId));
+          const decidedAt = new Date(
+            meeting!.endedAt!.getTime() - 1,
+          ).toISOString();
+          const [result, withdrawn] = await Promise.all([
+            finalize(t.meetingId, t.owner.token),
+            changeConsent(t.leader, 'withdrawn', randomUUID(), decidedAt),
+          ]);
+          expect(result.status).toBe(202);
+          expect(withdrawn.status).toBe(201);
+          const [row] = await db()
+            .select({ state: participants.consentState })
+            .from(participants)
+            .where(eq(participants.id, t.b.participantId));
+          expect(row?.state).toBe('withdrawn');
+          // Whichever commits first, nothing is quarantined: both tracks are in.
+          const sessions = (
+            await db()
+              .select()
+              .from(jobInputSessions)
+              .where(eq(jobInputSessions.jobId, result.body.id))
+          ).map((row) => row.sessionId);
+          expect(sessions.sort()).toEqual(
+            [t.a.sessionId, t.b.sessionId].sort(),
+          );
         }
       });
 
@@ -1192,17 +1247,9 @@ describe(
         const t = await team();
         const kept = await recorded(t.meetingId, t.owner, 3);
         const person = await recorded(t.meetingId, t.leader, 2);
-        // A decline followed by a new agreement makes a new grant.
-        for (const decision of ['declined', 'granted']) {
-          const changed = await request<ConsentRecord>(
-            'POST',
-            `/api/v1/participants/${person.participantId}/consents`,
-            t.leader.token,
-            { decision, noticeVersion },
-            randomUUID(),
-          );
-          expect(changed.status).toBe(201);
-        }
+        // A withdrawal in Settings and a new agreement make a new grant.
+        for (const decision of ['withdrawn', 'granted'] as const)
+          expect((await changeConsent(t.leader, decision)).status).toBe(201);
         await endMeeting(t.meetingId, t.owner.token);
 
         const created = await finalize(t.meetingId, t.owner.token);
@@ -1288,7 +1335,7 @@ describe(
         const withdrawn = await recorded(t.meetingId, t.leader, 2, {
           seal: false,
         });
-        await withdraw(withdrawn.participantId, t.leader.token);
+        await legacyWithdraw(withdrawn.participantId);
         const declined = await join(t.meetingId, t.member, 'declined');
         const pending = await join(t.meetingId, t.reviewer, 'pending');
         await endMeeting(t.meetingId, t.owner.token);
@@ -1631,12 +1678,12 @@ describe(
           participantRow,
           [leaving.participantId],
           async (blocked, release) => {
-            const withdrawing = withdraw(leaving.participantId, t.leader.token);
+            const withdrawing = legacyWithdraw(leaving.participantId);
             await blocked(1);
             const finalizing = omit(t, [leaving.participantId]);
             await blocked(2);
             await release();
-            expect((await withdrawing).status).toBe(201);
+            await withdrawing;
             expect((await finalizing).body).toEqual(invalidOmission);
           },
         );
@@ -1662,13 +1709,13 @@ describe(
           async (blocked, release) => {
             const finalizing = omit(t, [leaving.participantId]);
             await blocked(1);
-            const withdrawing = withdraw(leaving.participantId, t.leader.token);
+            const withdrawing = legacyWithdraw(leaving.participantId);
             await blocked(2);
             await release();
             const created = await finalizing;
             expect(created.status).toBe(202);
             jobId = created.body.id;
-            expect((await withdrawing).status).toBe(201);
+            await withdrawing;
           },
         );
         expect((await frozen(jobId)).sessions).toEqual([kept.sessionId]);
@@ -1687,7 +1734,7 @@ describe(
         await recorded(t.meetingId, t.owner, 2);
         const leaves = await recorded(t.meetingId, t.leader, 2);
         const absent = await join(t.meetingId, t.member);
-        await withdraw(leaves.participantId, t.leader.token);
+        await legacyWithdraw(leaves.participantId);
         await endMeeting(t.meetingId, t.owner.token);
         const created = await omit(t, [absent.participantId]);
         expect(created.body.omissions).toEqual([
@@ -2069,9 +2116,7 @@ describe(
 
       it('refuses audio whose consent was withdrawn', async () => {
         const t = await partialMeeting([0, 2], 3);
-        expect((await withdraw(t.b.participantId, t.leader.token)).status).toBe(
-          201,
-        );
+        await legacyWithdraw(t.b.participantId);
         const refused = await choose(t, [t.b.participantId]);
         expect(refused.status).toBe(409);
         expect(refused.body.code).toBe('invalid_omission');
@@ -2253,9 +2298,7 @@ describe(
         const created = await choose(t, [t.b.participantId]);
         await succeed(created.body.id);
         await addChunk(t.b.sessionId, 1);
-        expect((await withdraw(t.b.participantId, t.leader.token)).status).toBe(
-          201,
-        );
+        await legacyWithdraw(t.b.participantId);
         const blocked = await rerun(created.body.id, t.owner.token);
         expect(blocked.status).toBe(409);
         expect(blocked.body.code).toBe('rerun_blocked_by_withdrawal');
@@ -2408,28 +2451,10 @@ describe(
       });
     });
 
-    describe('accepting the notice again (Task 3.22)', () => {
-      const accept = (
-        participantId: string,
-        token: string,
-        key: string = randomUUID(),
-        version = noticeVersion,
-      ) =>
-        request<ConsentRecord & { code?: string }>(
-          'POST',
-          `/api/v1/participants/${participantId}/consents`,
-          token,
-          { decision: 'granted', noticeVersion: version },
-          key,
-        );
-      const decline = (participantId: string, token: string) =>
-        request<ConsentRecord>(
-          'POST',
-          `/api/v1/participants/${participantId}/consents`,
-          token,
-          { decision: 'declined', noticeVersion },
-          randomUUID(),
-        );
+    // Task 3.22 made a repeated agreement in the meeting keep its grant, so a
+    // recording bound to it still counted. Consent is given in Settings now
+    // (ADR 037, FEAT-03), and the same must hold for the account's answer.
+    describe('giving consent again (Task 3.22, ADR 037)', () => {
       const history = (participantId: string) =>
         db()
           .select()
@@ -2459,20 +2484,14 @@ describe(
         });
       }
 
-      it('returns the same grant when accepted twice, and a recording bound to the first one seals', async () => {
+      it('keeps the grant when consent is given twice, and a recording bound to it seals', async () => {
         const t = await team();
         const person = await join(t.meetingId, t.owner);
-        const [before] = await history(person.participantId);
-        const again = await accept(person.participantId, t.owner.token);
-        expect(again.status).toBe(201);
-        expect.soft(again.body).toEqual({
-          id: person.consentId,
-          participantId: person.participantId,
-          decision: 'granted',
-          noticeVersion,
-          recordedAt: before!.recordedAt.toISOString(),
-        });
-        expect.soft(await history(person.participantId)).toEqual([before]);
+        const before = await history(person.participantId);
+        expect(before).toHaveLength(1);
+        expect(before[0]?.id).toBe(person.consentId);
+        expect((await changeConsent(t.owner, 'granted')).status).toBe(200);
+        expect(await history(person.participantId)).toEqual(before);
         const sessionId = await seedSession(
           person.participantId,
           person.consentId!,
@@ -2487,36 +2506,29 @@ describe(
         ]);
       });
 
-      it('keeps a sealed recording complete when accepted again after the seal', async () => {
+      it('keeps a sealed recording complete when consent is given again after the seal and after the end', async () => {
         const t = await team();
         const person = await recorded(t.meetingId, t.owner, 3);
-        const again = await accept(person.participantId, t.owner.token);
-        expect(again.status).toBe(201);
-        expect.soft(again.body.id).toBe(person.consentId);
+        expect((await changeConsent(t.owner, 'granted')).status).toBe(200);
         // The sealed manifest still replays under the same grant.
-        expect
-          .soft(
-            (await seal(person.sessionId, t.owner.token, manifest(3))).status,
-          )
-          .toBe(200);
-        await endMeeting(t.meetingId, t.owner.token);
-        // A grant still needs a live meeting, repeated or not.
         expect(
-          (await accept(person.participantId, t.owner.token)).body.code,
-        ).toBe('meeting_not_live');
+          (await seal(person.sessionId, t.owner.token, manifest(3))).status,
+        ).toBe(200);
+        await endMeeting(t.meetingId, t.owner.token);
+        // An ended meeting is left alone.
+        expect((await changeConsent(t.owner, 'granted')).status).toBe(200);
+        expect(await history(person.participantId)).toHaveLength(1);
         await expectAllComplete(t.meetingId, t.owner.token, [
           person.participantId,
         ]);
       });
 
-      it('lets an open recording seal after it is accepted again', async () => {
+      it('lets an open recording seal after consent is given again', async () => {
         const t = await team();
         const person = await recorded(t.meetingId, t.owner, 2, {
           seal: false,
         });
-        expect((await accept(person.participantId, t.owner.token)).status).toBe(
-          201,
-        );
+        expect((await changeConsent(t.owner, 'granted')).status).toBe(200);
         expect(
           (await seal(person.sessionId, t.owner.token, manifest(2))).status,
         ).toBe(200);
@@ -2526,52 +2538,43 @@ describe(
         ]);
       });
 
-      it('gives two first accepts that race one grant', async () => {
-        const t = await team();
-        const person = await join(t.meetingId, t.owner, 'pending');
-        const answers = await Promise.all([
-          accept(person.participantId, t.owner.token),
-          accept(person.participantId, t.owner.token),
-        ]);
-        expect(answers.map((a) => a.status)).toEqual([201, 201]);
-        expect.soft(answers[0]!.body).toEqual(answers[1]!.body);
-        expect(await history(person.participantId)).toHaveLength(1);
-      });
-
-      it('stores the existing grant under the new Idempotency-Key and keeps the key rules', async () => {
+      it('gives two agreements that race one grant in the meeting', async () => {
         const t = await team();
         const person = await join(t.meetingId, t.owner);
-        const key = randomUUID();
-        const first = await accept(person.participantId, t.owner.token, key);
-        expect.soft(first.body.id).toBe(person.consentId);
+        expect((await changeConsent(t.owner, 'withdrawn')).status).toBe(201);
+        const answers = await Promise.all([
+          changeConsent(t.owner, 'granted'),
+          changeConsent(t.owner, 'granted'),
+        ]);
+        expect(answers.map((a) => a.status).sort()).toEqual([200, 201]);
         expect(
-          (await decline(person.participantId, t.owner.token)).status,
-        ).toBe(201);
+          (await history(person.participantId)).map((r) => r.decision),
+        ).toEqual(['granted', 'withdrawn', 'granted']);
+      });
+
+      it('replays an agreement under its Idempotency-Key without granting again, and keeps the key rules', async () => {
+        const t = await team();
+        const person = await join(t.meetingId, t.owner);
+        expect((await changeConsent(t.owner, 'withdrawn')).status).toBe(201);
+        const key = randomUUID();
+        const first = await changeConsent(t.owner, 'granted', key);
+        expect(first.status).toBe(201);
+        expect((await changeConsent(t.owner, 'withdrawn')).status).toBe(201);
         // A replay is a receipt. It does not grant again.
-        const replay = await accept(person.participantId, t.owner.token, key);
-        expect(replay).toMatchObject({ status: 201, body: first.body });
+        const replay = await changeConsent(t.owner, 'granted', key);
+        expect(replay).toEqual(first);
         const [row] = await db()
           .select()
           .from(participants)
           .where(eq(participants.id, person.participantId));
-        expect(row?.consentState).toBe('declined');
-        const conflicting = await accept(
-          person.participantId,
-          t.owner.token,
-          key,
-          'recording-v0',
-        );
-        expect(conflicting).toMatchObject({
+        expect(row?.consentState).toBe('withdrawn');
+        expect(await changeConsent(t.owner, 'withdrawn', key)).toMatchObject({
           status: 409,
           body: { code: 'idempotency_key_conflict' },
         });
       });
 
-      // Task 3.22 left the two cases below stranding the earlier recording.
-      // ADR 037 (FEAT-02) reverses that: audio recorded under a grant stays
-      // usable, so the earlier session still seals and counts complete.
-
-      it('makes a new grant for a newer notice, and the earlier recording still counts complete (ADR 037)', async () => {
+      it('keeps a recording made under a grant for an earlier notice complete (ADR 037)', async () => {
         const t = await team();
         const person = await join(t.meetingId, t.owner, 'pending');
         // The API serves one version, so an earlier agreement is seeded.
@@ -2595,12 +2598,10 @@ describe(
         expect((await seal(sessionId, t.owner.token, manifest(2))).status).toBe(
           200,
         );
-
-        const newer = await accept(person.participantId, t.owner.token);
-        expect(newer.status).toBe(201);
-        expect(newer.body.id).not.toBe(older!.id);
-        expect(newer.body.noticeVersion).toBe(noticeVersion);
-        expect(await history(person.participantId)).toHaveLength(2);
+        // The account agrees to the current notice: the attendance already
+        // holds a grant, so its recording stays bound to that one.
+        expect((await changeConsent(t.owner, 'granted')).status).toBe(200);
+        expect(await history(person.participantId)).toEqual([older]);
         expect((await seal(sessionId, t.owner.token, manifest(2))).status).toBe(
           200,
         );
@@ -2610,23 +2611,25 @@ describe(
         ]);
       });
 
-      it('keeps the recording of a participant who declined and then accepted again (ADR 037)', async () => {
+      it('keeps the recording of a participant who withdrew in Settings and then agreed again (ADR 037)', async () => {
         const t = await team();
         const kept = await recorded(t.meetingId, t.leader, 2);
         const person = await recorded(t.meetingId, t.owner, 2);
-        expect(
-          (await decline(person.participantId, t.owner.token)).status,
-        ).toBe(201);
-        // The decline keeps the audio already recorded under the grant.
+        expect((await changeConsent(t.owner, 'withdrawn')).status).toBe(201);
+        // The withdrawal keeps the audio already recorded under the grant.
         expect(await statuses(t.meetingId, t.owner.token)).toEqual({
           [kept.participantId]: 'complete',
           [person.participantId]: 'complete',
         });
 
-        const again = await accept(person.participantId, t.owner.token);
-        expect(again.status).toBe(201);
-        expect(again.body.id).not.toBe(person.consentId);
-        expect(await history(person.participantId)).toHaveLength(3);
+        expect((await changeConsent(t.owner, 'granted')).status).toBe(201);
+        const events = await history(person.participantId);
+        expect(events.map((event) => event.decision)).toEqual([
+          'granted',
+          'withdrawn',
+          'granted',
+        ]);
+        expect(events[2]?.id).not.toBe(person.consentId);
         await endMeeting(t.meetingId, t.owner.token);
         await expectAllComplete(t.meetingId, t.owner.token, [
           kept.participantId,
@@ -2634,28 +2637,44 @@ describe(
         ]);
       });
 
-      it('refuses to accept after a withdrawal and leaves the recording excluded', async () => {
+      it('keeps a quarantine from before FEAT-03 when the account agrees again', async () => {
         const t = await team();
         const kept = await recorded(t.meetingId, t.leader, 2);
         const person = await recorded(t.meetingId, t.owner, 2);
+        await legacyWithdraw(person.participantId);
+        // A withdrawal is not final any more (ADR 037): the live attendance
+        // gains a new grant. The quarantined session stays out.
+        expect((await changeConsent(t.owner, 'granted')).status).toBe(201);
         expect(
-          (await withdraw(person.participantId, t.owner.token)).status,
-        ).toBe(201);
-        const again = await accept(person.participantId, t.owner.token);
-        expect(again).toMatchObject({
-          status: 409,
-          body: { code: 'consent_withdrawn' },
-        });
-        expect(await history(person.participantId)).toHaveLength(2);
+          (await history(person.participantId)).map((r) => r.decision),
+        ).toEqual(['granted', 'withdrawn', 'granted']);
         const [session] = await db()
           .select()
           .from(recordingSessions)
           .where(eq(recordingSessions.id, person.sessionId));
         expect(session?.status).toBe('quarantined');
+        // The quarantined audio never counts: the new window needs its own.
+        expect(await statuses(t.meetingId, t.owner.token)).toEqual({
+          [kept.participantId]: 'complete',
+          [person.participantId]: 'missing',
+        });
+        const next = await seedSession(
+          person.participantId,
+          (await history(person.participantId))[2]!.id,
+          2,
+        );
+        expect((await seal(next, t.owner.token, manifest(2))).status).toBe(200);
         await endMeeting(t.meetingId, t.owner.token);
         await expectAllComplete(t.meetingId, t.owner.token, [
           kept.participantId,
+          person.participantId,
         ]);
+        // The job froze the new session and never the quarantined one.
+        const frozenSessions = (await db().select().from(jobInputSessions)).map(
+          (row) => row.sessionId,
+        );
+        expect(frozenSessions).toContain(next);
+        expect(frozenSessions).not.toContain(person.sessionId);
       });
     });
 

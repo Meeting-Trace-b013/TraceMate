@@ -3,6 +3,8 @@ import fastifyJwt from '@fastify/jwt';
 import type { AccountUser, APIError, AuthSession } from '@tracemate/contracts';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { ApiDatabase } from '../../db/connection.js';
+import { grantLiveMeetings } from '../consent/store.js';
+import { noEvents, type EventPublisher } from '../events/publisher.js';
 import {
   readAcceptAgreements,
   readRegistration,
@@ -119,6 +121,8 @@ export function registerAuthentication(
   app: FastifyInstance,
   database: ApiDatabase | null,
   signingKey: Buffer | undefined,
+  /** The realtime publisher, which exists only after this registers. */
+  events: () => EventPublisher = () => noEvents,
 ): void {
   if (signingKey) {
     void app.register(fastifyJwt, {
@@ -298,12 +302,22 @@ export function registerAuthentication(
       if (!database || !request.identity) return invalidSession(reply);
       const input = readAcceptAgreements(request.body);
       if (!input) return invalidInput(reply);
+      const userId = request.identity.user.id;
+      // A "yes" at the prompt reaches the live meetings the person already
+      // attends, as a grant in Settings does (ADR 037).
+      const granted: string[] = [];
       const result = await acceptAgreements(
         database,
-        request.identity.user.id,
+        userId,
         input,
+        async (transaction) => {
+          granted.push(...(await grantLiveMeetings(transaction, userId)));
+        },
       );
       if (result === 'policy_version_stale') return staleVersion(reply);
+      // The account's other devices read their consent again.
+      events().users([userId], 'consent');
+      for (const id of granted) events().participant(id, 'attendance');
       return reply.send(result);
     },
   );
