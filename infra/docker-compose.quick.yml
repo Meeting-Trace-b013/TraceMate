@@ -11,6 +11,32 @@ services:
     networks:
       default:
         aliases: [quick-api]
+  # Development worker (Task 3.11). It claims processing jobs through the API's private worker
+  # listener, so a finalized meeting is processed without a manual command. Dev only: it installs
+  # the two worker packages from the checkout at every start, which takes about a minute.
+  # Provider keys come from the ignored services/speech-worker/.env. Third-party engines also need
+  # TM_ALLOW_PROVIDERS=1 in that file (ADR 030, D7). It publishes no port.
+  worker:
+    image: python:3.12-slim
+    init: true
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    env_file:
+      - path: ../services/speech-worker/.env
+        required: false
+    environment:
+      WORKER_API_TOKEN: ${WORKER_API_TOKEN:-}
+      WORKER_API_URL: http://quick-api:3001
+      PIP_DISABLE_PIP_VERSION_CHECK: '1'
+      PIP_ROOT_USER_ACTION: ignore
+    volumes:
+      - ../services:/repo/services:ro
+    command:
+      - sh
+      - -c
+      - cp -r /repo/services /tmp/s && pip install -q /tmp/s/speech-worker /tmp/s/extraction-worker && exec tm-speech --env-file /none work --vad energy
   tunnel-quick:
     image: cloudflare/cloudflared:2026.5.0
     profiles: [quick]
