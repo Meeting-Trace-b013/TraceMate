@@ -1,6 +1,12 @@
 /* global console */
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  mkdtempSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  writeFileSync,
+} from 'node:fs';
 import { arch, platform, release, tmpdir, version as osVersion } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import process from 'node:process';
@@ -30,6 +36,37 @@ const npm = windows
       join(dirname(process.execPath), 'node_modules/npm/bin/npm-cli.js'),
     ]
   : ['npm'];
+
+/**
+ * The API's audio volume is POSIX only (ADR 018), so suites that need it skip
+ * on Windows (apps/api/tests/platform.ts). On a Windows machine the runner
+ * still runs them, in Linux, as CI does (FIX-09). A suite is found by its
+ * import of that flag, so a new one cannot be missed.
+ */
+function posixAudioSuites() {
+  const tests = join(repo, 'apps/api/tests');
+  return readdirSync(tests)
+    .filter((name) => name.endsWith('.integration.ts'))
+    .filter((name) =>
+      readFileSync(join(tests, name), 'utf8').includes("from './platform.js'"),
+    )
+    .sort()
+    .map((name) => `apps/api/tests/${name}`);
+}
+
+// Copies the checkout without host dependencies, installs FFmpeg and FLAC as
+// the CI job does and runs the named database suites. TEST_DATABASE_URL comes
+// from the environment, so the disposable password is never in the report.
+const linuxAudioSuiteScript = [
+  'set -eu',
+  'apt-get update -qq >/dev/null',
+  'apt-get install -y -qq --no-install-recommends ffmpeg flac >/dev/null',
+  'mkdir /work',
+  "tar -C /src --exclude=./node_modules --exclude='*/node_modules' --exclude=./.git -cf - . | tar -C /work -xf -",
+  'cd /work',
+  'npm ci --no-audit --no-fund --loglevel=error',
+  'npm run test:db -- "$@"',
+].join('\n');
 
 const report = {
   startedAt: new Date().toISOString(),
@@ -287,6 +324,40 @@ if (dockerOk && composeOk) {
         'PostgreSQL integration tests',
         'PostgreSQL, npm dependencies and FFmpeg are required.',
       );
+    }
+    if (windows) {
+      const suites = posixAudioSuites();
+      if (started && suites.length) {
+        run(
+          'PostgreSQL audio-volume integration tests (Linux container)',
+          [
+            'docker',
+            'run',
+            '--rm',
+            '--network',
+            stack.network,
+            '-e',
+            'TEST_DATABASE_URL',
+            '-v',
+            `${repo.replace(/[\\/]+$/u, '')}:/src:ro`,
+            'node:24-bookworm',
+            'bash',
+            '-c',
+            linuxAudioSuiteScript,
+            'bash',
+            ...suites,
+          ],
+          {
+            env: { TEST_DATABASE_URL: stack.networkDatabaseUrl() },
+            timeout: 1_500_000,
+          },
+        );
+      } else {
+        skipped(
+          'PostgreSQL audio-volume integration tests (Linux container)',
+          'The disposable PostgreSQL did not start.',
+        );
+      }
     }
     const deployed = await check(
       'Build and start disposable API container',

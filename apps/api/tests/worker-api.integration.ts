@@ -40,6 +40,7 @@ import {
 import { findWithdrawalsSinceFreeze } from '../src/modules/processing/withdrawals.js';
 import { buildServer, type ServerOptions } from '../src/server.js';
 import { currentAgreements } from './agreements.js';
+import { audioVolumeSupported } from './platform.js';
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseUrl)
@@ -2659,7 +2660,7 @@ describe(
     });
 
     describe('shutdown', () => {
-      it.skipIf(process.platform === 'win32')(
+      it.skipIf(!audioVolumeSupported)(
         'releases the audio ownership lock after closing both listeners',
         async () => {
           const directory = await mkdtemp(

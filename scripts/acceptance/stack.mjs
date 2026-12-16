@@ -126,10 +126,15 @@ export function loadStack(directory) {
 
   return {
     project: config.project,
+    /** The stack's Compose network, for a container that needs PostgreSQL. */
+    network: `${config.project}_default`,
     compose,
     apiOrigin: () => `http://${config.bind}:${port('api', 3000)}`,
     databaseUrl: () =>
       `postgresql://tracemate_acceptance:${config.password}@127.0.0.1:${port('postgres', 5432)}/tracemate_acceptance`,
+    /** The same database as seen from a container on the stack's network. */
+    networkDatabaseUrl: () =>
+      `postgresql://tracemate_acceptance:${config.password}@postgres:5432/tracemate_acceptance`,
     startDatabase: () =>
       compose([
         'up',
