@@ -2562,7 +2562,12 @@ describe(
         expect((await changeConsent(t.owner, 'withdrawn')).status).toBe(201);
         // A replay is a receipt. It does not grant again.
         const replay = await changeConsent(t.owner, 'granted', key);
-        expect(replay).toEqual(first);
+        // Status and body, not the whole response: its Date header changes
+        // when the replay falls in a later second.
+        expect({ status: replay.status, body: replay.body }).toEqual({
+          status: first.status,
+          body: first.body,
+        });
         const [row] = await db()
           .select()
           .from(participants)
