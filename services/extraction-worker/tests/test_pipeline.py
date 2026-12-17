@@ -11,7 +11,7 @@ import requests
 from tracemate_extraction import cli
 from tracemate_extraction.extract import Extractor
 from tracemate_extraction.llm import ModelChain, ModelUnavailable, ScriptedChat
-from tracemate_extraction.pipeline import ApiError, LeaseLost, WorkerApi, run_extracting_stage
+from tracemate_extraction.pipeline import ApiError, LeaseLost, WorkerApi, run_extracting_stage, run_summarizing_stage
 
 JOB = "11111111-1111-4111-8111-111111111111"
 TOKEN = "t" * 40
@@ -77,6 +77,8 @@ class FakeApi:
         if key == "PUT stages/extracting/checkpoint":
             self.stage = {"completed": False, "data": json["data"]}
             return Response(200, {"status": "extracting"})
+        if key == "PUT stages/summarizing/summary":
+            return Response(200, {"jobId": JOB, "withheld": False, "topics": len(json["topics"])})
         if key == "PUT stages/extracting/items":
             return Response(200, {"jobId": JOB, "itemCount": len(json["items"]), "linkedDuplicates": 0})
         return Response(200, {"status": "extracting"})
@@ -196,6 +198,102 @@ def test_the_stage_command_needs_a_worker_token(monkeypatch, tmp_path, capsys):
             "--env-file",
             str(tmp_path / "missing.env"),
             "stage",
+            "--api",
+            "http://127.0.0.1:3001",
+            "--job",
+            JOB,
+            "--worker-id",
+            "worker-1",
+            "--fencing-token",
+            "7",
+        ]
+    )
+    assert code == 2
+    assert "WORKER_API_TOKEN" in capsys.readouterr().out
+
+
+# -- the summarizing stage (ADR 033) ------------------------------------------------------------------
+
+SUMMARY_REPLY = {
+    "overview": "The team planned the synthetic report.",
+    "topics": [
+        {"title": "Synthetic report", "summary": "Sara sends it by Friday.", "evidence": [1]},
+        {"title": "Made up", "summary": "Cites a line that does not exist.", "evidence": [99]},
+    ],
+    "next_steps": [{"text": "Send the synthetic report", "evidence": [1, 3]}],
+}
+
+
+def chain(*replies) -> tuple[ModelChain, ScriptedChat]:
+    model = ScriptedChat(list(replies), "scripted:model")
+    return ModelChain([model]), model
+
+
+def test_summarizes_publishes_and_completes_the_stage():
+    fake = FakeApi()
+    models, model = chain(SUMMARY_REPLY)
+    outcome = run_summarizing_stage(api(fake), JOB, models, language="en")
+    assert outcome.status == "published"
+    assert (outcome.language, outcome.topics, outcome.next_steps) == ("en", 1, 1)
+    assert fake.keys() == [
+        "GET checkpoints",
+        "POST stages/summarizing/start",
+        "GET transcript",
+        "PUT stages/summarizing/summary",
+        "POST stages/summarizing/complete",
+    ]
+    body = next(b for m, p, b, _ in fake.calls if p == "stages/summarizing/summary")
+    assert body["language"] == "en"
+    assert body["overview"] == "The team planned the synthetic report."
+    # The topic citing a line that is not in the transcript is dropped before publishing.
+    assert body["topics"] == [{"title": "Synthetic report", "summary": "Sara sends it by Friday.", "evidence": [1]}]
+    assert body["nextSteps"] == [{"text": "Send the synthetic report", "evidence": [1, 3]}]
+    assert len(model.calls) == 1
+
+
+def test_an_empty_transcript_publishes_an_empty_summary_without_a_model():
+    fake = FakeApi({"GET transcript": [Response(200, {"jobId": JOB, "lines": [], "withheldLineCount": 0})]})
+    models, model = chain()  # no reply left: a model call would fail
+    outcome = run_summarizing_stage(api(fake), JOB, models)
+    assert outcome.status == "published"
+    assert model.calls == []
+    body = next(b for m, p, b, _ in fake.calls if p == "stages/summarizing/summary")
+    assert (body["overview"], body["topics"], body["nextSteps"]) == ("", [], [])
+    assert fake.keys()[-1] == "POST stages/summarizing/complete"
+
+
+def test_an_already_complete_summary_stage_does_nothing():
+    fake = FakeApi({"GET checkpoints": [Response(200, {"jobId": JOB, "stages": {"summarizing": {"completed": True}}})]})
+    outcome = run_summarizing_stage(api(fake), JOB, chain()[0])
+    assert outcome.status == "already_complete"
+    assert fake.keys() == ["GET checkpoints"]
+
+
+def test_fails_the_job_when_no_summary_model_answers():
+    fake = FakeApi()
+    models, _ = chain(ModelUnavailable("quota", 3600.0))
+    outcome = run_summarizing_stage(api(fake), JOB, models)
+    assert outcome.status == "failed"
+    method, path, body, _ = fake.calls[-1]
+    assert (method, path) == ("POST", "fail")
+    assert body["code"] == "summary_unavailable" and body["stage"] == "summarizing"
+    assert "stages/summarizing/summary" not in [p for _, p, _, _ in fake.calls]
+
+
+def test_the_summary_stops_at_once_when_the_lease_is_lost():
+    fake = FakeApi({"PUT stages/summarizing/summary": [Response(409, {"code": "lease_lost"})]})
+    with pytest.raises(LeaseLost):
+        run_summarizing_stage(api(fake), JOB, chain(SUMMARY_REPLY)[0])
+    assert "POST stages/summarizing/complete" not in fake.keys()
+
+
+def test_the_summarize_command_needs_a_worker_token(monkeypatch, tmp_path, capsys):
+    monkeypatch.delenv("WORKER_API_TOKEN", raising=False)
+    code = cli.main(
+        [
+            "--env-file",
+            str(tmp_path / "missing.env"),
+            "summarize",
             "--api",
             "http://127.0.0.1:3001",
             "--job",
