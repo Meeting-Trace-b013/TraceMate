@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 from tracemate_speech.audio import SAMPLE_RATE, encode_flac
-from tracemate_speech.runner import JobRunner, api_lines
+from tracemate_speech.runner import JobRunner, api_lines, extraction_command
 from tracemate_speech.stage import AllEnginesUnavailable
 from tracemate_speech.timeline import build_timeline, parse_manifest
 from tracemate_speech.worker_api import ApiError, Job, LeaseLost, Unauthorized
@@ -137,13 +137,26 @@ class Transcriber:
         return [{"start_s": 0.2, "end_s": 1.5, "text": f"Synthetic track {n}", "language": "en", "engine": "fake"}]
 
 
-def runner(api, tmp_path: Path, transcribe=None, extract_code: int = 0, extracted: list | None = None):
+def runner(
+    api,
+    tmp_path: Path,
+    transcribe=None,
+    extract_code: int = 0,
+    extracted: list | None = None,
+    summary_code: int = 0,
+    summarized: list | None = None,
+):
     def extract(claimed):
         if extracted is not None:
             extracted.append(claimed.fencing_token)
         return extract_code
 
-    return JobRunner(api, transcribe or Transcriber(), extract, tmp_path / "scratch")
+    def summarize(claimed):
+        if summarized is not None:
+            summarized.append(claimed.fencing_token)
+        return summary_code
+
+    return JobRunner(api, transcribe or Transcriber(), extract, tmp_path / "scratch", summarize)
 
 
 def stage_calls(api: FakeApi) -> list[tuple]:
@@ -155,7 +168,8 @@ def test_runs_every_stage_in_order_and_publishes_the_timeline(tmp_path):
     api = FakeApi(manifest, audio)
     transcriber = Transcriber()
     extracted: list = []
-    outcome = runner(api, tmp_path, transcriber, extracted=extracted).run(job())
+    summarized: list = []
+    outcome = runner(api, tmp_path, transcriber, extracted=extracted, summarized=summarized).run(job())
     assert outcome.status == "succeeded"
     assert stage_calls(api) == [
         ("start", "preparing"),
@@ -165,13 +179,13 @@ def test_runs_every_stage_in_order_and_publishes_the_timeline(tmp_path):
         ("start", "synchronizing"),
         ("publish", 2),
         ("complete", "synchronizing"),
-        ("start", "summarizing"),
-        ("complete", "summarizing"),
         ("start", "validating"),
         ("complete", "validating"),
         ("complete_job",),
     ]
+    # tm-extract runs the extracting and summarizing stages itself, with the same claim.
     assert extracted == [1]
+    assert summarized == [1]
     # Session A's two chunks were joined into one 2 s track.
     assert transcriber.lengths == pytest.approx([2.0, 1.0], abs=0.01)
     assert [(x["line"], x["sessionId"], x["text"]) for x in api.published] == [
@@ -228,6 +242,44 @@ def test_fails_the_extracting_stage_when_tm_extract_fails(tmp_path):
     api = FakeApi(manifest, audio)
     outcome = runner(api, tmp_path, extract_code=1).run(job("extracting"))
     assert (outcome.status, outcome.stage, outcome.code) == ("failed", "extracting", "extraction_failed")
+
+
+def test_fails_the_summarizing_stage_when_tm_extract_summarize_fails(tmp_path):
+    manifest, audio = make_manifest()
+    api = FakeApi(manifest, audio)
+    outcome = runner(api, tmp_path, summary_code=1).run(job("summarizing"))
+    assert (outcome.status, outcome.stage, outcome.code) == ("failed", "summarizing", "summary_failed")
+    assert api.calls[-1] == ("fail", "summarizing", "summary_failed")
+
+
+def test_stops_quietly_when_tm_extract_summarize_lost_the_lease(tmp_path):
+    manifest, audio = make_manifest()
+    api = FakeApi(manifest, audio)
+    outcome = runner(api, tmp_path, summary_code=3).run(job("summarizing"))
+    assert outcome.status == "lease_lost"
+    assert not any(c[0] == "fail" for c in api.calls)
+
+
+def test_the_commands_name_the_stage_and_the_claim(monkeypatch):
+    seen: list = []
+    monkeypatch.setattr(
+        "tracemate_speech.runner.subprocess.run",
+        lambda args, check: seen.append(args) or type("Done", (), {"returncode": 0})(),
+    )
+    claimed = job("extracting")
+    assert extraction_command("http://api", ("tm-extract",))(claimed) == 0
+    assert extraction_command("http://api", ("tm-extract",), "summarize")(claimed) == 0
+    assert [args[:2] for args in seen] == [["tm-extract", "stage"], ["tm-extract", "summarize"]]
+    assert seen[1][2:] == [
+        "--api",
+        "http://api",
+        "--job",
+        claimed.job_id,
+        "--worker-id",
+        claimed.worker_id,
+        "--fencing-token",
+        str(claimed.fencing_token),
+    ]
 
 
 def test_stops_quietly_when_tm_extract_lost_the_lease(tmp_path):

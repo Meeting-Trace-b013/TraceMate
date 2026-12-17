@@ -11,8 +11,9 @@ transcribing   join each run of consecutive chunks of a session in sequence orde
 synchronizing  merge the tracks into one numbered timeline with the guards (Tasks 3.13, 3.14),
                publish the lines and complete the stage, which seals the transcript (ADR 033).
 extracting     run ``tm-extract stage`` for the same claim (ADR 035).
-summarizing    no publishing route exists yet (ADR 033, planned), so the stage completes and says so
-validating     in its checkpoint.
+summarizing    run ``tm-extract summarize`` for the same claim. It publishes the summary and completes
+               the stage, which seals it (ADR 033).
+validating     no validation runs yet, so the stage completes and says so in its checkpoint.
 
 Checkpoints hold counts only, never audio or transcript text (WORKER_API.md). A job resumed past
 transcribing by a new process downloads and transcribes again, because the tracks lived only in
@@ -42,6 +43,7 @@ FAILURES = {
     "audio_unavailable": "A recording chunk could not be read from the server. Run the job again later.",
     "timeline_invalid": "The recordings could not be put on one timeline.",
     "extraction_failed": "The extraction step stopped on an error. Run the analysis again later.",
+    "summary_failed": "The summary step stopped on an error. Run the analysis again later.",
     "worker_error": "The processing worker stopped on an error.",
 }
 
@@ -49,7 +51,8 @@ TranscribeTrack = Callable[[np.ndarray], list[dict]]
 """Transcribe one session's joined track. Answers segments as the speech stage writes them."""
 
 RunExtraction = Callable[[Job], int]
-"""Run the extracting stage for a claim. Answers the exit code of ``tm-extract stage``."""
+"""Run an analysis stage for a claim. Answers the exit code of ``tm-extract stage`` or
+``tm-extract summarize``: 0 done, 3 lease lost, anything else failed."""
 
 
 class JobFailed(Exception):
@@ -71,14 +74,17 @@ class Outcome:
     counts: dict = field(default_factory=dict)
 
 
-def extraction_command(api_url: str, command: Sequence[str] = ("tm-extract",)) -> RunExtraction:
-    """Runs ``tm-extract stage`` for the claim. The worker token and model keys come from the
+def extraction_command(
+    api_url: str, command: Sequence[str] = ("tm-extract",), subcommand: str = "stage"
+) -> RunExtraction:
+    """Runs ``tm-extract <subcommand>`` for the claim: ``stage`` for the extracting stage,
+    ``summarize`` for the summarizing stage. The worker token and model keys come from the
     environment, so nothing secret is on the command line."""
 
     def run(job: Job) -> int:
         args = [
             *command,
-            "stage",
+            subcommand,
             "--api",
             api_url,
             "--job",
@@ -122,7 +128,8 @@ def api_lines(timeline: Timeline) -> list[dict]:
 
 
 class JobRunner:
-    """Runs claimed jobs. ``transcribe`` and ``extract`` are seams for tests and for the CLI."""
+    """Runs claimed jobs. ``transcribe``, ``extract`` and ``summarize`` are seams for tests and for
+    the CLI."""
 
     def __init__(
         self,
@@ -130,11 +137,13 @@ class JobRunner:
         transcribe: TranscribeTrack,
         extract: RunExtraction,
         scratch_root: Path,
+        summarize: RunExtraction,
         load_audio: Callable[[Path], np.ndarray] = load_audio_file,
     ) -> None:
         self.api = api
         self.transcribe = transcribe
         self.extract = extract
+        self.summarize = summarize
         self.scratch_root = Path(scratch_root)
         self.load_audio = load_audio
 
@@ -281,8 +290,12 @@ class JobRunner:
             raise JobFailed("extracting", "extraction_failed")
 
     def _summarizing(self, state: _JobState) -> None:
-        self.api.start(state.job, "summarizing")
-        self.api.complete_stage(state.job, "summarizing", {"published": False, "reason": "no_summary_route"})
+        # tm-extract summarize starts, publishes and completes the stage itself with the same claim.
+        code = self.summarize(state.job)
+        if code == 3:
+            raise LeaseLost(409, "lease_lost")
+        if code != 0:
+            raise JobFailed("summarizing", "summary_failed")
 
     def _validating(self, state: _JobState) -> None:
         self.api.start(state.job, "validating")
