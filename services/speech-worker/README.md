@@ -170,7 +170,7 @@ tm-speech work --allow-providers                           # keep claiming, Groq
 | `transcribing`  | Each session's chunks are joined in order and transcribed with the engine chain.                                               |
 | `synchronizing` | The tracks become one timeline with the guards. Its lines are published, and completing the stage seals them.                  |
 | `extracting`    | `tm-extract stage` runs with the same claim, so the [extraction worker](../extraction-worker/README.md) must be installed.     |
-| `summarizing`   | Completes without publishing: the summary route is not built yet.                                                              |
+| `summarizing`   | `tm-extract summarize` runs with the same claim and publishes the summary.                                                     |
 | `validating`    | Completes.                                                                                                                     |
 
 Settings come from the environment or this folder's `.env` (see `.env.example`). `WORKER_API_TOKEN` is required and is the API's token. `WORKER_API_URL` defaults to `http://127.0.0.1:3001`. `TM_SPEECH_LANGUAGE` (default `ar`), `TM_SPEECH_VOCABULARY`, `TM_WORKER_SCRATCH` and `TM_EXTRACT_COMMAND` are optional, and every one has a flag. The chain is `TM_SPEECH_ENGINES` or the default Groq chain.

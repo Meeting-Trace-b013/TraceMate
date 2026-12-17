@@ -60,6 +60,7 @@ The API accepts a call only when all of these hold: the job exists, it is not fi
 | `GET /jobs/{jobId}/transcript`                   | The sealed transcript for the analysis stages ([below](#transcript)).                          |
 | `PUT /jobs/{jobId}/stages/synchronizing/lines`   | Publish the timeline's transcript lines ([below](#publishing-transcript-lines)).               |
 | `PUT /jobs/{jobId}/stages/extracting/items`      | Publish the extracting stage's items ([below](#publishing-items)).                             |
+| `PUT /jobs/{jobId}/stages/summarizing/summary`   | Publish the summarizing stage's summary ([below](#publishing-the-summary)).                    |
 | `POST /jobs/{jobId}/stages/{stage}/start`        | Begin a stage. The status becomes the stage name.                                              |
 | `POST /jobs/{jobId}/stages/{stage}/progress`     | Optional `{"fraction": 0..1}` of the running stage.                                            |
 | `PUT /jobs/{jobId}/stages/{stage}/checkpoint`    | Save `{"data": <any JSON>}` for the running stage. Replaces the earlier one.                   |
@@ -442,6 +443,16 @@ Lines come in line order. Suppressed duplicates are left out (ADR 033 R4). So is
 - A task item whose owner resolved is compared with the project's open tasks of the same owner (Task 3.17, ADR 035 E5). An equal normalized title or a token overlap of at least 0.8 stores the task as `duplicateOfTaskId`, a suggestion for the reviewer. The existing task does not change.
 - The answer has counts only: `itemCount`, `itemsWithoutEvidence`, `droppedEvidenceLines`, `unresolvedOwners` and `linkedDuplicates`.
 
+### Publishing the summary
+
+`PUT /jobs/{jobId}/stages/summarizing/summary` takes the summary that `tm-extract summarize` writes: `{"language", "overview", "topics": [{"title", "summary", "evidence"}], "nextSteps": [{"text", "evidence"}]}` ([ADR 033](../decisions/033-results-persistence.md#summary-publishing-unassigned)). Other fields, such as `models` and `prompt`, are ignored. The summarizing stage must be running for the current lease and the transcript must be sealed (`409 stage_not_running`, `409 transcript_not_sealed`).
+
+- `language` is a short language tag. The overview has at most 5,000 characters. Topics and next steps together are at most 50, each with at most 50 evidence lines. A topic needs a title of 1 to 500 characters and a next step needs text. Anything else is `400 invalid_input`.
+- Every call **replaces** the job's earlier summary whole, so a retry is safe. Completing the summarizing stage seals it, and a later call is `409 summary_sealed`.
+- Evidence lines map to the lines that [`/transcript`](#transcript) serves. Any other line is dropped, and an entry left with no evidence is not stored, because a sealed entry must cite a line. An empty summary is a valid, explicit result (R3).
+- When a participant of the job withdrew in the meeting and their sessions are quarantined, nothing is stored and the answer says `"withheld": true` (R13). The job still completes the stage. The answer never says who withdrew.
+- The answer has counts only: `topics`, `nextSteps`, `droppedEntries` and `withheld`.
+
 ## Not here yet
 
-- Summary publishing and the transcript and summary read routes ([ADR 033](../decisions/033-results-persistence.md)).
+- Rerun carry-over of the summary for `analysis_only` reruns ([ADR 033](../decisions/033-results-persistence.md)).

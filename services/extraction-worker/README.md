@@ -88,7 +88,7 @@ The model copies the deadline words. `dates.py` computes the date from the meeti
 
 ## Summarize a meeting
 
-`summary.summarize(meeting, chain, language="auto")` returns a `MeetingSummary` with an overview, topics and next steps. `language` is `ar`, `en` or `auto`. `auto` counts Arabic and English letters in the transcript, and Arabic wins a tie. Transcripts longer than `chunk_chars` (default 12,000) are sent in parts, with one model call per part. A topic or next step without a cited line that exists in the meeting is dropped. The prompt version is `tm-summary-1`. There is no `tm-extract` command for summaries yet, and the tests use scripted replies.
+`summary.summarize(meeting, chain, language="auto")` returns a `MeetingSummary` with an overview, topics and next steps. `language` is `ar`, `en` or `auto`. `auto` counts Arabic and English letters in the transcript, and Arabic wins a tie. Transcripts longer than `chunk_chars` (default 12,000) are sent in parts, with one model call per part. A topic or next step without a cited line that exists in the meeting is dropped. The prompt version is `tm-summary-1`. `tm-extract summarize` runs it as a pipeline stage ([below](#run-the-summary-as-a-pipeline-stage)). The tests use scripted replies.
 
 ## Evaluate extraction
 
@@ -160,3 +160,13 @@ Set `WORKER_API_TOKEN` in the environment or the worker `.env`, never on the com
 3. Saves the checked items as the stage checkpoint, then publishes them (`PUT .../stages/extracting/items`) and completes the stage.
 
 A retry after a crash publishes the saved items without calling a model again. 429, 503 and connection errors are retried up to five times with `Retry-After` or backoff. A lost lease or a refused token stops at once (exit code 3). When no model answers, the job fails with `extraction_unavailable` (exit code 1). The raw model answer (`aiOriginal`) is never sent. The [pipeline tests](tests/test_pipeline.py) use a fake worker API and scripted models.
+
+### Run the summary as a pipeline stage
+
+`tm-extract summarize` runs the summarizing stage of a claimed job in the same way ([ADR 033](../../docs/decisions/033-results-persistence.md#summary-publishing-unassigned)).
+
+```bash
+tm-extract summarize --api http://127.0.0.1:3001 --job <job id> --worker-id <claim name> --fencing-token <n> [--language auto]
+```
+
+It reads the checkpoints (a completed stage needs nothing more), starts the stage, reads the sealed transcript, writes the summary with `summarize()` and publishes it (`PUT .../stages/summarizing/summary`), then completes the stage, which seals it. `--language` is `auto` (default), `ar` or `en`. An empty transcript publishes an empty summary without a model call. A lost lease or a refused token exits with code 3. When no model answers, the job fails with `summary_unavailable` (exit code 1). The speech worker runs this command for the `summarizing` stage.

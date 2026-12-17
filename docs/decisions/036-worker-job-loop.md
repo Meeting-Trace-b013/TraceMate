@@ -42,10 +42,10 @@ The route refuses with `400 invalid_input`, before it touches the database, a bo
 | `transcribing`  | Joins each session's chunks in sequence order and runs the speech stage with the chain (W8). Progress is reported per session.                                                                                         |
 | `synchronizing` | Builds the timeline with the guards from the manifest's clocks and chunk maps, publishes the lines with their media offsets and completes the stage, which seals them.                                                 |
 | `extracting`    | Runs `tm-extract stage` (W2). Exit code 3 means the lease was lost.                                                                                                                                                    |
-| `summarizing`   | Completes with the checkpoint `{"published": false}`. No summary publishing route exists yet (ADR 033, planned).                                                                                                       |
+| `summarizing`   | Runs `tm-extract summarize`, which publishes the summary and completes the stage (ADR 033). Exit code 3 means the lease was lost.                                                                                      |
 | `validating`    | Completes with the checkpoint `{"published": false}`.                                                                                                                                                                  |
 
-A lost lease, from any call or from the background heartbeat, stops the job quietly and discards its local work. Every other problem fails the job with a public code and a fixed message: `speech_unavailable` (no engine could answer), `audio_unavailable` (a chunk could not be read or verified), `timeline_invalid`, `extraction_failed` and `worker_error`. No message carries transcript text, a name, a key or a path. The scratch directory is cleared when a job starts and when it ends, whatever the outcome.
+A lost lease, from any call or from the background heartbeat, stops the job quietly and discards its local work. Every other problem fails the job with a public code and a fixed message: `speech_unavailable` (no engine could answer), `audio_unavailable` (a chunk could not be read or verified), `timeline_invalid`, `extraction_failed`, `summary_failed` (added with summary publishing) and `worker_error`. No message carries transcript text, a name, a key or a path. The scratch directory is cleared when a job starts and when it ends, whatever the outcome.
 
 ## Consequences
 
@@ -56,7 +56,7 @@ A lost lease, from any call or from the background heartbeat, stops the job quie
 
 ## Not done here
 
-- Summary publishing with R13, the transcript and summary read routes, and rerun carry-over (ADR 033).
+- Rerun carry-over (ADR 033). Summary publishing and the read routes were delivered later.
 - The consent notice that names providers, and the API-side refusal of the D7 ticket (ADR 030).
 - The project speech language (FR-018) is a worker setting (`TM_SPEECH_LANGUAGE`, default `ar`), not read per project.
 - A worker service in the Compose `workers` profile.
@@ -65,5 +65,4 @@ A lost lease, from any call or from the background heartbeat, stops the job quie
 ## Open for the team
 
 - Approve W1 to W9, the route limits and the new error codes.
-- Decide whether the job should fail, rather than complete, the summarizing stage until summary publishing exists.
 - Decide where the project speech language comes from for a job.
