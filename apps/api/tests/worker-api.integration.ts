@@ -30,9 +30,12 @@ import {
   extractedItems,
   itemEvidence,
   jobInputs,
+  meetingSummaries,
   meetings,
   processingJobs,
   recordingSessions,
+  summaryEntries,
+  summaryEvidence,
   tasks,
   transcriptSegments,
 } from '../src/db/schema.js';
@@ -1946,6 +1949,222 @@ describe(
             `/jobs/${jobId}/stages/extracting/items`,
             { lease, body: bad },
           );
+          expect(refused.status).toBe(400);
+          expect(refused.body).toMatchObject({ code: 'invalid_input' });
+        }
+      });
+    });
+
+    // ---------------------------------------------------------------------
+    describe('summary publishing (ADR 033)', () => {
+      const summaryBody = (values: Record<string, unknown> = {}) => ({
+        meetingId: 'ignored',
+        prompt: 'tm-summary-1',
+        language: 'en',
+        models: ['fake:model'],
+        overview: 'The team planned the synthetic report.',
+        topics: [
+          {
+            title: 'Synthetic report',
+            summary: 'Owner sends it on Monday.',
+            evidence: [1, 2],
+          },
+          { title: 'Unsupported topic', summary: '', evidence: [99] },
+        ],
+        nextSteps: [{ text: 'Send the synthetic report', evidence: [2] }],
+        ...values,
+      });
+      const publishSummary = (jobId: string, lease: Lease, body: unknown) =>
+        worker<Record<string, unknown>>(
+          'PUT',
+          `/jobs/${jobId}/stages/summarizing/summary`,
+          { lease, body },
+        );
+
+      /**
+       * A claimed job in the summarizing stage over a three-line transcript
+       * (line 3 a suppressed duplicate of line 2) with its items sealed.
+       */
+      async function summarizing() {
+        const t = await finalized();
+        const { lease, jobId } = await claimed();
+        await runStages(jobId, lease, 2);
+        expect(
+          (await stageCall(jobId, lease, 'synchronizing', 'start')).status,
+        ).toBe(200);
+        expect(
+          (
+            await publishLines(jobId, lease, [
+              timelineLine(1, t.a.sessionId),
+              timelineLine(2, t.b.sessionId),
+              timelineLine(3, t.a.sessionId, {
+                flags: ['echo'],
+                duplicateOf: 2,
+              }),
+            ])
+          ).status,
+        ).toBe(200);
+        for (const stage of ['synchronizing', 'extracting'] as const) {
+          if (stage === 'extracting')
+            expect((await stageCall(jobId, lease, stage, 'start')).status).toBe(
+              200,
+            );
+          expect(
+            (await stageCall(jobId, lease, stage, 'complete')).status,
+          ).toBe(200);
+        }
+        expect(
+          (await stageCall(jobId, lease, 'summarizing', 'start')).status,
+        ).toBe(200);
+        return { t, lease, jobId };
+      }
+
+      const stored = async (jobId: string) => ({
+        summary: await db()
+          .select()
+          .from(meetingSummaries)
+          .where(eq(meetingSummaries.jobId, jobId)),
+        entries: await db()
+          .select()
+          .from(summaryEntries)
+          .where(eq(summaryEntries.jobId, jobId))
+          .orderBy(summaryEntries.kind, summaryEntries.position),
+        evidence: await db()
+          .select()
+          .from(summaryEvidence)
+          .where(eq(summaryEvidence.jobId, jobId)),
+      });
+
+      it('stores the summary with mapped evidence and drops unsupported entries', async () => {
+        const { lease, jobId } = await summarizing();
+        const published = await publishSummary(jobId, lease, summaryBody());
+        expect(published.status).toBe(200);
+        expect(published.body).toEqual({
+          jobId,
+          withheld: false,
+          topics: 1,
+          nextSteps: 1,
+          droppedEntries: 1,
+        });
+        const rows = await stored(jobId);
+        expect(rows.summary).toHaveLength(1);
+        expect(rows.summary[0]).toMatchObject({
+          overview: 'The team planned the synthetic report.',
+          languageTag: 'en',
+          publishedEpoch: lease.fencingToken,
+          sealedAt: null,
+        });
+        expect(
+          rows.entries.map(({ kind, position, title, body }) => ({
+            kind,
+            position,
+            title,
+            body,
+          })),
+        ).toEqual([
+          {
+            kind: 'next_step',
+            position: 1,
+            title: null,
+            body: 'Send the synthetic report',
+          },
+          {
+            kind: 'topic',
+            position: 1,
+            title: 'Synthetic report',
+            body: 'Owner sends it on Monday.',
+          },
+        ]);
+        expect(rows.evidence).toHaveLength(3);
+      });
+
+      it('replaces an earlier attempt and seals the summary when the stage completes', async () => {
+        const { lease, jobId } = await summarizing();
+        expect((await publishSummary(jobId, lease, summaryBody())).status).toBe(
+          200,
+        );
+        const again = await publishSummary(
+          jobId,
+          lease,
+          summaryBody({ overview: 'Second attempt.', nextSteps: [] }),
+        );
+        expect(again.status).toBe(200);
+        let rows = await stored(jobId);
+        expect(rows.summary[0]!.overview).toBe('Second attempt.');
+        expect(rows.entries).toHaveLength(1);
+
+        expect(
+          (await stageCall(jobId, lease, 'summarizing', 'complete')).status,
+        ).toBe(200);
+        rows = await stored(jobId);
+        expect(rows.summary[0]!.sealedAt).toEqual(now);
+        const late = await publishSummary(jobId, lease, summaryBody());
+        expect(late.status).toBe(409);
+      });
+
+      it('accepts an explicit empty summary', async () => {
+        const { lease, jobId } = await summarizing();
+        const published = await publishSummary(jobId, lease, {
+          language: 'ar',
+          overview: '',
+          topics: [],
+          nextSteps: [],
+        });
+        expect(published.status).toBe(200);
+        expect(
+          (await stageCall(jobId, lease, 'summarizing', 'complete')).status,
+        ).toBe(200);
+        const rows = await stored(jobId);
+        expect(rows.summary[0]).toMatchObject({
+          overview: '',
+          languageTag: 'ar',
+        });
+        expect(rows.summary[0]!.sealedAt).not.toBeNull();
+        expect(rows.entries).toEqual([]);
+      });
+
+      it('withholds the whole summary after a withdrawal (R13)', async () => {
+        const { t, lease, jobId } = await summarizing();
+        await legacyWithdraw(t.b.participantId);
+        const published = await publishSummary(jobId, lease, summaryBody());
+        expect(published.status).toBe(200);
+        expect(published.body).toMatchObject({ withheld: true, topics: 0 });
+        expect(JSON.stringify(published.body)).not.toMatch(
+          new RegExp(t.b.participantId, 'i'),
+        );
+        expect((await stored(jobId)).summary).toEqual([]);
+        expect(
+          (await stageCall(jobId, lease, 'summarizing', 'complete')).status,
+        ).toBe(200);
+      });
+
+      it('needs the summarizing stage and the current lease', async () => {
+        await finalized();
+        const { lease, jobId } = await claimed();
+        const early = await publishSummary(jobId, lease, summaryBody());
+        expect(early.status).toBe(409);
+        expect(early.body).toMatchObject({ code: 'stage_not_running' });
+
+        const ready = await summarizing();
+        const stale = await publishSummary(
+          ready.jobId,
+          { ...ready.lease, fencingToken: ready.lease.fencingToken + 1 },
+          summaryBody(),
+        );
+        expect(stale.status).toBe(409);
+        expect(stale.body).toMatchObject({ code: 'lease_lost' });
+      });
+
+      it('refuses a malformed summary with 400', async () => {
+        const { lease, jobId } = await summarizing();
+        for (const bad of [
+          null,
+          { overview: 'No language.' },
+          summaryBody({ topics: [{ title: '', evidence: [1] }] }),
+          summaryBody({ nextSteps: [{ text: 'Step', evidence: [0] }] }),
+          summaryBody({ topics: 'not a list' }),
+        ]) {
+          const refused = await publishSummary(jobId, lease, bad);
           expect(refused.status).toBe(400);
           expect(refused.body).toMatchObject({ code: 'invalid_input' });
         }

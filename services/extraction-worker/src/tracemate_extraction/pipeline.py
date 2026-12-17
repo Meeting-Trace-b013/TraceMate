@@ -26,8 +26,9 @@ from datetime import date
 import requests
 
 from .extract import Extractor
-from .llm import AllModelsUnavailable
+from .llm import AllModelsUnavailable, ModelChain
 from .meeting import Line, Meeting
+from .summary import summarize
 
 log = logging.getLogger("tracemate.extraction.pipeline")
 
@@ -194,3 +195,50 @@ def run_extracting_stage(
     api.call("POST", api.path(job_id, f"stages/{STAGE}/complete"))
     log.info("Published %d items for the job.", len(items))
     return StageOutcome("published", len(items), reused, summary)
+
+
+SUMMARY_STAGE = "summarizing"
+
+
+@dataclass
+class SummaryOutcome:
+    status: str  # "published", "already_complete" or "failed"
+    language: str = ""
+    topics: int = 0
+    next_steps: int = 0
+    result: dict | None = None
+
+
+def run_summarizing_stage(api: WorkerApi, job_id: str, chain: ModelChain, language: str = "auto") -> SummaryOutcome:
+    """Run the summarizing stage of a claimed job (ADR 033): read the sealed transcript, write the
+    summary with the model chain, publish it and complete the stage, which seals it. ``language`` is
+    "auto" (the meeting's main language, FR-028), "ar" or "en". An empty transcript publishes an
+    explicit empty summary without calling a model. Raises LeaseLost when the claim is gone."""
+    checkpoints = api.call("GET", api.path(job_id, "checkpoints")) or {}
+    if ((checkpoints.get("stages") or {}).get(SUMMARY_STAGE) or {}).get("completed"):
+        return SummaryOutcome("already_complete")
+    api.call("POST", api.path(job_id, f"stages/{SUMMARY_STAGE}/start"))
+
+    transcript = api.call("GET", api.path(job_id, "transcript")) or {"lines": []}
+    # The summary needs no meeting date; the date only matters for item deadlines.
+    meeting = meeting_from(job_id, transcript, date.today(), "mixed")
+    try:
+        summary = summarize(meeting, chain, language)
+    except AllModelsUnavailable:
+        log.warning("No summary model answered; failing the job.")
+        api.call(
+            "POST",
+            api.path(job_id, "fail"),
+            {
+                "stage": SUMMARY_STAGE,
+                "code": "summary_unavailable",
+                "message": "No summary model could answer. Run the job again later.",
+            },
+        )
+        return SummaryOutcome("failed")
+
+    body = summary.to_dict()
+    result = api.call("PUT", api.path(job_id, f"stages/{SUMMARY_STAGE}/summary"), body)
+    api.call("POST", api.path(job_id, f"stages/{SUMMARY_STAGE}/complete"))
+    log.info("Published the summary for the job.")
+    return SummaryOutcome("published", summary.language, len(summary.topics), len(summary.next_steps), result)

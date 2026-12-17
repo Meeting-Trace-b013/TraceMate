@@ -153,8 +153,10 @@ def _work(args: argparse.Namespace) -> int:
     api_url = (args.api or env.get("WORKER_API_URL") or "http://127.0.0.1:3001").rstrip("/")
     api = WorkerApi(api_url, token, new_worker_id())
     scratch = Path(args.scratch or env.get("TM_WORKER_SCRATCH") or default_scratch())
-    extract = extraction_command(api_url, extract_command(args.extract_command or env.get("TM_EXTRACT_COMMAND")))
-    runner = JobRunner(api, transcribe, extract, scratch)
+    tm_extract = extract_command(args.extract_command or env.get("TM_EXTRACT_COMMAND"))
+    extract = extraction_command(api_url, tm_extract)
+    summarize = extraction_command(api_url, tm_extract, "summarize")
+    runner = JobRunner(api, transcribe, extract, scratch, summarize)
     print(
         f"Worker {api.worker_id} | API {api_url} | engines: {', '.join(e.name for e in engines)} | "
         f"VAD: {stage.vad.name} | language: {mode}"

@@ -13,6 +13,7 @@ import type { ApiDatabase } from '../../db/connection.js';
 import {
   jobInputs,
   jobInputSessions,
+  meetingSummaries,
   participants,
   processingJobs,
   recordingSessions,
@@ -361,6 +362,23 @@ function apply(
           );
         sealTranscript = seal.count;
       }
+      // The first completion of the summarizing stage seals the summary this
+      // claim published (ADR 033). A job with no published summary, such as
+      // one withheld after a withdrawal (R13), has nothing to seal.
+      if (
+        event.type === 'complete_stage' &&
+        event.stage === 'summarizing' &&
+        checkpoints !== undefined
+      )
+        await tx
+          .update(meetingSummaries)
+          .set({ sealedAt: now })
+          .where(
+            and(
+              eq(meetingSummaries.jobId, row.id),
+              isNull(meetingSummaries.sealedAt),
+            ),
+          );
       const saved = await persist(tx, row, next, now, {
         lease: 'extend',
         leaseSeconds: settings.leaseSeconds,
