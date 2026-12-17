@@ -16,6 +16,7 @@ import {
   type AudioReadHooks,
 } from './audio-read.js';
 import { publishItems, readItems } from './extraction-publish.js';
+import { publishSummary, readSummary } from './summary-publish.js';
 import { isRetryableLockError, isStatementTimeout } from './store.js';
 import {
   publishTranscript,
@@ -403,6 +404,29 @@ export function buildWorkerApi(
           target.lease,
           clock(),
           read.items,
+        ),
+      );
+    },
+  );
+
+  // The summary of the summarizing stage (ADR 033). A retry replaces the
+  // job's staging summary whole, until the stage completes and seals it.
+  app.put(
+    `${workerPrefix}/jobs/:jobId/stages/summarizing/summary`,
+    { bodyLimit: 512 * 1024 },
+    async (request, reply) => {
+      const target = leased(request, reply);
+      if (!target) return;
+      const read = readSummary(request.body);
+      if (!read.ok) return invalid(reply, read.message);
+      return send(
+        reply,
+        await publishSummary(
+          database,
+          target.jobId,
+          target.lease,
+          clock(),
+          read.summary,
         ),
       );
     },
