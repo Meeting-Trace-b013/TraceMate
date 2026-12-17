@@ -6,31 +6,32 @@
  *
  * Rules, in the order they are checked before every send:
  *   1. The signed-in account and pinned API origin match the queue's scope.
- *   2. No consent change is waiting to reach the server (FR-008, ADR 004).
- *   3. The server still shows this participant's consent as granted.
- *   4. An API recording session is open and mapped to the local session.
- *   5. The chunk's file exists and its length and SHA-256 match the journal.
+ *   2. The server still shows this participant in the meeting.
+ *   3. An API recording session is open and mapped to the local session.
+ *   4. The chunk's file exists and its length and SHA-256 match the journal.
+ * Consent is not checked here (ADR 037, FEAT-03). The recorder saves a chunk
+ * only after a later check still found consent granted, and the server judges
+ * each chunk by the consent window it was captured in. So audio captured
+ * before a withdrawal still uploads after it, one recorded after a new grant
+ * goes into the same API session, and a chunk the server refuses as outside
+ * every window fails alone. A withdrawal never waits for the queue: capture
+ * stops first, and the withdrawal is delivered on its own (consent-outbox).
  * One upload is in flight per participant, in API sequence order. A transient
  * failure stops that participant's queue until its backoff ends, so chunks
  * never overtake each other.
  *
  * The queue also seals each API session's manifest (ADR 027 proposal 4): only
- * once the server says the meeting has ended, consent is still granted, no
- * local session of the participant is open or awaiting recovery and no chunk
- * is still being written. The manifest is computed once and resent unchanged.
+ * once the server says the meeting has ended, no local session of the
+ * participant is open or awaiting recovery and no chunk is still being
+ * written. The manifest is computed once and resent unchanged.
  */
 import { randomUUID } from 'node:crypto';
 import type {
-  ConferenceApp,
   OwnAttendance,
   RecordingFinalize,
   RecordingSessionCreate,
 } from '@tracemate/contracts';
-import type {
-  DesktopResult,
-  JoinMeetingInput,
-  JoinMeetingResult,
-} from '../../bridge';
+import type { DesktopResult } from '../../bridge';
 import {
   idleUploadStatus,
   type UploadPhase,
@@ -40,7 +41,6 @@ import {
 } from '../../upload';
 import type { UploadAccount } from '../account-service';
 import type { ApiResponse, ApiTransport } from '../api-client';
-import { isConferenceApp } from '../api-validation';
 import {
   classifyChunkResponse,
   classifyOpenResponse,
@@ -69,8 +69,6 @@ export interface UploadLogEvent {
     | 'session_blocked'
     | 'gated'
     | 'signed_out'
-    | 'hold_delivered'
-    | 'hold_pending'
     | 'sealed'
     | 'seal_retry'
     | 'seal_blocked';
@@ -105,10 +103,6 @@ export interface UploadManagerOptions {
       meetingId: string,
       signal: AbortSignal,
     ): Promise<DesktopResult<OwnAttendance>>;
-    /** Delivers a decline or withdrawal through the normal consent path. */
-    deliverConsent(
-      input: JoinMeetingInput,
-    ): Promise<DesktopResult<JoinMeetingResult>>;
   };
   transport: ApiTransport;
   fallbackMuteMode: 'default' | 'strict';
@@ -118,7 +112,7 @@ export interface UploadManagerOptions {
   backoff?: BackoffSettings;
   /** Participants uploading at once. The API has eight slots in all. */
   maxActiveScopes?: number;
-  /** How long a consent check stays fresh. */
+  /** How long an attendance check stays fresh. */
   consentRecheckMs?: number;
   chunkTimeoutMs?: number;
   openTimeoutMs?: number;
@@ -148,29 +142,6 @@ export interface UploadManager {
   accountChanged(): void;
   /** The account the queue last served, for synchronous gating. */
   currentAccountId(): string | null;
-  /**
-   * A decline or withdrawal begins. Blocks the meeting's uploads before the
-   * request is sent, and keeps them blocked until the server has it.
-   */
-  holdConsentChange(
-    input: JoinMeetingInput,
-    identity: { accountId: string },
-  ): void;
-  /** The server confirmed the consent change. */
-  consentChangeDelivered(
-    input: JoinMeetingInput,
-    identity: { accountId: string },
-  ): void;
-  /** The consent request could not reach the server. Retries it later. */
-  consentDeliveryFailed(
-    input: JoinMeetingInput,
-    identity: { accountId: string },
-  ): void;
-  /** The server confirmed a grant. Remembers its consent record. */
-  recordGrant(
-    identity: { accountId: string; meetingId: string; participantId: string },
-    consent: { id: string; recordedAt: string },
-  ): void;
   /** A hint that the network may be back. Retries sooner. */
   hintNetworkOnline(): void;
   /** Retry now: clears waiting delays for this participant. */
@@ -191,7 +162,6 @@ interface ScopeState {
   offline: boolean;
   uploading: boolean;
   lastValidatedAt: number | null;
-  holdFailures: number;
   /** The meeting status at the last attendance read said it had ended. */
   meetingEnded: boolean;
   /** Consecutive sealing failures, for backoff. */
@@ -211,12 +181,6 @@ const timingAttempts = 5;
 
 function scopeKey(scope: UploadScope): string {
   return `${scope.apiOrigin}|${scope.accountId}|${scope.meetingId}|${scope.participantId}`;
-}
-
-function meetingKey(
-  scope: Pick<UploadScope, 'apiOrigin' | 'accountId' | 'meetingId'>,
-): string {
-  return `${scope.apiOrigin}|${scope.accountId}|${scope.meetingId}`;
 }
 
 function isChunkReceipt(
@@ -272,8 +236,6 @@ export function createUploadManager(
   } = options;
 
   const states = new Map<string, ScopeState>();
-  /** Meetings with a consent change in flight or undelivered, in memory. */
-  const heldMeetings = new Set<string>();
   const waiters: (() => void)[] = [];
   let journalRef: UploadJournal | null = null;
   let activeScopes = 0;
@@ -285,12 +247,6 @@ export function createUploadManager(
   let notifyTimer: ReturnType<typeof setTimeout> | null = null;
   let knownAccountId: string | null = null;
   let suspended = false;
-  /** Journal writes requested before the journal opened. Run by `start`. */
-  const pendingOps: ((journal: UploadJournal) => void)[] = [];
-  function withJournal(run: (journal: UploadJournal) => void) {
-    if (journalRef) run(journalRef);
-    else pendingOps.push(run);
-  }
 
   const emitLog = (event: UploadLogEvent) => {
     try {
@@ -315,7 +271,6 @@ export function createUploadManager(
         offline: false,
         uploading: false,
         lastValidatedAt: null,
-        holdFailures: 0,
         meetingEnded: false,
         sealFailures: 0,
       };
@@ -364,8 +319,6 @@ export function createUploadManager(
     const state = states.get(scopeKey(scope));
     const counts = journal.counts(scope);
     const session = journal.session(scope);
-    const held =
-      heldMeetings.has(meetingKey(scope)) || journal.holdFor(scope) !== null;
     let { waiting, failed } = counts;
     const { seal, sealReason } = journal.sealState(scope);
     let phase: UploadPhase;
@@ -382,9 +335,6 @@ export function createUploadManager(
       waiting = 0;
       phase = 'blocked';
       reason = session.blockedReason;
-    } else if (held) {
-      phase = 'blocked';
-      reason = 'consent_change_pending';
     } else if (state?.gate) {
       phase = 'blocked';
       reason = state.gate;
@@ -503,8 +453,7 @@ export function createUploadManager(
       pass === generation &&
       !signal.aborted &&
       account.isCurrent() &&
-      account.userId === state.scope.accountId &&
-      !heldMeetings.has(meetingKey(state.scope))
+      account.userId === state.scope.accountId
     );
   }
 
@@ -533,16 +482,6 @@ export function createUploadManager(
 
     try {
       journal.enqueue(scope.apiOrigin, scope.accountId);
-
-      // 2. A consent change must reach the server first.
-      const hold = journal.holdFor(scope);
-      if (hold || heldMeetings.has(meetingKey(scope))) {
-        state.gate = 'consent_change_pending';
-        await deliverHold(state, account, signal);
-        if (journal.holdFor(scope) || !ok()) return;
-      }
-      if (state.gate === 'consent_change_pending') state.gate = null;
-
       await sendChunks(state, account, signal, ok);
       await sealIfDue(state, account, signal, ok);
     } finally {
@@ -568,7 +507,7 @@ export function createUploadManager(
       if (!head) return;
       if (head.nextAttemptAt !== null && head.nextAttemptAt > now()) return;
 
-      // 3. Current consent, re-read after a restart or a long pause.
+      // 2. The attendance, re-read after a restart or a long pause.
       const consent = await revalidate(state, account, signal, head);
       if (consent !== 'ok' || !ok()) return;
 
@@ -580,11 +519,11 @@ export function createUploadManager(
         return;
       }
 
-      // 4. The API session.
+      // 3. The API session.
       const session = await ensureSession(state, account, signal, head);
       if (!session || !ok()) return;
 
-      // 5. The file.
+      // 4. The file.
       const file = await journal.readVerified(head);
       if (!ok()) return;
       if (!file.ok) {
@@ -651,7 +590,7 @@ export function createUploadManager(
   ): Promise<void> {
     const journal = journalRef;
     const { scope } = state;
-    // A gate is a consent or sign-in problem, and those win over sealing.
+    // A gate is an attendance or sign-in problem, and those win over sealing.
     if (!journal || state.gate || !ok() || !journal.readyToSeal(scope)) return;
     const session = journal.session(scope);
     if (!session?.apiSessionId) return;
@@ -661,7 +600,7 @@ export function createUploadManager(
       return;
     }
 
-    // Consent and meeting status. A read the queue made recently is reused, so
+    // The meeting status. A read the queue made recently is reused, so
     // a live meeting is asked about once per recheck period. A recording that
     // just stopped clears it (notifyRecordingStopped).
     if (
@@ -686,12 +625,6 @@ export function createUploadManager(
         state,
         (state.lastValidatedAt ?? now()) + consentRecheckMs - now(),
       );
-      return;
-    }
-    const grant = journal.grantFor(scope);
-    if (grant && grant !== session.consentId) {
-      journal.blockSession(scope, 'consent_not_current');
-      emit(state);
       return;
     }
 
@@ -810,7 +743,7 @@ export function createUploadManager(
     }
   }
 
-  /** Reads consent again when it has not been read recently. */
+  /** Reads the attendance again when it has not been read recently. */
   async function revalidate(
     state: ScopeState,
     account: UploadAccount,
@@ -836,9 +769,10 @@ export function createUploadManager(
   }
 
   /**
-   * Reads the server's view of this participant. `ok` means consent is
-   * granted, and records whether the meeting has ended. `blocked` has already
-   * set the gate. `failed` is temporary.
+   * Reads the server's view of this participant. `ok` means the server still
+   * shows this participant in the meeting, whatever its consent now, and
+   * records whether the meeting has ended. `blocked` has already set the
+   * gate. `failed` is temporary.
    */
   async function readConsent(
     state: ScopeState,
@@ -880,27 +814,10 @@ export function createUploadManager(
       emitLog({ event: 'gated', reason: 'consent_not_current' });
       return { kind: 'blocked' };
     }
-    if (participant.consentState === 'withdrawn') {
-      blockPermanent(state, 'consent_withdrawn');
-      return { kind: 'blocked' };
-    }
-    if (participant.consentState !== 'granted') {
-      state.gate = 'consent_not_current';
-      emitLog({ event: 'gated', reason: 'consent_not_current' });
-      return { kind: 'blocked' };
-    }
     if (state.gate === 'consent_not_current') state.gate = null;
     state.lastValidatedAt = now();
     state.meetingEnded = meetingStatus === 'ended';
     return { kind: 'ok' };
-  }
-
-  function blockPermanent(state: ScopeState, reason: UploadReason) {
-    const journal = journalRef;
-    if (!journal) return;
-    if (journal.session(state.scope)) journal.blockSession(state.scope, reason);
-    else state.gate = reason;
-    emitLog({ event: 'session_blocked', reason });
   }
 
   /** Opens the API recording session once and maps the local one to it. */
@@ -914,14 +831,16 @@ export function createUploadManager(
     const { scope } = state;
     if (!journal) return null;
     let row = journal.session(scope);
-    const grant = journal.grantFor(scope);
     if (!row) {
+      const anchor = journal.anchor(scope);
+      // The grant that opened the window the first session began in. An
+      // older session has none and uses the one remembered for it.
+      const grant = anchor?.consentId ?? journal.grantFor(scope);
       if (!grant) {
         state.gate = 'consent_reference_missing';
         emitLog({ event: 'gated', reason: 'consent_reference_missing' });
         return null;
       }
-      const anchor = journal.anchor(scope);
       if (!anchor) {
         state.gate = 'rejected';
         return null;
@@ -944,12 +863,8 @@ export function createUploadManager(
     }
     if (row.blockedReason) return null;
     if (state.gate === 'consent_reference_missing') state.gate = null;
-    if (grant && grant !== row.consentId) {
-      // A newer grant replaced the one this API session is bound to. The
-      // contract has no way to replace the session (ADR 018, ADR 027).
-      journal.blockSession(scope, 'consent_not_current');
-      return null;
-    }
+    // A later grant does not replace the one the session was opened with:
+    // the same API session takes the audio of every window (ADR 037).
     if (row.apiSessionId) {
       return { apiSessionId: row.apiSessionId, startedAt: row.startedAt };
     }
@@ -1124,6 +1039,12 @@ export function createUploadManager(
         // way blocks the whole session.
         if (request === 'open') {
           journal.blockSession(state.scope, result.reason);
+          emitLog({
+            event: 'session_blocked',
+            reason: result.reason,
+            httpStatus: response.status,
+            ...logged,
+          });
           emit(state);
           return 'session';
         }
@@ -1174,70 +1095,6 @@ export function createUploadManager(
     emit(state);
   }
 
-  /** Sends a stored decline or withdrawal, with its stored Idempotency-Key. */
-  async function deliverHold(
-    state: ScopeState,
-    account: UploadAccount,
-    signal: AbortSignal,
-  ): Promise<void> {
-    const journal = journalRef;
-    if (!journal) return;
-    const { scope } = state;
-    const hold = journal.holdFor(scope);
-    if (!hold) return;
-    if (!isConferenceApp(hold.conferenceApp)) return;
-    let result: Awaited<ReturnType<typeof accounts.deliverConsent>>;
-    try {
-      result = await accounts.deliverConsent({
-        meetingId: scope.meetingId,
-        conferenceApp: hold.conferenceApp as ConferenceApp,
-        decision: hold.decision,
-        noticeVersion: hold.noticeVersion,
-        requestId: hold.requestId,
-      });
-    } catch {
-      result = {
-        ok: false,
-        error: { kind: 'network', message: 'The request failed.' },
-      };
-    }
-    if (signal.aborted && !result.ok) return;
-    if (result.ok && result.value.participant.consentState === hold.decision) {
-      completeHold(scope, hold.requestId, hold.decision);
-      return;
-    }
-    emitLog({ event: 'hold_pending' });
-    const kind = result.ok ? 'conflict' : result.error.kind;
-    // The meeting stays blocked until the server has the decision, so every
-    // failure except a sign-out (which the next sign-in resumes) is retried
-    // with backoff. A 408 or 429 arrives here as `invalid-response`.
-    if (kind !== 'signed-out') {
-      state.holdFailures += 1;
-      state.offline = kind === 'network';
-      schedule(state, nextRetryDelayMs(state.holdFailures, random, backoff));
-    }
-    void account;
-  }
-
-  function completeHold(
-    identity: Pick<UploadScope, 'apiOrigin' | 'accountId' | 'meetingId'>,
-    requestId: string,
-    decision: 'declined' | 'withdrawn',
-  ) {
-    const journal = journalRef;
-    if (!journal) return;
-    journal.clearHold(identity, requestId);
-    heldMeetings.delete(meetingKey(identity));
-    emitLog({ event: 'hold_delivered' });
-    for (const participant of journal.participantsOf(identity)) {
-      const state = stateFor(participant);
-      if (decision === 'withdrawn') blockPermanent(state, 'consent_withdrawn');
-      else state.gate = 'consent_not_current';
-      state.holdFailures = 0;
-      emit(state);
-    }
-  }
-
   function wake(scope: UploadScope) {
     void drain(stateFor(scope));
   }
@@ -1254,21 +1111,6 @@ export function createUploadManager(
       seen.set(scopeKey(scope), scope);
     for (const scope of journal.unsealedScopes(apiOrigin, account.userId))
       seen.set(scopeKey(scope), scope);
-    for (const hold of journal.holds(apiOrigin, account.userId)) {
-      heldMeetings.add(
-        meetingKey({
-          apiOrigin,
-          accountId: account.userId,
-          meetingId: hold.meetingId,
-        }),
-      );
-      for (const scope of journal.participantsOf({
-        apiOrigin,
-        accountId: account.userId,
-        meetingId: hold.meetingId,
-      }))
-        seen.set(scopeKey(scope), scope);
-    }
     for (const scope of seen.values()) wake(scope);
   }
 
@@ -1307,7 +1149,6 @@ export function createUploadManager(
   return {
     async start() {
       journalRef = await options.journal();
-      for (const run of pendingOps.splice(0)) run(journalRef);
       pendingNotify.clear();
       stoppedNotify.clear();
       await resumeAll();
@@ -1353,90 +1194,6 @@ export function createUploadManager(
       }
       knownAccountId = null;
       if (!disposed) void resumeAll();
-    },
-
-    holdConsentChange(input, identity) {
-      if (!apiOrigin) return;
-      const id = {
-        apiOrigin,
-        accountId: identity.accountId,
-        meetingId: input.meetingId.toLowerCase(),
-      };
-      // Synchronous: no upload can start after this line, and one in flight
-      // is aborted, before the consent request leaves this computer.
-      heldMeetings.add(meetingKey(id));
-      for (const state of states.values()) {
-        if (meetingKey(state.scope) === meetingKey(id)) state.abort?.abort();
-      }
-      if (input.decision === 'granted') return;
-      const requestedAt = new Date(now()).toISOString();
-      withJournal((journal) => {
-        journal.setHold(id, {
-          decision: input.decision as 'declined' | 'withdrawn',
-          noticeVersion: input.noticeVersion,
-          requestId: input.requestId,
-          conferenceApp: input.conferenceApp,
-          requestedAt,
-        });
-        for (const participant of journal.participantsOf(id))
-          emit(stateFor(participant));
-      });
-    },
-
-    consentChangeDelivered(input, identity) {
-      if (!apiOrigin || input.decision === 'granted') return;
-      completeHold(
-        {
-          apiOrigin,
-          accountId: identity.accountId,
-          meetingId: input.meetingId.toLowerCase(),
-        },
-        input.requestId,
-        input.decision,
-      );
-    },
-
-    consentDeliveryFailed(input, identity) {
-      const journal = journalRef;
-      if (!journal || !apiOrigin || disposed) return;
-      const id = {
-        apiOrigin,
-        accountId: identity.accountId,
-        meetingId: input.meetingId.toLowerCase(),
-      };
-      if (!journal.holdFor(id)) return;
-      for (const participant of journal.participantsOf(id)) {
-        const state = stateFor(participant);
-        state.holdFailures += 1;
-        schedule(state, nextRetryDelayMs(state.holdFailures, random, backoff));
-        emit(state);
-      }
-    },
-
-    recordGrant(identity, consent) {
-      if (!apiOrigin) return;
-      const scope: UploadScope = {
-        apiOrigin,
-        accountId: identity.accountId,
-        meetingId: identity.meetingId.toLowerCase(),
-        participantId: identity.participantId.toLowerCase(),
-      };
-      withJournal((journal) => {
-        journal.recordGrant(
-          scope,
-          consent.id.toLowerCase(),
-          consent.recordedAt,
-        );
-        heldMeetings.delete(meetingKey(scope));
-        const state = stateFor(scope);
-        if (
-          state.gate === 'consent_reference_missing' ||
-          state.gate === 'consent_not_current'
-        )
-          state.gate = null;
-        state.lastValidatedAt = null;
-        wake(scope);
-      });
     },
 
     hintNetworkOnline() {

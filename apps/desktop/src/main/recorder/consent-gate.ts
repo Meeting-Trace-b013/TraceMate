@@ -28,7 +28,7 @@ const signIn =
 const meetingEndedMessage =
   'The meeting is no longer live. The microphone was turned off.';
 
-type RefreshTrigger = 'start' | 'resume' | 'microphone';
+type RefreshTrigger = 'start' | 'resume' | 'microphone' | 'consent_signal';
 type CheckTrigger = 'enable' | 'poll' | 'recovery' | RefreshTrigger;
 export type LossReason =
   | Exclude<AttendanceObservation['outcome'], 'valid_response'>
@@ -74,6 +74,12 @@ interface Lease {
   identity: RecordingIdentity | null;
   /** The participant's conferencing app at the latest verification. */
   conferenceApp: ConferenceApp | null;
+  /**
+   * The grant that opened the consent window the lease began in (ADR 037).
+   * A different one later means consent was withdrawn and given again
+   * between two checks, so audio from that gap must not be kept.
+   */
+  consentId: string | null;
   check: Check | null;
   request: Promise<DesktopResult<RecordingIdentity>> | null;
   timer: ReturnType<typeof setTimeout> | null;
@@ -104,6 +110,12 @@ interface RecoveryHandlers {
    * the meeting live and consent granted, so it may be written (FIX-03).
    */
   confirmed?(identity: RecordingIdentity, checkBeganAt: number): void;
+  /**
+   * This computer still has a withdrawal of the account's recording consent
+   * that the server has not received (FEAT-03). The server still shows
+   * consent, but the person has withdrawn it, so recording stops.
+   */
+  blocked?(accountId: string): boolean;
 }
 
 const transientTransportCodes = new Set([
@@ -145,6 +157,15 @@ export function createRecordingAuthorization(
   recoveryHandlers?: RecoveryHandlers,
 ) {
   let lease: Lease | null = null;
+
+  function withdrawnHere(accountId: string): boolean {
+    try {
+      return recoveryHandlers?.blocked?.(accountId) ?? false;
+    } catch {
+      // An unreadable withdrawal state must not let recording go on.
+      return true;
+    }
+  }
 
   function cancelTimer(target: Lease): void {
     if (target.timer !== null) clearTimeout(target.timer);
@@ -363,7 +384,7 @@ export function createRecordingAuthorization(
         consentRequired,
       );
     }
-    if (participant.consentState !== 'granted') {
+    if (participant.consentState !== 'granted' || !participant.consentId) {
       const reason =
         participant.consentState === 'withdrawn'
           ? 'consent_withdrawn'
@@ -372,6 +393,12 @@ export function createRecordingAuthorization(
             : 'consent_missing';
       return lose(target, reason, consentRequired);
     }
+    if (
+      (target.consentId !== null &&
+        target.consentId !== participant.consentId) ||
+      withdrawnHere(account.userId)
+    )
+      return lose(target, 'consent_withdrawn', consentRequired);
     const verifiedAt = now();
     if (verifiedAt >= target.expiresAt)
       return lose(target, 'lease_expired', expired);
@@ -381,6 +408,7 @@ export function createRecordingAuthorization(
       apiOrigin,
     });
     target.conferenceApp = participant.conferenceApp ?? null;
+    target.consentId = participant.consentId;
     target.expiresAt = verifiedAt + authorizationLeaseMs;
     clearRecovery(target);
     report(target, recovery ? 'recovered' : 'verified', null);
@@ -490,6 +518,7 @@ export function createRecordingAuthorization(
         account: null,
         identity: null,
         conferenceApp: null,
+        consentId: null,
         check: null,
         request: null,
         timer: null,
@@ -513,6 +542,14 @@ export function createRecordingAuthorization(
       return currentIdentity(participantId)
         ? (lease?.conferenceApp ?? null)
         : null;
+    },
+    /**
+     * The grant the verified participant's recording is under, so main can
+     * remember the one the API session opens with (ADR 037). Null without a
+     * current verification.
+     */
+    consentId(participantId: string): string | null {
+      return currentIdentity(participantId) ? (lease?.consentId ?? null) : null;
     },
     valid: () => currentIdentity() !== null,
     /**

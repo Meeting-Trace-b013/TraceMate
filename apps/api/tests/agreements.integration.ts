@@ -4,7 +4,7 @@ import type {
   AgreementStatus,
   AuthSession,
   Meeting,
-  MeetingParticipant,
+  OwnParticipant,
   PolicySet,
 } from '@tracemate/contracts';
 import { Client } from 'pg';
@@ -121,6 +121,45 @@ describe('policy acceptance and account recording consent (ADR 037, FEAT-01)', (
     });
     expect(response.status).toBe(201);
     return signIn(email);
+  }
+
+  /** Reads the account's realtime stream until it is closed (ADR 038). */
+  async function listen(token: string) {
+    const controller = new AbortController();
+    const stream = await fetch(origin + '/api/v1/events', {
+      headers: { authorization: 'Bearer ' + token },
+      signal: controller.signal,
+    });
+    expect(stream.status).toBe(200);
+    let text = '';
+    const reading = (async () => {
+      const reader = stream.body!.getReader();
+      const decoder = new TextDecoder();
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          text += decoder.decode(value, { stream: true });
+        }
+      } catch {
+        // Closed below.
+      }
+    })();
+    const waitFor = async (fragment: string) => {
+      const deadline = Date.now() + 5_000;
+      while (!text.includes(fragment) && Date.now() < deadline)
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(text).toContain(fragment);
+    };
+    await waitFor('event: ready');
+    return {
+      waitFor,
+      text: () => text,
+      close: async () => {
+        controller.abort();
+        await reading;
+      },
+    };
   }
 
   /** An account that existed before the prompt: no acceptance and no consent. */
@@ -380,7 +419,7 @@ describe('policy acceptance and account recording consent (ADR 037, FEAT-01)', (
     expect(await count('account_consents', second.id)).toBe(0);
   });
 
-  it('refuses the meeting recording grant until the account accepted the current policies', async () => {
+  it('grants the live meeting an account attends when it accepts at the sign-in prompt, and not before (ADR 037)', async () => {
     const owner = await registered('owner');
     const leader = await registered('leader');
     const old = await existing('old');
@@ -426,44 +465,65 @@ describe('policy acceptance and account recording consent (ADR 037, FEAT-01)', (
       (await request('PATCH', path, leader.token, { status: 'in_progress' }))
         .status,
     ).toBe(200);
-    const attendance = await request<MeetingParticipant>(
+    // An account that never answered joins without consent.
+    const attendance = await request<OwnParticipant>(
       'PUT',
       `${path}/participants/me`,
       old.token,
       { conferenceApp: 'teams' },
     );
-    expect(attendance.status).toBeLessThan(300);
-    const notice = await request<{ version: string }>(
-      'GET',
-      `${path}/consent-notice`,
+    expect(attendance.status).toBe(201);
+    expect(attendance.body).toMatchObject({
+      consentState: 'pending',
+      consentId: null,
+    });
+    // Consent in Settings needs the current Terms and Privacy Policy first.
+    const refused = await request<{ code?: string }>(
+      'POST',
+      '/api/v1/users/me/recording-consent',
       old.token,
+      {
+        decision: 'granted',
+        noticeVersion: currentPolicyVersions.recordingVersion,
+      },
+      randomUUID(),
     );
-    const grant = () =>
-      request<{ code?: string }>(
-        'POST',
-        `/api/v1/participants/${attendance.body.id}/consents`,
+    expect(refused).toMatchObject({
+      status: 403,
+      body: { code: 'policy_acceptance_required' },
+    });
+    const own = () =>
+      request<{ participant: OwnParticipant | null }>(
+        'GET',
+        `${path}/participants/me`,
         old.token,
-        { decision: 'granted', noticeVersion: notice.body.version },
-        randomUUID(),
       );
+    expect((await own()).body.participant).toMatchObject({
+      consentState: 'pending',
+    });
 
-    const refused = await grant();
-    expect(refused.status).toBe(403);
-    expect(refused.body).toMatchObject({ code: 'policy_acceptance_required' });
-    // Declining recording is not refused. Only the grant needs the acceptance.
-    expect(
-      (
-        await request(
-          'POST',
-          `/api/v1/participants/${attendance.body.id}/consents`,
-          old.token,
-          { decision: 'declined', noticeVersion: notice.body.version },
-          randomUUID(),
-        )
-      ).status,
-    ).toBe(201);
-
-    await answer(old.token);
-    expect((await grant()).status).toBe(201);
+    // Accepting at the sign-in prompt grants the live attendance, and tells
+    // the account's devices and the leader at once (ADR 038).
+    const streams = await Promise.all(
+      [old.token, leader.token].map((token) => listen(token)),
+    );
+    try {
+      expect((await answer(old.token)).status).toBe(200);
+      const granted = (await own()).body.participant;
+      expect(granted).toMatchObject({
+        consentState: 'granted',
+        consentId: expect.any(String),
+      });
+      const { rows } = await db.query(
+        'SELECT source, decision FROM consent_records WHERE id = $1',
+        [granted!.consentId],
+      );
+      expect(rows).toEqual([{ source: 'account', decision: 'granted' }]);
+      await streams[0]!.waitFor('"topic":"consent"');
+      await streams[1]!.waitFor('"topic":"attendance"');
+      expect(streams[1]!.text()).toContain(`"meetingId":"${meeting.body.id}"`);
+    } finally {
+      await Promise.all(streams.map((stream) => stream.close()));
+    }
   }, 30_000);
 });

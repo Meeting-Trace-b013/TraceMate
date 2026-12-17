@@ -4,18 +4,19 @@ import type { Socket } from 'node:net';
 import { createApiTransport } from '../src/main/api-client';
 import {
   isAuthSession,
-  isConsentRecord,
   isMeeting,
   isMeetingPage,
   isMeetingParticipant,
+  isOwnParticipant,
   isProjectMemberPage,
   isProjectPage,
+  isRecordingConsentStatus,
 } from '../src/main/api-validation';
 import { resolveApiOrigin } from '../src/main/backend-health';
 import {
   authSession,
-  consentRecord,
   meeting,
+  ownParticipant,
   participant,
   project,
   projectId,
@@ -320,7 +321,26 @@ describe('response validation', () => {
     expect(isMeetingParticipant(participant({ conferenceApp: null }))).toBe(
       true,
     );
-    expect(isConsentRecord(consentRecord())).toBe(true);
+    expect(isOwnParticipant(ownParticipant({ consentState: 'granted' }))).toBe(
+      true,
+    );
+    expect(isOwnParticipant(ownParticipant({ consentState: 'pending' }))).toBe(
+      true,
+    );
+    expect(
+      isRecordingConsentStatus({
+        noticeVersion: 'recording-v2',
+        state: 'consented',
+        decidedAt: '2026-12-06T11:05:01.000Z',
+      }),
+    ).toBe(true);
+    expect(
+      isRecordingConsentStatus({
+        noticeVersion: 'recording-v2',
+        state: 'never_asked',
+        decidedAt: null,
+      }),
+    ).toBe(true);
   });
 
   it('rejects missing fields, unknown enums and wrong types', () => {
@@ -364,8 +384,33 @@ describe('response validation', () => {
     expect(
       isMeetingParticipant(participant({ conferenceApp: 'webex' as 'other' })),
     ).toBe(false);
+    // A grant names the window's opening grant, and nothing else names one.
     expect(
-      isConsentRecord(consentRecord({ decision: 'pending' as 'granted' })),
+      isOwnParticipant(
+        ownParticipant({ consentState: 'granted', consentId: null }),
+      ),
+    ).toBe(false);
+    expect(
+      isOwnParticipant(
+        ownParticipant({ consentState: 'withdrawn', consentId: 'grant' }),
+      ),
+    ).toBe(false);
+    expect(isOwnParticipant(participant({ consentState: 'granted' }))).toBe(
+      false,
+    );
+    expect(
+      isRecordingConsentStatus({
+        noticeVersion: 'recording-v2',
+        state: 'granted',
+        decidedAt: null,
+      }),
+    ).toBe(false);
+    expect(
+      isRecordingConsentStatus({
+        noticeVersion: '',
+        state: 'consented',
+        decidedAt: null,
+      }),
     ).toBe(false);
   });
 });

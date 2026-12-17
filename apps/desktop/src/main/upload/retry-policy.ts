@@ -105,13 +105,12 @@ export function classifyChunkResponse(
   if (status === 200 || status === 201) return { kind: 'received' };
   if (status === 401) return { kind: 'sign-in' };
   if (status === 403) {
-    return {
-      kind: 'session',
-      reason:
-        code === 'recording_consent_required'
-          ? 'consent_not_current'
-          : 'not_permitted',
-    };
+    // The server judges each chunk by the consent window it was captured in
+    // (ADR 037, FEAT-03). One captured between two windows is refused alone:
+    // the rest of the session, before and after it, still uploads.
+    return code === 'recording_consent_required'
+      ? { kind: 'chunk', reason: 'outside_consent_window' }
+      : { kind: 'session', reason: 'not_permitted' };
   }
   if (status === 404) return { kind: 'session', reason: 'session_unknown' };
   if (status === 408)

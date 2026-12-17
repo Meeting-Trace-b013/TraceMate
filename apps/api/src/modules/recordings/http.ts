@@ -156,7 +156,6 @@ export function registerRecordings(
         const ownerColumns = {
           participantId: participants.id,
           projectId: participants.projectId,
-          consentState: participants.consentState,
         };
         const owner = eq(participants.userId, userId);
         const [row] =
@@ -183,16 +182,9 @@ export function registerRecordings(
           missing,
         );
         if (reply.sent) return;
-        // Opening a session needs consent that stands now. A chunk or a seal of
-        // an existing session is judged by its own consent window in the store,
-        // so audio captured before a withdrawal still arrives (ADR 037).
-        if (resource === 'participantId' && row.consentState !== 'granted')
-          return sendError(
-            reply,
-            403,
-            'recording_consent_required',
-            'Current matching recording consent is required.',
-          );
+        // Consent is judged in the store, by the consent windows of the
+        // attendance: a session and each chunk must fall inside one, so audio
+        // captured before a withdrawal still arrives after it (ADR 037).
         // Sealing a manifest writes no file, so it does not need the volume.
         if (requireStorage && !storage) return unavailable(reply);
         request.recordingOwner = {

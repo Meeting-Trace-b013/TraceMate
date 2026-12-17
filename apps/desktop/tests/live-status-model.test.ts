@@ -239,7 +239,9 @@ describe('live status summary', () => {
     expect(row('granted', presence({ status: 'idle' }))).toBe('connected');
     expect(row('granted', presence({ status: 'no_signal' }))).toBe('stale');
     expect(row('granted', null)).toBe('waiting');
-    expect(row('pending', null)).toBe('waiting');
+    // Joining copies the account's consent (ADR 037): a pending row is an
+    // account that does not agree, so it is never recorded.
+    expect(row('pending', null)).toBe('unavailable');
     // A laptop that last reported Recording before its participant withdrew
     // is still not someone TraceMate may record.
     expect(row('withdrawn', presence())).toBe('unavailable');
@@ -247,14 +249,18 @@ describe('live status summary', () => {
   });
 
   it('states attendance and consent, naming only states that occur (FE-07)', () => {
-    const rows = (['granted', 'granted', 'pending', 'withdrawn'] as const).map(
-      (consentState) =>
-        toLiveStatusRow(participant({ consentState, recorderPresence: null })),
+    const rows = (
+      ['granted', 'granted', 'pending', 'declined', 'withdrawn'] as const
+    ).map((consentState) =>
+      toLiveStatusRow(participant({ consentState, recorderPresence: null })),
     );
+    // Pending and declined share their words, and are counted together.
     expect(attendanceText(rows)).toBe(
-      '4 joined. Recording consent: 2 granted, 1 pending, 1 withdrawn.',
+      '5 joined. Recording consent: 2 consented, 2 no consent, 1 withdrawn.',
     );
-    expect(attendanceText([])).toBe('0 joined. Recording consent: 0 granted.');
+    expect(attendanceText([])).toBe(
+      '0 joined. Recording consent: 0 consented.',
+    );
   });
 
   it('labels the upload total as heartbeat based and not final', () => {

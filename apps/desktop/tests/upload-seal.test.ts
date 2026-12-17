@@ -9,11 +9,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ApiRequest, ApiResponse } from '../src/main/api-client';
 import { SealedRecordingError } from '../src/main/recorder/recording-store';
 import { createRecorderService } from '../src/main/recorder/recorder-service';
-import type { JoinMeetingInput } from '../src/bridge';
 import {
   meetingId,
   otherUserId,
-  participant,
+  ownParticipant,
   participantId,
   userId,
 } from './fakes/api';
@@ -406,8 +405,10 @@ describe('sealing the recording manifest', () => {
       await turn(120_000);
       expect(h.api.seals()).toHaveLength(1);
 
+      // The server no longer refuses a seal for consent (ADR 037, FEAT-03):
+      // that code now names one chunk outside every consent window, so on a
+      // seal it is a plain refusal that leaves the upload session alone.
       const reason = {
-        '403 consent': 'consent_not_current',
         '403 other': 'not_permitted',
         '404': 'session_unknown',
         '409 conflict': 'manifest_conflict',
@@ -422,7 +423,7 @@ describe('sealing the recording manifest', () => {
       });
       // Only a refusal that would stop chunks too ends the upload session.
       expect((await h.journal()).session(scope)?.blockedReason).toBe(
-        name.startsWith('403') || name === '404' ? reason : null,
+        name === '403 other' || name === '404' ? reason : null,
       );
       for (const row of rows('recording_chunks')) {
         await expect(
@@ -607,39 +608,33 @@ describe('sealing the recording manifest', () => {
     });
   });
 
-  describe('never sealed', () => {
+  describe('consent at the end (ADR 037, FEAT-03)', () => {
     it.each(['withdrawn', 'declined', 'pending'] as const)(
-      'for a %s participant',
+      'seals the audio recorded under consent when the server now shows %s',
       async (consentState) => {
+        // Audio recorded before a withdrawal is kept and processed (C4): the
+        // recording still closes.
         const manager = await uploaded(2);
-        h.state.consent = participant({ consentState });
+        h.state.consent = ownParticipant({ consentState });
         h.state.meetingStatus = 'ended';
         manager.notifyRecordingStopped(sessionOne);
         await turn(120_000);
-        expect(h.api.seals()).toHaveLength(0);
-        expect(rows('upload_manifests')).toHaveLength(0);
+        expect(h.api.seals()).toHaveLength(1);
+        expect(await seal(manager)).toBe('sealed');
       },
     );
+  });
 
-    it.each(['withdrawn', 'declined'] as const)(
-      'while a %s decision is still waiting to reach the server',
-      async (decision) => {
-        const manager = await uploaded(2);
-        h.state.meetingStatus = 'ended';
-        const change: JoinMeetingInput = {
-          meetingId,
-          conferenceApp: 'zoom',
-          decision,
-          noticeVersion: '2026-12-05',
-          requestId: 'change-1',
-        };
-        manager.holdConsentChange(change, { accountId: userId });
-        manager.notifyRecordingStopped(sessionOne);
-        await turn(120_000);
-        expect(h.api.seals()).toHaveLength(0);
-        expect(await seal(manager)).not.toBe('sealed');
-      },
-    );
+  describe('never sealed', () => {
+    it('when the server no longer shows the participant', async () => {
+      const manager = await uploaded(2);
+      h.state.consent = null;
+      h.state.meetingStatus = 'ended';
+      manager.notifyRecordingStopped(sessionOne);
+      await turn(120_000);
+      expect(h.api.seals()).toHaveLength(0);
+      expect(rows('upload_manifests')).toHaveLength(0);
+    });
 
     it('without an API session: offline for the whole meeting', async () => {
       h.api.scriptWhen(

@@ -41,7 +41,7 @@ The own-attendance read uses the existing `meetings.join` capability and exposes
 
 ## Amended by ADR 037
 
-[ADR 037](037-account-recording-consent.md) (proposed 2026-12-16) moves consent to the account. When it is delivered, the participant no longer writes consent: the server writes each meeting's grant and withdrawal from the account's recording consent. A withdrawal stops capture and is no longer terminal, and a later grant opens a new window, which closes the open re-grant decision above. Audio recorded before a withdrawal is kept. Until the delivery steps land, this ADR and ADR 034 describe what the code does.
+[ADR 037](037-account-recording-consent.md) (proposed 2026-12-16) moves consent to the account. When it is delivered, the participant no longer writes consent: the server writes each meeting's grant and withdrawal from the account's recording consent. A withdrawal stops capture and is no longer terminal, and a later grant opens a new window, which closes the open re-grant decision above. Audio recorded before a withdrawal is kept. Until the delivery steps land, this ADR and ADR 034 describe what the code does. **Delivered by FEAT-03 on 2026-12-17** ([desktop part](037-account-recording-consent.md#feat-03-desktop-part-as-delivered-2026-12-17)): the participant consent route `POST /participants/{participantId}/consents` and `GET /meetings/{meetingId}/consent-notice` are retired and answer 404, joining with account consent writes the meeting's grant, and the desktop has no per-meeting decision. Records the old route wrote are kept.
 
 ## Amended by FIX-05
 

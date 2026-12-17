@@ -103,6 +103,8 @@ describe('local recording persistence', () => {
       mute_mode: null,
       // Schema v7 (Task 3.7). The chunk names no source: the laptop's clock.
       clock_source: 'assumed',
+      // Schema v8 (FEAT-03). The test opens the session without a grant.
+      consent_id: null,
     });
     expect(read.prepare('SELECT * FROM recording_chunks').get()).toEqual({
       session_id: sessionId,
@@ -187,7 +189,7 @@ describe('local recording persistence', () => {
     ]);
     using read = db();
     expect(read.prepare('PRAGMA user_version').get()).toEqual({
-      user_version: 7,
+      user_version: 8,
     });
     expect(read.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
     expect(

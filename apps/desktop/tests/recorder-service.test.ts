@@ -30,8 +30,9 @@ import {
   meetingId,
   authSession,
   fakeVault,
+  grantId,
   otherUserId,
-  participant,
+  ownParticipant,
   participantId,
   userId,
 } from './fakes/api';
@@ -133,7 +134,7 @@ describe('recorder service', () => {
     const monotonicNow = () => Date.now() - clock;
     const grant = {
       meetingStatus: 'in_progress',
-      participant: participant({ consentState: 'granted' }),
+      participant: ownParticipant({ consentState: 'granted' }),
     };
     const fetch = vi.fn<typeof globalThis.fetch>(async () =>
       Response.json(grant),
@@ -184,6 +185,19 @@ describe('recorder service', () => {
     fetch.mockClear();
     return { ...result, authorization, diagnostic, fetch, grant, reset };
   }
+
+  it('keeps the grant the recording began under with its local session (ADR 037)', async () => {
+    const { recorder } = await setupRecovery();
+    await recorder.stop('user');
+    using db = new DatabaseSync(
+      join(root, 'recordings', 'v1', 'journal.sqlite'),
+      { readOnly: true },
+    );
+    // The upload queue opens the API session with it.
+    expect(
+      db.prepare('SELECT consent_id FROM recording_sessions').all(),
+    ).toEqual([{ consent_id: grantId }]);
+  });
 
   it('suspends on a socket reset and journals a real gap before resuming the same session', async () => {
     const { recorder, authorization, diagnostic, fetch, grant, reset, chunks } =
@@ -337,7 +351,7 @@ describe('recorder service', () => {
         withdrawal: () =>
           Response.json({
             ...grant,
-            participant: participant({ consentState: 'withdrawn' }),
+            participant: ownParticipant({ consentState: 'withdrawn' }),
           }),
         'meeting end': () =>
           Response.json({ ...grant, meetingStatus: 'ended' }),
@@ -647,7 +661,7 @@ describe('recorder service', () => {
       ok: true,
       value: {
         meetingStatus: 'in_progress',
-        participant: participant({ consentState: 'granted' }),
+        participant: ownParticipant({ consentState: 'granted' }),
       },
     } as const;
     const late = deferred<typeof grant>();

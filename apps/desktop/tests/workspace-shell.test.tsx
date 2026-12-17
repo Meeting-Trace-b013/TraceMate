@@ -83,8 +83,15 @@ function bridge({
     listProjects: vi.fn(async () => ok({ items: projects, nextCursor: null })),
     listMeetings: vi.fn(async () => ok({ items: meetings, nextCursor: null })),
     getMeeting: vi.fn(async () => ok(meetings[0])),
-    getConsentNotice: vi.fn(async () =>
-      ok({ version: '2026-12-05', text: 'Synthetic recording notice.' }),
+    getRecordingConsent: vi.fn(async () =>
+      ok({
+        status: {
+          noticeVersion: 'recording-v2',
+          state: 'consented' as const,
+          decidedAt: null,
+        },
+        withdrawalPending: false,
+      }),
     ),
     getOwnAttendance: vi.fn(async () => ok(attendance)),
     onMicrophoneAuthorizationLost: () => () => undefined,

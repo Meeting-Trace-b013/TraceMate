@@ -1,8 +1,8 @@
 import type {
   AuthSession,
-  ConsentRecord,
   Meeting,
   MeetingParticipant,
+  OwnParticipant,
   MeetingRecordingCoverage,
   ProcessingJob,
   Project,
@@ -81,17 +81,19 @@ export function participant(
   };
 }
 
-export function consentRecord(
-  overrides: Partial<ConsentRecord> = {},
-): ConsentRecord {
+/** The grant that opened the participant's consent window (ADR 037). */
+export const grantId = '66666666-6666-4666-8666-666666666666';
+
+/** The signed-in participant as their own attendance shows them. */
+export function ownParticipant(
+  overrides: Partial<OwnParticipant> = {},
+): OwnParticipant {
+  const base = participant(overrides);
   return {
-    id: '66666666-6666-4666-8666-666666666666',
-    participantId,
-    decision: 'granted',
-    noticeVersion: '2026-12-05',
-    recordedAt: '2026-12-06T11:05:01.000Z',
-    ...overrides,
-  };
+    ...base,
+    consentId: base.consentState === 'granted' ? grantId : null,
+    ...('consentId' in overrides ? { consentId: overrides.consentId } : {}),
+  } as OwnParticipant;
 }
 
 export const otherParticipantId = '77777777-7777-4777-8777-777777777777';

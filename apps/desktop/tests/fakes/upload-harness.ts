@@ -10,7 +10,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { vi } from 'vitest';
-import type { MeetingParticipant, OwnAttendance } from '@tracemate/contracts';
+import type { OwnAttendance, OwnParticipant } from '@tracemate/contracts';
 import type { UploadAccount } from '../../src/main/account-service';
 import type {
   ApiRequest,
@@ -38,7 +38,7 @@ import {
   ok,
   apiError,
   meetingId,
-  participant,
+  ownParticipant,
   participantId,
   userId,
 } from './api';
@@ -296,11 +296,10 @@ export interface Harness {
   account: UploadAccount & { reject: ReturnType<typeof vi.fn> };
   accounts: UploadManagerOptions['accounts'] & {
     attendance: ReturnType<typeof vi.fn>;
-    deliverConsent: ReturnType<typeof vi.fn>;
   };
   state: {
     signedIn: boolean;
-    consent: MeetingParticipant | null;
+    consent: OwnParticipant | null;
     meetingStatus: OwnAttendance['meetingStatus'];
   };
   logs: UploadLogEvent[];
@@ -322,7 +321,10 @@ export interface RecordOptions {
   firstSequence?: number;
   finish?: boolean;
   muteMode?: 'default' | 'strict';
+  /** False: the session carries no grant, like one from before schema v8. */
   grant?: boolean;
+  /** The grant the session began under. Defaults to `consentId`. */
+  consentId?: string;
   accountId?: string;
   meetingId?: string;
   participantId?: string;
@@ -346,7 +348,7 @@ export async function createHarness(): Promise<Harness> {
   const managers: UploadManager[] = [];
   const state: Harness['state'] = {
     signedIn: true,
-    consent: participant({ consentState: 'granted' }),
+    consent: ownParticipant({ consentState: 'granted' }),
     meetingStatus: 'in_progress',
   };
   const account = {
@@ -366,10 +368,6 @@ export async function createHarness(): Promise<Harness> {
         meetingStatus: state.meetingStatus,
         participant: state.consent,
       } satisfies OwnAttendance,
-    })),
-    deliverConsent: vi.fn(async (): Promise<unknown> => ({
-      ok: false,
-      error: { kind: 'network', message: 'offline' },
     })),
   } as unknown as Harness['accounts'];
 
@@ -410,6 +408,9 @@ export async function createHarness(): Promise<Harness> {
         openedAt: options.openedAt ?? firstStart,
         chunkDurationMs: 1_000,
         muteMode: options.muteMode ?? 'default',
+        // Each local session keeps the grant it began under (ADR 037).
+        consentId:
+          options.grant === false ? null : (options.consentId ?? consentId),
       });
       const startedAt = options.startedAt ?? firstStart;
       const first = options.firstSequence ?? 0;
@@ -433,18 +434,6 @@ export async function createHarness(): Promise<Harness> {
           new Date(Date.parse(startedAt) + 60_000).toISOString(),
           'user',
         );
-      if (options.grant !== false) {
-        (await store.uploadJournal()).recordGrant(
-          {
-            ...scope,
-            accountId: options.accountId ?? userId,
-            meetingId: options.meetingId ?? meetingId,
-            participantId: options.participantId ?? participantId,
-          },
-          consentId,
-          '2026-12-10T09:59:00.000Z',
-        );
-      }
     },
     async restart() {
       for (const manager of managers.splice(0)) manager.dispose();

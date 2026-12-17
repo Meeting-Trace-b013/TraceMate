@@ -103,7 +103,7 @@ try {
       try {
         using db = new DatabaseSync(journal, { readOnly: true });
         version = db.prepare('PRAGMA user_version').get()?.user_version;
-        if (version === 7) {
+        if (version === 8) {
           assert.equal(
             db.prepare('SELECT count(*) AS count FROM recording_events').get()
               ?.count,
@@ -135,6 +135,7 @@ try {
             'upload_chunks',
             'upload_manifests',
             'recording_clock_samples',
+            'consent_withdrawals',
           ]) {
             assert.equal(
               db.prepare(`SELECT count(*) AS count FROM ${table}`).get()?.count,
@@ -153,7 +154,7 @@ try {
       }
       await delay(100);
     }
-    assert.equal(version, 7, 'Packaged Electron did not migrate the journal.');
+    assert.equal(version, 8, 'Packaged Electron did not migrate the journal.');
     log(
       `ASAR package initialized the SQLite journal on ${process.platform} ${process.arch}.`,
     );

@@ -1,10 +1,10 @@
 // @vitest-environment happy-dom
 
 import type {
-  ConsentNotice,
   Meeting,
-  MeetingParticipant,
+  OwnParticipant,
   ProjectRoleKey,
+  RecordingConsentStatus,
 } from '@tracemate/contracts';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -16,12 +16,14 @@ import type {
   SessionSummary,
 } from '../src/bridge';
 import type { LiveStatusSnapshot } from '../src/live-status';
+import type { RealtimeSignal } from '../src/realtime';
 import type { RecorderStatus } from '../src/recorder';
 import { App } from '../src/renderer/pages/App';
 import {
-  consentRecord,
+  grantId,
   meeting,
-  participant,
+  ownParticipant,
+  policySet,
   project,
   projectId,
   user,
@@ -79,29 +81,69 @@ const ended = meeting({
 const roles = ['owner', 'leader', 'reviewer', 'member'] as const;
 const managers = new Set<ProjectRoleKey>(['owner', 'leader']);
 
-const anyMeetingId = (input: { meetingId: string }) => input.meetingId;
+const laterGrant = '77777777-7777-4777-8777-77777777aaaa';
+const consentSignal: RealtimeSignal = {
+  kind: 'signal',
+  topic: 'consent',
+  projectId: null,
+  meetingId: null,
+};
 
 /**
- * A small stateful API: meeting state only moves forward, attendance is
- * created without consent, and decisions follow ADR 015.
+ * A small stateful API: meeting state only moves forward, and recording
+ * consent belongs to the account (ADR 037). Joining copies it into the
+ * meeting, and a change in Settings reaches every live meeting.
  */
 function server({
   role = 'owner' as ProjectRoleKey,
   meetings = [live, scheduled, ended] as Meeting[],
-  attendance = [] as MeetingParticipant[],
+  attendance = [] as OwnParticipant[],
+  consent = 'consented' as RecordingConsentStatus['state'],
 } = {}) {
   const state = {
     /** The caller's role on the server. An owner may change it mid-test. */
     role,
     meetings: new Map(meetings.map((item) => [item.id, item])),
     attendance: new Map(attendance.map((item) => [item.meetingId, item])),
-    notice: {
-      version: '2026-12-05',
-      text: 'Synthetic recording notice.\nTraceMate records only your own microphone.',
-    } as ConsentNotice,
+    account: {
+      status: {
+        noticeVersion: 'recording-v2',
+        state: consent,
+        decidedAt: consent === 'never_asked' ? null : stamp,
+      } as RecordingConsentStatus,
+      withdrawalPending: false,
+    },
+    grants: 0,
     authorizationLost: new Set<(message: string) => void>(),
     liveStatus: new Set<(snapshot: LiveStatusSnapshot) => void>(),
+    realtime: new Set<(signal: RealtimeSignal) => void>(),
   };
+  /** Sets the account's consent as Settings or another device would. */
+  const setConsent = (next: 'consented' | 'withdrawn') => {
+    state.account.status = {
+      ...state.account.status,
+      state: next,
+      decidedAt: stamp,
+    };
+    if (next === 'consented') state.grants += 1;
+    for (const [meetingId, item] of state.attendance) {
+      if (state.meetings.get(meetingId)?.status !== 'in_progress') continue;
+      state.attendance.set(meetingId, {
+        ...item,
+        consentState: next === 'consented' ? 'granted' : 'withdrawn',
+        consentId:
+          next === 'consented'
+            ? state.grants > 1
+              ? laterGrant
+              : grantId
+            : null,
+      });
+    }
+  };
+  const view = () => ({
+    status: state.account.status,
+    withdrawalPending: state.account.withdrawalPending,
+  });
   const find = (meetingId: string) => state.meetings.get(meetingId);
   const missing = () =>
     fail('not-found', 'This meeting was not found.', 'meeting_not_found');
@@ -130,9 +172,29 @@ function server({
       const found = find(meetingId);
       return found ? ok(found) : missing();
     }),
-    getConsentNotice: vi.fn<AccountBridge['getConsentNotice']>(async () =>
-      ok(state.notice),
+    getPolicies: vi.fn(async () => ok(policySet)),
+    getRecordingConsent: vi.fn<AccountBridge['getRecordingConsent']>(async () =>
+      ok(view()),
     ),
+    changeRecordingConsent: vi.fn<AccountBridge['changeRecordingConsent']>(
+      async (input) => {
+        if (
+          input.decision === 'granted' &&
+          input.noticeVersion !== state.account.status.noticeVersion
+        )
+          return fail(
+            'conflict',
+            'The recording consent changed. Read the current text again.',
+            'policy_version_stale',
+          );
+        setConsent(input.decision === 'granted' ? 'consented' : 'withdrawn');
+        return ok(view());
+      },
+    ),
+    onRealtimeSignal: (listener: (signal: RealtimeSignal) => void) => {
+      state.realtime.add(listener);
+      return () => state.realtime.delete(listener);
+    },
     getOwnAttendance: vi.fn<AccountBridge['getOwnAttendance']>(
       async (meetingId) => {
         const found = find(meetingId);
@@ -197,53 +259,17 @@ function server({
             'meeting_not_live',
           );
         }
-        const joined = participant({
+        // Joining copies the account's consent (ADR 037).
+        const joined = ownParticipant({
           meetingId,
           conferenceApp,
-          consentState: 'pending',
+          consentState:
+            state.account.status.state === 'consented' ? 'granted' : 'pending',
         });
         state.attendance.set(meetingId, joined);
         return ok(joined);
       },
     ),
-    joinMeeting: vi.fn<AccountBridge['joinMeeting']>(async (input) => {
-      const meetingId = anyMeetingId(input);
-      const current = find(meetingId);
-      if (!current) return missing();
-      if (current.status !== 'in_progress' && input.decision !== 'withdrawn') {
-        return fail(
-          'conflict',
-          'This meeting is not live. Refresh the meeting list.',
-          'meeting_not_live',
-        );
-      }
-      if (input.noticeVersion !== state.notice.version) {
-        return fail(
-          'conflict',
-          'The recording notice changed.',
-          'stale_consent_notice',
-        );
-      }
-      const existing =
-        state.attendance.get(meetingId) ??
-        participant({ meetingId, conferenceApp: input.conferenceApp });
-      if (
-        existing.consentState === 'withdrawn' ||
-        existing.consentState === input.decision
-      ) {
-        state.attendance.set(meetingId, existing);
-        return ok({ participant: existing, consent: null });
-      }
-      const decided = { ...existing, consentState: input.decision };
-      state.attendance.set(meetingId, decided);
-      return ok({
-        participant: decided,
-        consent: consentRecord({
-          decision: input.decision,
-          noticeVersion: input.noticeVersion,
-        }),
-      });
-    }),
     onMicrophoneAuthorizationLost: (listener: (message: string) => void) => {
       state.authorizationLost.add(listener);
       return () => state.authorizationLost.delete(listener);
@@ -262,7 +288,14 @@ function server({
       return () => state.liveStatus.delete(listener);
     },
   };
-  return { fake, state };
+  /** Another device or Settings changed consent: the server's signal. */
+  const changedElsewhere = async (next: 'consented' | 'withdrawn') => {
+    setConsent(next);
+    await act(async () =>
+      state.realtime.forEach((listener) => listener(consentSignal)),
+    );
+  };
+  return { fake, state, changedElsewhere };
 }
 
 describe('meetings and the meeting room', () => {
@@ -297,8 +330,6 @@ describe('meetings and the meeting room', () => {
     main().querySelector<HTMLElement>(`[data-step="${name}"]`)!;
   const recorderPanel = () =>
     main().querySelector('section[aria-label="Local recording"]');
-  const decision = (value: string) =>
-    main().querySelector<HTMLButtonElement>(`[data-decision="${value}"]`);
 
   function buttons(within: ParentNode = container) {
     return [...within.querySelectorAll<HTMLButtonElement>('button')];
@@ -742,7 +773,7 @@ describe('meetings and the meeting room', () => {
     it('ends a live meeting from the safe default and turns the microphone step off', async () => {
       const { fake } = server({
         attendance: [
-          participant({ meetingId: live.id, consentState: 'granted' }),
+          ownParticipant({ meetingId: live.id, consentState: 'granted' }),
         ],
       });
       await start(fake);
@@ -768,7 +799,7 @@ describe('meetings and the meeting room', () => {
       expect(find('End meeting', actions())).toBeUndefined();
       expect(text()).toContain('Meeting ended.');
       expect(step('consent').textContent).toContain(
-        'You agreed to recording. The meeting has ended, so your microphone is off.',
+        'You consented to recording in this meeting. The meeting has ended, so your microphone is off.',
       );
       expect(step('recording').textContent).toContain(
         'The meeting has ended, so your microphone is off.',
@@ -777,13 +808,9 @@ describe('meetings and the meeting room', () => {
       expect(text()).not.toMatch(
         /enable your microphone|below when you are ready/iu,
       );
-      expect(find('Withdraw recording consent')).toBeTruthy();
-      expect(step('consent').textContent).toContain(
-        'Withdrawing is final for this meeting.',
-      );
-      expect(step('consent').textContent).not.toContain(
-        'turns recording off on this computer',
-      );
+      // Consent is the account's, changed in Privacy & recording: an ended
+      // meeting's room no longer offers it.
+      expect(find('Withdraw recording consent', main())).toBeUndefined();
     });
 
     it('never moves the page back when a read that started earlier returns late', async () => {
@@ -820,7 +847,7 @@ describe('meetings and the meeting room', () => {
 
   describe('joining and recording consent', () => {
     it.each(roles)(
-      'lets the %s join, decline, review, agree and withdraw as separate steps',
+      'lets the %s join with account consent, withdraw and agree again as separate steps',
       async (role) => {
         const { fake } = server({ role });
         const joining =
@@ -830,10 +857,10 @@ describe('meetings and the meeting room', () => {
         await start(fake);
         await openMeeting('Weekly sync');
 
-        // Step 1 first: no decision and no microphone before joining.
+        // Step 1 first: no microphone before joining. The account's consent
+        // shows already.
         expect(step('join').getAttribute('aria-current')).toBe('step');
-        expect(step('consent').textContent).toContain('After you join');
-        expect(decision('granted')).toBeNull();
+        expect(step('consent').textContent).toContain('Consented');
         expect(recorderPanel()).toBeNull();
         expect(step('recording').textContent).toContain(
           'Available after you agree to recording.',
@@ -855,162 +882,204 @@ describe('meetings and the meeting room', () => {
           'true',
         );
         await act(async () => joining.resolve(await attend(live.id, 'zoom')));
-        expect(fake.joinMeeting).not.toHaveBeenCalled();
 
+        // Joining copied the account's consent: no decision to make here.
         expect(step('join').getAttribute('data-progress')).toBe('done');
-        // The Join button is gone, so focus continues at the consent step.
         expect(document.activeElement?.id).toBe('meeting-step-consent');
         expect(step('join').textContent).toContain('Zoom');
-        expect(step('consent').getAttribute('data-consent')).toBe('pending');
-        expect(step('consent').getAttribute('aria-current')).toBe('step');
-        expect(step('consent').textContent).toContain(
-          'Synthetic recording notice.',
-        );
-        expect(step('consent').textContent).toContain('version 2026-12-05');
-        expect(recorderPanel()).toBeNull();
+        expect(step('consent').getAttribute('data-consent')).toBe('granted');
+        expect(step('consent').getAttribute('data-progress')).toBe('done');
+        expect(recorderPanel()).toBeTruthy();
+        expect(fake.changeRecordingConsent).not.toHaveBeenCalled();
 
+        // Withdrawing asks once, and keeps consent by default.
+        await click('Withdraw recording consent', step('consent'));
+        expect(dialog()?.textContent).toContain('Withdraw recording consent?');
+        expect(dialog()?.textContent).toContain(
+          'Audio already recorded is kept and processed.',
+        );
+        expect(document.activeElement).toBe(button('Keep consent', dialog()!));
+        await click('Keep consent', dialog()!);
+        expect(fake.changeRecordingConsent).not.toHaveBeenCalled();
+        expect(recorderPanel()).toBeTruthy();
+
+        await click('Withdraw recording consent', step('consent'));
+        const confirm = button('Withdraw', dialog()!);
         await act(async () => {
-          decision('declined')!.click();
-          decision('declined')?.click();
+          confirm.click();
+          confirm.click();
         });
-        expect(fake.joinMeeting).toHaveBeenCalledTimes(1);
-        expect(step('consent').getAttribute('data-consent')).toBe('declined');
-        expect(
-          step('consent').querySelector('[role="status"]')?.textContent,
-        ).toBe(
-          'You declined recording. TraceMate will not use your microphone in this meeting.',
-        );
-        expect(step('recording').getAttribute('data-progress')).toBe('off');
-        expect(step('recording').textContent).toContain(
-          'Available only if you agree to recording.',
-        );
+        expect(fake.changeRecordingConsent).toHaveBeenCalledTimes(1);
+        expect(dialog()).toBeNull();
+        expect(step('consent').getAttribute('data-consent')).toBe('withdrawn');
+        expect(step('consent').textContent).toContain('Withdrawn');
         expect(recorderPanel()).toBeNull();
-        expect(document.activeElement?.id).toBe('meeting-step-consent');
+        expect(step('recording').textContent).toContain(
+          'Recording is off because you withdrew consent. If you agree again, start recording here.',
+        );
 
-        await click('Review recording consent');
-        expect(document.activeElement?.id).toBe('meeting-step-consent');
-        expect(decision('granted')).toBeTruthy();
-        await click('Keep my decision');
-        expect(decision('granted')).toBeNull();
-        await click('Review recording consent');
-        await act(async () => decision('granted')!.click());
+        // Agreeing again opens a new window in the same meeting.
+        await click('Agree to recording', step('consent'));
         expect(step('consent').getAttribute('data-consent')).toBe('granted');
         expect(recorderPanel()).toBeTruthy();
-        expect(step('consent').textContent).toContain(
-          'only after you enable it in Local recording',
-        );
-
-        await click('Withdraw recording consent');
-        expect(step('consent').getAttribute('data-consent')).toBe('withdrawn');
-        expect(recorderPanel()).toBeNull();
-        expect(step('consent').textContent).toContain('You remain joined.');
-        expect(step('recording').textContent).toContain(
-          'Recording stays off for the rest of this meeting.',
-        );
-        expect(decision('granted')).toBeNull();
-        expect(find('Review recording consent')).toBeUndefined();
 
         expect(
-          fake.joinMeeting.mock.calls.map(([input]) => [
-            input.decision,
-            input.conferenceApp,
-            input.noticeVersion,
-          ]),
+          fake.changeRecordingConsent.mock.calls.map(([input]) => input),
         ).toEqual([
-          ['declined', 'zoom', '2026-12-05'],
-          ['granted', 'zoom', '2026-12-05'],
-          ['withdrawn', 'zoom', '2026-12-05'],
+          { decision: 'withdrawn', requestId: expect.any(String) },
+          {
+            decision: 'granted',
+            noticeVersion: 'recording-v2',
+            requestId: expect.any(String),
+          },
         ]);
-        const keys = fake.joinMeeting.mock.calls.map(
+        const keys = fake.changeRecordingConsent.mock.calls.map(
           ([input]) => input.requestId,
         );
-        expect(new Set(keys).size).toBe(3);
+        expect(new Set(keys).size).toBe(2);
       },
     );
 
-    it('retries a failed decision with the same key and hides the recorder at once', async () => {
-      const { fake } = server({
+    it('joins an account without consent without recording, and records once it agrees in the room', async () => {
+      const { fake } = server({ consent: 'declined' });
+      await start(fake);
+      await openMeeting('Weekly sync');
+      expect(step('consent').textContent).toContain('No consent');
+      await chooseApp('teams');
+      await submit(joinForm());
+      expect(step('consent').getAttribute('data-consent')).toBe('pending');
+      expect(step('consent').getAttribute('aria-current')).toBe('step');
+      expect(recorderPanel()).toBeNull();
+      expect(step('recording').textContent).toContain(
+        'Available after you agree to recording.',
+      );
+      expect(step('consent').textContent).toContain(
+        'start recording again after you agree',
+      );
+
+      await click('Read the recording notice', step('consent'));
+      expect(dialog()?.textContent).toContain('Recording and AI processing');
+      expect(dialog()?.textContent).toContain(
+        'TraceMate records your own microphone.',
+      );
+      await click('Close', dialog()!);
+
+      await click('Agree to recording', step('consent'));
+      expect(step('consent').getAttribute('data-consent')).toBe('granted');
+      expect(recorderPanel()).toBeTruthy();
+    });
+
+    it('shows a consent change made on another device at once, without a refresh', async () => {
+      const { fake, changedElsewhere } = server({
         attendance: [
-          participant({ meetingId: live.id, consentState: 'granted' }),
+          ownParticipant({ meetingId: live.id, consentState: 'granted' }),
         ],
       });
+      await start(fake);
+      await openMeeting('Weekly sync');
+      expect(recorderPanel()).toBeTruthy();
+
+      await changedElsewhere('withdrawn');
+      expect(step('consent').getAttribute('data-consent')).toBe('withdrawn');
+      expect(step('consent').textContent).toContain('Withdrawn');
+      expect(recorderPanel()).toBeNull();
+
+      await changedElsewhere('consented');
+      expect(step('consent').getAttribute('data-consent')).toBe('granted');
+      expect(recorderPanel()).toBeTruthy();
+      expect(find('Refresh', main())).toBeTruthy();
+    });
+
+    it('retries a failed withdrawal with the same key and hides the recorder at once', async () => {
+      const { fake } = server({
+        attendance: [
+          ownParticipant({ meetingId: live.id, consentState: 'granted' }),
+        ],
+      });
+      const change = fake.changeRecordingConsent.getMockImplementation()!;
       const writing =
-        deferred<Awaited<ReturnType<AccountBridge['joinMeeting']>>>();
-      fake.joinMeeting
-        .mockResolvedValueOnce(fail('network', 'Check the connection.'))
+        deferred<
+          Awaited<ReturnType<AccountBridge['changeRecordingConsent']>>
+        >();
+      fake.changeRecordingConsent
+        .mockResolvedValueOnce(fail('server-unavailable', 'Try again later.'))
         .mockImplementationOnce(() => writing.promise);
       await start(fake);
       await openMeeting('Weekly sync');
       expect(recorderPanel()).toBeTruthy();
 
-      await click('Withdraw recording consent');
+      await click('Withdraw recording consent', step('consent'));
+      await click('Withdraw', dialog()!);
       expect(step('consent').querySelector('[role="alert"]')?.textContent).toBe(
-        'Check the connection.',
+        'Try again later.',
       );
-      // Asking to stop never lets capture resume without a new grant.
+
+      await click('Withdraw recording consent', step('consent'));
+      await click('Withdraw', dialog()!);
+      // The recorder is gone before the server answers.
+      expect(recorderPanel()).toBeNull();
+      const [first, second] = fake.changeRecordingConsent.mock.calls;
+      expect(second?.[0].requestId).toBe(first?.[0].requestId);
+      await act(async () => writing.resolve(await change(second![0])));
+      expect(step('consent').getAttribute('data-consent')).toBe('withdrawn');
+      expect(recorderPanel()).toBeNull();
+    });
+
+    it('keeps recording off while a withdrawal made offline waits on this computer', async () => {
+      const { fake, state } = server({
+        attendance: [
+          ownParticipant({ meetingId: live.id, consentState: 'granted' }),
+        ],
+      });
+      fake.changeRecordingConsent.mockImplementationOnce(async () => {
+        state.account.withdrawalPending = true;
+        return ok({ status: null, withdrawalPending: true });
+      });
+      // Offline: the server cannot be read, and main reports the withdrawal
+      // kept here.
+      fake.getRecordingConsent.mockImplementation(async () =>
+        ok(
+          state.account.withdrawalPending
+            ? { status: null, withdrawalPending: true }
+            : { status: state.account.status, withdrawalPending: false },
+        ),
+      );
+      await start(fake);
+      await openMeeting('Weekly sync');
+      await click('Withdraw recording consent', step('consent'));
+      await click('Withdraw', dialog()!);
+      expect(step('consent').textContent).toContain(
+        'Your withdrawal is saved on this computer and is sent when TraceMate reaches the server.',
+      );
+      // The server still shows consent in this meeting: this computer does not.
+      expect(step('consent').getAttribute('data-consent')).toBe('granted');
       expect(recorderPanel()).toBeNull();
       expect(step('recording').textContent).toContain(
         'Recording is off on this computer.',
       );
-
-      await click('Withdraw recording consent');
-      expect(recorderPanel()).toBeNull();
-      expect(button('Withdrawing…', main())).toBeTruthy();
-      const [first, second] = fake.joinMeeting.mock.calls;
-      expect(second?.[0].requestId).toBe(first?.[0].requestId);
-      await act(async () =>
-        writing.resolve(
-          ok({
-            participant: participant({
-              meetingId: live.id,
-              consentState: 'withdrawn',
-            }),
-            consent: consentRecord({ decision: 'withdrawn' }),
-          }),
-        ),
-      );
-      expect(step('consent').getAttribute('data-consent')).toBe('withdrawn');
+      expect(find('Agree to recording', main())).toBeUndefined();
     });
 
-    it('asks for a new choice when the notice changed, and keeps a decision made during a read', async () => {
-      const { fake, state } = server({
-        attendance: [participant({ meetingId: live.id })],
-      });
+    it('asks to read the notice again when it changed before agreeing', async () => {
+      const { fake, state } = server({ consent: 'withdrawn' });
       await start(fake);
       await openMeeting('Weekly sync');
-      state.notice = { version: '2026-12-10', text: 'Updated notice.' };
-      await act(async () => decision('granted')!.click());
+      const shown = state.account.status;
+      state.account.status = { ...shown, noticeVersion: 'recording-v3' };
+      fake.getRecordingConsent.mockImplementationOnce(async () =>
+        ok({ status: shown, withdrawalPending: false }),
+      );
+      await click('Agree to recording', step('consent'));
       expect(step('consent').querySelector('[role="alert"]')?.textContent).toBe(
-        'The recording notice has changed. Read the new notice, then choose again.',
+        'The recording notice has changed. Read the new version, then agree again.',
       );
-      expect(step('consent').textContent).toContain('Updated notice.');
-      expect(step('consent').getAttribute('data-consent')).toBe('pending');
-
-      // A read that started before the decision returns the old attendance.
-      const stale =
-        deferred<Awaited<ReturnType<AccountBridge['getOwnAttendance']>>>();
-      fake.getOwnAttendance.mockImplementationOnce(() => stale.promise);
-      await click('Refresh', main());
-      await act(async () => decision('granted')!.click());
-      expect(fake.joinMeeting.mock.calls.at(-1)?.[0].noticeVersion).toBe(
-        '2026-12-10',
-      );
-      await act(async () =>
-        stale.resolve(
-          ok({
-            participant: participant({ meetingId: live.id }),
-            meetingStatus: 'in_progress',
-          }),
-        ),
-      );
-      expect(step('consent').getAttribute('data-consent')).toBe('granted');
-      expect(recorderPanel()).toBeTruthy();
+      expect(fake.getRecordingConsent.mock.calls.length).toBeGreaterThan(1);
     });
 
     it('keeps the recorder mounted through a refresh and its failure', async () => {
       const { fake } = server({
         attendance: [
-          participant({ meetingId: live.id, consentState: 'granted' }),
+          ownParticipant({ meetingId: live.id, consentState: 'granted' }),
         ],
       });
       await start(fake);
@@ -1046,7 +1115,7 @@ describe('meetings and the meeting room', () => {
     it('shows why recording stopped when main revokes authorization', async () => {
       const { fake, state } = server({
         attendance: [
-          participant({ meetingId: live.id, consentState: 'granted' }),
+          ownParticipant({ meetingId: live.id, consentState: 'granted' }),
         ],
       });
       await start(fake);
@@ -1070,7 +1139,7 @@ describe('meetings and the meeting room', () => {
     it('reports it once, in the recorder, not again in the step', async () => {
       const { fake, state } = server({
         attendance: [
-          participant({ meetingId: live.id, consentState: 'granted' }),
+          ownParticipant({ meetingId: live.id, consentState: 'granted' }),
         ],
       });
       await start(fake);
@@ -1091,6 +1160,40 @@ describe('meetings and the meeting room', () => {
       expect(
         step('recording').textContent!.match(/could not reach the server/gu),
       ).toHaveLength(1);
+    });
+  });
+
+  describe('Privacy & recording (ADR 037, FEAT-03)', () => {
+    it('shows the account consent with its one action, and follows changes made elsewhere', async () => {
+      const { fake, changedElsewhere } = server();
+      await start(fake);
+      await click('Privacy & recording');
+      expect(heading()).toBe('Privacy & recording');
+      expect(text()).toContain('Consented');
+      expect(text()).toContain('Version recording-v2');
+      expect(text()).toContain('Audio recorded before you withdrew is kept');
+      expect(find('Agree to recording', main())).toBeUndefined();
+
+      await click('Withdraw recording consent', main());
+      await click('Withdraw', dialog()!);
+      expect(text()).toContain('Withdrawn');
+      expect(fake.changeRecordingConsent.mock.calls.at(-1)?.[0]).toMatchObject({
+        decision: 'withdrawn',
+      });
+      expect(find('Agree to recording', main())).toBeTruthy();
+
+      // Given again on another device: shown at once.
+      await changedElsewhere('consented');
+      expect(text()).toContain('Consented');
+      expect(find('Withdraw recording consent', main())).toBeTruthy();
+    });
+
+    it('opens from the meeting room', async () => {
+      const { fake } = server();
+      await start(fake);
+      await openMeeting('Weekly sync');
+      await click('Privacy & recording settings', main());
+      expect(heading()).toBe('Privacy & recording');
     });
   });
 

@@ -23,11 +23,11 @@ export interface UploadScope {
   readonly participantId: string;
 }
 
-export interface ConsentHold {
-  decision: 'declined' | 'withdrawn';
-  noticeVersion: string;
+/** A withdrawal made on this computer that the server does not have yet. */
+export interface PendingWithdrawal {
   requestId: string;
-  conferenceApp: string;
+  /** The decision time on the server clock, or null when it was not known. */
+  decidedAt: string | null;
   requestedAt: string;
 }
 
@@ -210,33 +210,27 @@ export function createUploadJournal(
     // --- Consent references -------------------------------------------------
 
     /**
-     * Remembers the consent record a grant created. The API names it when it
-     * opens a recording session, and no read route returns it later.
-     * A newer grant replaces an older one and ends any pending hold.
+     * The grant an older build remembered for a participant, for a local
+     * session from before schema v8 that does not carry its own. A session
+     * now keeps the grant it began under (`anchor`). The first one written
+     * stays: the same API session takes the audio of every consent window,
+     * and the server judges each chunk by the window it was captured in
+     * (ADR 037, FEAT-03).
      */
     recordGrant(scope: UploadScope, consentId: string, recordedAt: string) {
-      recordingTransaction(db, () => {
-        db.prepare(
-          `INSERT INTO upload_grants
-             (api_origin, account_id, meeting_id, participant_id, consent_id, recorded_at)
-           VALUES (?, ?, ?, ?, ?, ?)
-           ON CONFLICT (api_origin, account_id, participant_id) DO UPDATE SET
-             meeting_id = excluded.meeting_id,
-             consent_id = excluded.consent_id,
-             recorded_at = excluded.recorded_at
-           WHERE excluded.recorded_at >= upload_grants.recorded_at`,
-        ).run(
-          scope.apiOrigin,
-          scope.accountId,
-          scope.meetingId,
-          scope.participantId,
-          consentId,
-          recordedAt,
-        );
-        db.prepare(
-          'DELETE FROM upload_holds WHERE api_origin = ? AND account_id = ? AND meeting_id = ?',
-        ).run(scope.apiOrigin, scope.accountId, scope.meetingId);
-      });
+      db.prepare(
+        `INSERT INTO upload_grants
+           (api_origin, account_id, meeting_id, participant_id, consent_id, recorded_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT (api_origin, account_id, participant_id) DO NOTHING`,
+      ).run(
+        scope.apiOrigin,
+        scope.accountId,
+        scope.meetingId,
+        scope.participantId,
+        consentId,
+        recordedAt,
+      );
     },
 
     grantFor(scope: UploadScope): string | null {
@@ -249,87 +243,49 @@ export function createUploadJournal(
       return row ? text(row.consent_id) : null;
     },
 
-    // --- Consent changes that must reach the server first -------------------
+    // --- A withdrawal that must reach the server ------------------------------
 
-    /** Blocks the meeting's uploads before the network is touched. */
-    setHold(
-      identity: Pick<UploadScope, 'apiOrigin' | 'accountId' | 'meetingId'>,
-      hold: ConsentHold,
+    /** Keeps a withdrawal until the server has it. An earlier one stays. */
+    setWithdrawal(
+      origin: string,
+      accountId: string,
+      withdrawal: PendingWithdrawal,
     ) {
       db.prepare(
-        `INSERT INTO upload_holds
-           (api_origin, account_id, meeting_id, decision, notice_version, request_id, conference_app, requested_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT (api_origin, account_id, meeting_id) DO UPDATE SET
-           decision = CASE WHEN upload_holds.decision = 'withdrawn' THEN 'withdrawn' ELSE excluded.decision END,
-           notice_version = CASE WHEN upload_holds.decision = 'withdrawn' THEN upload_holds.notice_version ELSE excluded.notice_version END,
-           request_id = CASE WHEN upload_holds.decision = 'withdrawn' THEN upload_holds.request_id ELSE excluded.request_id END,
-           conference_app = CASE WHEN upload_holds.decision = 'withdrawn' THEN upload_holds.conference_app ELSE excluded.conference_app END,
-           requested_at = CASE WHEN upload_holds.decision = 'withdrawn' THEN upload_holds.requested_at ELSE excluded.requested_at END`,
+        `INSERT OR IGNORE INTO consent_withdrawals
+           (api_origin, account_id, request_id, decided_at, requested_at)
+         VALUES (?, ?, ?, ?, ?)`,
       ).run(
-        identity.apiOrigin,
-        identity.accountId,
-        identity.meetingId,
-        hold.decision,
-        hold.noticeVersion,
-        hold.requestId,
-        hold.conferenceApp,
-        hold.requestedAt,
+        origin,
+        accountId,
+        withdrawal.requestId,
+        withdrawal.decidedAt,
+        withdrawal.requestedAt,
       );
     },
 
-    holdFor(
-      identity: Pick<UploadScope, 'apiOrigin' | 'accountId' | 'meetingId'>,
-    ): ConsentHold | null {
+    withdrawal(origin: string, accountId: string): PendingWithdrawal | null {
       const row = db
         .prepare(
-          `SELECT * FROM upload_holds
-           WHERE api_origin = ? AND account_id = ? AND meeting_id = ?`,
+          `SELECT * FROM consent_withdrawals
+           WHERE api_origin = ? AND account_id = ?`,
         )
-        .get(identity.apiOrigin, identity.accountId, identity.meetingId);
+        .get(origin, accountId);
       return row
         ? {
-            decision: text(row.decision) as ConsentHold['decision'],
-            noticeVersion: text(row.notice_version),
             requestId: text(row.request_id),
-            conferenceApp: text(row.conference_app),
+            decidedAt: row.decided_at === null ? null : text(row.decided_at),
             requestedAt: text(row.requested_at),
           }
         : null;
     },
 
-    holds(
-      origin: string,
-      accountId: string,
-    ): (ConsentHold & { meetingId: string })[] {
-      return db
-        .prepare(
-          'SELECT * FROM upload_holds WHERE api_origin = ? AND account_id = ? ORDER BY requested_at',
-        )
-        .all(origin, accountId)
-        .map((row) => ({
-          meetingId: text(row.meeting_id),
-          decision: text(row.decision) as ConsentHold['decision'],
-          noticeVersion: text(row.notice_version),
-          requestId: text(row.request_id),
-          conferenceApp: text(row.conference_app),
-          requestedAt: text(row.requested_at),
-        }));
-    },
-
-    clearHold(
-      identity: Pick<UploadScope, 'apiOrigin' | 'accountId' | 'meetingId'>,
-      requestId: string,
-    ) {
+    /** The server has this withdrawal. Only the same request is cleared. */
+    clearWithdrawal(origin: string, accountId: string, requestId: string) {
       db.prepare(
-        `DELETE FROM upload_holds
-         WHERE api_origin = ? AND account_id = ? AND meeting_id = ? AND request_id = ?`,
-      ).run(
-        identity.apiOrigin,
-        identity.accountId,
-        identity.meetingId,
-        requestId,
-      );
+        `DELETE FROM consent_withdrawals
+         WHERE api_origin = ? AND account_id = ? AND request_id = ?`,
+      ).run(origin, accountId, requestId);
     },
 
     // --- Queue ---------------------------------------------------------------
@@ -426,24 +382,6 @@ export function createUploadJournal(
       }));
     },
 
-    /** Participants this account recorded in a meeting. */
-    participantsOf(
-      identity: Pick<UploadScope, 'apiOrigin' | 'accountId' | 'meetingId'>,
-    ): UploadScope[] {
-      return db
-        .prepare(
-          `SELECT DISTINCT participant_id FROM recording_sessions
-           WHERE api_origin = ? AND account_id = ? AND meeting_id = ?`,
-        )
-        .all(identity.apiOrigin, identity.accountId, identity.meetingId)
-        .map((row) => ({
-          apiOrigin: identity.apiOrigin,
-          accountId: identity.accountId,
-          meetingId: identity.meetingId,
-          participantId: text(row.participant_id),
-        }));
-    },
-
     scopeOfSession(sessionId: string): UploadScope | null {
       const row = db
         .prepare(
@@ -505,10 +443,12 @@ export function createUploadJournal(
       startedAt: string;
       clockUncertaintyMs: number;
       muteMode: MuteMode | null;
+      /** The grant the session began under. Null for an older session. */
+      consentId: string | null;
     } | null {
       const row = db
         .prepare(
-          `SELECT id, started_at, clock_uncertainty_ms, mute_mode
+          `SELECT id, started_at, clock_uncertainty_ms, mute_mode, consent_id
            FROM recording_sessions
            WHERE api_origin = ? AND account_id = ? AND participant_id = ?
              AND started_at IS NOT NULL
@@ -522,6 +462,7 @@ export function createUploadJournal(
             clockUncertaintyMs: Number(row.clock_uncertainty_ms),
             muteMode:
               row.mute_mode === null ? null : (text(row.mute_mode) as MuteMode),
+            consentId: row.consent_id === null ? null : text(row.consent_id),
           }
         : null;
     },

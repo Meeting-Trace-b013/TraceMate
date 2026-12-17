@@ -141,18 +141,14 @@ try {
     token: leaderToken,
     body: { status: 'in_progress' },
   });
+  // Joining with the account's recording consent grants the attendance
+  // (ADR 037), and the answer names that grant.
   const participant = await call('PUT', meetingPath + '/participants/me', 201, {
     token,
     body: { conferenceApp: 'teams' },
   });
-  const notice = await call('GET', meetingPath + '/consent-notice', 200, {
-    token,
-  });
-  const consentPath = `/participants/${participant.id}/consents`;
-  const grant = await call('POST', consentPath, 201, {
-    token,
-    body: { decision: 'granted', noticeVersion: notice.version },
-  });
+  // Read after the join, so the capture starts after the grant.
+  const { serverTime } = await call('GET', '/time', 200, { token });
   const session = await call(
     'POST',
     `/participants/${participant.id}/recording-sessions`,
@@ -160,8 +156,8 @@ try {
     {
       token,
       body: {
-        consentId: grant.id,
-        startedAt: grant.recordedAt,
+        consentId: participant.consentId,
+        startedAt: serverTime,
         clockUncertaintyMs: 0,
         mediaType: 'audio/flac',
         channelCount: 1,
@@ -197,9 +193,10 @@ try {
       'x-chunk-sha256': createHash('sha256').update(bytes).digest('hex'),
     },
   });
-  await call('POST', consentPath, 201, {
+  // A withdrawal in Settings, so the backup holds one (ADR 037).
+  await call('POST', '/users/me/recording-consent', 201, {
     token,
-    body: { decision: 'withdrawn', noticeVersion: notice.version },
+    body: { decision: 'withdrawn' },
   });
 
   const identity = join(root, 'identity.txt');

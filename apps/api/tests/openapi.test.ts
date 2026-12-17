@@ -487,8 +487,6 @@ describe('v1 design contracts', () => {
       'joinMeeting',
       'getOwnAttendance',
       'listParticipants',
-      'getConsentNotice',
-      'recordConsent',
       'openRecordingSession',
       'uploadAudioChunk',
       'reportRecordingPresence',

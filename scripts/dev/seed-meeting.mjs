@@ -94,23 +94,15 @@ function tone(sequence) {
 }
 
 async function record(meetingPath, who, { openSession = true } = {}) {
+  // Joining with the account's recording consent grants the attendance
+  // (ADR 037), and the answer names that grant.
   const participant = await call('PUT', `${meetingPath}/participants/me`, 201, {
     token: who.token,
     body: { conferenceApp: 'teams' },
   });
-  const notice = await call('GET', `${meetingPath}/consent-notice`, 200, {
-    token: who.token,
-  });
-  const grant = await call(
-    'POST',
-    `/participants/${participant.id}/consents`,
-    201,
-    {
-      token: who.token,
-      body: { decision: 'granted', noticeVersion: notice.version },
-    },
-  );
   if (!openSession) return { participant };
+  // Read after the join, so the capture starts after the grant.
+  const { serverTime } = await call('GET', '/time', 200, { token: who.token });
   const session = await call(
     'POST',
     `/participants/${participant.id}/recording-sessions`,
@@ -118,8 +110,8 @@ async function record(meetingPath, who, { openSession = true } = {}) {
     {
       token: who.token,
       body: {
-        consentId: grant.id,
-        startedAt: grant.recordedAt,
+        consentId: participant.consentId,
+        startedAt: serverTime,
         clockUncertaintyMs: 0,
         mediaType: 'audio/flac',
         channelCount: 1,

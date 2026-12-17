@@ -44,6 +44,11 @@ export interface RecordingSessionInput extends RecordingIdentity {
   chunkDurationMs: number;
   /** The mute mode in force, for the API recording session (Task 3.6). */
   muteMode?: MuteMode;
+  /**
+   * The grant that opened the consent window this session began in (ADR 037).
+   * The API session opens with the first local session's.
+   */
+  consentId?: string | null;
 }
 
 export interface ChunkInput {
@@ -377,8 +382,8 @@ export function createRecordingStore({
       if (sealed) throw new SealedRecordingError();
       db.prepare(
         `INSERT INTO recording_sessions
-           (id, api_origin, account_id, meeting_id, participant_id, opened_at, chunk_duration_ms, elapsed_ms, mute_mode)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)`,
+           (id, api_origin, account_id, meeting_id, participant_id, opened_at, chunk_duration_ms, elapsed_ms, mute_mode, consent_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
       ).run(
         sessionId,
         input.apiOrigin,
@@ -388,6 +393,7 @@ export function createRecordingStore({
         input.openedAt,
         input.chunkDurationMs,
         input.muteMode ?? null,
+        input.consentId?.toLowerCase() ?? null,
       );
 
       let busy = false;

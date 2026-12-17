@@ -362,18 +362,39 @@ describe('account recording consent in Settings (ADR 037, FEAT-02 and FEAT-03)',
     expect(await accountEvents(member.id)).toHaveLength(1);
   });
 
-  it('copies a grant into each live meeting the person attends without one, as the account', async () => {
+  it('copies the account grant into a meeting on joining it, as the account (FEAT-03)', async () => {
     const member = await registered('member');
     const scope = await project(member);
     const meetingId = await liveMeeting(scope);
     const participantId = await join(meetingId, member.token);
-    // Joining does not grant yet: that ships with the desktop step.
+    expect(await consentState(participantId)).toBe('granted');
+    expect(await meetingRecords(participantId)).toMatchObject([
+      {
+        event_number: 1,
+        decision: 'granted',
+        notice_version: notice,
+        source: 'account',
+      },
+    ]);
+    // Already consented and already granted: nothing is appended anywhere.
+    expect((await grant(member.token)).status).toBe(200);
+    expect(await accountEvents(member.id)).toHaveLength(1);
+    expect(await meetingRecords(participantId)).toHaveLength(1);
+  });
+
+  it('copies a grant into each live meeting the person attends without one, as the account', async () => {
+    const member = await registered('member');
+    const scope = await project(member);
+    const meetingId = await liveMeeting(scope);
+    // Without consent, joining grants nothing.
+    expect((await withdraw(member.token)).status).toBe(201);
+    const participantId = await join(meetingId, member.token);
     expect(await consentState(participantId)).toBe('pending');
 
-    // Already consented, so the account appends nothing, but the meeting does.
+    // The account grants again, and the meeting gains its grant.
     const granted = await grant(member.token);
     expect(granted.status).toBe(201);
-    expect(await accountEvents(member.id)).toHaveLength(1);
+    expect(await accountEvents(member.id)).toHaveLength(3);
     expect(await consentState(participantId)).toBe('granted');
     expect(await meetingRecords(participantId)).toMatchObject([
       {
@@ -417,7 +438,8 @@ describe('account recording consent in Settings (ADR 037, FEAT-02 and FEAT-03)',
       second: await join(second, member.token),
       ended: await join(ended, member.token),
     };
-    expect((await grant(member.token)).status).toBe(201);
+    // Joining granted each one already.
+    expect((await grant(member.token)).status).toBe(200);
     await end(ended, scope.leader.token);
 
     const withdrawn = await withdraw(member.token);
@@ -447,7 +469,6 @@ describe('account recording consent in Settings (ADR 037, FEAT-02 and FEAT-03)',
     const scope = await project(member);
     const meetingId = await liveMeeting(scope);
     const participantId = await join(meetingId, member.token);
-    expect((await grant(member.token)).status).toBe(201);
     const [opened] = await meetingRecords(participantId);
 
     // Decided offline, after the grant: that moment closes the window.
@@ -500,7 +521,6 @@ describe('account recording consent in Settings (ADR 037, FEAT-02 and FEAT-03)',
     const rows = [];
     for (const meetingId of meetings)
       rows.push(await join(meetingId, member.token));
-    expect((await grant(member.token)).status).toBe(201);
     const results = await Promise.all([
       withdraw(member.token),
       withdraw(member.token),
@@ -521,11 +541,12 @@ describe('account recording consent in Settings (ADR 037, FEAT-02 and FEAT-03)',
     const meetingId = await liveMeeting(scope);
     const mine = await join(meetingId, member.token);
     const theirs = await join(meetingId, other.token);
-    expect((await grant(member.token)).status).toBe(201);
     expect(await consentState(mine)).toBe('granted');
-    expect(await consentState(theirs)).toBe('pending');
+    expect(await consentState(theirs)).toBe('granted');
     expect((await withdraw(member.token)).status).toBe(201);
+    expect(await consentState(mine)).toBe('withdrawn');
     expect((await read(other.token)).body.state).toBe('consented');
-    expect(await meetingRecords(theirs)).toEqual([]);
+    expect(await consentState(theirs)).toBe('granted');
+    expect(await meetingRecords(theirs)).toHaveLength(1);
   }, 30_000);
 });

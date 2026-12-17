@@ -17,11 +17,8 @@ import {
 } from '../meetings/meeting-fields';
 import { MeetingState } from '../meetings/MeetingState';
 import { ConsentStep, JoinStep, RecordingStep } from '../meetings/MeetingSteps';
-import {
-  meetingUnavailable,
-  useMeetingRoom,
-  type ConsentDecision,
-} from '../meetings/useMeetingRoom';
+import { meetingUnavailable, useMeetingRoom } from '../meetings/useMeetingRoom';
+import { useRecordingConsent } from '../consent/useRecordingConsent';
 import {
   Button,
   ErrorState,
@@ -43,7 +40,9 @@ const transitionDone: Record<MeetingTransitionTarget, string> = {
 
 /**
  * The meeting room for every state. Joining, recording consent and local
- * recording are separate steps. The leader starts the meeting here, and
+ * recording are separate steps. Recording consent belongs to the account
+ * (ADR 037): the room shows it and can change it, and any change made
+ * elsewhere shows here at once. The leader starts the meeting here, and
  * owners and leaders end it (FIX-05).
  */
 export function JoinPage({
@@ -54,6 +53,7 @@ export function JoinPage({
   onFinalize,
   onResults,
   onBack,
+  onPrivacy,
 }: {
   controller: AuthController;
   meeting: Meeting;
@@ -64,9 +64,12 @@ export function JoinPage({
   /** Opens the transcript and summary of an ended meeting. */
   onResults?: (meeting: Meeting) => void;
   onBack?: () => void;
+  /** Opens Privacy & recording (ADR 037). */
+  onPrivacy?: () => void;
 }) {
   const room = useMeetingRoom(controller, listed);
-  const { meeting, participant, notice, load } = room;
+  const consent = useRecordingConsent(controller);
+  const { meeting, participant, load } = room;
   const manage = canManageMeetings(role);
   const start = canStartMeetings(role);
   const live = meeting.status === 'in_progress';
@@ -74,7 +77,6 @@ export function JoinPage({
 
   const [app, setApp] = useState<ConferenceApp | null>(null);
   const [joinError, setJoinError] = useState<string | null>(null);
-  const [consentError, setConsentError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<MeetingTransitionTarget | null>(
     null,
   );
@@ -90,7 +92,7 @@ export function JoinPage({
 
   // The control that completed a step unmounts with it, so focus moves to
   // where the page continues: the title after a start or end, the consent
-  // step after joining or deciding.
+  // step after joining.
   useEffect(() => {
     if (focusRequest) document.getElementById(focusRequest.id)?.focus();
   }, [focusRequest]);
@@ -114,23 +116,6 @@ export function JoinPage({
       result.error.code === 'meeting_not_live'
         ? 'This meeting is no longer live, so you cannot join it.'
         : result.error.message,
-    );
-  }
-
-  async function decide(decision: ConsentDecision) {
-    setConsentError(null);
-    const result = await room.decide(decision, app);
-    if (!result) return;
-    if (result.ok) {
-      moveFocus(consentHeadingId);
-      return;
-    }
-    setConsentError(
-      result.error.code === 'stale_consent_notice'
-        ? 'The recording notice has changed. Read the new notice, then choose again.'
-        : result.error.code === 'meeting_not_live'
-          ? 'This meeting is no longer live. Your earlier decision is unchanged.'
-          : result.error.message,
     );
   }
 
@@ -302,7 +287,7 @@ export function JoinPage({
             <h2 id="meeting-not-started">Not started yet</h2>
             <p>
               {start
-                ? 'Start the meeting when the team is ready. Members can then join and choose whether TraceMate records their microphone.'
+                ? 'Start the meeting when the team is ready. Members can then join, and TraceMate records those whose account agrees to recording.'
                 : manage
                   ? 'Only the project leader starts meetings. Members can join once the leader starts it. Select Refresh to check again.'
                   : 'You can join after the project leader starts this meeting. Select Refresh to check again.'}
@@ -334,21 +319,20 @@ export function JoinPage({
             <ConsentStep
               meeting={meeting}
               participant={participant}
-              notice={notice}
-              reviewing={room.reviewing}
-              writing={room.writing}
-              error={consentError}
-              onDecide={(decision) => void decide(decision)}
-              onReview={(reviewing) => {
-                setConsentError(null);
-                room.setReviewing(reviewing);
-                moveFocus(consentHeadingId);
-              }}
+              controller={controller}
+              consent={consent}
+              onChanged={() => void room.refresh({ quiet: true })}
+              onOpenSettings={onPrivacy}
             />
             <RecordingStep
               meeting={meeting}
               participant={participant}
-              blocked={room.localConsentBlocked}
+              // A withdrawal hides the recorder before the server confirms,
+              // and while it waits on this computer for the server.
+              blocked={
+                consent.writing === 'withdrawn' ||
+                (consent.load.status === 'ready' && !consent.consented)
+              }
               authorizationNotice={room.authorizationNotice}
               recorder={
                 participant &&

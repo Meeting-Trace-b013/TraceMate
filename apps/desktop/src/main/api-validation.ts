@@ -4,14 +4,13 @@ import type {
   APIError,
   AuthSession,
   ConferenceApp,
-  ConsentNotice,
-  ConsentRecord,
   Meeting,
   MeetingPage,
   MeetingParticipant,
   MeetingParticipantPage,
   MeetingRecordingCoverage,
   MeetingSummary,
+  OwnParticipant,
   PauseReason,
   PolicyKind,
   PolicySet,
@@ -26,6 +25,7 @@ import type {
   ProjectRoleKey,
   RecorderPresence,
   RecordingConsentState,
+  RecordingConsentStatus,
   TranscriptSegment,
   TranscriptSegmentPage,
 } from '@tracemate/contracts';
@@ -57,8 +57,7 @@ const speechLanguages = ['arabic', 'english', 'mixed', 'auto'] as const;
 const summaryLanguages = ['meeting_language', 'arabic', 'english'] as const;
 
 const meetingStatuses = ['scheduled', 'in_progress', 'ended'] as const;
-const consentDecisions = ['granted', 'declined', 'withdrawn'] as const;
-const consentStates = ['pending', ...consentDecisions] as const;
+const consentStates = ['pending', 'granted', 'declined', 'withdrawn'] as const;
 
 function isObject(value: unknown): value is Fields {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -238,10 +237,6 @@ export function isMeetingPage(value: unknown): value is MeetingPage {
   return isPage(value, isMeeting);
 }
 
-export function isConsentNotice(value: unknown): value is ConsentNotice {
-  return isObject(value) && isText(value.version) && isText(value.text);
-}
-
 export function isMeetingParticipant(
   value: unknown,
 ): value is MeetingParticipant {
@@ -325,14 +320,28 @@ export function isListedParticipantPage(
   return isPage(value, isListedParticipant);
 }
 
-export function isConsentRecord(value: unknown): value is ConsentRecord {
+/**
+ * The caller's own attendance (ADR 037, FEAT-03): the participant with the
+ * grant of its current consent window, which a recording session names. A
+ * granted attendance always has one, and only a granted one does.
+ */
+export function isOwnParticipant(value: unknown): value is OwnParticipant {
+  if (!isMeetingParticipant(value)) return false;
+  const { consentId } = value as unknown as Fields;
+  return value.consentState === 'granted'
+    ? isText(consentId)
+    : consentId === null;
+}
+
+/** Settings → Privacy & Recording (ADR 037). */
+export function isRecordingConsentStatus(
+  value: unknown,
+): value is RecordingConsentStatus {
   return (
     isObject(value) &&
-    isText(value.id) &&
-    isText(value.participantId) &&
-    isOneOf(consentDecisions, value.decision) &&
     isText(value.noticeVersion) &&
-    isTimestamp(value.recordedAt)
+    recordingConsentStates.some((known) => known === value.state) &&
+    isNullableTimestamp(value.decidedAt)
   );
 }
 

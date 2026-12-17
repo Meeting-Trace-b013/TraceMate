@@ -11,14 +11,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type {
   AuthSession,
-  ConsentNotice,
-  ConsentRecord,
   Meeting,
   MeetingPage,
   MeetingParticipant,
   MeetingParticipantPage,
+  OwnParticipant,
+  RecordingConsentStatus,
 } from '@tracemate/contracts';
-import { eq, sql } from 'drizzle-orm';
+import { desc, eq, sql } from 'drizzle-orm';
 import { Client } from 'pg';
 import {
   afterAll,
@@ -170,21 +170,23 @@ describe('meeting and consent HTTP API', () => {
   const transition = (path: string, token: string, status: string) =>
     request<Meeting>('PATCH', path, token, { status });
   const attend = (path: string, token: string, conferenceApp = 'teams') =>
-    request<MeetingParticipant>('PUT', `${path}/participants/me`, token, {
+    request<OwnParticipant>('PUT', `${path}/participants/me`, token, {
       conferenceApp,
     });
-  const consent = (
-    participantId: string,
+  /** Settings → Privacy & Recording, for the whole account (ADR 037). */
+  const changeConsent = (
     token: string,
-    decision: string,
-    noticeVersion: string,
+    body:
+      { decision: 'withdrawn'; decidedAt?: string } | { decision: 'granted' },
     key: string = randomUUID(),
   ) =>
-    request<ConsentRecord>(
-      `POST`,
-      `/api/v1/participants/${participantId}/consents`,
+    request<RecordingConsentStatus>(
+      'POST',
+      '/api/v1/users/me/recording-consent',
       token,
-      { decision, noticeVersion },
+      body.decision === 'granted'
+        ? { ...body, noticeVersion: currentAgreements.recordingVersion }
+        : body,
       key,
     );
 
@@ -233,25 +235,21 @@ describe('meeting and consent HTTP API', () => {
       meetingEndedAt: null,
       participant: null,
     });
+    // Joining with the account's recording consent grants the attendance at
+    // once (ADR 037). The answer names the grant a recording will cite.
     const joined = await attend(path, member.token);
     expect(joined.status).toBe(201);
-    const notice = await request<{ version: string }>(
-      'GET',
-      path + '/consent-notice',
-      member.token,
-    );
-    expect(
-      (
-        await consent(
-          joined.body.id,
-          member.token,
-          'granted',
-          notice.body.version,
-        )
-      ).status,
-    ).toBe(201);
+    expect(joined.body).toMatchObject({
+      consentState: 'granted',
+      consentId: expect.any(String),
+      recorderPresence: null,
+    });
     expect((await request('GET', own, member.token)).body).toMatchObject({
-      participant: { id: joined.body.id, consentState: 'granted' },
+      participant: {
+        id: joined.body.id,
+        consentState: 'granted',
+        consentId: joined.body.consentId,
+      },
     });
     const ended = await transition(path, owner.token, 'ended');
     expect(ended.status).toBe(200);
@@ -260,19 +258,18 @@ describe('meeting and consent HTTP API', () => {
       meetingStatus: 'ended',
       meetingEndedAt: ended.body.endedAt,
     });
+    // A withdrawal made after the end leaves the ended meeting alone: its
+    // capture ended first.
     expect(
-      (
-        await consent(
-          joined.body.id,
-          member.token,
-          'withdrawn',
-          notice.body.version,
-        )
-      ).status,
+      (await changeConsent(member.token, { decision: 'withdrawn' })).status,
     ).toBe(201);
     expect((await request('GET', own, member.token)).body).toMatchObject({
       meetingStatus: 'ended',
-      participant: { id: joined.body.id, consentState: 'withdrawn' },
+      participant: {
+        id: joined.body.id,
+        consentState: 'granted',
+        consentId: joined.body.consentId,
+      },
     });
   });
 
@@ -516,9 +513,11 @@ describe('meeting and consent HTTP API', () => {
     expect(joined.map((response) => response.body)).toEqual(
       Array(5).fill(joined[0]!.body),
     );
+    // Concurrent first joins copy one grant from the account (ADR 037).
     expect(joined[0]?.body).toMatchObject({
       displayName: 'owner',
-      consentState: 'pending',
+      consentState: 'granted',
+      consentId: expect.any(String),
       conferenceApp: 'teams',
       recorderPresence: null,
     });
@@ -549,13 +548,13 @@ describe('meeting and consent HTTP API', () => {
       `${path}/participants`,
       owner.token,
     );
-    expect(attendance.body).toEqual({
-      items: [joined[0]?.body],
-      nextCursor: null,
-    });
+    // Only the person's own answer names their grant.
+    const listed: Partial<OwnParticipant> = { ...joined[0]!.body };
+    delete listed.consentId;
+    expect(attendance.body).toEqual({ items: [listed], nextCursor: null });
   });
 
-  it('serializes an end racing a first join and accepts delayed withdrawal', async () => {
+  it('serializes an end racing a first join and accepts a withdrawal decided before the end', async () => {
     const owner = await account('owner');
     const member = await account('member');
     const scope = await project(owner.token);
@@ -572,15 +571,7 @@ describe('meeting and consent HTTP API', () => {
     const started = await transition(path, leader.token, 'in_progress');
     expect(started.status).toBe(200);
     const own = await attend(path, owner.token);
-    const { body: notice } = await request<ConsentNotice>(
-      'GET',
-      `${path}/consent-notice`,
-      owner.token,
-    );
-    expect(
-      (await consent(own.body.id, owner.token, 'granted', notice.version))
-        .status,
-    ).toBe(201);
+    expect(own.body.consentState).toBe('granted');
 
     const [ended, joined] = await Promise.all([
       transition(path, owner.token, 'ended'),
@@ -596,13 +587,19 @@ describe('meeting and consent HTTP API', () => {
     } else {
       expect((await attend(path, member.token)).status).toBe(409);
     }
+    // Decided offline before the end and delivered after it: the meeting was
+    // live at that moment, so its grant is closed.
+    const decidedAt = new Date(
+      Date.parse(ended.body.endedAt!) - 1,
+    ).toISOString();
     expect(
-      (await consent(own.body.id, owner.token, 'withdrawn', notice.version))
+      (await changeConsent(owner.token, { decision: 'withdrawn', decidedAt }))
         .status,
     ).toBe(201);
-    expect((await attend(path, owner.token)).body.consentState).toBe(
-      'withdrawn',
-    );
+    expect((await attend(path, owner.token)).body).toMatchObject({
+      consentState: 'withdrawn',
+      consentId: null,
+    });
   });
 
   it('enforces all meeting roles, project isolation and participant ownership', async () => {
@@ -633,12 +630,6 @@ describe('meeting and consent HTTP API', () => {
     );
     const first = await attend(path, member.token);
     expect(first.status).toBe(201);
-    const notice = await request<ConsentNotice>(
-      'GET',
-      `${path}/consent-notice`,
-      member.token,
-    );
-    expect(notice.status).toBe(200);
 
     const secondProject = await project(outsider.token);
     const unrelated = await schedule(secondProject, outsider.token);
@@ -651,9 +642,22 @@ describe('meeting and consent HTTP API', () => {
         (await request('GET', `${scope}/meetings`, actor.token)).status,
       ).toBe(canRead);
       expect((await request('GET', path, actor.token)).status).toBe(canRead);
+      // Consent is given in Settings now (FEAT-03): the meeting consent notice
+      // and the per-meeting consent routes are gone for every role.
       expect(
         (await request('GET', `${path}/consent-notice`, actor.token)).status,
-      ).toBe(canRead);
+      ).toBe(404);
+      expect(
+        (
+          await request(
+            'POST',
+            `/api/v1/participants/${first.body.id}/consents`,
+            actor.token,
+            { decision: 'granted', noticeVersion: 'recording-v1' },
+            randomUUID(),
+          )
+        ).status,
+      ).toBe(404);
       expect(
         (await request('GET', `${path}/participants`, actor.token)).status,
       ).toBe(outside ? 404 : manages ? 200 : 403);
@@ -668,18 +672,6 @@ describe('meeting and consent HTTP API', () => {
       expect((await attend(path, actor.token)).status).toBe(
         outside ? 404 : role === 'member' ? 200 : 201,
       );
-      if (role !== 'member') {
-        expect(
-          (
-            await consent(
-              first.body.id,
-              actor.token,
-              'granted',
-              notice.body.version,
-            )
-          ).status,
-        ).toBe(404);
-      }
     }
 
     const unknown = `/api/v1/meetings/${randomUUID()}`;
@@ -710,16 +702,7 @@ describe('meeting and consent HTTP API', () => {
     ).toBe(204);
     for (const token of [undefined, 'invalid-token', expired, owner.token]) {
       expect((await request('GET', path, token)).status).toBe(401);
-      expect(
-        (
-          await consent(
-            first.body.id,
-            token ?? '',
-            'declined',
-            notice.body.version,
-          )
-        ).status,
-      ).toBe(401);
+      expect((await attend(path, token ?? '')).status).toBe(401);
     }
     // This one creates five accounts (bcrypt, cost 12) and walks every role, so
     // a loaded Windows machine took longer than the 5 s default once (FIX-07).
@@ -809,7 +792,7 @@ describe('meeting and consent HTTP API', () => {
     expect((await everyone(member.token)).status).toBe(200);
   });
 
-  it('preserves consent history and authoritative state across retries and restart', async () => {
+  it('copies the account consent into the attendance and keeps its history across retries and restart (ADR 037)', async () => {
     const owner = await account('owner');
     const scope = await project(owner.token);
     const path = meetingPath((await schedule(scope, owner.token)).body);
@@ -818,70 +801,87 @@ describe('meeting and consent HTTP API', () => {
       200,
     );
     const joined = await attend(path, owner.token);
+    expect(joined.status).toBe(201);
+    expect(joined.body.consentState).toBe('granted');
     const id = joined.body.id;
-    const { body: notice } = await request<ConsentNotice>(
-      'GET',
-      `${path}/consent-notice`,
-      owner.token,
-    );
-    expect(notice.text).toContain('Recording is optional.');
-    expect(joined.body.consentState).toBe('pending');
+    const firstGrant = joined.body.consentId;
 
-    const retryKey = randomUUID();
-    expect(
-      (await consent(id, owner.token, 'granted', 'stale-version', retryKey))
-        .status,
-    ).toBe(409);
-    expect((await attend(path, owner.token)).body.consentState).toBe('pending');
+    // Joining again, or from several devices at once, copies no second grant.
+    const again = await Promise.all(
+      Array.from({ length: 4 }, () => attend(path, owner.token)),
+    );
+    for (const response of again)
+      expect(response).toMatchObject({
+        status: 200,
+        body: { id, consentState: 'granted', consentId: firstGrant },
+      });
 
-    const denied = await consent(
-      id,
-      owner.token,
-      'declined',
-      notice.version,
-      retryKey,
-    );
-    expect(denied.status).toBe(201);
-    expect((await attend(path, owner.token)).body.consentState).toBe(
-      'declined',
-    );
-    const grantKey = randomUUID();
-    const grants = await Promise.all(
-      Array.from({ length: 4 }, () =>
-        consent(id, owner.token, 'granted', notice.version, grantKey),
-      ),
-    );
-    expect(grants[0]?.status).toBe(201);
-    expect(grants).toEqual(Array(4).fill(grants[0]));
+    // A withdrawal in Settings closes the live meeting's grant, and joining
+    // again does not reopen it.
     expect(
-      (await consent(id, owner.token, 'withdrawn', notice.version, grantKey))
-        .status,
-    ).toBe(409);
-    expect((await attend(path, owner.token)).body.consentState).toBe('granted');
-
-    const simultaneous = await Promise.all([
-      consent(id, owner.token, 'withdrawn', notice.version),
-      consent(id, owner.token, 'granted', notice.version),
-    ]);
-    expect(simultaneous[0]?.status).toBe(201);
-    expect([201, 409]).toContain(simultaneous[1]?.status);
-    expect(
-      (await consent(id, owner.token, 'granted', notice.version)).status,
-    ).toBe(409);
-    expect(
-      await consent(id, owner.token, 'granted', notice.version, grantKey),
-    ).toEqual(grants[0]);
-    expect((await transition(path, owner.token, 'ended')).status).toBe(200);
-    expect(
-      (await consent(id, owner.token, 'withdrawn', notice.version)).status,
+      (await changeConsent(owner.token, { decision: 'withdrawn' })).status,
     ).toBe(201);
+    expect((await attend(path, owner.token)).body).toMatchObject({
+      consentState: 'withdrawn',
+      consentId: null,
+    });
+    // Consent given again opens a new window in the same attendance.
+    const regrantKey = randomUUID();
+    const regranted = await changeConsent(
+      owner.token,
+      { decision: 'granted' },
+      regrantKey,
+    );
+    expect(regranted).toMatchObject({
+      status: 201,
+      body: { state: 'consented' },
+    });
+    expect(
+      await changeConsent(owner.token, { decision: 'granted' }, regrantKey),
+    ).toEqual(regranted);
+    const reopened = await attend(path, owner.token);
+    expect(reopened.body).toMatchObject({ id, consentState: 'granted' });
+    expect(reopened.body.consentId).not.toBe(firstGrant);
 
+    // An account without consent joins as pending, and its grant reaches the
+    // live meeting it attends when given.
+    const member = await account('member');
+    expect(
+      (
+        await request('PUT', `${scope}/members/${member.id}`, owner.token, {
+          roleKey: 'member',
+        })
+      ).status,
+    ).toBe(201);
+    expect(
+      (await changeConsent(member.token, { decision: 'withdrawn' })).status,
+    ).toBe(201);
+    const pending = await attend(path, member.token);
+    expect(pending.body).toMatchObject({
+      consentState: 'pending',
+      consentId: null,
+    });
+    expect(
+      (await changeConsent(member.token, { decision: 'granted' })).status,
+    ).toBe(201);
+    expect((await attend(path, member.token)).body).toMatchObject({
+      id: pending.body.id,
+      consentState: 'granted',
+      consentId: expect.any(String),
+    });
+
+    expect((await transition(path, owner.token, 'ended')).status).toBe(200);
     await app.close();
     await start();
     const after = await attend(path, owner.token);
     expect(after).toMatchObject({
       status: 200,
-      body: { id, consentState: 'withdrawn', recorderPresence: null },
+      body: {
+        id,
+        consentState: 'granted',
+        consentId: reopened.body.consentId,
+        recorderPresence: null,
+      },
     });
     expect(after.body.joinedAt).toBe(joined.body.joinedAt);
     const db = app.database!;
@@ -891,40 +891,88 @@ describe('meeting and consent HTTP API', () => {
         .from(consentRecords)
         .where(eq(consentRecords.participantId, id))
     ).sort((a, b) => a.eventNumber - b.eventNumber);
-    expect(events.map((event) => event.eventNumber)).toEqual(
-      events.map((_, index) => index + 1),
+    expect(
+      events.map(({ eventNumber, decision, source, noticeVersion }) => ({
+        eventNumber,
+        decision,
+        source,
+        noticeVersion,
+      })),
+    ).toEqual(
+      ['granted', 'withdrawn', 'granted'].map((decision, index) => ({
+        eventNumber: index + 1,
+        decision,
+        source: 'account',
+        noticeVersion: currentAgreements.recordingVersion,
+      })),
     );
-    expect(events.slice(0, 2).map((event) => event.decision)).toEqual([
-      'declined',
-      'granted',
-    ]);
-    expect(events.at(-1)?.decision).toBe('withdrawn');
-    expect(
-      events.filter((event) => event.id === grants[0]?.body.id),
-    ).toHaveLength(1);
-    expect(
-      events.every((event) => event.noticeVersion === notice.version),
-    ).toBe(true);
+    expect(events[0]?.id).toBe(firstGrant);
+    expect(events[2]?.id).toBe(reopened.body.consentId);
     await expect(
       db
         .update(consentRecords)
         .set({ decision: 'granted' })
-        .where(eq(consentRecords.id, events[0]!.id)),
+        .where(eq(consentRecords.id, events[1]!.id)),
     ).rejects.toThrow();
     await expect(
       db
         .update(consentNotices)
         .set({ text: 'Changed' })
-        .where(eq(consentNotices.version, notice.version)),
+        .where(eq(consentNotices.version, currentAgreements.recordingVersion)),
     ).rejects.toThrow();
     const [row] = await db
       .select()
       .from(participants)
       .where(eq(participants.id, id));
     expect(row).toMatchObject({
-      consentState: 'withdrawn',
-      consentEventNumber: events.length,
+      consentState: 'granted',
+      consentEventNumber: 3,
     });
+  });
+
+  it('names the grant that opened the current window, also after a second grant in it from before FEAT-03', async () => {
+    const owner = await account('owner');
+    const scope = await project(owner.token);
+    const path = meetingPath((await schedule(scope, owner.token)).body);
+    const leader = await leaderOf(scope, owner.token);
+    expect((await transition(path, leader.token, 'in_progress')).status).toBe(
+      200,
+    );
+    const joined = await attend(path, owner.token);
+    const opener = joined.body.consentId;
+    expect(opener).toEqual(expect.any(String));
+    // A newer notice accepted in the meeting used to append a second grant
+    // to a granted attendance. It opened no new window.
+    const db = app.database!;
+    await db
+      .insert(consentNotices)
+      .values({ version: 'recording-v9', text: 'A later notice.' });
+    await db.insert(consentRecords).values({
+      participantId: joined.body.id,
+      eventNumber: 2,
+      decision: 'granted',
+      noticeVersion: 'recording-v9',
+    });
+    await db
+      .update(participants)
+      .set({ consentEventNumber: 2 })
+      .where(eq(participants.id, joined.body.id));
+    expect((await attend(path, owner.token)).body.consentId).toBe(opener);
+    // After a withdrawal and a new grant, the new grant opens the window.
+    expect(
+      (await changeConsent(owner.token, { decision: 'withdrawn' })).status,
+    ).toBe(201);
+    expect(
+      (await changeConsent(owner.token, { decision: 'granted' })).status,
+    ).toBe(201);
+    const [latest] = await db
+      .select()
+      .from(consentRecords)
+      .where(eq(consentRecords.participantId, joined.body.id))
+      .orderBy(desc(consentRecords.eventNumber))
+      .limit(1);
+    expect(latest).toMatchObject({ eventNumber: 4, decision: 'granted' });
+    expect((await attend(path, owner.token)).body.consentId).toBe(latest!.id);
   });
 
   it('upgrades a populated Task 2.3 database and replays migrations once', async () => {

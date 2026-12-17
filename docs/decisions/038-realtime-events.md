@@ -74,7 +74,7 @@ A signal read is quiet. It shows no spinner and no error, keeps the list on scre
 
 - **Member removal.** The product has no way to remove a member or to leave a project ([ADR 014](014-project-authorization.md)). The workspace now handles the loss of access safely (E11), and `members` signals will carry a removal when one is built. Whether and how members are removed belongs to the maintainer.
 - **Several API instances** (E12).
-- **Consent and recording signals.** The `consent` signal of [ADR 037](037-account-recording-consent.md) is sent from the [server part of FEAT-02 and FEAT-03](037-account-recording-consent.md#feat-02-and-feat-03-server-part-as-delivered-2026-12-16): it names no project or meeting and reaches only the account's own streams. The desktop starts listening in the desktop step. The leader's Start Recording will add a topic through the same mechanism.
+- **Consent and recording signals.** The `consent` signal of [ADR 037](037-account-recording-consent.md) is sent from the [server part of FEAT-02 and FEAT-03](037-account-recording-consent.md#feat-02-and-feat-03-server-part-as-delivered-2026-12-16): it names no project or meeting and reaches only the account's own streams. The desktop listens since FEAT-03 (2026-12-17, [desktop part](037-account-recording-consent.md#feat-03-desktop-part-as-delivered-2026-12-17)): Settings and the meeting room read again, and Electron main checks the recording authorization at once. Its topic parser had a fixed list without `consent` and dropped the signal; fixed there. A withdrawal delivered from this computer's outbox raises the same signal locally. The leader's Start Recording will add a topic through the same mechanism.
 
 ## Evidence
 

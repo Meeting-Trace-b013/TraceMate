@@ -14,7 +14,15 @@ import { loopbackPort, repo } from './stack.mjs';
 async function until(label, check) {
   const deadline = Date.now() + 15_000;
   do {
-    if (await check()) return;
+    let reached;
+    try {
+      reached = await check();
+    } catch (error) {
+      throw new Error(`Electron failed while waiting for: ${label}.`, {
+        cause: error,
+      });
+    }
+    if (reached) return;
     await delay(100);
   } while (Date.now() < deadline);
   throw new Error(`Electron did not reach: ${label}.`);
@@ -55,7 +63,12 @@ async function debuggerFor(port) {
         const message = JSON.parse(event.data);
         if (message.id !== current) return;
         if (message.error || message.result.exceptionDetails) {
-          finish(new Error(`${method} failed.`));
+          // Say what failed, so an intermittent run can be diagnosed.
+          const detail =
+            message.error?.message ??
+            message.result.exceptionDetails.exception?.description ??
+            message.result.exceptionDetails.text;
+          finish(new Error(`${method} failed: ${detail}`));
         } else {
           finish(null, message.result);
         }
@@ -114,9 +127,13 @@ async function smoke(origin, directory) {
     const wait = (label, expression) => until(label, () => read(expression));
     const button = (label) =>
       `[...document.querySelectorAll('button')].find(b => b.textContent.trim() === ${JSON.stringify(label)} && !b.disabled && b.getAttribute('aria-disabled') !== 'true')`;
+    // Finds and clicks in one evaluation, so a control that re-renders
+    // between a check and a click is found again instead of throwing.
     async function click(label, expression = button(label)) {
-      await wait(label, `Boolean(${expression})`);
-      await read(`${expression}.click()`);
+      await wait(
+        label,
+        `(() => { const element = ${expression}; if (!element) return false; element.click(); return true; })()`,
+      );
     }
 
     await wait(
@@ -158,39 +175,18 @@ async function smoke(origin, directory) {
     assert.equal(
       await read('Boolean(document.querySelector("#microphone-title"))'),
       false,
-      'Microphone controls require consent.',
+      'Microphone controls require joining.',
     );
     await click(
       'Other conferencing app',
       `document.querySelector('input[name="conference-app"][value="other"]')`,
     );
-    // Joining is its own step: no recording decision is offered before it.
-    assert.equal(
-      await read('Boolean(document.querySelector("[data-decision]"))'),
-      false,
-      'Joining must come before the recording decision.',
-    );
     await click('Join meeting');
+    // The account agreed at registration, so joining copies its consent
+    // into the meeting (ADR 037, FEAT-03). There is no decision to make here.
     await wait(
-      'joined with consent pending',
-      `Boolean(document.querySelector('[data-consent="pending"]'))`,
-    );
-    await click(
-      'Decline',
-      `document.querySelector('[data-decision="declined"]:enabled')`,
-    );
-    await wait(
-      'declined consent',
-      `Boolean(document.querySelector('[data-consent="declined"]'))`,
-    );
-    assert.equal(
-      await read('Boolean(document.querySelector("#microphone-title"))'),
-      false,
-    );
-    await click('Review recording consent');
-    await click(
-      'Agree',
-      `document.querySelector('[data-decision="granted"]:enabled')`,
+      'joined with account consent',
+      `Boolean(document.querySelector('[data-consent="granted"]'))`,
     );
     await click('Enable microphone');
     // Use the named Chromium fake device. Checking real OS default mute is a separate physical case.
@@ -225,7 +221,13 @@ async function smoke(origin, directory) {
       'completed recording',
       'window.traceMate.getRecorderState().then(s => s.status === "idle" && s.chunksSaved >= 2)',
     );
+    // Withdrawn from the meeting room, asked once. It is the account's
+    // consent, so it reaches this meeting at once.
     await click('Withdraw recording consent');
+    await click(
+      'Withdraw',
+      `[...document.querySelectorAll('dialog[open] button')].find(b => b.textContent.trim() === 'Withdraw')`,
+    );
     await wait(
       'withdrawn consent',
       `Boolean(document.querySelector('[data-consent="withdrawn"]'))`,
@@ -233,6 +235,18 @@ async function smoke(origin, directory) {
     assert.equal(
       await read('Boolean(document.querySelector("#microphone-title"))'),
       false,
+    );
+    // Given again: a new window in the same meeting. Until the leader's
+    // Start Recording lands, the person enables the microphone again.
+    await click('Agree to recording');
+    await wait(
+      'consent given again',
+      `Boolean(document.querySelector('[data-consent="granted"]'))`,
+    );
+    await click('Enable microphone');
+    await wait(
+      'microphone available again',
+      'Boolean(document.querySelector("#microphone-title"))',
     );
   } finally {
     client?.close();

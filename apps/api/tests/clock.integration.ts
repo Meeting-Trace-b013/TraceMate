@@ -11,9 +11,8 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import type {
   AuthSession,
-  ConsentRecord,
   Meeting,
-  MeetingParticipant,
+  OwnParticipant,
   RecordingFinalize,
   RecordingSession,
   ServerTime,
@@ -201,21 +200,19 @@ describe('server time and clock alignment over HTTP and PostgreSQL', () => {
         })
       ).status,
     ).toBe(200);
-    const attendance = await request<MeetingParticipant>(
+    // Joining with the account's consent grants the attendance (ADR 037).
+    const attendance = await request<OwnParticipant>(
       'PUT',
       `/meetings/${meeting.body.id}/participants/me`,
       token,
       { conferenceApp: 'teams' },
     );
-    const grant = await request<ConsentRecord>(
-      'POST',
-      `/participants/${attendance.body.id}/consents`,
-      token,
-      { decision: 'granted', noticeVersion: 'recording-v1' },
-      { 'idempotency-key': randomUUID() },
-    );
-    expect(grant.status).toBe(201);
-    return { participantId: attendance.body.id, consentId: grant.body.id };
+    expect(attendance.status).toBe(201);
+    expect(attendance.body.consentId).not.toBeNull();
+    return {
+      participantId: attendance.body.id,
+      consentId: attendance.body.consentId!,
+    };
   }
 
   /** The desktop's start burst: monotonic readings around each request. */

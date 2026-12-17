@@ -351,3 +351,72 @@ def test_a_complete_session_is_still_one_track(tmp_path):
     transcriber = Transcriber()
     assert runner(FakeApi(manifest, audio), tmp_path, transcriber).run(job()).status == "succeeded"
     assert transcriber.lengths == pytest.approx([3.0, 1.0], abs=0.01)
+
+
+def gapped_manifest(offsets_ms: list[int]) -> tuple[dict, dict[tuple[str, int], bytes]]:
+    """Session A: 1 s chunks numbered in order, captured at ``offsets_ms`` (a jump is a break in
+    capture: a pause, or a withdrawal and a new grant, ADR 037). B is one complete chunk."""
+    manifest, audio = make_manifest(chunks_a=len(offsets_ms), chunks_b=1)
+    for chunk in manifest["chunks"]:
+        if chunk["sessionId"] == S_A:
+            chunk["startOffsetMs"] = offsets_ms[chunk["sequence"]]
+    return manifest, audio
+
+
+class WholeTrack(Transcriber):
+    """One segment from the first to the last sample of whatever it hears: the worst case, a
+    speaker talking up to the moment capture stopped and again from the moment it restarted."""
+
+    def __call__(self, audio):
+        self.lengths.append(len(audio) / SAMPLE_RATE)
+        return [{"start_s": 0.0, "end_s": len(audio) / SAMPLE_RATE, "text": "Synthetic speech", "language": "en"}]
+
+
+def test_never_joins_audio_across_a_break_in_capture(tmp_path):
+    # Two chunks, a 59 s consent gap, two more: one session, as the desktop sends it.
+    manifest, audio = gapped_manifest([0, 1000, 61000, 62000])
+    api = FakeApi(manifest, audio)
+    transcriber = WholeTrack()
+    assert runner(api, tmp_path, transcriber).run(job()).status == "succeeded"
+    # Each side of the gap is heard on its own, then session B.
+    assert transcriber.lengths == pytest.approx([2.0, 2.0, 1.0], abs=0.01)
+    lines = sorted((x for x in api.published if x["sessionId"] == S_A), key=lambda x: x["mediaStartMs"])
+    assert len(lines) == 2
+    before, after = lines
+    # Every line keeps the media and meeting times of its own audio, and none reaches into the gap.
+    assert before["mediaStartMs"] == pytest.approx(0, abs=1)
+    assert before["mediaEndMs"] <= 2000 + 1
+    assert after["mediaStartMs"] == pytest.approx(61000, abs=1)
+    assert after["mediaEndMs"] <= 63000 + 1
+    # Meeting times count from the timeline's start, which is both sessions' first sample here.
+    assert before["startMs"] == pytest.approx(0, abs=1)
+    assert before["endMs"] <= 2000 + 1
+    assert after["startMs"] == pytest.approx(61000, abs=1)
+    assert after["endMs"] <= 63000 + 1
+
+
+def test_a_break_after_a_missing_chunk_and_several_breaks_each_split(tmp_path):
+    # Sequence 2 is missing, then a pause before sequence 4: three runs.
+    manifest, audio = gapped_manifest([0, 1000, 2000, 3000, 30000, 31000])
+    manifest["chunks"] = [c for c in manifest["chunks"] if c["sessionId"] != S_A or c["sequence"] != 2]
+    manifest["inputCoverage"] = "partial"
+    manifest["sessions"][0]["missingIntervals"] = [{"startOffsetMs": 2000, "endOffsetMs": 3000}]
+    api = FakeApi(manifest, audio)
+    transcriber = WholeTrack()
+    assert runner(api, tmp_path, transcriber).run(job()).status == "succeeded"
+    assert transcriber.lengths == pytest.approx([2.0, 1.0, 2.0, 1.0], abs=0.01)
+    spans = sorted((x["mediaStartMs"], x["mediaEndMs"]) for x in api.published if x["sessionId"] == S_A)
+    assert spans == [
+        pytest.approx((0, 2000), abs=1),
+        pytest.approx((3000, 4000), abs=1),
+        pytest.approx((30000, 32000), abs=1),
+    ]
+
+
+@pytest.mark.parametrize("offsets", [[0, 1000, 2000], [0, 1001, 1999], [0, 1000, 2500]])
+def test_chunks_of_one_stretch_of_capture_stay_one_track(tmp_path, offsets):
+    # Millisecond rounding, or less than half a second between chunks, is not a break.
+    manifest, audio = gapped_manifest(offsets)
+    transcriber = Transcriber()
+    assert runner(FakeApi(manifest, audio), tmp_path, transcriber).run(job()).status == "succeeded"
+    assert transcriber.lengths == pytest.approx([3.0, 1.0], abs=0.01)

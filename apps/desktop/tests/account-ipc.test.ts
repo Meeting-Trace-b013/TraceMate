@@ -4,7 +4,7 @@ import type { DesktopBridge } from '../src/bridge';
 import {
   createAccountHandlers,
   readCreateMeetingInput,
-  readJoinMeetingInput,
+  readRecordingConsentInput,
   readRequestProcessingInput,
   readTranscriptPageInput,
   registerTrustedHandlers,
@@ -49,8 +49,8 @@ const accountChannels = [
   bridgeModule.listMeetingsChannel,
   bridgeModule.getMeetingChannel,
   bridgeModule.getOwnAttendanceChannel,
-  bridgeModule.getConsentNoticeChannel,
-  bridgeModule.joinMeetingChannel,
+  bridgeModule.getRecordingConsentChannel,
+  bridgeModule.changeRecordingConsentChannel,
   bridgeModule.createMeetingChannel,
   bridgeModule.transitionMeetingChannel,
   bridgeModule.attendMeetingChannel,
@@ -83,8 +83,8 @@ function fakeService(): AccountService &
     listMeetings: vi.fn(async () => result),
     getMeeting: vi.fn(async () => result),
     getOwnAttendance: vi.fn(async () => result),
-    getConsentNotice: vi.fn(async () => result),
-    joinMeeting: vi.fn(async () => result),
+    getRecordingConsent: vi.fn(async () => result),
+    changeRecordingConsent: vi.fn(async () => result),
     createMeeting: vi.fn(async () => result),
     transitionMeeting: vi.fn(async () => result),
     attendMeeting: vi.fn(async () => result),
@@ -114,12 +114,14 @@ const validMeeting = {
   requestId: 'meeting-1',
 };
 
-const validJoin = {
-  meetingId,
-  conferenceApp: 'google_meet',
+const validGrant = {
   decision: 'granted',
-  noticeVersion: '2026-12-05',
+  noticeVersion: 'recording-v2',
   requestId: '8b3b2b1e-6f7a-4b8e-9a52-6f0f4c9d3e21',
+};
+const validWithdrawal = {
+  decision: 'withdrawn',
+  requestId: '8b3b2b1e-6f7a-4b8e-9a52-6f0f4c9d3e22',
 };
 
 describe('account IPC handlers', () => {
@@ -141,7 +143,9 @@ describe('account IPC handlers', () => {
     });
     await call(bridgeModule.listMeetingsChannel, projectId, null);
     await call(bridgeModule.listProjectsChannel, 'cursor');
-    await call(bridgeModule.joinMeetingChannel, validJoin);
+    await call(bridgeModule.changeRecordingConsentChannel, validGrant);
+    await call(bridgeModule.changeRecordingConsentChannel, validWithdrawal);
+    await call(bridgeModule.getRecordingConsentChannel);
 
     expect(service.signIn).toHaveBeenCalledWith({
       email: 'a@b.test',
@@ -149,7 +153,15 @@ describe('account IPC handlers', () => {
     });
     expect(service.listMeetings).toHaveBeenCalledWith(projectId, null);
     expect(service.listProjects).toHaveBeenCalledWith('cursor');
-    expect(service.joinMeeting).toHaveBeenCalledWith(validJoin);
+    expect(service.changeRecordingConsent).toHaveBeenNthCalledWith(
+      1,
+      validGrant,
+    );
+    expect(service.changeRecordingConsent).toHaveBeenNthCalledWith(
+      2,
+      validWithdrawal,
+    );
+    expect(service.getRecordingConsent).toHaveBeenCalledTimes(1);
   });
 
   it('passes the three agreed versions with a registration (ADR 037)', async () => {
@@ -430,20 +442,47 @@ describe('account IPC handlers', () => {
     ).toBeDefined();
   });
 
-  it('validates grant, decline and withdrawal from the join screen', () => {
-    expect(readJoinMeetingInput(validJoin)).toEqual(validJoin);
+  it('validates a grant and a withdrawal from Settings (ADR 037)', () => {
+    expect(readRecordingConsentInput(validGrant)).toEqual(validGrant);
+    expect(readRecordingConsentInput(validWithdrawal)).toEqual(validWithdrawal);
+    // A decline is an answer only the sign-in prompt gives.
     expect(
-      readJoinMeetingInput({ ...validJoin, decision: 'withdrawn' }),
-    ).toMatchObject({ decision: 'withdrawn' });
-    expect(
-      readJoinMeetingInput({ ...validJoin, conferenceApp: 'webex' }),
+      readRecordingConsentInput({ ...validWithdrawal, decision: 'declined' }),
     ).toBeUndefined();
     expect(
-      readJoinMeetingInput({ ...validJoin, noticeVersion: '' }),
+      readRecordingConsentInput({ ...validGrant, noticeVersion: '' }),
     ).toBeUndefined();
-    const withoutKey: Record<string, unknown> = { ...validJoin };
+    expect(
+      readRecordingConsentInput({
+        ...validGrant,
+        noticeVersion: 'v'.repeat(65),
+      }),
+    ).toBeUndefined();
+    // A withdrawal carries no notice, and no time: main adds the time.
+    expect(
+      readRecordingConsentInput({ ...validWithdrawal, noticeVersion: 'x' }),
+    ).toBeUndefined();
+    expect(
+      readRecordingConsentInput({
+        ...validWithdrawal,
+        decidedAt: '2026-12-06T11:05:01.000Z',
+      }),
+    ).toBeUndefined();
+    const withoutKey: Record<string, unknown> = { ...validGrant };
     delete withoutKey.requestId;
-    expect(readJoinMeetingInput(withoutKey)).toBeUndefined();
+    expect(readRecordingConsentInput(withoutKey)).toBeUndefined();
+    expect(readRecordingConsentInput(null)).toBeUndefined();
+  });
+
+  it('refuses an invalid consent change before the service', async () => {
+    const service = fakeService();
+    const handlers = createAccountHandlers(service);
+    expect(
+      await (
+        handlers[bridgeModule.changeRecordingConsentChannel] as IpcHandler
+      )({ decision: 'granted', requestId: 'x' }),
+    ).toEqual(invalid);
+    expect(service.changeRecordingConsent).not.toHaveBeenCalled();
   });
 });
 
@@ -692,14 +731,14 @@ describe('preload bridge', () => {
     await bridge.getSession();
     await bridge.signOut();
     await bridge.listMeetings(projectId, null);
-    await bridge.getConsentNotice(meetingId);
+    await bridge.getRecordingConsent();
     await bridge.getProject(projectId);
     await bridge.getProjectSummary(projectId);
     await bridge.listProjectMembers(projectId, 'cursor');
     await bridge.addProjectMember(projectId, addMember);
     await bridge.updateProjectMemberRole(projectId, userId, 'leader');
     await bridge.updateProjectSettings(projectId, settings);
-    await bridge.joinMeeting(validJoin as never);
+    await bridge.changeRecordingConsent(validWithdrawal as never);
     await bridge.createMeeting(projectId, validMeeting as never);
     await bridge.transitionMeeting(meetingId, 'ended');
     await bridge.attendMeeting(meetingId, 'zoom');
@@ -722,7 +761,7 @@ describe('preload bridge', () => {
       [bridgeModule.getSessionChannel],
       [bridgeModule.signOutChannel],
       [bridgeModule.listMeetingsChannel, projectId, null],
-      [bridgeModule.getConsentNoticeChannel, meetingId],
+      [bridgeModule.getRecordingConsentChannel],
       [bridgeModule.getProjectChannel, projectId],
       [bridgeModule.getProjectSummaryChannel, projectId],
       [bridgeModule.listProjectMembersChannel, projectId, 'cursor'],
@@ -734,7 +773,7 @@ describe('preload bridge', () => {
         'leader',
       ],
       [bridgeModule.updateProjectSettingsChannel, projectId, settings],
-      [bridgeModule.joinMeetingChannel, validJoin],
+      [bridgeModule.changeRecordingConsentChannel, validWithdrawal],
       [bridgeModule.createMeetingChannel, projectId, validMeeting],
       [bridgeModule.transitionMeetingChannel, meetingId, 'ended'],
       [bridgeModule.attendMeetingChannel, meetingId, 'zoom'],

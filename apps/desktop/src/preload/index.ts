@@ -11,14 +11,14 @@ import {
   attendMeetingChannel,
   createMeetingChannel,
   transitionMeetingChannel,
-  getConsentNoticeChannel,
   getMeetingChannel,
   getOwnAttendanceChannel,
   enableMicrophoneChannel,
   disableMicrophoneChannel,
   microphoneAuthorizationLostChannel,
   getSessionChannel,
-  joinMeetingChannel,
+  getRecordingConsentChannel,
+  changeRecordingConsentChannel,
   getFinalizeOverviewChannel,
   getLatestProcessingJobChannel,
   requestProcessingChannel,
@@ -128,11 +128,11 @@ const bridge: DesktopBridge = {
   getMeeting: (meetingId) => ipcRenderer.invoke(getMeetingChannel, meetingId),
   getOwnAttendance: (meetingId) =>
     ipcRenderer.invoke(getOwnAttendanceChannel, meetingId),
-  getConsentNotice: (meetingId) =>
-    ipcRenderer.invoke(getConsentNoticeChannel, meetingId),
   attendMeeting: (meetingId, conferenceApp) =>
     ipcRenderer.invoke(attendMeetingChannel, meetingId, conferenceApp),
-  joinMeeting: (input) => ipcRenderer.invoke(joinMeetingChannel, input),
+  getRecordingConsent: () => ipcRenderer.invoke(getRecordingConsentChannel),
+  changeRecordingConsent: (input) =>
+    ipcRenderer.invoke(changeRecordingConsentChannel, input),
   getFinalizeOverview: (meetingId) =>
     ipcRenderer.invoke(getFinalizeOverviewChannel, meetingId),
   getLatestProcessingJob: (meetingId) =>

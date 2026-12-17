@@ -1,6 +1,6 @@
 # ADR 027 · Upload queue with retry and resume after restart
 
-**Status** Implemented for Task 3.6 on 2026-12-10. Manifest sealing was added on 2026-12-13 as desktop manifest sealing (unassigned), described under [Manifest sealing](#manifest-sealing-desktop-manifest-sealing-unassigned). Task 3.7 (2026-12-13) opens sessions with a start measured against the server clock and fills the manifest's clock samples ([ADR 010](010-clock-alignment.md)). Automated and local Windows checks pass ([upload queue](../TEST_STRATEGY.md#upload-queue-task-36), [sealing](../TEST_STRATEGY.md#desktop-manifest-sealing-unassigned)). Nothing here is marked Verified: macOS hardware, the two-laptop run (Task 3.18), a stable tunnel, a screen reader and hosted CI have not run. The rules in [Implemented choices](#implemented-choices-within-accepted-rules) are choices within the accepted [ADR 004](004-local-recovery.md), [ADR 005](005-upload-coverage.md) and [ADR 018](018-audio-chunk-intake.md) rules. The rules in [Proposed, needs team approval](#proposed-needs-team-approval) are not agreed. [FR-008](../requirements/SRS.md#fr-008), [FR-010](../requirements/SRS.md#fr-010), [FR-011](../requirements/SRS.md#fr-011), [FR-022](../requirements/SRS.md#fr-022), [NFR-001](../requirements/SRS.md#nfr-001), [NFR-002](../requirements/SRS.md#nfr-002) and [NFR-004](../requirements/SRS.md#nfr-004) apply. The functional source is Features section 4.5 (local persistence and upload). [ADR 034](034-leader-orchestrated-recording.md) amends it on 2026-12-15 ([below](#amended-by-adr-034)).
+**Status** Implemented for Task 3.6 on 2026-12-10. Manifest sealing was added on 2026-12-13 as desktop manifest sealing (unassigned), described under [Manifest sealing](#manifest-sealing-desktop-manifest-sealing-unassigned). Task 3.7 (2026-12-13) opens sessions with a start measured against the server clock and fills the manifest's clock samples ([ADR 010](010-clock-alignment.md)). Automated and local Windows checks pass ([upload queue](../TEST_STRATEGY.md#upload-queue-task-36), [sealing](../TEST_STRATEGY.md#desktop-manifest-sealing-unassigned)). Nothing here is marked Verified: macOS hardware, the two-laptop run (Task 3.18), a stable tunnel, a screen reader and hosted CI have not run. The rules in [Implemented choices](#implemented-choices-within-accepted-rules) are choices within the accepted [ADR 004](004-local-recovery.md), [ADR 005](005-upload-coverage.md) and [ADR 018](018-audio-chunk-intake.md) rules. The rules in [Proposed, needs team approval](#proposed-needs-team-approval) are not agreed. [FR-008](../requirements/SRS.md#fr-008), [FR-010](../requirements/SRS.md#fr-010), [FR-011](../requirements/SRS.md#fr-011), [FR-022](../requirements/SRS.md#fr-022), [NFR-001](../requirements/SRS.md#nfr-001), [NFR-002](../requirements/SRS.md#nfr-002) and [NFR-004](../requirements/SRS.md#nfr-004) apply. The functional source is Features section 4.5 (local persistence and upload). [ADR 034](034-leader-orchestrated-recording.md) amends it on 2026-12-15 ([below](#amended-by-adr-034)). FEAT-03 (2026-12-17) implements the [ADR 037](037-account-recording-consent.md) amendment: the queue no longer checks consent, a withdrawal no longer holds uploads, and the consent rules below are rewritten ([below](#amended-by-adr-037)).
 
 Neither change adds a server endpoint or changes a contract. Sealing calls the route that Task 3.2 implemented. Every server need that the work exposes is a proposal below.
 
@@ -11,10 +11,11 @@ Electron main uploads each saved FLAC chunk as soon as it is journaled. The reco
 Before each send, in this order:
 
 1. The signed-in account and the pinned API origin match the queue's scope.
-2. No decline or withdrawal is waiting to reach the server.
-3. The server still shows this participant's consent as granted (revalidated through the read-only attendance route after a restart, after a long pause and at least every 60 seconds).
-4. An API recording session is open and mapped to the local session.
-5. The chunk's file exists and its length and SHA-256 match the journal.
+2. The server still shows this participant in the meeting (revalidated through the read-only attendance route after a restart, after a long pause and at least every 60 seconds).
+3. An API recording session is open and mapped to the local session.
+4. The chunk's file exists and its length and SHA-256 match the journal.
+
+Consent is not one of the checks since FEAT-03 ([ADR 037](037-account-recording-consent.md#amendment-one-recording-across-consent-windows-2026-12-17)). The recorder writes a chunk only while consent is granted, and the server judges each chunk by the consent window it was captured in. Until FEAT-03 the list also held "no decline or withdrawal is waiting to reach the server" and "the server still shows this participant's consent as granted".
 
 A failed check never sends. A missing or corrupt file is marked `failed` with `file_missing` or `file_corrupt`, reported and skipped, and the rest of the queue continues. The audio stays on this computer.
 
@@ -24,13 +25,13 @@ A queue belongs to one API origin, account, meeting and participant. It sends on
 
 ## Opening the API session
 
-The API accepts one open recording session per participant and has no read route for it. Main opens it before the first chunk with the first local session's stored `startedAt` and `clockUncertaintyMs` (measured against the server clock since Task 3.7), the consent record ID, `audio/flac`, one channel, 16,000 Hz and the mute mode recorded with the local session. The Idempotency-Key and the request fields are persisted in `upload_sessions` **before** the POST, so a restart in the middle of opening replays the same request and gets the same session. The API session ID and its open time are stored together once the response arrives.
+The API accepts one open recording session per participant and has no read route for it. Main opens it before the first chunk with the first local session's stored `startedAt` and `clockUncertaintyMs` (measured against the server clock since Task 3.7), the consent record ID, `audio/flac`, one channel, 16,000 Hz and the mute mode recorded with the local session. Since FEAT-03 the consent record ID is the grant stored on that first local session (`recording_sessions.consent_id`, the grant whose window the capture began in). A session recorded before schema v8 has none and uses the grant remembered in `upload_grants`. The Idempotency-Key and the request fields are persisted in `upload_sessions` **before** the POST, so a restart in the middle of opening replays the same request and gets the same session. The API session ID and its open time are stored together once the response arrives.
 
 A later local session of the same participant and meeting (Stop, then Start again) maps onto the same API session with a continuing API sequence. Its start offset is shifted by the difference between the two sessions' `startedAt` values.
 
 **Waiting for a measured start (Task 3.7).** While a local session is still recording and its start came from the laptop's own clock because no server sample existed yet, the queue neither opens the API session on it nor sends its chunks. It checks again every second for up to 60 seconds from the first audio sample. Nothing is sent that a measured start could still change. After 60 seconds, or for a session that is no longer recording, the stored start is used. [ADR 010](010-clock-alignment.md#use) A chunk whose mapped offset would fall before the API session start fails with `timing_rejected` and keeps its audio.
 
-A failed open request blocks the participant's session and is reported once, with no retry, when it is permanent: 409 `meeting_not_live` gives `meeting_not_live`, any other 409 (including `recording_already_open`) gives `session_conflict`, 422 gives `invalid_audio` (unsupported format), or `timing_rejected` after the retries described under [Clock and timing rejections](#clock-and-timing-rejections-implemented-choice), and 400 or 415 gives `rejected`. A 403, 404 and 401 are handled as for a chunk. Transient failures (network, timeout, 408, 429, 5xx) retry with the same key. `consent_withdrawn` and `consent_reference_missing` come from the consent checks before any request, not from the open response.
+A failed open request blocks the participant's session and is reported once, with no retry, when it is permanent: 409 `meeting_not_live` gives `meeting_not_live`, any other 409 (including `recording_already_open`) gives `session_conflict`, 422 gives `invalid_audio` (unsupported format), or `timing_rejected` after the retries described under [Clock and timing rejections](#clock-and-timing-rejections-implemented-choice), and 400 or 415 gives `rejected`. A 404 and 401 are handled as for a chunk. A 403 `recording_consent_required` (the start is outside the grant's window) blocks the session as `outside_consent_window`, and any other 403 as `not_permitted`. Transient failures (network, timeout, 408, 429, 5xx) retry with the same key. `consent_reference_missing` comes from the local check before any request (no stored grant for the session), not from the open response.
 
 ## Response handling
 
@@ -41,7 +42,8 @@ A failed open request blocks the participant's session and is reported once, wit
 | 200 or 201 whose body names another session, sequence or digest | Not a receipt                | Treated as transient (`server_unavailable`). The chunk stays queued.                                                                                                                       |
 | 408, 429, 503, other 5xx, timeout, reset, offline               | Transient                    | Retry with the same bytes and headers after backoff. 429 and 503 honour `Retry-After`.                                                                                                     |
 | 401                                                             | Authentication               | Stop, keep the queue, end that sign-in and resume when the same account signs in again.                                                                                                    |
-| 403                                                             | Session blocked              | Stop for that session. No retry. `consent_not_current` for `recording_consent_required`, otherwise `not_permitted`.                                                                        |
+| 403 `recording_consent_required`                                | Chunk failed                 | `outside_consent_window` (FEAT-03): the chunk was captured outside every consent window. Never retried. Audio stays. The session is **not** blocked and the next chunk goes on.            |
+| Any other 403                                                   | Session blocked              | `not_permitted`. Stop for that session. No retry.                                                                                                                                          |
 | 404                                                             | Session blocked              | `session_unknown`. No retry.                                                                                                                                                               |
 | 409 `upload_window_closed`                                      | Session blocked              | `window_closed`, reported once, never retried.                                                                                                                                             |
 | 409 `chunk_conflict`                                            | Chunk failed                 | `chunk_conflict`. The stored chunk has other bytes. Audio stays. The next chunk goes on.                                                                                                   |
@@ -66,17 +68,18 @@ The API rejects a chunk with 422 `invalid_recording_timing` when it ends after t
 
 ## Consent and withdrawal come first
 
-Consent state changes block uploads synchronously, before any await:
+Rewritten for FEAT-03 (2026-12-17, [ADR 037](037-account-recording-consent.md#feat-03-desktop-part-as-delivered-2026-12-17)). Consent decides what is captured, not what is uploaded:
 
-- A local decline or withdrawal calls `holdConsentChange` before its request is sent. The meeting's queue stops, and an in-flight upload is aborted.
-- The hold is persisted in `upload_holds` with the stored request ID. If the request cannot reach the server, the hold survives restarts and is delivered, through the normal consent path with the same Idempotency-Key, **before any further upload attempt**. Only the server's confirmation clears it.
-- Sign-out, sign-in, account switch and a lost session call `suspend()`: every send is blocked and every request aborted until `accountChanged()` rebuilds the queue for whoever is signed in. One account never sees or sends another's chunks, and a chunk recorded for another origin is never sent to this one.
-- A declined, pending or missing grant, an attendance record that belongs to another user, meeting or participant, and a consent record that no longer matches the open API session all block the queue.
-- A newer confirmed grant clears an older decline hold.
-- A failed consent read is temporary unless it is a definite answer about this participant. A 408 or 429 (which the desktop reports as `invalid-response`), a timeout and a 5xx retry with backoff. A 404 or 403 for the attendance read, or an unusable origin, blocks the queue as `consent_not_current`.
-- A decline or withdrawal that fails for any reason except a sign-out (a network failure, a 408 or 429, another error or an exception) stays held and is retried with backoff until the server confirms it. A sign-out resumes it at the next sign-in.
+- A withdrawal stops capture before anything is sent: the consent lease is revoked, the recorder stops and the microphone closes. The withdrawal is saved in `consent_withdrawals` with its request ID and the person's own decision time, measured against the server clock (with no server sample yet it carries no time and the server uses the time it receives it), and the consent outbox delivers it with the same Idempotency-Key until the server confirms it. It survives restarts. Until it is confirmed the recorder refuses to start for that account.
+- Uploads do not wait for it. A chunk captured before the withdrawal keeps uploading after it, because the server keeps audio from inside a consent window ([ADR 037](037-account-recording-consent.md#audio-before-a-withdrawal-kept-and-processed)). A chunk captured after it is refused by the server with 403 `recording_consent_required` and fails alone as `outside_consent_window`.
+- A new grant in the same meeting reuses the open API session. Its chunks continue the API sequence, and the server accepts them because they fall inside the new window.
+- Sign-out, sign-in, account switch and a lost session call `suspend()`: every send is blocked and every request aborted until `accountChanged()` rebuilds the queue for whoever is signed in. One account never sees or sends another's chunks, and a chunk recorded for another origin is never sent to this one. The outbox follows the same account changes.
+- An attendance record that belongs to another user, meeting or participant blocks the queue (`consent_not_current`, kept as the code for "this attendance is no longer yours").
+- A failed attendance read is temporary unless it is a definite answer about this participant. A 408 or 429 (which the desktop reports as `invalid-response`), a timeout and a 5xx retry with backoff. A 404 or 403 for the attendance read, or an unusable origin, blocks the queue as `consent_not_current`.
 
-If consent is withdrawn on another device, the server refuses the next chunk with 403 and the queue stops for that session (checked against the real API). The server is the enforcement point. The 60-second recheck shortens the window in which a request is attempted.
+If consent is withdrawn on another device, the server sends a `consent` realtime signal to the account's devices. This device rechecks its consent lease at once and stops capture. The server is still the enforcement point: a chunk captured after the withdrawal is refused.
+
+**Before FEAT-03.** A decline or withdrawal created a hold in `upload_holds` that stopped the meeting's queue until the server confirmed it, the queue revalidated consent before each send, and a 403 `recording_consent_required` blocked the whole session as `consent_not_current`. Schema v8 converts any hold still waiting into a withdrawal in the outbox and releases sessions and unsealed manifests blocked as `consent_not_current`, so their audio is judged again by the server.
 
 ## Manifest sealing (desktop manifest sealing, unassigned)
 
@@ -89,9 +92,9 @@ All of these must hold:
 1. The server says the meeting has ended. It is never sealed while the meeting is in progress, because the participant may Start again and a sealed session refuses every chunk at or beyond its count.
 2. The participant has no local recording session still open or awaiting crash recovery in that meeting.
 3. Every local chunk of the participant has left `staged`.
-4. The API session is open and not blocked, apart from `window_closed`, and consent is still granted. A decline, withdrawal, consent hold, sign-out or another account stops it as it stops an upload.
+4. The API session is open and not blocked, apart from `window_closed`. A sign-out or another account stops it as it stops an upload. Since FEAT-03 consent is not a condition: the manifest describes what was recorded, including audio from before a withdrawal, and the server keeps only what lies inside a consent window.
 
-The meeting status comes from the own-attendance read that the queue already makes for consent (`meetingStatus` in `GET /api/v1/meetings/{meetingId}/participants/me`), so sealing adds no endpoint and no timer. A recording that stops asks again at once. Otherwise the queue asks at most once per 60-second recheck period, and it looks again after a sign-in, an app restart, crash recovery, **Retry now** and a network-online hint. If the status cannot be read, sealing waits. A participant who was offline for the whole meeting never opened an API session, so nothing is sealed and the leader sees them as `missing` and can leave them out ([partial finalize](030-processing-jobs.md#partial-finalize-task-34)).
+The meeting status comes from the own-attendance read that the queue already makes (`meetingStatus` in `GET /api/v1/meetings/{meetingId}/participants/me`), so sealing adds no endpoint and no timer. A recording that stops asks again at once. Otherwise the queue asks at most once per 60-second recheck period, and it looks again after a sign-in, an app restart, crash recovery, **Retry now** and a network-online hint. If the status cannot be read, sealing waits. A participant who was offline for the whole meeting never opened an API session, so nothing is sealed and the leader sees them as `missing` and can leave them out ([partial finalize](030-processing-jobs.md#partial-finalize-task-34)).
 
 ### What is sent
 
@@ -105,16 +108,17 @@ The request body is computed once, stored in `upload_manifests` and resent uncha
 
 ### Responses
 
-| Response                                                 | Result                                                                                                                |
-| -------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| 200 naming this session, `finalized` and the sent count  | Sealed.                                                                                                               |
-| 408, 429, 503, other 5xx, timeout, reset, offline        | The same body again after backoff. `Retry-After` is honoured.                                                         |
-| 200 naming anything else                                 | Treated as temporary.                                                                                                 |
-| 401                                                      | Stop, keep the manifest, end that sign-in and resume when the same account signs in.                                  |
-| 403 (`recording_consent_required`, quarantined or grant) | Seal and upload session blocked: `consent_not_current` or `not_permitted`. No retry. Queued chunks stop. Audio stays. |
-| 404                                                      | Seal and upload session blocked: `session_unknown`. No retry. Queued chunks stop. Audio stays.                        |
-| 409 `recording_manifest_conflict`                        | Seal blocked: `manifest_conflict`. No retry. Queued chunks keep uploading. Audio stays.                               |
-| Any other 409 or 4xx (400, 413, 415, 422 and the rest)   | Seal blocked: `rejected`. No retry. Queued chunks keep uploading. Audio stays.                                        |
+| Response                                                | Result                                                                                         |
+| ------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| 200 naming this session, `finalized` and the sent count | Sealed.                                                                                        |
+| 408, 429, 503, other 5xx, timeout, reset, offline       | The same body again after backoff. `Retry-After` is honoured.                                  |
+| 200 naming anything else                                | Treated as temporary.                                                                          |
+| 401                                                     | Stop, keep the manifest, end that sign-in and resume when the same account signs in.           |
+| 403 `recording_consent_required` (FEAT-03)              | Seal blocked: `rejected`. No retry. Queued chunks keep uploading. Audio stays.                 |
+| Any other 403 (quarantined or not permitted)            | Seal and upload session blocked: `not_permitted`. No retry. Queued chunks stop. Audio stays.   |
+| 404                                                     | Seal and upload session blocked: `session_unknown`. No retry. Queued chunks stop. Audio stays. |
+| 409 `recording_manifest_conflict`                       | Seal blocked: `manifest_conflict`. No retry. Queued chunks keep uploading. Audio stays.        |
+| Any other 409 or 4xx (400, 413, 415, 422 and the rest)  | Seal blocked: `rejected`. No retry. Queued chunks keep uploading. Audio stays.                 |
 
 A 403 or 404 would refuse the chunks too, so it ends the upload session. Every other permanent refusal concerns only the manifest: the status shows the seal as blocked with its own reason, the upload is not shown as blocked and the queued chunks keep their normal retries.
 
@@ -138,19 +142,21 @@ These need team approval:
 - The panel that says a recording is waiting to be closed is on the meeting's join screen. An ended meeting cannot be opened from the list, so a participant who restarts the app after the meeting does not see the state, although the queue still seals.
 - A manifest with several thousand gaps would exceed the server's 256 KiB body limit and be refused (`rejected`).
 
-## Local journal (schemas v5 and v6)
+## Local journal (schemas v5, v6 and v8)
 
 Schema v7 (Task 3.7) adds the clock tables ([ADR 010](010-clock-alignment.md#local-journal)). The queue reads them only to build the manifest.
 
 Additive migration. It preserves every row. The v4 `recording_chunks.upload_state` column stays and is written together with the receipt. The migration was upgraded and checked from v4 and from the Task 2.10 v1 fixture.
 
-| Change                                  | Contents                                                                                                                                                                                     |
-| --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `recording_sessions.mute_mode` (column) | The mode in force when the session started, so the API session opens with the mode that recorded the audio. Older rows use the launch default.                                               |
-| `upload_grants`                         | The consent record ID returned when the grant was confirmed, per origin, account and participant. The API has no read for it later.                                                          |
-| `upload_holds`                          | A decline or withdrawal waiting for the server: decision, notice version, request ID, conference app and time.                                                                               |
-| `upload_sessions`                       | Per origin, account and participant: consent ID, Idempotency-Key, anchor local session, `startedAt`, uncertainty, mute mode, API session ID and open time (both or neither), blocked reason. |
-| `upload_chunks`                         | Per local chunk: API sequence (unique per participant), `queued`, `uploaded` or `failed`, attempts, next attempt, last error code, failed reason, uploaded time and receipt time.            |
+| Change                                  | Contents                                                                                                                                                                                          |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `recording_sessions.mute_mode` (column) | The mode in force when the session started, so the API session opens with the mode that recorded the audio. Older rows use the launch default.                                                    |
+| `upload_grants`                         | The consent record ID returned when the grant was confirmed, per origin, account and participant. Since FEAT-03 only a fallback for sessions recorded before schema v8 (first grant kept).        |
+| `upload_holds`                          | A decline or withdrawal waiting for the server: decision, notice version, request ID, conference app and time. Emptied by schema v8 (FEAT-03), which moves waiting rows to `consent_withdrawals`. |
+| `upload_sessions`                       | Per origin, account and participant: consent ID, Idempotency-Key, anchor local session, `startedAt`, uncertainty, mute mode, API session ID and open time (both or neither), blocked reason.      |
+| `upload_chunks`                         | Per local chunk: API sequence (unique per participant), `queued`, `uploaded` or `failed`, attempts, next attempt, last error code, failed reason, uploaded time and receipt time.                 |
+
+Schema v8 (FEAT-03, 2026-12-17) adds `recording_sessions.consent_id`, the grant whose consent window the local session began in (read from the consent lease when the session opens), and `consent_withdrawals`, one withdrawal per origin and account waiting for the server: request ID, decision time and request time. The upgrade moves every waiting `upload_holds` row to `consent_withdrawals` (the earliest per account, with a new key and no decision time, so the server uses its receipt time instead of a laptop time that may be days old; a waiting decline becomes a withdrawal because a per-meeting decline no longer exists), deletes the holds, and clears `consent_not_current` from `upload_sessions` and from unsealed `upload_manifests`, so audio held back by the old rule is uploaded and judged by the server. It was upgraded from v7 with every other row kept.
 
 Schema v6 adds `upload_manifests` and changes no earlier table: one row per API session with the expected count, the exact request body, the attempts, next attempt and last error code, and either the sealed time or a blocked reason. It is `STRICT`, unique per API session and was upgraded from v5 with every row kept.
 
@@ -171,8 +177,8 @@ Events carry IDs, sequence numbers, status classes, attempt counts, delays and r
 - Head-of-line ordering and one chunk in flight per participant.
 - At most two participants at once.
 - The backoff numbers, the 300 s `Retry-After` cap and the 10-failure stall mark.
-- A 60-second consent recheck, plus a recheck after every restart.
-- Persisted consent holds and delivery before any upload.
+- A 60-second attendance recheck, plus a recheck after every restart (a consent recheck until FEAT-03).
+- A persisted withdrawal delivered on its own by the consent outbox (FEAT-03). Until FEAT-03: persisted consent holds and delivery before any upload.
 - Persisting the Idempotency-Key and open-session request before sending it.
 - Mapping a second local session onto the open API session by offset shift.
 - Failed chunks are skipped and reported; the audio is never deleted by the queue.
@@ -186,11 +192,11 @@ Events carry IDs, sequence numbers, status classes, attempt counts, delays and r
 
 ## Proposed, needs team approval
 
-1. **Expose the current consent record.** An attendance field (or route) with the current grant ID would remove the local `upload_grants` memory and the `consent_reference_missing` state after a reinstall.
+1. **Expose the current consent record. Implemented by FEAT-02 and FEAT-03.** The own-attendance read returns the current grant ID (`consentId`), the consent lease pins it, and each local session stores it. `upload_grants` remains only for sessions recorded before schema v8.
 2. **Late-upload sessions.** Allow opening a session during the 24-hour window after a meeting ends, so a long outage does not lose the track.
 3. **Find or replace an open session.** A read for the participant's open session, or an explicit close, would let a reinstalled client recover instead of reporting `session_conflict`.
 4. **Session finalization and manifest sealing. Implemented on 2026-12-13** as desktop manifest sealing (unassigned). The server side is Task 3.2 ([ADR 030](030-processing-jobs.md)). The queue seals each API session after the meeting ends and gives `409 outside_recording_manifest` its own non-retryable chunk outcome ([Manifest sealing](#manifest-sealing-desktop-manifest-sealing-unassigned)). The choices that still need approval are listed there.
-5. **Re-grant after withdrawal.** Decide whether a new grant starts a new API session or reuses the quarantined one. The queue currently stops at `consent_withdrawn` for the old session, so **audio recorded after a withdrawal and a new grant in the same meeting stays on this computer and is not uploaded** until this is decided. The local files are kept and the status keeps showing the blocked reason.
+5. **Re-grant after withdrawal. Resolved by the [ADR 037 amendment](037-account-recording-consent.md#amendment-one-recording-across-consent-windows-2026-12-17) and implemented by FEAT-03.** A new grant reuses the open API session: the server accepts a chunk inside any consent window, so audio recorded after a withdrawal and a new grant uploads into the same recording. Until FEAT-03 it stayed on the computer as `consent_withdrawn`.
 6. **Clock skew handling. Revisited by Task 3.7.** Measured starts remove the skew cause. The bounded five-attempt retry stays for the remaining edge cases above, and a timing response after it is permanent for that chunk. Proposed, needs approval: an API allowance of the declared uncertainty on the chunk-end check, which would remove the edge case instead of retrying through it.
 7. **Cleanup after confirmed upload.** The receipt time is stored. Deletion needs the ADR 007 retention rules, local encryption and quotas, and stays a follow-up.
 
@@ -206,8 +212,8 @@ Events carry IDs, sequence numbers, status classes, attempt counts, delays and r
 
 ## Amended by ADR 037
 
-[ADR 037](037-account-recording-consent.md) (proposed 2026-12-16, not implemented) removes the per-meeting decline, so the decline hold goes away. The withdrawal hold stays: capture stops before the request is sent, uploads wait for the server's confirmation, and the request will carry the person's own decision time so audio captured offline after it is refused. A chunk captured before the withdrawal keeps uploading after it. A chunk captured after it is refused.
+[ADR 037](037-account-recording-consent.md) (accepted 2026-12-16) removes the per-meeting decline, so the decline hold goes away. FEAT-03 (2026-12-17) implements it with the [amendment](037-account-recording-consent.md#amendment-one-recording-across-consent-windows-2026-12-17) of one recording across consent windows. The withdrawal hold on uploads goes too: capture stops before the request is sent, the consent outbox delivers the withdrawal with the person's own decision time, and uploads go on. A chunk captured before the withdrawal keeps uploading after it. A chunk captured after it, offline for example, is refused by the server and fails alone as `outside_consent_window`. The rules above are rewritten accordingly ([Consent and withdrawal come first](#consent-and-withdrawal-come-first)).
 
 ## Amended by ADR 034
 
-The queue does not change. Withdrawal keeps its synchronous, durable hold and is delivered before any further upload. The new privacy stop is not a consent change: it creates no upload hold, and chunks saved before it keep uploading. A participant who wants their recording excluded withdraws ([ADR 034](034-leader-orchestrated-recording.md#privacy-stop-and-privacy-hold)).
+The queue does not change. Withdrawal keeps its synchronous, durable hold and is delivered before any further upload (until FEAT-03, which replaces the hold with the consent outbox, [above](#amended-by-adr-037)). The new privacy stop is not a consent change: it creates no upload hold, and chunks saved before it keep uploading. A participant who wants their recording excluded withdraws ([ADR 034](034-leader-orchestrated-recording.md#privacy-stop-and-privacy-hold)).

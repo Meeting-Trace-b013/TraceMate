@@ -172,25 +172,13 @@ export interface MeetingPage {
   nextCursor: string | null;
 }
 
-export type ConsentDecision = 'granted' | 'declined' | 'withdrawn';
-
-export interface ConsentNotice {
-  version: string;
-  text: string;
-}
-
-export interface ConsentWrite {
-  decision: ConsentDecision;
-  noticeVersion: string;
-}
-
-export interface ConsentRecord {
-  id: EntityId;
-  participantId: EntityId;
-  decision: ConsentDecision;
-  noticeVersion: string;
-  recordedAt: UtcTimestamp;
-}
+/**
+ * A meeting's copy of the account's recording consent (ADR 037). Joining
+ * copies it, and a change in Settings reaches every live meeting. `declined`
+ * is an answer only the retired per-meeting step gave (ADR 015).
+ */
+export type MeetingConsentState =
+  'pending' | 'granted' | 'declined' | 'withdrawn';
 
 export type ConferenceApp =
   'teams' | 'zoom' | 'google_meet' | 'discord' | 'other';
@@ -206,7 +194,7 @@ export interface MeetingParticipant {
   /** The account's display name (Task 3.8, ADR 029). */
   displayName: string;
   joinedAt: UtcTimestamp;
-  consentState: 'pending' | ConsentRecord['decision'];
+  consentState: MeetingConsentState;
   conferenceApp: ConferenceApp | null;
   recorderPresence: RecorderPresence | null;
 }
@@ -219,7 +207,17 @@ export interface OwnAttendance {
    * FIX-03 omit it, so a client treats absence as an unknown end.
    */
   meetingEndedAt?: UtcTimestamp | null;
-  participant: MeetingParticipant | null;
+  participant: OwnParticipant | null;
+}
+
+/**
+ * The caller's own attendance (ADR 037). The server writes its consent from
+ * the account, so it names the grant that stands now: a recording session is
+ * opened under it. Only the person's own reads carry it.
+ */
+export interface OwnParticipant extends MeetingParticipant {
+  /** The consent record of the current grant, or null without one. */
+  consentId: EntityId | null;
 }
 
 export interface MeetingParticipantPage {

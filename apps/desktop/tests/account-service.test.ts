@@ -8,7 +8,6 @@ import {
 import {
   apiError,
   authSession,
-  consentRecord,
   fakeTransport,
   fakeVault,
   meeting,
@@ -16,8 +15,8 @@ import {
   now,
   ok,
   otherUserId,
+  ownParticipant,
   participant,
-  participantId,
   project,
   projectId,
   secretToken,
@@ -653,20 +652,21 @@ describe('projects', () => {
 
 describe('meetings and joining', () => {
   const ownPath = `GET /api/v1/meetings/${meetingId}/participants/me`;
-  const own = (state?: 'granted' | 'declined' | 'withdrawn') =>
+  const own = (state?: 'granted' | 'pending' | 'withdrawn') =>
     ok({
       meetingStatus: 'in_progress',
-      participant: state ? participant({ consentState: state }) : null,
+      participant: state ? ownParticipant({ consentState: state }) : null,
     });
   const joinPath = `PUT /api/v1/meetings/${meetingId}/participants/me`;
-  const consentPath = `POST /api/v1/participants/${participantId}/consents`;
-  const join = {
-    meetingId,
-    conferenceApp: 'zoom' as const,
-    decision: 'declined' as const,
-    noticeVersion: '2026-12-05',
-    requestId: 'decision-1',
-  };
+  const consentPath = 'POST /api/v1/users/me/recording-consent';
+  const consentReadPath = 'GET /api/v1/users/me/recording-consent';
+  const status = (
+    state: 'consented' | 'withdrawn' | 'never_asked' = 'consented',
+  ) => ({
+    noticeVersion: 'recording-v2',
+    state,
+    decidedAt: state === 'never_asked' ? null : '2026-12-06T11:05:01.000Z',
+  });
 
   it('lists meetings in every state', async () => {
     const items = [
@@ -686,110 +686,110 @@ describe('meetings and joining', () => {
     });
   });
 
-  it('joins and records the decision against the notice the member read', async () => {
-    let current = own();
+  it('reads the account recording consent for Settings (ADR 037)', async () => {
     const { accounts, requests } = await signedIn({
-      [ownPath]: () => current,
-      [joinPath]: ok(participant(), 201),
-      [consentPath]: () => {
-        current = own('declined');
-        return ok(consentRecord({ decision: 'declined' }), 201);
-      },
+      [consentReadPath]: ok(status()),
     });
-    const result = await accounts.joinMeeting(join);
-    expect(result).toEqual({
+    expect(await accounts.getRecordingConsent()).toEqual({
+      ok: true,
+      value: { status: status(), withdrawalPending: false },
+    });
+    expect(requests[0]).toMatchObject({ method: 'GET', token: secretToken });
+
+    const odd = await signedIn({
+      [consentReadPath]: ok({ ...status(), state: 'granted' }),
+    });
+    const read = await odd.accounts.getRecordingConsent();
+    expect(!read.ok && read.error.kind).toBe('invalid-response');
+  });
+
+  it('sends a grant with the notice shown and its request key', async () => {
+    const { accounts, requests } = await signedIn({
+      [consentPath]: ok(status(), 201),
+    });
+    expect(
+      await accounts.changeRecordingConsent({
+        decision: 'granted',
+        noticeVersion: 'recording-v2',
+        requestId: 'grant-1',
+      }),
+    ).toEqual({
+      ok: true,
+      value: { status: status(), withdrawalPending: false },
+    });
+    expect(requests[0]).toMatchObject({
+      method: 'POST',
+      body: { decision: 'granted', noticeVersion: 'recording-v2' },
+      idempotencyKey: 'grant-1',
+    });
+  });
+
+  it('sends a withdrawal with the time it was decided', async () => {
+    const { accounts, requests } = await signedIn({
+      [consentPath]: ok(status('withdrawn'), 201),
+    });
+    expect(
+      await accounts.sendRecordingConsent(
+        { decision: 'withdrawn', decidedAt: '2026-12-06T11:05:00.000Z' },
+        'withdraw-1',
+      ),
+    ).toEqual({ ok: true, value: status('withdrawn') });
+    expect(requests[0]).toMatchObject({
+      body: { decision: 'withdrawn', decidedAt: '2026-12-06T11:05:00.000Z' },
+      idempotencyKey: 'withdraw-1',
+    });
+  });
+
+  it('explains a grant the server refuses', async () => {
+    const policies = await signedIn({
+      [consentPath]: apiError(403, 'policy_acceptance_required'),
+    });
+    const refused = await policies.accounts.changeRecordingConsent({
+      decision: 'granted',
+      noticeVersion: 'recording-v2',
+      requestId: 'grant-1',
+    });
+    expect(!refused.ok && refused.error).toMatchObject({
+      kind: 'forbidden',
+      code: 'policy_acceptance_required',
+      message:
+        'Accept the current Terms and Privacy Policy before you agree to recording.',
+    });
+    const stale = await signedIn({
+      [consentPath]: apiError(409, 'policy_version_stale'),
+    });
+    const changed = await stale.accounts.changeRecordingConsent({
+      decision: 'granted',
+      noticeVersion: 'recording-v1',
+      requestId: 'grant-2',
+    });
+    expect(!changed.ok && changed.error).toMatchObject({
+      kind: 'conflict',
+      code: 'policy_version_stale',
+    });
+  });
+
+  it('reads the grant that opened the current consent window with attendance', async () => {
+    const { accounts } = await signedIn({ [ownPath]: own('granted') });
+    expect(await accounts.getOwnAttendance(meetingId)).toEqual({
       ok: true,
       value: {
-        participant: participant({ consentState: 'declined' }),
-        consent: consentRecord({ decision: 'declined' }),
+        meetingStatus: 'in_progress',
+        participant: ownParticipant({ consentState: 'granted' }),
       },
     });
-    expect(requests[1]).toMatchObject({ body: { conferenceApp: 'zoom' } });
-    expect(requests[2]).toMatchObject({
-      body: { decision: 'declined', noticeVersion: '2026-12-05' },
-      idempotencyKey: 'decision-1',
+    // A grant without its record is not trusted.
+    const missing = await signedIn({
+      [ownPath]: ok({
+        meetingStatus: 'in_progress',
+        participant: ownParticipant({
+          consentState: 'granted',
+          consentId: null,
+        }),
+      }),
     });
-  });
-
-  it('writes an explicit decline after a prior grant and reads current consent', async () => {
-    let current = own('granted');
-    const { accounts, requests } = await signedIn({
-      [ownPath]: () => current,
-      [consentPath]: () => {
-        current = own('declined');
-        return ok(consentRecord({ decision: 'declined' }), 201);
-      },
-    });
-    expect(await accounts.joinMeeting(join)).toMatchObject({
-      ok: true,
-      value: { participant: { consentState: 'declined' } },
-    });
-    expect(requests.map(({ method }) => method)).toEqual([
-      'GET',
-      'POST',
-      'GET',
-    ]);
-  });
-
-  it('does not replay a grant after withdrawal or rewrite an unchanged decision', async () => {
-    const { accounts, requests } = await signedIn({
-      [ownPath]: own('withdrawn'),
-    });
-    expect(
-      await accounts.joinMeeting({ ...join, decision: 'granted' }),
-    ).toMatchObject({
-      ok: true,
-      value: { participant: { consentState: 'withdrawn' }, consent: null },
-    });
-    expect(requests).toHaveLength(1);
-    const unchanged = await signedIn({ [ownPath]: own('declined') });
-    expect(await unchanged.accounts.joinMeeting(join)).toMatchObject({
-      ok: true,
-      value: { consent: null },
-    });
-    expect(unchanged.requests).toHaveLength(1);
-  });
-
-  it('sends no second grant when the server already shows one (rejoin, restart)', async () => {
-    const { accounts, requests } = await signedIn({
-      [ownPath]: own('granted'),
-    });
-    expect(
-      await accounts.joinMeeting({ ...join, decision: 'granted' }),
-    ).toMatchObject({ ok: true, value: { consent: null } });
-    expect(requests.map(({ method }) => method)).toEqual(['GET']);
-  });
-
-  it('reports a conflict when an old decline response no longer matches current consent', async () => {
-    const { accounts } = await signedIn({
-      [ownPath]: own('granted'),
-      [consentPath]: ok(consentRecord({ decision: 'declined' }), 201),
-    });
-    expect(await accounts.joinMeeting(join)).toMatchObject({
-      ok: false,
-      error: { kind: 'conflict' },
-    });
-  });
-
-  it('reports a changed notice and a meeting that is no longer live', async () => {
-    const stale = await signedIn({
-      [ownPath]: own(),
-      [joinPath]: ok(participant(), 201),
-      [consentPath]: apiError(409, 'stale_consent_notice'),
-    });
-    const ended = await signedIn({
-      [ownPath]: own(),
-      [joinPath]: apiError(409, 'meeting_not_live'),
-    });
-    const first = await stale.accounts.joinMeeting(join);
-    expect(!first.ok && first.error).toMatchObject({
-      kind: 'conflict',
-      code: 'stale_consent_notice',
-    });
-    const second = await ended.accounts.joinMeeting(join);
-    expect(!second.ok && second.error.message).toBe(
-      'This meeting is not live. Refresh the meeting list.',
-    );
+    const read = await missing.accounts.getOwnAttendance(meetingId);
+    expect(!read.ok && read.error.kind).toBe('invalid-response');
   });
 
   it('schedules a meeting with the submission key and checks the created meeting', async () => {
@@ -880,11 +880,11 @@ describe('meetings and joining', () => {
   it('joins without a consent decision and checks the attendance is the caller’s', async () => {
     const joinPath = `PUT /api/v1/meetings/${meetingId}/participants/me`;
     const { accounts, requests } = await signedIn({
-      [joinPath]: ok(participant({ conferenceApp: 'teams' }), 201),
+      [joinPath]: ok(ownParticipant({ conferenceApp: 'teams' }), 201),
     });
     expect(await accounts.attendMeeting(meetingId, 'teams')).toEqual({
       ok: true,
-      value: participant({ conferenceApp: 'teams' }),
+      value: ownParticipant({ conferenceApp: 'teams' }),
     });
     expect(requests).toEqual([
       expect.objectContaining({
@@ -896,7 +896,7 @@ describe('meetings and joining', () => {
     expect(requests[0]?.idempotencyKey).toBeUndefined();
 
     const someoneElse = await signedIn({
-      [joinPath]: ok(participant({ userId: otherUserId }), 201),
+      [joinPath]: ok(ownParticipant({ userId: otherUserId }), 201),
     });
     const foreign = await someoneElse.accounts.attendMeeting(meetingId, 'zoom');
     expect(!foreign.ok && foreign.error.kind).toBe('invalid-response');
@@ -916,18 +916,16 @@ describe('meetings and joining', () => {
     expect(signedOut.requests).toHaveLength(0);
   });
 
-  it('validates the notice and participant responses', async () => {
+  it('validates the participant response', async () => {
     const { accounts } = await signedIn({
-      [`GET /api/v1/meetings/${meetingId}/consent-notice`]: ok({
-        version: '1',
-      }),
-      [ownPath]: own(),
-      [joinPath]: ok(participant({ consentState: 'maybe' as 'pending' })),
+      [joinPath]: ok(ownParticipant({ consentState: 'maybe' as 'pending' })),
     });
-    const notice = await accounts.getConsentNotice(meetingId);
-    expect(!notice.ok && notice.error.kind).toBe('invalid-response');
-    const joined = await accounts.joinMeeting(join);
+    const joined = await accounts.attendMeeting(meetingId, 'zoom');
     expect(!joined.ok && joined.error.kind).toBe('invalid-response');
+    // The list's participant shape lacks the grant: not the caller's own.
+    const plain = await signedIn({ [joinPath]: ok(participant(), 201) });
+    const read = await plain.accounts.attendMeeting(meetingId, 'zoom');
+    expect(!read.ok && read.error.kind).toBe('invalid-response');
   });
 });
 

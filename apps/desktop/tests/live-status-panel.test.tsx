@@ -93,8 +93,8 @@ describe('live status view', () => {
       'Idle',
       'No signal',
       'Not reported yet',
-      'Granted',
-      'Pending',
+      'Consented',
+      'No consent',
       'Zoom',
       'Default',
       'Strict',
@@ -126,6 +126,8 @@ describe('live status view', () => {
       presence({ status: 'idle' }),
     ]);
     value.rows[5] = { ...value.rows[5]!, consentState: 'withdrawn' };
+    // Joined with consent, and this laptop has not reported yet.
+    value.rows[4] = { ...value.rows[4]!, consentState: 'granted' };
     const markup = html(value);
     const tones = [
       ...markup.matchAll(/<tr data-recorder="[^"]+" data-tone="([^"]+)"/gu),
@@ -262,7 +264,7 @@ describe('live status view', () => {
       /Recording\s+1\s+Paused\s+0\s+Idle\s+0\s+No signal\s+1\s+Not reported yet\s+1/u,
     );
     expect(text(markup)).toContain(
-      '3 joined. Recording consent: 2 granted, 1 pending.',
+      '3 joined. Recording consent: 2 consented, 1 no consent.',
     );
     // Nobody is paused, so there is no paused line.
     expect(text(markup)).not.toContain('Paused:');

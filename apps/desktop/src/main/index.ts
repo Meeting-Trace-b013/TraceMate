@@ -96,6 +96,10 @@ import {
 } from './live-status/live-status-poller';
 import { createUploadManager } from './upload/upload-manager';
 import {
+  createConsentOutbox,
+  type ConsentOutboxLogEvent,
+} from './upload/consent-outbox';
+import {
   createRealtimeClient,
   type RealtimeLogEvent,
 } from './realtime/realtime-client';
@@ -198,6 +202,15 @@ function logPresence(event: PresenceLogEvent): void {
       console.info('[presence]', JSON.stringify(event));
   } else {
     console.warn('[presence]', JSON.stringify(event));
+  }
+}
+
+/** Fixed labels, a failure kind and a count only: no IDs, tokens or text. */
+function logConsentOutbox(event: ConsentOutboxLogEvent): void {
+  if (event.event === 'withdrawal_pending') {
+    console.warn('[recording-consent]', JSON.stringify(event));
+  } else {
+    console.info('[recording-consent]', JSON.stringify(event));
   }
 }
 
@@ -373,6 +386,9 @@ async function launch(): Promise<void> {
       prepareRetry: (identity) => recorder.prepareAuthorizationRetry(identity),
       confirmed: (identity, checkBeganAt) =>
         recorder.confirmCapture(identity, checkBeganAt),
+      // A withdrawal made here that the server does not have yet stops
+      // recording, although the server still shows consent (FEAT-03).
+      blocked: (accountId) => consentOutbox.pending(accountId),
     },
   );
   const store = createRecordingStore({
@@ -495,7 +511,6 @@ async function launch(): Promise<void> {
           timeoutMs: 5_000,
           signal,
         }),
-      deliverConsent: (input) => signedInAccounts.joinMeeting(input),
     },
     transport: apiTransport,
     fallbackMuteMode: muteMode === 'strict' ? 'strict' : 'default',
@@ -518,6 +533,35 @@ async function launch(): Promise<void> {
       }
     },
   });
+  // A withdrawal of recording consent made on this computer (ADR 037,
+  // FEAT-03). It is kept until the server has it, and never waits for the
+  // upload queue.
+  const consentChanged = () =>
+    broadcast(realtimeSignalChannel, {
+      kind: 'signal',
+      topic: 'consent',
+      projectId: null,
+      meetingId: null,
+    });
+  const consentOutbox = createConsentOutbox({
+    apiOrigin: apiOrigin?.origin ?? null,
+    journal: () => store.uploadJournal(),
+    accounts: { current: () => signedInAccounts.getUploadAccount() },
+    send: (change, requestId) =>
+      signedInAccounts.sendRecordingConsent(change, requestId),
+    onDelivered: consentChanged,
+    log: logConsentOutbox,
+  });
+  app.once('will-quit', () => consentOutbox.dispose());
+  void store
+    .initialize()
+    .then(() => consentOutbox.start())
+    .catch(() => {
+      console.warn(
+        '[recording-consent]',
+        JSON.stringify({ event: 'start_failed' }),
+      );
+    });
   void store
     .initialize()
     .then(() => uploads.start())
@@ -560,6 +604,10 @@ async function launch(): Promise<void> {
     account: () => signedInAccounts.getUploadAccount(),
     publish: (signal) => {
       broadcast(realtimeSignalChannel, signal);
+      // A consent change made on another device or in another meeting is
+      // checked now, so the microphone turns off at once (ADR 037).
+      if (signal.kind === 'resync' || signal.topic === 'consent')
+        void authorization.refresh(undefined, 'consent_signal');
       if (
         signal.kind === 'resync' ||
         signal.topic === 'attendance' ||
@@ -679,6 +727,7 @@ async function launch(): Promise<void> {
             return result;
           } finally {
             uploads.accountChanged();
+            consentOutbox.accountChanged();
           }
         },
         async register(input) {
@@ -694,60 +743,68 @@ async function launch(): Promise<void> {
             return result;
           } finally {
             uploads.accountChanged();
+            consentOutbox.accountChanged();
           }
         },
-        async joinMeeting(input) {
-          const accountId =
-            uploads.currentAccountId() ??
-            (await signedInAccounts.getRecordingAccount())?.userId ??
-            null;
-          if (input.decision !== 'granted') {
-            authorization.revokeConsent(input.decision);
-            // Block this meeting's uploads before the request is sent. They
-            // stay blocked until the server has the decision, even offline.
-            if (accountId) uploads.holdConsentChange(input, { accountId });
+        async getRecordingConsent() {
+          const account = await signedInAccounts.getUploadAccount();
+          const read = await signedInAccounts.getRecordingConsent();
+          const withdrawalPending = account
+            ? consentOutbox.pending(account.userId)
+            : false;
+          // Offline, a withdrawal kept here still shows as pending.
+          if (!read.ok)
+            return withdrawalPending
+              ? { ok: true, value: { status: null, withdrawalPending } }
+              : read;
+          return { ok: true, value: { ...read.value, withdrawalPending } };
+        },
+        async changeRecordingConsent(input) {
+          const account = await signedInAccounts.getUploadAccount();
+          if (!account)
+            return {
+              ok: false,
+              error: { kind: 'signed-out', message: 'Sign in again.' },
+            };
+          if (input.decision === 'withdrawn') {
+            // The microphone turns off before the request is sent, so no
+            // audio is captured after the decision, even offline. The time is
+            // on the server clock when this computer knows it.
+            const estimate = clockSync.estimate(performance.now());
+            const decidedAt = estimate
+              ? new Date(Math.floor(estimate.serverTimeMs)).toISOString()
+              : null;
+            authorization.revokeConsent('withdrawn');
             await recorder.stop('authorization-lost');
+            presence.stop();
+            clockSync.deactivate();
+            const sent = await consentOutbox.withdraw(
+              account.userId,
+              decidedAt,
+            );
+            if (!sent.ok) return sent;
+            const withdrawalPending = consentOutbox.pending(account.userId);
+            const status =
+              sent.value ??
+              (withdrawalPending
+                ? null
+                : await signedInAccounts
+                    .getRecordingConsent()
+                    .then((read) => (read.ok ? read.value.status : null)));
+            return { ok: true, value: { status, withdrawalPending } };
           }
-          let result: Awaited<ReturnType<typeof signedInAccounts.joinMeeting>>;
-          try {
-            result = await signedInAccounts.joinMeeting(input);
-          } catch (error) {
-            // The decision may not have reached the server. Keep the meeting
-            // blocked and retry it.
-            if (accountId && input.decision !== 'granted')
-              uploads.consentDeliveryFailed(input, { accountId });
-            throw error;
-          }
-          if (!accountId) return result;
-          if (input.decision === 'granted') {
-            const { consent, participant } = result.ok
-              ? result.value
-              : { consent: null, participant: null };
-            if (consent?.decision === 'granted' && participant) {
-              uploads.recordGrant(
-                {
-                  accountId,
-                  meetingId: participant.meetingId,
-                  participantId: participant.id,
-                },
-                consent,
-              );
-            }
-          } else if (
-            result.ok &&
-            result.value.participant.consentState === input.decision
-          ) {
-            uploads.consentChangeDelivered(input, { accountId });
-          } else if (!result.ok && result.error.kind !== 'signed-out') {
-            // Any other failure leaves the hold in place. It is retried until
-            // the server has the decision. A sign-out resumes at sign-in.
-            uploads.consentDeliveryFailed(input, { accountId });
-          } else if (result.ok) {
-            // The server answered with another consent state. Retry the
-            // stored decision.
-            uploads.consentDeliveryFailed(input, { accountId });
-          }
-          return result;
+          // A withdrawal still kept here goes first: the server must close
+          // the earlier window before this grant opens a new one.
+          if (!(await consentOutbox.flush()))
+            return {
+              ok: false,
+              error: {
+                kind: 'network',
+                message:
+                  'Your earlier withdrawal has not reached the server yet. Check your connection and try again.',
+              },
+            };
+          return signedInAccounts.changeRecordingConsent(input);
         },
         async signOut() {
           liveStatus.unwatch();
@@ -764,6 +821,7 @@ async function launch(): Promise<void> {
             return await signedInAccounts.signOut();
           } finally {
             uploads.accountChanged();
+            consentOutbox.accountChanged();
           }
         },
       }),
@@ -828,6 +886,7 @@ async function launch(): Promise<void> {
       retryNow: uploads.retryNow,
       hintNetworkOnline() {
         uploads.hintNetworkOnline();
+        consentOutbox.hintNetworkOnline();
         clockSync.resample('network');
         realtime.nudge();
       },

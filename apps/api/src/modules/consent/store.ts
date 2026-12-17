@@ -128,6 +128,55 @@ async function appendMeetingRecord(
     .where(eq(participants.id, participant.id));
 }
 
+/**
+ * Copies the account's grant into every live meeting the person attends
+ * without a current one, as the account. Each opens a new consent window. A
+ * meeting that is not live is left alone. The caller holds the account row.
+ * Returns the attendance rows that gained a grant.
+ */
+export async function grantLiveMeetings(
+  tx: Transaction,
+  userId: string,
+): Promise<string[]> {
+  const rows = await lockAttendance(
+    tx,
+    userId,
+    sql`${meetings.status} = 'in_progress'`,
+    ne(participants.consentState, 'granted'),
+  );
+  for (const row of rows) await appendMeetingRecord(tx, row, 'granted');
+  return rows.map(({ id }) => id);
+}
+
+/**
+ * Whether the account may be recorded now: it consented to the current
+ * recording text and accepted the current Terms and Privacy Policy (ADR 037,
+ * C9). Joining a live meeting grants from this.
+ */
+export async function accountMayRecord(
+  tx: Transaction,
+  userId: string,
+): Promise<boolean> {
+  return (
+    recordingState(await latestRecordingEvent(tx, userId)) === 'consented' &&
+    (await hasAcceptedCurrentPolicies(tx, userId))
+  );
+}
+
+/**
+ * Grants one attendance row as the account, when it has no current grant.
+ * The caller holds the account row, the meeting and the attendance row, in
+ * that order. Returns whether a record was added.
+ */
+export async function grantAttendance(
+  tx: Transaction,
+  participant: typeof participants.$inferSelect,
+): Promise<boolean> {
+  if (participant.consentState === 'granted') return false;
+  await appendMeetingRecord(tx, participant, 'granted');
+  return true;
+}
+
 async function grant(
   tx: Transaction,
   userId: string,
@@ -163,17 +212,7 @@ async function grant(
     effects.accountChanged = true;
   }
   // Every live meeting the person attends without a current grant gets one.
-  // Each opens a new consent window. A meeting that is not live is left alone.
-  const rows = await lockAttendance(
-    tx,
-    userId,
-    sql`${meetings.status} = 'in_progress'`,
-    ne(participants.consentState, 'granted'),
-  );
-  for (const row of rows) {
-    await appendMeetingRecord(tx, row, 'granted');
-    effects.participantIds.push(row.id);
-  }
+  effects.participantIds.push(...(await grantLiveMeetings(tx, userId)));
 }
 
 async function withdraw(

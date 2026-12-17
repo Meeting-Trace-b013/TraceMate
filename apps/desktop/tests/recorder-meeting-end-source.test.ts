@@ -9,7 +9,7 @@ import {
   meetingEndSource,
   type ReadAttendance,
 } from '../src/main/recorder/meeting-end';
-import { meetingId, participant, participantId } from './fakes/api';
+import { meetingId, ownParticipant, participantId } from './fakes/api';
 
 const endedAt = '2026-12-15T13:05:24.503Z';
 const loss = (
@@ -28,7 +28,7 @@ const attendance = (
   value: {
     meetingStatus,
     ...(meetingEndedAt === undefined ? {} : { meetingEndedAt }),
-    participant: participant({ consentState: 'granted' }),
+    participant: ownParticipant({ consentState: 'granted' }),
   },
 });
 const offline: DesktopResult<OwnAttendance> = {
