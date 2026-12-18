@@ -36,7 +36,7 @@ services:
     command:
       - sh
       - -c
-      - cp -r /repo/services /tmp/s && pip install -q /tmp/s/speech-worker /tmp/s/extraction-worker && exec tm-speech --env-file /none work --vad energy
+      - rm -rf /tmp/s && cp -r /repo/services /tmp/s && pip install -q /tmp/s/speech-worker /tmp/s/extraction-worker && exec tm-speech --env-file /none work --vad energy
   tunnel-quick:
     image: cloudflare/cloudflared:2026.5.0
     profiles: [quick]
