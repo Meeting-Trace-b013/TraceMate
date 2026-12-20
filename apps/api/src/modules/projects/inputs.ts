@@ -1,7 +1,7 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import type {
   MemberAddByEmail,
-  MemberUpsert,
+  MemberRoleChange,
   ProjectAiSettings,
   ProjectCreate,
 } from '@tracemate/contracts';
@@ -55,14 +55,21 @@ export function readProjectCreate(value: unknown): ProjectCreate | undefined {
 
 export function readMemberAdd(value: unknown): MemberAddByEmail | undefined {
   const fields = asObject(value);
-  if (!fields || !hasExactly(fields, ['email', 'roleKey'])) return;
+  if (
+    !fields ||
+    !(
+      hasExactly(fields, ['email']) ||
+      (hasExactly(fields, ['email', 'roleKey']) && fields.roleKey === 'member')
+    )
+  )
+    return;
   const email = normalizeEmail(fields.email);
-  if (email && isProjectRole(fields.roleKey)) {
-    return { email, roleKey: fields.roleKey };
-  }
+  if (email) return { email };
 }
 
-export function readMemberUpsert(value: unknown): MemberUpsert | undefined {
+export function readMemberRoleChange(
+  value: unknown,
+): MemberRoleChange | undefined {
   const fields = asObject(value);
   if (!fields || !hasExactly(fields, ['roleKey'])) return;
   if (isProjectRole(fields.roleKey)) return { roleKey: fields.roleKey };

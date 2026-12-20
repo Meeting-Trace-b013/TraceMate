@@ -100,7 +100,11 @@ describe('account recording consent in Settings (ADR 037, FEAT-02 and FEAT-03)',
       { email, password },
     );
     expect(response.status).toBe(201);
-    return { id: response.body.user.id, token: response.body.accessToken };
+    return {
+      id: response.body.user.id,
+      token: response.body.accessToken,
+      email,
+    };
   };
 
   /** An account registered now: all three agreements, consent granted. */
@@ -176,7 +180,7 @@ describe('account recording consent in Settings (ADR 037, FEAT-02 and FEAT-03)',
     ).rows[0].consent_state as string;
 
   /** A project whose leader starts meetings, with the given people as members. */
-  async function project(...members: { id: string }[]) {
+  async function project(...members: { id: string; email: string }[]) {
     const owner = await registered('owner');
     const leader = await registered('leader');
     const created = await request<{ id: string }>(
@@ -189,19 +193,31 @@ describe('account recording consent in Settings (ADR 037, FEAT-02 and FEAT-03)',
     expect(created.status).toBe(201);
     const projectId = created.body.id;
     for (const [person, roleKey] of [
-      [leader, 'leader'],
+      [leader, 'co_leader'],
       ...members.map((member) => [member, 'member'] as const),
     ] as const) {
       expect(
         (
           await request(
-            'PUT',
-            `/api/v1/projects/${projectId}/members/${person.id}`,
+            'POST',
+            `/api/v1/projects/${projectId}/members`,
             owner.token,
-            { roleKey },
+            { email: person.email },
+            randomUUID(),
           )
         ).status,
-      ).toBeLessThan(300);
+      ).toBe(201);
+      if (roleKey === 'co_leader')
+        expect(
+          (
+            await request(
+              'PUT',
+              `/api/v1/projects/${projectId}/members/${person.id}`,
+              owner.token,
+              { roleKey },
+            )
+          ).status,
+        ).toBe(200);
     }
     return { projectId, owner, leader };
   }

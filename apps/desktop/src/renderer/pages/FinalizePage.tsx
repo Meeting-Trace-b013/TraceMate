@@ -12,6 +12,7 @@ import type {
   FinalizeOverview,
   ProjectSummary,
 } from '../../bridge';
+import { canManageMeetings } from '../meetings/meeting-fields';
 import type { AuthController } from '../auth/auth-controller';
 import { useProcessingJob } from '../hooks/useProcessingJob';
 import {
@@ -41,7 +42,6 @@ import {
   type FinalizeChoices,
   type ParticipantChoice,
 } from '../meetings/finalize-model';
-import { canManageMeetings } from '../meetings/meeting-fields';
 import { runProjectRequest } from '../projects/project-requests';
 import { useRealtime } from '../realtime/useRealtime';
 import { newRequestId } from '../services/request-id';
@@ -97,7 +97,8 @@ export function FinalizePage({
         description={<bdi dir="auto">{meeting.title}</bdi>}
       />
       <p className="finalize-notice" data-tone="stopped" role="status">
-        Finalize & process is available to owners and leaders of this project.
+        Finalize & process is available to Leaders and Co-Leaders of this
+        project.
       </p>
     </>
   );

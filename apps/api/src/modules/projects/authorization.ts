@@ -42,13 +42,16 @@ export function sendError(
 }
 
 /** Reads the caller's current role from PostgreSQL. It never caches a role. */
-export async function findProjectRole(
+export async function findProjectMembership(
   database: ApiDatabase,
   projectId: string,
   userId: string,
-): Promise<ProjectRoleKey | undefined> {
+) {
   const [membership] = await database
-    .select({ roleKey: projectMembers.roleKey })
+    .select({
+      role: projectMembers.roleKey,
+      canReview: projectMembers.canReview,
+    })
     .from(projectMembers)
     .where(
       and(
@@ -56,7 +59,9 @@ export async function findProjectRole(
         eq(projectMembers.userId, userId),
       ),
     );
-  return isProjectRole(membership?.roleKey) ? membership.roleKey : undefined;
+  if (isProjectRole(membership?.role)) {
+    return { role: membership.role, canReview: membership.canReview };
+  }
 }
 
 /**
@@ -97,9 +102,13 @@ export async function authorizeProject(
   }
 
   projectId = projectId.toLowerCase();
-  let role: ProjectRoleKey | undefined;
+  let membership: Awaited<ReturnType<typeof findProjectMembership>>;
   try {
-    role = await findProjectRole(database, projectId, request.identity.user.id);
+    membership = await findProjectMembership(
+      database,
+      projectId,
+      request.identity.user.id,
+    );
   } catch {
     request.log.error('Could not verify project membership.');
     return sendError(
@@ -109,8 +118,9 @@ export async function authorizeProject(
       'Project access is unavailable.',
     );
   }
-  if (!role) return sendError(reply, 404, missing.code, missing.message);
-  if (!hasCapability(role, capability)) {
+  if (!membership) return sendError(reply, 404, missing.code, missing.message);
+  const { role, canReview } = membership;
+  if (!hasCapability(role, capability, canReview)) {
     return sendError(
       reply,
       403,

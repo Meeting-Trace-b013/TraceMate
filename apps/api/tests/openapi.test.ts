@@ -15,7 +15,7 @@ import {
   type MeetingRecordingCoverage,
   type MeetingSummary,
   type MemberAddByEmail,
-  type MemberUpsert,
+  type MemberRoleChange,
   type ProcessingJob,
   type ProcessingRequest,
   type Project,
@@ -146,9 +146,8 @@ const examples = {
   } satisfies ProjectAiSettings,
   MemberAddByEmail: {
     email: 'member@example.test',
-    roleKey: 'leader',
   } satisfies MemberAddByEmail,
-  MemberUpsert: { roleKey: 'reviewer' } satisfies MemberUpsert,
+  MemberRoleChange: { roleKey: 'co_leader' } satisfies MemberRoleChange,
   ProjectPage: {
     items: [
       {
@@ -478,7 +477,8 @@ describe('v1 design contracts', () => {
       'getProject',
       'listMembers',
       'addProjectMemberByEmail',
-      'setMembership',
+      'changeMemberRole',
+      'deleteProject',
       'setProjectAiSettings',
       'listMeetings',
       'createMeeting',
@@ -529,7 +529,7 @@ describe('v1 design contracts', () => {
     }
   });
 
-  it('bounds project names and vocabulary like the server and documents the owner-only routes', () => {
+  it('bounds project names and vocabulary like the server and documents project management routes', () => {
     expect(validate('ProjectCreate', { name: 'x'.repeat(101) })).toBe(false);
     expect(
       validate('ProjectAiSettings', {
@@ -549,13 +549,14 @@ describe('v1 design contracts', () => {
         roleKey: 'admin',
       }),
     ).toBe(false);
-    for (const [path, method] of [
-      ['/projects/{projectId}/members', 'post'],
-      ['/projects/{projectId}/members/{userId}', 'put'],
-      ['/projects/{projectId}/ai-settings', 'put'],
+    for (const [path, method, role] of [
+      ['/projects/{projectId}/members', 'post', 'Project Leader or Co-Leader'],
+      ['/projects/{projectId}/members/{userId}', 'put', 'Project Leader'],
+      ['/projects/{projectId}/ai-settings', 'put', 'Project Leader'],
+      ['/projects/{projectId}', 'delete', 'Project Leader'],
     ] as const) {
       expect(api.paths?.[path]?.[method]).toMatchObject({
-        'x-authorization': 'Project owner',
+        'x-authorization': role,
         'x-tracemate-status': 'implemented',
       });
     }
@@ -625,7 +626,7 @@ describe('v1 design contracts', () => {
       api.paths?.['/meetings/{meetingId}/recording-coverage']?.get,
     ).toMatchObject({
       operationId: 'getMeetingRecordingCoverage',
-      'x-authorization': 'Project owner or leader',
+      'x-authorization': 'Project Leader or Co-Leader',
       responses: {
         '200': {
           content: {
@@ -947,7 +948,7 @@ describe('v1 design contracts', () => {
 
   it('defines the approved vocabulary and the optional Finalize body', () => {
     expect(schemas.ProjectRoleKey).toMatchObject({
-      enum: ['owner', 'leader', 'reviewer', 'member'],
+      enum: ['leader', 'co_leader', 'member'],
     });
     expect(schemas.ExtractionTypeKey).toMatchObject({
       enum: [

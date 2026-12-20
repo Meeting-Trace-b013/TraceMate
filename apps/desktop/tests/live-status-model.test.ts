@@ -349,10 +349,9 @@ describe('live status labels', () => {
   });
 
   it.each([
-    ['owner', true],
     ['leader', true],
+    ['co_leader', true],
     ['member', false],
-    ['reviewer', false],
     [null, false],
   ] as const)('role %s may see live status: %s', (role, allowed) => {
     expect(canSeeLiveStatus(role)).toBe(allowed);

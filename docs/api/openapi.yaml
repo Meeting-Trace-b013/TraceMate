@@ -239,7 +239,7 @@ paths:
         the request arrived, and never closes a window before it opened. 201
         when something changed, 200 when nothing did. The same Idempotency-Key
         and body replay the original answer. The account's devices receive a
-        `consent` signal and owners and leaders an `attendance` signal for each
+        `consent` signal and Leaders and Co-Leaders an `attendance` signal for each
         meeting changed. Send JSON up to 1024 bytes.
       x-tracemate-status: implemented
       x-authorization: Authenticated user
@@ -352,7 +352,7 @@ paths:
         `processing` or `consent`) and, when they apply, a `projectId` and a
         `meetingId`. It carries no other data: the client reads the new state
         from the normal routes, which apply the caller's role. `attendance`
-        reaches only owners and leaders of the project. `consent` reaches only
+        reaches only Leaders and Co-Leaders of the project. `consent` reaches only
         the account whose recording consent changed, on every device, and names
         no project or meeting. A comment line (`:
         keepalive`) arrives every 15 seconds. The stream ends when the
@@ -417,13 +417,13 @@ paths:
         - Projects
       summary: Create project
       description: >-
-        Create a project and assign its creator the owner role in the same
+        Create a project and assign its creator the Leader role in the same
         transaction. The same Idempotency-Key and body replay the original
         response. The same key with another body returns 409
         `idempotency_key_conflict`. A replay is hidden with 404 once the caller
         no longer belongs to the project.
       x-tracemate-status: implemented
-      x-authorization: Authenticated user, who becomes the project owner
+      x-authorization: Authenticated user, who becomes the project Leader
       parameters:
         - '$ref': '#/components/parameters/IdempotencyKey'
       requestBody:
@@ -487,6 +487,31 @@ paths:
           '$ref': '#/components/responses/Unavailable'
         default:
           '$ref': '#/components/responses/Unexpected'
+    delete:
+      operationId: deleteProject
+      tags:
+        - Projects
+      summary: Delete an empty project
+      description: >-
+        Remove the project and its memberships. A project with meeting or task
+        history returns 409 project_has_history.
+      x-tracemate-status: implemented
+      x-authorization: Project Leader
+      responses:
+        '204':
+          description: Project deleted.
+        '400':
+          '$ref': '#/components/responses/BadRequest'
+        '401':
+          '$ref': '#/components/responses/Unauthenticated'
+        '403':
+          '$ref': '#/components/responses/Forbidden'
+        '404':
+          '$ref': '#/components/responses/NotFound'
+        '409':
+          '$ref': '#/components/responses/Conflict'
+        '503':
+          '$ref': '#/components/responses/Unavailable'
   '/projects/{projectId}/members':
     parameters:
       - name: projectId
@@ -531,16 +556,12 @@ paths:
         - Membership
       summary: Add project member by email
       description: >-
-        Add an existing account by email with the leader, reviewer or member
-        role. The owner role cannot be assigned because ownership transfer is
-        not defined (422 `ownership_transfer_unsupported`). An unregistered
-        email returns 404 `account_not_found`, and an existing member returns
-        409 `already_member`. Callers outside the project receive 404 and
-        non-owner members receive 403 before request body processing.
-        Membership retries use the same scope for every casing of the
+        Add a registered account as a Member. An unregistered email returns
+        404 `account_not_found`. An existing membership returns 409
+        `already_member`. Retries use the same scope for every casing of the
         project UUID. The authorized JSON body limit is 4096 bytes.
       x-tracemate-status: implemented
-      x-authorization: Project owner
+      x-authorization: Project Leader or Co-Leader
       parameters:
         - '$ref': '#/components/parameters/IdempotencyKey'
       requestBody:
@@ -589,34 +610,27 @@ paths:
         schema:
           '$ref': '#/components/schemas/EntityId'
     put:
-      operationId: setMembership
+      operationId: changeMemberRole
       tags:
         - Membership
-      summary: Set membership
+      summary: Change an existing member's role
       description: >-
-        Create or replace the membership of an existing account. Identical
-        repeats keep the same result and joinedAt. The owner role is never
-        assigned (422 `ownership_transfer_unsupported`) and the owner's role
-        cannot be changed (422 `owner_role_immutable`). An unknown account
-        returns 404 `account_not_found`. Project access is checked before
-        body processing. The authorized JSON body limit is 4096 bytes.
+        Set co_leader to appoint a Co-Leader, or member to demote one.
+        Appointing a second Co-Leader returns 409 co_leader_exists.
+        Setting leader transfers leadership to the target and makes the caller a
+        Member in the same transaction. The current Leader cannot be edited
+        directly. An unknown membership returns 404 member_not_found.
       x-tracemate-status: implemented
-      x-authorization: Project owner
+      x-authorization: Project Leader
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              '$ref': '#/components/schemas/MemberUpsert'
+              '$ref': '#/components/schemas/MemberRoleChange'
       responses:
         '200':
           description: Membership set.
-          content:
-            application/json:
-              schema:
-                '$ref': '#/components/schemas/ProjectMember'
-        '201':
-          description: Membership created.
           content:
             application/json:
               schema:
@@ -684,7 +698,7 @@ paths:
       summary: Create meeting
       description: Schedule a meeting. An identical idempotency-key replay returns the original response.
       x-tracemate-status: implemented
-      x-authorization: Project owner or leader
+      x-authorization: Project Leader or Co-Leader
       parameters:
         - '$ref': '#/components/parameters/IdempotencyKey'
       requestBody:
@@ -694,6 +708,12 @@ paths:
             schema:
               '$ref': '#/components/schemas/MeetingCreate'
       responses:
+        '200':
+          description: An active or scheduled meeting already has the same title and scheduled start.
+          content:
+            application/json:
+              schema:
+                '$ref': '#/components/schemas/Meeting'
         '201':
           description: Resource created or original response replayed.
           content:
@@ -762,12 +782,10 @@ paths:
         target is a no-op. Record actual startedAt and endedAt on their first
         respective transitions. startsAt is the scheduled time. Ending the meeting
         and finalizing a recording session are separate operations. Skipping or
-        reversing a state returns 409. Only the project leader may move a meeting
-        to in_progress (meetings.start, FIX-05); the owner, reviewer and member
-        receive 403, also when the meeting is already live. Owners and leaders
-        may end it.
+        reversing a state returns 409. Members receive 403, including for repeat
+        commands. The Leader and Co-Leader have independent meeting authority.
       x-tracemate-status: implemented
-      x-authorization: Project owner or leader; start (in_progress) leader only
+      x-authorization: Project Leader or Co-Leader
       requestBody:
         required: true
         content:
@@ -905,7 +923,7 @@ paths:
         no_signal after twenty seconds without a report, or null for a
         participant who has never reported.
       x-tracemate-status: implemented
-      x-authorization: Project owner or leader
+      x-authorization: Project Leader or Co-Leader
       parameters:
         - '$ref': '#/components/parameters/MeetingCursor'
       responses:
@@ -1209,7 +1227,7 @@ paths:
         A participant whose current consent is withdrawn is excluded like a declined
         one and is not named (ADR 030, proposed). Capture gaps do not block.
       x-tracemate-status: implemented
-      x-authorization: Project owner or leader
+      x-authorization: Project Leader or Co-Leader
       responses:
         '200':
           description: Current server-confirmed coverage for this meeting.
@@ -1269,7 +1287,7 @@ paths:
         meeting row is locked by a slow upload, the write gives up after about three seconds with
         503 processing_busy and a Retry-After header; retry with the same Idempotency-Key.
       x-tracemate-status: implemented
-      x-authorization: Project owner or leader
+      x-authorization: Project Leader or Co-Leader
       parameters:
         - '$ref': '#/components/parameters/IdempotencyKey'
       requestBody:
@@ -1406,7 +1424,7 @@ paths:
         committed. Offsets are relative to the meeting timeline. Overlap is allowed.
         A not-ready transcript returns 409.
       x-tracemate-status: implemented
-      x-authorization: Any project member (owner, leader, reviewer or member) with transcript read access
+      x-authorization: Any project member (Leader, Co-Leader or Member) with transcript read access
       parameters:
         - '$ref': '#/components/parameters/Cursor'
       responses:
@@ -1444,7 +1462,7 @@ paths:
         Read this job’s review queue, including suggestions, warnings and evidence. Use the
         approved-items view for shared results.
       x-tracemate-status: proposed
-      x-authorization: Project owner, leader or reviewer
+      x-authorization: Project Leader, Co-Leader or Member with an existing review grant
       parameters:
         - '$ref': '#/components/parameters/Cursor'
       responses:
@@ -1480,7 +1498,7 @@ paths:
       summary: List reviews
       description: Read the append-only review history with user IDs and resulting revisions.
       x-tracemate-status: implemented
-      x-authorization: Project owner, leader or reviewer
+      x-authorization: Project Leader, Co-Leader or Member with an existing review grant
       parameters:
         - '$ref': '#/components/parameters/Cursor'
       responses:
@@ -1513,7 +1531,7 @@ paths:
         notification, unless the reviewer links a suggested duplicate to its
         existing task (ADR 035). A progress suggestion cannot silently change a task.
       x-tracemate-status: implemented
-      x-authorization: Project owner, leader or reviewer
+      x-authorization: Project Leader, Co-Leader or Member with an existing review grant
       parameters:
         - '$ref': '#/components/parameters/IdempotencyKey'
       requestBody:
@@ -1596,7 +1614,7 @@ paths:
         Create a task without an AI source item. Validate any assignee as an active
         project member.
       x-tracemate-status: proposed
-      x-authorization: Project owner or leader
+      x-authorization: Project Leader or Co-Leader
       parameters:
         - '$ref': '#/components/parameters/IdempotencyKey'
       requestBody:
@@ -1639,12 +1657,12 @@ paths:
         - Tasks
       summary: Update task
       description: >-
-        Update task details or status against the expected revision. Only an owner or
-        leader may edit ownership, deadline or priority. A member may update only
+        Update task details or status against the expected revision. Only a Leader or
+        Co-Leader may edit ownership, deadline or priority. A member may update only
         their own task status. Append history with actor, time and optional note.
         Stale revisions return 409.
       x-tracemate-status: proposed
-      x-authorization: Project owner or leader. A member may update status on their own task only.
+      x-authorization: Project Leader or Co-Leader. A member may update status on their own task only.
       parameters:
         - '$ref': '#/components/parameters/IdempotencyKey'
       requestBody:
@@ -1689,7 +1707,7 @@ paths:
         summary does not make pending suggestions or proposed tasks official. A not-ready summary
         returns 409.
       x-tracemate-status: implemented
-      x-authorization: Any project member (owner, leader, reviewer or member) with summary read access
+      x-authorization: Any project member (Leader, Co-Leader or Member) with summary read access
       responses:
         '200':
           description: Success.
@@ -1804,7 +1822,7 @@ paths:
         characters return 422 `invalid_vocabulary`. Project access is checked
         before body processing. The authorized JSON body limit is 131072 bytes.
       x-tracemate-status: implemented
-      x-authorization: Project owner
+      x-authorization: Project Leader
       requestBody:
         required: true
         content:
@@ -1926,7 +1944,7 @@ paths:
         Retry-After header; retry with the same Idempotency-Key. The body is exactly
         {"mode": ...}.
       x-tracemate-status: implemented
-      x-authorization: Project owner or leader
+      x-authorization: Project Leader or Co-Leader
       parameters:
         - '$ref': '#/components/parameters/IdempotencyKey'
       requestBody:
@@ -1979,7 +1997,7 @@ paths:
         confirmation.
       x-tracemate-status: proposed
       x-authorization: >-
-        Project owner, leader or reviewer with transcript correction capability in
+        Project Leader, Co-Leader or Member with an existing review grant with transcript correction capability in
         this draft
       parameters:
         - '$ref': '#/components/parameters/IdempotencyKey'
@@ -2223,7 +2241,7 @@ paths:
       summary: Get audio storage state
       description: Return usage and chunk counts by retention stage.
       x-tracemate-status: proposed
-      x-authorization: Project owner
+      x-authorization: Project Leader
       responses:
         '200':
           description: Success.
@@ -2257,7 +2275,7 @@ paths:
         Update project archive and full-audio deletion delays. A pending review hold always prevents
         server archival and deletion. The deletion age must exceed the archive age.
       x-tracemate-status: proposed
-      x-authorization: Project owner
+      x-authorization: Project Leader
       requestBody:
         required: true
         content:
@@ -2299,7 +2317,7 @@ paths:
         Enqueue the same eligibility and hold checks used by the scheduled run. Does
         not bypass pending review.
       x-tracemate-status: proposed
-      x-authorization: Project owner
+      x-authorization: Project Leader
       parameters:
         - '$ref': '#/components/parameters/IdempotencyKey'
       responses:
@@ -2484,12 +2502,11 @@ components:
     ProjectRoleKey:
       type: string
       enum:
-        - owner
         - leader
-        - reviewer
+        - co_leader
         - member
       description: >-
-        Product roles OWNER, LEADER, REVIEWER and MEMBER. Enforce project membership
+        Project-specific roles Leader, Co-Leader and Member. Enforce project membership
         and the capability matrix.
     ExtractionTypeKey:
       type: string
@@ -2663,7 +2680,7 @@ components:
           '$ref': '#/components/schemas/ProjectRoleKey'
         joinedAt:
           '$ref': '#/components/schemas/UtcTimestamp'
-    MemberUpsert:
+    MemberRoleChange:
       type: object
       additionalProperties: false
       required:
@@ -3368,8 +3385,8 @@ components:
             - partial
         omissions:
           description: >-
-            Sessions left out of processing. Only an owner or leader receives
-            the entries (FIX-08); for a reviewer or member the list is empty,
+            Sessions left out of processing. Only a Leader or Co-Leader receives
+            the entries (FIX-08); for a Member the list is empty,
             also when inputCoverage is partial.
           type: array
           items:
@@ -3377,8 +3394,8 @@ components:
         partialInputs:
           description: >-
             Sessions processed with missing audio (FIX-04). Empty when none.
-            Only an owner or leader receives the entries (FIX-08); for a
-            reviewer or member the list is empty.
+            Only a Leader or Co-Leader receives the entries (FIX-08); for a
+            Member the list is empty.
           type: array
           items:
             '$ref': '#/components/schemas/ProcessingPartialInput'
@@ -3860,8 +3877,8 @@ components:
             - partial
         omissions:
           description: >-
-            Sessions left out of processing. Only an owner or leader receives
-            the entries (FIX-08); for a reviewer or member the list is empty,
+            Sessions left out of processing. Only a Leader or Co-Leader receives
+            the entries (FIX-08); for a Member the list is empty,
             also when inputCoverage is partial.
           type: array
           items:
@@ -4375,13 +4392,14 @@ components:
       additionalProperties: false
       required:
         - email
-        - roleKey
       properties:
         email:
           type: string
           format: email
         roleKey:
-          '$ref': '#/components/schemas/ProjectRoleKey'
+          type: string
+          enum: [member]
+          description: Optional for compatibility. New memberships always start as Member.
     MuteMode:
       type: string
       enum:

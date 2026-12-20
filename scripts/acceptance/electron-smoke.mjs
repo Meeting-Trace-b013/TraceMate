@@ -168,8 +168,8 @@ async function smoke(origin, directory) {
     }
     await client.send('Emulation.clearDeviceMetricsOverride');
     await click(
-      'owner project',
-      `document.querySelector('[data-role="owner"]')?.closest('button')`,
+      'Leader project',
+      `document.querySelector('[data-role="leader"]')?.closest('button')`,
     );
     await click('Join');
     assert.equal(

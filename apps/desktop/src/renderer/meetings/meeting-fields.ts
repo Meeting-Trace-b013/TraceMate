@@ -7,17 +7,8 @@ import { formatDateTime } from './labels';
  */
 export const maxMeetingTitleLength = 200;
 
-/** ADR 014: owners and leaders hold `meetings.manage`. */
 export function canManageMeetings(role: ProjectRoleKey | null): boolean {
-  return role === 'owner' || role === 'leader';
-}
-
-/**
- * ADR 014 `meetings.start`: only the leader starts a meeting (FIX-05). Owners
- * still schedule and end meetings. The server enforces this on every request.
- */
-export function canStartMeetings(role: ProjectRoleKey | null): boolean {
-  return role === 'leader';
+  return role === 'leader' || role === 'co_leader';
 }
 
 export function validateMeetingTitle(value: string): string | undefined {

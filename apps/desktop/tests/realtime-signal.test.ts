@@ -127,7 +127,7 @@ describe('realtime signal validation', () => {
       topic: 'members',
       projectId: project,
       token: 'x',
-      role: 'owner',
+      role: 'leader',
     });
     expect(signal).toEqual({
       kind: 'signal',

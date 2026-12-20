@@ -78,8 +78,8 @@ const ended = meeting({
   status: 'ended',
   endedAt: '2026-12-01T10:00:00.000Z',
 });
-const roles = ['owner', 'leader', 'reviewer', 'member'] as const;
-const managers = new Set<ProjectRoleKey>(['owner', 'leader']);
+const roles = ['leader', 'co_leader', 'member'] as const;
+const managers = new Set<ProjectRoleKey>(['leader', 'co_leader']);
 
 const laterGrant = '77777777-7777-4777-8777-77777777aaaa';
 const consentSignal: RealtimeSignal = {
@@ -95,7 +95,7 @@ const consentSignal: RealtimeSignal = {
  * meeting, and a change in Settings reaches every live meeting.
  */
 function server({
-  role = 'owner' as ProjectRoleKey,
+  role = 'leader' as ProjectRoleKey,
   meetings = [live, scheduled, ended] as Meeting[],
   attendance = [] as OwnParticipant[],
   consent = 'consented' as RecordingConsentStatus['state'],
@@ -491,11 +491,9 @@ describe('meetings and the meeting room', () => {
       await start(server({ role, meetings: [] }).fake);
       expect(text()).toContain('No meetings yet');
       expect(text()).toContain(
-        role === 'leader'
+        managers.has(role)
           ? 'Schedule the first meeting, then start it'
-          : role === 'owner'
-            ? 'The project leader starts it when the team is ready.'
-            : 'Owners and leaders schedule meetings.',
+          : 'Leaders and Co-Leaders schedule meetings.',
       );
       expect(
         buttons(main()).filter((item) => item.textContent === 'New meeting'),
@@ -650,21 +648,19 @@ describe('meetings and the meeting room', () => {
 
   describe('lifecycle', () => {
     it.each(roles)(
-      'shows Start only to the leader and End to managers (%s, FIX-05)',
+      'shows Start and End only to meeting managers (%s)',
       async (role) => {
         await start(server({ role }).fake);
         const manage = managers.has(role);
 
         await openMeeting('Sprint planning');
-        expect(!!find('Start meeting', actions())).toBe(role === 'leader');
+        expect(!!find('Start meeting', actions())).toBe(manage);
         expect(find('End meeting', actions())).toBeUndefined();
         expect(text()).toContain('Not started yet');
         expect(text()).toContain(
-          role === 'leader'
+          manage
             ? 'Start the meeting when the team is ready.'
-            : role === 'owner'
-              ? 'Only the project leader starts meetings.'
-              : 'You can join after the project leader starts this meeting.',
+            : 'You can join after the Leader or Co-Leader starts this meeting.',
         );
         // Nobody joins a meeting that has not started.
         expect(main().querySelector('.meeting-steps')).toBeNull();

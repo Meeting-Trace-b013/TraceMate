@@ -61,7 +61,7 @@ function stateMessage(
     case 'forbidden':
       return {
         tone: 'stopped',
-        text: 'Live status is not available for your role in this project. Owners and leaders can see it.',
+        text: 'Live status is not available for your role in this project. Leaders and Co-Leaders can see it.',
       };
     case 'not_found':
       return {
@@ -313,8 +313,8 @@ export function LiveStatusPage({
           />
         ) : (
           <p className="live-status-state" data-tone="stopped" role="status">
-            Live status is not available for your role in this project. Owners
-            and leaders can see it.
+            Live status is not available for your role in this project. Leaders
+            and Co-Leaders can see it.
           </p>
         )}
       </section>

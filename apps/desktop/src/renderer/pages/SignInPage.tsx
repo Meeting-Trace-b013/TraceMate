@@ -75,7 +75,7 @@ const copy = {
   },
   register: {
     title: 'Create your account',
-    lead: 'Project owners add you to their projects by this email address.',
+    lead: 'Leaders and Co-Leaders add you to their projects by this email address.',
     submit: 'Create account',
     busy: 'Creating account…',
     switchPrompt: 'Already have an account?',

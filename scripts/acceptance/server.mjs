@@ -68,8 +68,7 @@ export async function seedMeeting(origin, { projectName } = {}) {
     signedIn.push(await register(account, `Acceptance ${account.device}`));
   }
   const [owner, member] = signedIn;
-  // Only a leader starts a meeting (FIX-05). The project creator is the
-  // owner, so the fixture adds a leader account that uses no laptop.
+  // The third account exercises Co-Leader controls without joining.
   const leader = await register(
     {
       email: `acceptance-leader-${suffix}@example.test`,
@@ -94,8 +93,17 @@ export async function seedMeeting(origin, { projectName } = {}) {
   });
   await request('POST', `/projects/${project.id}/members`, 201, {
     ...auth,
-    body: { email: leader.email, roleKey: 'leader' },
+    body: { email: leader.email },
   });
+  await request(
+    'PUT',
+    `/projects/${project.id}/members/${leader.userId}`,
+    200,
+    {
+      ...auth,
+      body: { roleKey: 'co_leader' },
+    },
+  );
   const meeting = await request(
     'POST',
     `/projects/${project.id}/meetings`,
@@ -111,10 +119,6 @@ export async function seedMeeting(origin, { projectName } = {}) {
   const path = `/meetings/${meeting.id}`;
   await request('PATCH', path, 403, {
     token: member.accessToken,
-    body: { status: 'in_progress' },
-  });
-  await request('PATCH', path, 403, {
-    ...auth,
     body: { status: 'in_progress' },
   });
   const live = await request('PATCH', path, 200, {

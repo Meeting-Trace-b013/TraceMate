@@ -6,6 +6,7 @@ import {
   getProjectSummaryChannel,
   listProjectMembersChannel,
   addProjectMemberChannel,
+  deleteProjectChannel,
   updateProjectMemberRoleChannel,
   updateProjectSettingsChannel,
   attendMeetingChannel,
@@ -117,6 +118,8 @@ const bridge: DesktopBridge = {
       userId,
       roleKey,
     ),
+  deleteProject: (projectId) =>
+    ipcRenderer.invoke(deleteProjectChannel, projectId),
   updateProjectSettings: (projectId, settings) =>
     ipcRenderer.invoke(updateProjectSettingsChannel, projectId, settings),
   listMeetings: (projectId, cursor) =>

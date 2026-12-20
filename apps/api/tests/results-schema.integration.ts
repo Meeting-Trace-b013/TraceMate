@@ -78,7 +78,7 @@ describe(
         [projectId],
       );
       await db.query(
-        `INSERT INTO project_members (project_id, user_id, role_key) VALUES ($1, $2, 'owner')`,
+        `INSERT INTO project_members (project_id, user_id, role_key) VALUES ($1, $2, 'leader')`,
         [projectId, userId],
       );
       await db.query('COMMIT');

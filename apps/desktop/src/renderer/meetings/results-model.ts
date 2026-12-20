@@ -96,7 +96,7 @@ export function languageName(tag: string): string {
 /**
  * The coverage warning for a partial job, or null when it is complete. It
  * names how many people were left out and how many were processed with
- * missing audio (FIX-04), never who. Only owners and leaders receive those
+ * missing audio (FIX-04), never who. Only Leaders and Co-Leaders receive those
  * lists (FIX-08); without them the warning says only that audio is missing.
  */
 export function coverageWarning(
@@ -106,7 +106,7 @@ export function coverageWarning(
   if (job.omissions.length === 0 && job.partialInputs.length === 0)
     return {
       title: 'Some audio is missing',
-      text: 'Part of the meeting audio was not processed, so some of what was said is not in this transcript or summary. The project owner or leader can see whose audio is missing.',
+      text: 'Part of the meeting audio was not processed, so some of what was said is not in this transcript or summary. A Leader or Co-Leader can see whose audio is missing.',
     };
   const ids = (entries: { participantId: string }[]) =>
     new Set(entries.map((entry) => entry.participantId.toLowerCase()));

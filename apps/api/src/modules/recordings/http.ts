@@ -352,7 +352,7 @@ export function registerRecordings(
             recordingMissing.code,
             recordingMissing.message,
           );
-        // The owner reads their own session. An owner or leader reads any
+        // The owner reads their own session. A Leader or Co-Leader reads any
         // session of the project. Outsiders get the same 404.
         await authorizeProject(
           database,

@@ -17,6 +17,7 @@ import { sql } from 'drizzle-orm';
 import {
   type AnyPgColumn,
   bigint,
+  boolean,
   check,
   foreignKey,
   index,
@@ -68,6 +69,7 @@ export const projects = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
+    legacyOwnerId: uuid('legacy_owner_id'),
     speechLanguage: text('speech_language').notNull().default('arabic'),
     summaryLanguage: text('summary_language')
       .notNull()
@@ -106,7 +108,8 @@ export const projectMembers = pgTable(
     userId: uuid('user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'restrict' }),
-    roleKey: text('role_key').notNull(),
+    roleKey: text('role_key').notNull().default('member'),
+    canReview: boolean('can_review').notNull().default(false),
     joinedAt: timestamp('joined_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -115,15 +118,18 @@ export const projectMembers = pgTable(
     primaryKey({ columns: [table.projectId, table.userId] }),
     check(
       'project_members_role_valid',
-      sql`${table.roleKey} IN ('owner', 'leader', 'reviewer', 'member')`,
+      sql`${table.roleKey} IN ('leader', 'co_leader', 'member')`,
     ),
     index('project_members_user_id_project_id_idx').on(
       table.userId,
       table.projectId,
     ),
-    uniqueIndex('project_members_one_owner_idx')
+    uniqueIndex('project_members_one_leader_idx')
       .on(table.projectId)
-      .where(sql`${table.roleKey} = 'owner'`),
+      .where(sql`${table.roleKey} = 'leader'`),
+    uniqueIndex('project_members_one_co_leader_idx')
+      .on(table.projectId)
+      .where(sql`${table.roleKey} = 'co_leader'`),
   ],
 );
 

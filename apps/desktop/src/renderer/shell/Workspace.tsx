@@ -140,7 +140,7 @@ export function Workspace({
     content.querySelector<HTMLElement>('h1')?.focus({ preventScroll: true });
   }, [page]);
 
-  // The project list's role can be out of date: an owner may have changed it
+  // The project list's role can be out of date: the Leader may have changed it
   // since. Each project page, and each refused Live status read, asks the
   // server again, so a lost role hides what it no longer allows (FIX-06).
   useEffect(() => {
@@ -174,7 +174,9 @@ export function Workspace({
         (now.summary.role === fresh.role &&
           now.summary.project.name === fresh.project.name)
           ? now
-          : { ...now, summary: fresh },
+          : now.name === 'project-settings' && fresh.role !== 'leader'
+            ? { name: 'meetings', summary: fresh }
+            : { ...now, summary: fresh },
       );
     });
     return () => {
@@ -287,7 +289,7 @@ export function Workspace({
                 >
                   Members
                 </NavItem>
-                {summary.role === 'owner' && (
+                {summary.role === 'leader' && (
                   <NavItem
                     icon="settings"
                     current={screen.name === 'project-settings'}
@@ -469,11 +471,12 @@ export function Workspace({
             />
           )}
           {screen.name === 'project-settings' &&
-            screen.summary.role === 'owner' && (
+            screen.summary.role === 'leader' && (
               <ProjectSettingsPage
                 key={screen.summary.project.id}
                 projectId={screen.summary.project.id}
                 controller={controller}
+                onDeleted={() => navigate(projectsScreen)}
               />
             )}
           {screen.name === 'join' && (

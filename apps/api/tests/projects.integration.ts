@@ -15,9 +15,8 @@ import type {
   ProjectMember,
   ProjectMemberPage,
   ProjectPage,
-  ProjectRoleKey,
 } from '@tracemate/contracts';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { Client } from 'pg';
 import {
   afterAll,
@@ -42,7 +41,7 @@ import {
   projects,
   users,
 } from '../src/db/schema.js';
-import { findProjectRole } from '../src/modules/projects/authorization.js';
+import { findProjectMembership } from '../src/modules/projects/authorization.js';
 import { buildServer } from '../src/server.js';
 
 const testUrl = process.env.TEST_DATABASE_URL;
@@ -55,7 +54,7 @@ const admin = new Client({
 });
 const signingSecret = randomBytes(32).toString('base64url');
 const projectsPath = '/api/v1/projects';
-const roles = ['owner', 'leader', 'reviewer', 'member'] as const;
+const roles = ['leader', 'co_leader', 'member'] as const;
 const defaultSettings: ProjectAiSettings = {
   speechLanguage: 'arabic',
   summaryLanguage: 'meeting_language',
@@ -136,7 +135,7 @@ describe('projects, membership and roles', () => {
 
   function call(
     actor: Actor | null,
-    method: 'GET' | 'POST' | 'PUT',
+    method: 'GET' | 'POST' | 'PUT' | 'DELETE',
     url: string,
     payload?: object,
     headers: Record<string, string> = {},
@@ -168,32 +167,33 @@ describe('projects, membership and roles', () => {
     return response.json<Project>();
   }
 
-  async function addMember(
-    owner: Actor,
-    project: Project,
-    member: Actor,
-    roleKey: ProjectRoleKey,
-  ) {
+  async function addMember(actor: Actor, project: Project, member: Actor) {
     const response = await call(
-      owner,
-      'PUT',
-      projectUrl(project, `/members/${member.id}`),
-      { roleKey },
+      actor,
+      'POST',
+      projectUrl(project, '/members'),
+      { email: member.email },
+      withKey(),
     );
     expect(response.statusCode).toBe(201);
     return response.json<ProjectMember>();
   }
 
-  /** One project with a user in every role. */
   async function projectWithAllRoles() {
     const owner = await createActor('owner');
     const leader = await createActor('leader');
     const reviewer = await createActor('reviewer');
     const member = await createActor('member');
     const project = await createProject(owner);
-    await addMember(owner, project, leader, 'leader');
-    await addMember(owner, project, reviewer, 'reviewer');
-    await addMember(owner, project, member, 'member');
+    for (const account of [leader, reviewer, member])
+      await addMember(owner, project, account);
+    const appointed = await call(
+      owner,
+      'PUT',
+      projectUrl(project, `/members/${leader.id}`),
+      { roleKey: 'co_leader' },
+    );
+    expect(appointed.statusCode).toBe(200);
     return { owner, leader, reviewer, member, project };
   }
 
@@ -221,7 +221,7 @@ describe('projects, membership and roles', () => {
 
     async function request(
       actor: Actor | null,
-      method: 'GET' | 'POST' | 'PUT',
+      method: 'GET' | 'POST' | 'PUT' | 'DELETE',
       path: string,
       body?: string,
       headers: Record<string, string> = {},
@@ -249,7 +249,7 @@ describe('projects, membership and roles', () => {
         await transaction.insert(projectMembers).values({
           projectId,
           userId: owner.id,
-          roleKey: 'owner',
+          roleKey: 'leader',
         });
       });
       return owner;
@@ -287,8 +287,7 @@ describe('projects, membership and roles', () => {
       expect(retry?.resource).toBe(projectId);
 
       const changedInput = JSON.stringify({
-        email: guest.email,
-        roleKey: 'reviewer',
+        email: (await createActor('other')).email,
       });
       const conflict = await request(
         owner,
@@ -310,10 +309,10 @@ describe('projects, membership and roles', () => {
       expect(otherResult.status).toBe(201);
       expect(otherResult.body).toMatchObject({
         projectId: other.id,
-        roleKey: 'reviewer',
+        roleKey: 'member',
       });
       expect(await storedRoles(projectId)).toEqual({
-        [owner.id]: 'owner',
+        [owner.id]: 'leader',
         [guest.id]: 'member',
       });
     });
@@ -529,7 +528,7 @@ describe('projects, membership and roles', () => {
   });
 
   describe('project creation and retrieval', () => {
-    it('creates a project whose creator is the only owner and applies default settings', async () => {
+    it('creates a project whose creator is the only Leader and applies default settings', async () => {
       const owner = await createActor('owner');
       const response = await call(
         owner,
@@ -551,7 +550,8 @@ describe('projects, membership and roles', () => {
         {
           projectId: project.id,
           userId: owner.id,
-          roleKey: 'owner',
+          roleKey: 'leader',
+          canReview: false,
           joinedAt: expect.any(Date),
         },
       ]);
@@ -665,13 +665,9 @@ describe('projects, membership and roles', () => {
         withKey('lost-access'),
       );
       const project = first.json<Project>();
-      // Simulate revoked access. No product operation removes members yet.
-      await database.execute(
-        sql`alter table project_members disable trigger project_members_owner_is_immutable`,
-      );
-      await database
-        .delete(projectMembers)
-        .where(eq(projectMembers.projectId, project.id));
+      expect(
+        (await call(owner, 'DELETE', projectUrl(project))).statusCode,
+      ).toBe(204);
 
       const replay = await call(
         owner,
@@ -697,7 +693,7 @@ describe('projects, membership and roles', () => {
           created.map((row) => ({
             projectId: row.id,
             userId: owner.id,
-            roleKey: 'owner',
+            roleKey: 'leader',
           })),
         );
       });
@@ -898,7 +894,7 @@ describe('projects, membership and roles', () => {
         [
           'PUT',
           (id: string) => projectUrl(id, `/members/${outsider.id}`),
-          { roleKey: 'owner' },
+          { roleKey: 'leader' },
         ],
         ['PUT', (id: string) => projectUrl(id, '/ai-settings'), {}],
       ] as const;
@@ -960,10 +956,15 @@ describe('projects, membership and roles', () => {
       'enforces the capability matrix for %s on the server',
       async (role) => {
         const fixture = await projectWithAllRoles();
-        const actor = fixture[role];
+        const actor =
+          role === 'leader'
+            ? fixture.owner
+            : role === 'co_leader'
+              ? fixture.leader
+              : fixture.member;
         const target = await createActor('target');
         const { project } = fixture;
-        const isOwner = role === 'owner';
+        const isLeader = role === 'leader';
 
         expect((await call(actor, 'GET', projectUrl(project))).statusCode).toBe(
           200,
@@ -987,7 +988,7 @@ describe('projects, membership and roles', () => {
           actor,
           'PUT',
           projectUrl(project, `/members/${target.id}`),
-          { roleKey: 'reviewer' },
+          { roleKey: 'member' },
         );
         const settings = await call(
           actor,
@@ -1002,10 +1003,18 @@ describe('projects, membership and roles', () => {
           add.statusCode,
           upsert.statusCode,
           settings.statusCode,
-        ]).toEqual(isOwner ? [201, 200, 200] : [403, 403, 403]);
-        if (!isOwner) {
+        ]).toEqual(
+          isLeader
+            ? [201, 200, 200]
+            : role === 'co_leader'
+              ? [201, 403, 403]
+              : [403, 403, 403],
+        );
+        if (role === 'member') {
           expect(add.json()).toMatchObject({ code: 'forbidden' });
           expect(await storedRoles(project.id)).not.toHaveProperty(target.id);
+        }
+        if (!isLeader) {
           const stored = await getSettings(project.id);
           expect(stored).toEqual(defaultSettings);
         }
@@ -1055,89 +1064,68 @@ describe('projects, membership and roles', () => {
       expect(await storedRoles(project.id)).toEqual(before);
     });
 
-    it('keeps ownership fixed because transfer is not an approved policy', async () => {
+    it('transfers leadership to an existing Co-Leader and makes the previous Leader a Member', async () => {
       const { owner, leader, project } = await projectWithAllRoles();
-      const before = await storedRoles(project.id);
-
-      const promote = await call(
-        owner,
-        'PUT',
-        projectUrl(project, `/members/${leader.id}`),
-        { roleKey: 'owner' },
-      );
-      expect(promote.statusCode).toBe(422);
-      expect(promote.json()).toMatchObject({
-        code: 'ownership_transfer_unsupported',
-      });
+      const target = projectUrl(project, `/members/${leader.id}`);
       const demote = await call(
         owner,
         'PUT',
         projectUrl(project, `/members/${owner.id}`),
         { roleKey: 'member' },
       );
-      expect(demote.statusCode).toBe(422);
-      expect(demote.json()).toMatchObject({ code: 'owner_role_immutable' });
-      const invite = await call(
-        owner,
-        'POST',
-        projectUrl(project, '/members'),
-        { email: (await createActor('guest')).email, roleKey: 'owner' },
-        withKey(),
-      );
-      expect(invite.statusCode).toBe(422);
-      expect(invite.json()).toMatchObject({
-        code: 'ownership_transfer_unsupported',
+      expect(demote.statusCode).toBe(409);
+      expect(demote.json()).toMatchObject({
+        code: 'leadership_transfer_required',
       });
-
-      // Repeating the current ownership is an identical request.
-      const same = await call(
-        owner,
-        'PUT',
-        projectUrl(project, `/members/${owner.id}`),
-        { roleKey: 'owner' },
-      );
-      expect(same.statusCode).toBe(200);
-      expect(await storedRoles(project.id)).toEqual(before);
+      for (const roleKey of ['leader', 'co_leader', 'owner', 'reviewer']) {
+        const invite = await call(
+          owner,
+          'POST',
+          projectUrl(project, '/members'),
+          { email: leader.email, roleKey },
+          withKey(),
+        );
+        expect(invite.statusCode).toBe(400);
+      }
       expect(
-        Object.values(before).filter((role) => role === 'owner'),
-      ).toHaveLength(1);
+        (await call(owner, 'PUT', target, { roleKey: 'owner' })).statusCode,
+      ).toBe(400);
+      expect(
+        (await call(owner, 'PUT', target, { roleKey: 'leader' })).statusCode,
+      ).toBe(200);
+      const roles = await storedRoles(project.id);
+      expect(roles[owner.id]).toBe('member');
+      expect(roles[leader.id]).toBe('leader');
+      expect(Object.values(roles)).not.toContain('co_leader');
+      expect(
+        (await call(owner, 'PUT', target, { roleKey: 'member' })).statusCode,
+      ).toBe(403);
     });
 
-    it('applies a role change to the next request', async () => {
-      const { owner, member, project } = await projectWithAllRoles();
-      for (const roleKey of ['reviewer', 'leader', 'member'] as const) {
-        const changed = await call(
-          owner,
-          'PUT',
-          projectUrl(project, `/members/${member.id}`),
-          { roleKey },
-        );
-        expect(changed.statusCode).toBe(200);
-        expect(await findProjectRole(database, project.id, member.id)).toBe(
+    it('appoints and demotes the Co-Leader and reads the current role on the next request', async () => {
+      const { owner, leader, member, project } = await projectWithAllRoles();
+      const change = (actor: Actor, roleKey: string) =>
+        call(owner, 'PUT', projectUrl(project, `/members/${actor.id}`), {
           roleKey,
-        );
+        });
+      const taken = await change(member, 'co_leader');
+      expect(taken.statusCode).toBe(409);
+      expect(taken.json()).toMatchObject({ code: 'co_leader_exists' });
+      expect((await change(leader, 'member')).statusCode).toBe(200);
+      for (const role of ['co_leader', 'member']) {
+        expect((await change(member, role)).statusCode).toBe(200);
+        expect(
+          await findProjectMembership(database, project.id, member.id),
+        ).toMatchObject({ role });
         const listed = (
           await call(member, 'GET', projectUrl(project, '/members'))
         ).json<ProjectMemberPage>();
         expect(
           listed.items.find((item) => item.userId === member.id)?.roleKey,
-        ).toBe(roleKey);
+        ).toBe(role);
       }
-      // The role is read from PostgreSQL each time, not from the token.
-      await database
-        .update(projectMembers)
-        .set({ roleKey: 'reviewer' })
-        .where(
-          and(
-            eq(projectMembers.projectId, project.id),
-            eq(projectMembers.userId, member.id),
-          ),
-        );
-      expect(await findProjectRole(database, project.id, member.id)).toBe(
-        'reviewer',
-      );
       expect(
-        await findProjectRole(database, project.id, randomUUID()),
+        await findProjectMembership(database, project.id, randomUUID()),
       ).toBeUndefined();
     });
   });
@@ -1153,7 +1141,7 @@ describe('projects, membership and roles', () => {
         owner,
         'POST',
         url,
-        { email: `  ${guest.email.toUpperCase()} `, roleKey: 'reviewer' },
+        { email: `  ${guest.email.toUpperCase()} ` },
         withKey('add-1'),
       );
       expect(added.statusCode).toBe(201);
@@ -1161,7 +1149,7 @@ describe('projects, membership and roles', () => {
         projectId: project.id,
         userId: guest.id,
         displayName: 'guest',
-        roleKey: 'reviewer',
+        roleKey: 'member',
         joinedAt: expect.stringMatching(/Z$/u),
       });
 
@@ -1169,18 +1157,18 @@ describe('projects, membership and roles', () => {
         owner,
         'POST',
         url,
-        { email: guest.email, roleKey: 'leader' },
+        { email: guest.email, roleKey: 'member' },
         withKey(),
       );
       expect(duplicate.statusCode).toBe(409);
       expect(duplicate.json()).toMatchObject({ code: 'already_member' });
-      expect((await storedRoles(project.id))[guest.id]).toBe('reviewer');
+      expect((await storedRoles(project.id))[guest.id]).toBe('member');
 
       const replay = await call(
         owner,
         'POST',
         url,
-        { email: `  ${guest.email.toUpperCase()} `, roleKey: 'reviewer' },
+        { email: `  ${guest.email.toUpperCase()} ` },
         withKey('add-1'),
       );
       expect(replay.statusCode).toBe(201);
@@ -1189,7 +1177,7 @@ describe('projects, membership and roles', () => {
         owner,
         'POST',
         url,
-        { email: guest.email, roleKey: 'member' },
+        { email: (await createActor('different')).email },
         withKey('add-1'),
       );
       expect(changed.statusCode).toBe(409);
@@ -1215,7 +1203,6 @@ describe('projects, membership and roles', () => {
       expect(unknown.json()).toMatchObject({ code: 'account_not_found' });
 
       for (const payload of [
-        { email: owner.email },
         { roleKey: 'member' },
         { email: 'not-an-email', roleKey: 'member' },
         { email: owner.email, roleKey: 'admin' },
@@ -1228,22 +1215,24 @@ describe('projects, membership and roles', () => {
       expect(await database.select().from(idempotencyKeys)).toHaveLength(1);
     });
 
-    it('creates, replaces and repeats a membership with PUT', async () => {
+    it('changes and repeats roles for existing members only', async () => {
       const owner = await createActor('owner');
       const guest = await createActor('guest');
       const project = await createProject(owner);
       const url = projectUrl(project, `/members/${guest.id}`);
 
-      const created = await call(owner, 'PUT', url, { roleKey: 'member' });
-      expect(created.statusCode).toBe(201);
+      expect(
+        (await call(owner, 'PUT', url, { roleKey: 'member' })).statusCode,
+      ).toBe(404);
+      const created = await addMember(owner, project, guest);
       const repeated = await call(owner, 'PUT', url, { roleKey: 'member' });
       expect(repeated.statusCode).toBe(200);
-      expect(repeated.json()).toEqual(created.json());
-      const replaced = await call(owner, 'PUT', url, { roleKey: 'leader' });
+      expect(repeated.json()).toEqual(created);
+      const replaced = await call(owner, 'PUT', url, { roleKey: 'co_leader' });
       expect(replaced.statusCode).toBe(200);
       expect(replaced.json<ProjectMember>()).toEqual({
-        ...created.json<ProjectMember>(),
-        roleKey: 'leader',
+        ...created,
+        roleKey: 'co_leader',
       });
 
       const unknown = await call(
@@ -1253,7 +1242,7 @@ describe('projects, membership and roles', () => {
         { roleKey: 'member' },
       );
       expect(unknown.statusCode).toBe(404);
-      expect(unknown.json()).toMatchObject({ code: 'account_not_found' });
+      expect(unknown.json()).toMatchObject({ code: 'member_not_found' });
       for (const payload of [
         {},
         { roleKey: 'admin' },
@@ -1380,7 +1369,7 @@ describe('projects, membership and roles', () => {
             owner,
             'POST',
             projectUrl(project, '/members'),
-            { email: guest.email, roleKey: 'leader' },
+            { email: guest.email, roleKey: 'member' },
             withKey('shared'),
           ),
         ),
@@ -1407,53 +1396,42 @@ describe('projects, membership and roles', () => {
       expect(await countRows(projects)).toBe(2);
     });
 
-    it('settles competing role assignments to one valid membership', async () => {
+    it('allows one concurrent Co-Leader appointment and one concurrent transfer', async () => {
       const owner = await createActor('owner');
-      const guest = await createActor('guest');
       const project = await createProject(owner);
-      const requested = [
-        'leader',
-        'reviewer',
-        'member',
-        'leader',
-        'reviewer',
-        'member',
-      ] as const;
-      const results = await Promise.all(
-        requested.map((roleKey) =>
-          call(owner, 'PUT', projectUrl(project, `/members/${guest.id}`), {
-            roleKey,
-          }),
-        ),
+      const targets = await Promise.all(
+        ['first', 'second', 'third'].map(createActor),
       );
-      expect(results.map((r) => r.statusCode).sort()).toEqual([
-        200, 200, 200, 200, 200, 201,
-      ]);
-      const stored = await storedRoles(project.id);
-      expect(Object.keys(stored)).toHaveLength(2);
-      expect(requested).toContain(stored[guest.id]);
-    });
-
-    it('never produces a second owner under concurrent promotion attempts', async () => {
-      const { owner, leader, reviewer, member, project } =
-        await projectWithAllRoles();
-      const results = await Promise.all(
-        [leader, reviewer, member, leader, reviewer].map((target) =>
-          call(owner, 'PUT', projectUrl(project, `/members/${target.id}`), {
-            roleKey: 'owner',
-          }),
-        ),
-      );
-      expect(results.map((r) => r.statusCode)).toEqual(Array(5).fill(422));
-      const stored = await storedRoles(project.id);
+      for (const target of targets) await addMember(owner, project, target);
+      const change = (roleKey: string) =>
+        Promise.all(
+          targets.map((target) =>
+            call(owner, 'PUT', projectUrl(project, `/members/${target.id}`), {
+              roleKey,
+            }),
+          ),
+        );
       expect(
-        Object.entries(stored).filter(([, role]) => role === 'owner'),
-      ).toEqual([[owner.id, 'owner']]);
+        (await change('co_leader')).map((r) => r.statusCode).sort(),
+      ).toEqual([200, 409, 409]);
+      expect(
+        Object.values(await storedRoles(project.id)).filter(
+          (role) => role === 'co_leader',
+        ),
+      ).toHaveLength(1);
+      expect((await change('leader')).map((r) => r.statusCode).sort()).toEqual([
+        200, 403, 403,
+      ]);
+      const roles = await storedRoles(project.id);
+      expect(roles[owner.id]).toBe('member');
+      expect(
+        Object.values(roles).filter((role) => role === 'leader'),
+      ).toHaveLength(1);
     });
   });
 
   describe('database integrity rules', () => {
-    it('enforces unique memberships, one owner and valid values in PostgreSQL', async () => {
+    it('enforces unique memberships, unique leadership and valid values in PostgreSQL', async () => {
       const { owner, leader, project } = await projectWithAllRoles();
       const guest = await createActor('guest');
 
@@ -1468,7 +1446,14 @@ describe('projects, membership and roles', () => {
         database.insert(projectMembers).values({
           projectId: project.id,
           userId: guest.id,
-          roleKey: 'owner',
+          roleKey: 'leader',
+        }),
+      ).rejects.toMatchObject({ cause: { code: '23505' } });
+      await expect(
+        database.insert(projectMembers).values({
+          projectId: project.id,
+          userId: guest.id,
+          roleKey: 'co_leader',
         }),
       ).rejects.toMatchObject({ cause: { code: '23505' } });
       await expect(
@@ -1507,15 +1492,185 @@ describe('projects, membership and roles', () => {
       expect(Object.keys(await storedRoles(project.id))).toHaveLength(4);
     });
 
-    it('deletes a project together with its memberships', async () => {
-      const { project } = await projectWithAllRoles();
-      await database.delete(projects).where(eq(projects.id, project.id));
+    it('preserves a project that has meeting history', async () => {
+      const leader = await createActor('leader');
+      const project = await createProject(leader);
+      const scheduled = await call(
+        leader,
+        'POST',
+        projectUrl(project, '/meetings'),
+        { title: 'History', startsAt: '2026-12-20T17:00:00.000Z' },
+        withKey(),
+      );
+      expect(scheduled.statusCode).toBe(201);
+      const response = await call(leader, 'DELETE', projectUrl(project));
+      expect(response.statusCode).toBe(409);
+      expect(response.json()).toMatchObject({ code: 'project_has_history' });
+      expect((await call(leader, 'GET', projectUrl(project))).statusCode).toBe(
+        200,
+      );
+    });
+
+    it('lets only the Leader delete an empty project and removes its memberships', async () => {
+      const { owner, leader, member, project } = await projectWithAllRoles();
+      for (const actor of [leader, member])
+        expect(
+          (await call(actor, 'DELETE', projectUrl(project))).statusCode,
+        ).toBe(403);
+      expect(
+        (await call(owner, 'DELETE', projectUrl(project))).statusCode,
+      ).toBe(204);
       expect(await countRows(projectMembers)).toBe(0);
       expect(await database.select().from(users)).toHaveLength(4);
     });
   });
 
   describe('migration compatibility', () => {
+    it('rejects ambiguous legacy leaders and migrates valid memberships and project history', async () => {
+      const upgradeName = `${databaseName}_roles`;
+      await admin.query(`create database "${upgradeName}"`);
+      const url = new URL(testUrl as string);
+      url.pathname = `/${upgradeName}`;
+      const upgradeConfig = { connectionString: url.toString() };
+      const client = new Client(upgradeConfig);
+      const folder = await mkdtemp(join(tmpdir(), 'tracemate-legacy-roles-'));
+      const [first, fallback, owner, leader, reviewer, meeting, task] =
+        Array.from({ length: 7 }, () => randomUUID());
+      try {
+        const journal = JSON.parse(
+          await readFile(
+            join(migrationsFolder, 'meta', '_journal.json'),
+            'utf8',
+          ),
+        ) as { entries: { tag: string }[] };
+        const entries = journal.entries.slice(0, 16);
+        await mkdir(join(folder, 'meta'));
+        await writeFile(
+          join(folder, 'meta', '_journal.json'),
+          JSON.stringify({ ...journal, entries }),
+        );
+        for (const { tag } of entries)
+          await copyFile(
+            join(migrationsFolder, tag + '.sql'),
+            join(folder, tag + '.sql'),
+          );
+        await applyMigrations(upgradeConfig, folder);
+        await client.connect();
+
+        await client.query('begin');
+        await client.query(
+          `insert into users (id, email, display_name, password_hash)
+          values ($1, 'owner@example.test', 'Owner', 'synthetic'),
+                 ($2, 'leader@example.test', 'Leader', 'synthetic'),
+                 ($3, 'reviewer@example.test', 'Reviewer', 'synthetic')`,
+          [owner, leader, reviewer],
+        );
+        await client.query(
+          "insert into projects (id, name) values ($1, 'Existing leader'), ($2, 'Owner only')",
+          [first, fallback],
+        );
+        await client.query(
+          `insert into project_members (project_id, user_id, role_key, joined_at)
+          values ($1, $3, 'owner', '2026-12-01T12:00Z'),
+                 ($1, $4, 'leader', '2026-12-02T12:00Z'),
+                 ($1, $5, 'leader', '2026-12-03T12:00Z'),
+                 ($2, $3, 'owner', '2026-12-04T12:00Z')`,
+          [first, fallback, owner, leader, reviewer],
+        );
+        await client.query(
+          "insert into meetings (id, project_id, title, starts_at) values ($1, $2, 'History', now())",
+          [meeting, first],
+        );
+        await client.query(
+          "insert into tasks (id, project_id, source_meeting_id, title, assignee_id) values ($1, $2, $3, 'Keep task', $4)",
+          [task, first, meeting, owner],
+        );
+        await client.query('commit');
+
+        await expect(applyMigrations(upgradeConfig)).rejects.toMatchObject({
+          cause: {
+            code: '23514',
+            message: expect.stringContaining(`${first} (owners=1, leaders=2)`),
+          },
+        });
+        await client.query(
+          "update project_members set role_key = 'reviewer' where project_id = $1 and user_id = $2",
+          [first, reviewer],
+        );
+        const legacy = (
+          await client.query(
+            'select project_id, user_id, joined_at from project_members order by project_id, user_id',
+          )
+        ).rows;
+
+        await applyMigrations(upgradeConfig);
+        await applyMigrations(upgradeConfig);
+        expect(
+          (
+            await client.query(
+              'select project_id, user_id, joined_at from project_members order by project_id, user_id',
+            )
+          ).rows,
+        ).toEqual(legacy);
+        const roles = (
+          await client.query(
+            'select project_id, user_id, role_key, can_review from project_members',
+          )
+        ).rows;
+        expect(roles).toHaveLength(4);
+        expect(roles).toEqual(
+          expect.arrayContaining([
+            {
+              project_id: first,
+              user_id: owner,
+              role_key: 'member',
+              can_review: true,
+            },
+            {
+              project_id: first,
+              user_id: leader,
+              role_key: 'leader',
+              can_review: false,
+            },
+            {
+              project_id: first,
+              user_id: reviewer,
+              role_key: 'member',
+              can_review: true,
+            },
+            {
+              project_id: fallback,
+              user_id: owner,
+              role_key: 'leader',
+              can_review: true,
+            },
+          ]),
+        );
+        expect(
+          (await client.query('select distinct legacy_owner_id from projects'))
+            .rows,
+        ).toEqual([{ legacy_owner_id: owner }]);
+        expect(
+          (
+            await client.query(
+              'select id, project_id, source_meeting_id, assignee_id from tasks',
+            )
+          ).rows,
+        ).toEqual([
+          {
+            id: task,
+            project_id: first,
+            source_meeting_id: meeting,
+            assignee_id: owner,
+          },
+        ]);
+      } finally {
+        await client.end();
+        await rm(folder, { recursive: true, force: true });
+        await admin.query(`drop database "${upgradeName}" with (force)`);
+      }
+    });
+
     it('upgrades the Task 2.2 schema without changing accounts or sessions', async () => {
       const upgradeName = `${databaseName}_up`;
       await admin.query(`create database "${upgradeName}"`);
@@ -1569,7 +1724,7 @@ describe('projects, membership and roles', () => {
              (select count(*)::int from drizzle.__drizzle_migrations) as migrations`,
         );
         expect(counts.rows).toEqual([
-          { users: 1, sessions: 1, projects: 0, members: 0, migrations: 16 },
+          { users: 1, sessions: 1, projects: 0, members: 0, migrations: 17 },
         ]);
       } finally {
         await client.end();

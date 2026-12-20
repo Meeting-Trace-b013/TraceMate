@@ -82,7 +82,7 @@ describe('account-scoped desktop workspace', () => {
       .fn()
       .mockResolvedValueOnce(
         ok({
-          items: [{ project: privateProject, role: 'owner' }],
+          items: [{ project: privateProject, role: 'leader' }],
           nextCursor: null,
         }),
       )
@@ -131,7 +131,7 @@ describe('account-scoped desktop workspace', () => {
       signOut: () => revocation.promise,
       listProjects: async () =>
         ok({
-          items: [{ project: privateProject, role: 'owner' }],
+          items: [{ project: privateProject, role: 'leader' }],
           nextCursor: null,
         }),
       listMeetings: async () =>

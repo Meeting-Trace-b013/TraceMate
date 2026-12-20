@@ -47,9 +47,8 @@ export const conferenceApps = [
 ] as const satisfies readonly ConferenceApp[];
 
 export const projectRoles = [
-  'owner',
   'leader',
-  'reviewer',
+  'co_leader',
   'member',
 ] as const satisfies readonly ProjectRoleKey[];
 
@@ -106,6 +105,10 @@ function isPage<T>(
     value.items.every(isItem) &&
     (value.nextCursor === null || isText(value.nextCursor))
   );
+}
+
+export function isProjectRole(value: unknown): value is ProjectRoleKey {
+  return isOneOf(projectRoles, value);
 }
 
 export function isConferenceApp(value: unknown): value is ConferenceApp {
@@ -209,7 +212,7 @@ export function isProjectMember(value: unknown): value is ProjectMember {
     isText(value.projectId) &&
     isText(value.userId) &&
     isString(value.displayName) &&
-    isOneOf(projectRoles, value.roleKey) &&
+    isProjectRole(value.roleKey) &&
     isTimestamp(value.joinedAt)
   );
 }

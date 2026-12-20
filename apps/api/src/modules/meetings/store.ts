@@ -13,7 +13,6 @@ import {
   consentRecords,
   meetings,
   participants,
-  projectMembers,
   recorderPresence,
   users,
 } from '../../db/schema.js';
@@ -24,7 +23,7 @@ import {
   runIdempotent,
   type Outcome,
 } from '../idempotency.js';
-import { hasCapability, isProjectRole } from '../projects/capabilities.js';
+import { lockProjectForCapability } from '../projects/store.js';
 import { pageSize } from '../projects/inputs.js';
 import { derivePresence, readPresence } from './presence.js';
 
@@ -212,12 +211,35 @@ export function createMeeting(
       digest: digestRequest(input),
     },
     async (tx) => {
+      const denied = await lockProjectForCapability(
+        tx,
+        projectId,
+        actorId,
+        'meetings.manage',
+      );
+      if (denied) return denied;
+      const startsAt = new Date(input.startsAt);
+      const [existing] = await tx
+        .select()
+        .from(meetings)
+        .where(
+          and(
+            eq(meetings.projectId, projectId),
+            eq(meetings.title, input.title),
+            eq(meetings.startsAt, startsAt),
+            ne(meetings.status, 'ended'),
+          ),
+        )
+        .orderBy(asc(meetings.id))
+        .limit(1);
+      if (existing)
+        return { kind: 'success', status: 200, body: toMeeting(existing) };
       const [row] = await tx
         .insert(meetings)
         .values({
           projectId,
           title: input.title,
-          startsAt: new Date(input.startsAt),
+          startsAt,
         })
         .returning();
       if (!row) throw new Error('Meeting insert returned no row.');
@@ -225,11 +247,6 @@ export function createMeeting(
     },
   );
 }
-
-export const startForbidden = {
-  code: 'forbidden',
-  message: 'Only the project leader can start a meeting.',
-};
 
 export function transitionMeeting(
   database: ApiDatabase,
@@ -239,6 +256,13 @@ export function transitionMeeting(
   target: MeetingTransition['status'],
 ): Promise<Outcome<Meeting>> {
   return database.transaction(async (tx) => {
+    const denied = await lockProjectForCapability(
+      tx,
+      projectId,
+      userId,
+      'meetings.manage',
+    );
+    if (denied) return denied;
     const predicate = meetingScope(id, projectId);
     const [current] = await tx
       .select()
@@ -246,25 +270,6 @@ export function transitionMeeting(
       .where(predicate)
       .for('update');
     if (!current) return missingMeeting();
-    if (target === 'in_progress') {
-      // The route already allowed owners and leaders to manage meetings.
-      // Starting is leader-only (FIX-05). The role is read again under the
-      // meeting lock, and the share lock makes a concurrent role change wait,
-      // so a role changed mid-request cannot start the meeting.
-      const [membership] = await tx
-        .select({ roleKey: projectMembers.roleKey })
-        .from(projectMembers)
-        .where(
-          and(
-            eq(projectMembers.projectId, projectId),
-            eq(projectMembers.userId, userId),
-          ),
-        )
-        .for('share');
-      if (!isProjectRole(membership?.roleKey)) return missingMeeting();
-      if (!hasCapability(membership.roleKey, 'meetings.start'))
-        return failure(403, startForbidden.code, startForbidden.message);
-    }
     if (current.status === target)
       return { kind: 'success', status: 200, body: toMeeting(current) };
     const previous = target === 'in_progress' ? 'scheduled' : 'in_progress';

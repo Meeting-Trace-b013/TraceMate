@@ -19,18 +19,19 @@ import {
   readAiSettings,
   readIdempotencyKey,
   readMemberAdd,
-  readMemberUpsert,
+  readMemberRoleChange,
   readProjectCreate,
 } from './inputs.js';
 import {
   addMemberByEmail,
+  changeMemberRole,
+  deleteProject,
   createProject,
   getProject,
   isProjectMember,
   listMembers,
   listProjects,
   setAiSettings,
-  setMembership,
 } from './store.js';
 
 const projectsPath = '/api/v1/projects';
@@ -239,14 +240,13 @@ export function registerProjects(
 
   app.post(
     `${projectsPath}/:projectId/members`,
-    writeOptions(guard('members.manage')),
+    writeOptions(guard('members.invite')),
     async (request, reply) => {
       if (!database || !request.projectAccess) return invalidSession(reply);
       const key = requireKey(request, reply);
       if (!key) return reply;
       const input = readMemberAdd(request.body);
       if (!input) return invalidInput(reply);
-      if (input.roleKey === 'owner') return ownershipTransferUnsupported(reply);
 
       const { projectId } = request.projectAccess;
       const result = await addMemberByEmail(
@@ -265,22 +265,42 @@ export function registerProjects(
 
   app.put(
     `${projectsPath}/:projectId/members/:userId`,
-    writeOptions(guard('members.manage')),
+    writeOptions(guard('members.manageRoles')),
     async (request, reply) => {
       if (!database || !request.projectAccess) return invalidSession(reply);
       const { userId } = request.params as { userId?: unknown };
       if (!isUuid(userId)) return invalidInput(reply, 'User ID is invalid.');
-      const input = readMemberUpsert(request.body);
+      const input = readMemberRoleChange(request.body);
       if (!input) return invalidInput(reply);
 
-      const { projectId } = request.projectAccess;
-      const outcome = await setMembership(
+      const { projectId, userId: actorId } = request.projectAccess;
+      const outcome = await changeMemberRole(
         database,
         projectId,
+        actorId,
         userId,
         input.roleKey,
       );
-      if (outcome.kind === 'success') announceMembership(projectId, userId);
+      if (outcome.kind === 'success') {
+        announceMembership(projectId, outcome.body.userId);
+        if (input.roleKey === 'leader')
+          events.users([actorId], 'projects', projectId);
+      }
+      return sendOutcome(reply, outcome);
+    },
+  );
+
+  app.delete(
+    `${projectsPath}/:projectId`,
+    { ...readOptions, preHandler: guard('project.delete') },
+    async (request, reply) => {
+      if (!database || !request.projectAccess) return invalidSession(reply);
+      const { projectId, userId } = request.projectAccess;
+      const outcome = await deleteProject(database, projectId, userId);
+      if (outcome.kind === 'success') {
+        events.users(outcome.body, 'projects', projectId);
+        return reply.code(204).send();
+      }
       return sendOutcome(reply, outcome);
     },
   );
@@ -300,15 +320,13 @@ export function registerProjects(
           'Vocabulary allows up to 200 unique, well-formed Unicode entries of 1 to 100 characters.',
         );
       }
-      const settings = await setAiSettings(
+      const outcome = await setAiSettings(
         database,
         request.projectAccess.projectId,
+        request.projectAccess.userId,
         input.settings,
       );
-      if (!settings) {
-        return sendError(reply, 404, 'project_not_found', 'Project not found.');
-      }
-      return reply.send(settings);
+      return sendOutcome(reply, outcome);
     },
   );
 }
@@ -320,14 +338,5 @@ function invalidSession(reply: FastifyReply) {
     401,
     'invalid_session',
     'A valid session is required.',
-  );
-}
-
-function ownershipTransferUnsupported(reply: FastifyReply) {
-  return sendError(
-    reply,
-    422,
-    'ownership_transfer_unsupported',
-    'The owner role cannot be assigned. Ownership transfer is not defined.',
   );
 }

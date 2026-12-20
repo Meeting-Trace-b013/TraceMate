@@ -6,14 +6,25 @@ import type {
 } from '@tracemate/contracts';
 import { and, asc, eq, gt } from 'drizzle-orm';
 import type { ApiDatabase } from '../../db/connection.js';
-import { projectMembers, projects, users } from '../../db/schema.js';
+import {
+  tasks,
+  meetings,
+  projectMembers,
+  projects,
+  users,
+} from '../../db/schema.js';
 import {
   digestRequest,
   failure,
   runIdempotent,
   type Outcome,
+  type Transaction,
 } from '../idempotency.js';
-import { isProjectRole } from './capabilities.js';
+import {
+  hasCapability,
+  isProjectRole,
+  type Capability,
+} from './capabilities.js';
 import { encodeCursor, pageSize } from './inputs.js';
 
 type ProjectRow = typeof projects.$inferSelect;
@@ -37,7 +48,7 @@ export function toProject(row: ProjectRow): Project {
 
 /**
  * The display name is read from the account at response time. Only callers
- * with `members.read` or `members.manage` see it, and the email stays private.
+ * with `members.read` or `members.invite` see it, and the email stays private.
  */
 function toMember(row: MemberRow, displayName: string): ProjectMember {
   if (!isProjectRole(row.roleKey)) {
@@ -76,7 +87,7 @@ export function createProject(
       await transaction.insert(projectMembers).values({
         projectId: project.id,
         userId: actorId,
-        roleKey: 'owner',
+        roleKey: 'leader',
       });
       return { kind: 'success', status: 201, body: toProject(project) };
     },
@@ -174,7 +185,7 @@ export function addMemberByEmail(
   database: ApiDatabase,
   actorId: string,
   projectId: string,
-  input: { email: string; roleKey: ProjectRoleKey },
+  input: { email: string },
   key: string,
 ) {
   return runIdempotent<ProjectMember>(
@@ -185,9 +196,16 @@ export function addMemberByEmail(
       caseInsensitiveResource: true,
       resource: projectId,
       key,
-      digest: digestRequest(input),
+      digest: digestRequest({ email: input.email, roleKey: 'member' }),
     },
     async (transaction) => {
+      const denied = await lockProjectForCapability(
+        transaction,
+        projectId,
+        actorId,
+        'members.invite',
+      );
+      if (denied) return denied;
       const [account] = await transaction
         .select({ id: users.id, displayName: users.displayName })
         .from(users)
@@ -199,7 +217,7 @@ export function addMemberByEmail(
         .values({
           projectId,
           userId: account.id,
-          roleKey: input.roleKey,
+          roleKey: 'member',
         })
         .onConflictDoNothing({
           target: [projectMembers.projectId, projectMembers.userId],
@@ -215,104 +233,182 @@ export function addMemberByEmail(
   );
 }
 
-/**
- * Create or replace one membership. There is no ownership transfer: the owner
- * row is immutable and no other account can receive the owner role.
- */
-export function setMembership(
+const projectNotFound = () =>
+  failure(404, 'project_not_found', 'Project not found.');
+const forbidden = () =>
+  failure(403, 'forbidden', 'Your project role does not allow this action.');
+
+/** Serialize management writes and recheck authorization after acquiring the lock. */
+export async function lockProjectForCapability(
+  tx: Transaction,
+  projectId: string,
+  actorId: string,
+  capability: Capability,
+) {
+  const [project] = await tx
+    .select({ id: projects.id })
+    .from(projects)
+    .where(eq(projects.id, projectId))
+    .for('update');
+  if (!project) return projectNotFound();
+
+  const [actor] = await tx
+    .select({ role: projectMembers.roleKey })
+    .from(projectMembers)
+    .where(
+      and(
+        eq(projectMembers.projectId, projectId),
+        eq(projectMembers.userId, actorId),
+      ),
+    );
+  if (!isProjectRole(actor?.role)) return projectNotFound();
+  if (!hasCapability(actor.role, capability)) return forbidden();
+}
+
+/** Change an existing membership. Promoting to leader transfers both roles atomically. */
+export function changeMemberRole(
   database: ApiDatabase,
   projectId: string,
+  actorId: string,
   userId: string,
   roleKey: ProjectRoleKey,
 ): Promise<Outcome<ProjectMember>> {
-  return database.transaction(async (transaction) => {
-    const [account] = await transaction
-      .select({ id: users.id, displayName: users.displayName })
-      .from(users)
-      .where(eq(users.id, userId));
-    if (!account) return accountNotFound();
-    const member = (row: MemberRow) => toMember(row, account.displayName);
+  return database.transaction(async (tx) => {
+    const denied = await lockProjectForCapability(
+      tx,
+      projectId,
+      actorId,
+      'members.manageRoles',
+    );
+    if (denied) return denied;
 
-    if (roleKey === 'owner') {
-      const [current] = await transaction
-        .select()
+    const target = and(
+      eq(projectMembers.projectId, projectId),
+      eq(projectMembers.userId, userId),
+    );
+    const [current] = await tx
+      .select({ member: projectMembers, displayName: users.displayName })
+      .from(projectMembers)
+      .innerJoin(users, eq(users.id, projectMembers.userId))
+      .where(target);
+    if (!current)
+      return failure(404, 'member_not_found', 'Project member not found.');
+    if (current.member.roleKey === 'leader')
+      return failure(
+        409,
+        'leadership_transfer_required',
+        'Choose another member to transfer leadership.',
+      );
+
+    if (roleKey === 'co_leader') {
+      const [existing] = await tx
+        .select({ userId: projectMembers.userId })
         .from(projectMembers)
         .where(
           and(
             eq(projectMembers.projectId, projectId),
-            eq(projectMembers.userId, userId),
+            eq(projectMembers.roleKey, 'co_leader'),
           ),
         );
-      if (current?.roleKey === 'owner') {
-        return { kind: 'success', status: 200, body: member(current) };
-      }
-      return failure(
-        422,
-        'ownership_transfer_unsupported',
-        'The owner role cannot be assigned. Ownership transfer is not defined.',
-      );
+      if (existing && existing.userId !== current.member.userId)
+        return failure(
+          409,
+          'co_leader_exists',
+          'Demote the current Co-Leader before appointing another.',
+        );
     }
-
-    const [created] = await transaction
-      .insert(projectMembers)
-      .values({ projectId, userId, roleKey })
-      .onConflictDoNothing({
-        target: [projectMembers.projectId, projectMembers.userId],
-      })
-      .returning();
-    if (created) {
-      return { kind: 'success', status: 201, body: member(created) };
+    if (roleKey === 'leader') {
+      await tx
+        .update(projectMembers)
+        .set({ roleKey: 'member' })
+        .where(
+          and(
+            eq(projectMembers.projectId, projectId),
+            eq(projectMembers.userId, actorId),
+          ),
+        );
     }
-
-    const [current] = await transaction
-      .select()
-      .from(projectMembers)
-      .where(
-        and(
-          eq(projectMembers.projectId, projectId),
-          eq(projectMembers.userId, userId),
-        ),
-      )
-      .for('update');
-    if (!current) return alreadyMember();
-    if (current.roleKey === roleKey) {
-      return { kind: 'success', status: 200, body: member(current) };
-    }
-    if (current.roleKey === 'owner') {
-      return failure(
-        422,
-        'owner_role_immutable',
-        'The project owner role cannot be changed.',
-      );
-    }
-    const [updated] = await transaction
+    const [updated] = await tx
       .update(projectMembers)
       .set({ roleKey })
-      .where(
-        and(
-          eq(projectMembers.projectId, projectId),
-          eq(projectMembers.userId, userId),
-        ),
-      )
+      .where(target)
       .returning();
-    if (!updated) return alreadyMember();
-    return { kind: 'success', status: 200, body: member(updated) };
+    if (!updated)
+      throw new Error('Project membership disappeared during role change.');
+    return {
+      kind: 'success',
+      status: 200,
+      body: toMember(updated, current.displayName),
+    };
   });
 }
 
-export async function setAiSettings(
+export function deleteProject(
   database: ApiDatabase,
   projectId: string,
+  actorId: string,
+) {
+  return database.transaction(async (tx): Promise<Outcome<string[]>> => {
+    const denied = await lockProjectForCapability(
+      tx,
+      projectId,
+      actorId,
+      'project.delete',
+    );
+    if (denied) return denied;
+    const [meeting] = await tx
+      .select({ id: meetings.id })
+      .from(meetings)
+      .where(eq(meetings.projectId, projectId))
+      .limit(1);
+    const [item] = await tx
+      .select({ id: tasks.id })
+      .from(tasks)
+      .where(eq(tasks.projectId, projectId))
+      .limit(1);
+    if (meeting || item)
+      return failure(
+        409,
+        'project_has_history',
+        'Projects with meeting or task history cannot be deleted.',
+      );
+    const members = await tx
+      .select({ userId: projectMembers.userId })
+      .from(projectMembers)
+      .where(eq(projectMembers.projectId, projectId));
+    await tx.delete(projects).where(eq(projects.id, projectId));
+    return {
+      kind: 'success',
+      status: 200,
+      body: members.map(({ userId }) => userId),
+    };
+  });
+}
+
+export function setAiSettings(
+  database: ApiDatabase,
+  projectId: string,
+  actorId: string,
   settings: ProjectAiSettings,
-): Promise<ProjectAiSettings | undefined> {
-  const [updated] = await database
-    .update(projects)
-    .set({
-      speechLanguage: settings.speechLanguage,
-      summaryLanguage: settings.summaryLanguage,
-      vocabulary: settings.vocabulary,
-    })
-    .where(eq(projects.id, projectId))
-    .returning();
-  return updated ? toProject(updated).aiSettings : undefined;
+): Promise<Outcome<ProjectAiSettings>> {
+  return database.transaction(async (tx) => {
+    const denied = await lockProjectForCapability(
+      tx,
+      projectId,
+      actorId,
+      'settings.manage',
+    );
+    if (denied) return denied;
+    const [updated] = await tx
+      .update(projects)
+      .set(settings)
+      .where(eq(projects.id, projectId))
+      .returning();
+    if (!updated) throw new Error('Locked project was not updated.');
+    return {
+      kind: 'success',
+      status: 200,
+      body: toProject(updated).aiSettings,
+    };
+  });
 }
