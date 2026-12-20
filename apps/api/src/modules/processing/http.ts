@@ -34,7 +34,7 @@ function unavailable(reply: FastifyReply) {
 }
 
 /**
- * Who was left out of a job, and why, is for owners and leaders, who read
+ * Who was left out of a job, and why, is for Leaders and Co-Leaders, who read
  * coverage (FIX-08). Other roles still see `inputCoverage`, so they know the
  * results are partial, but the per-participant lists are empty. A request
  * without a resolved role gets the empty lists too.

@@ -63,7 +63,7 @@ const ok = <T,>(value: T): DesktopResult<T> => ({ ok: true, value });
 const longName = `مشروع التخرج · ${'Fieldwork'.repeat(10)}Studio`;
 
 function bridge({
-  projects = [{ project: project(), role: 'owner' }],
+  projects = [{ project: project(), role: 'leader' }],
   meetings = [meeting()],
   health = { status: 'connected', version: '0.1.0' },
 }: {
@@ -188,7 +188,7 @@ describe('application shell', () => {
     expect(heading()).toBe('Graduation project');
     expect(document.activeElement).toBe(query('h1'));
     expect(currentNav()).toEqual(['Meetings']);
-    expect(sidebar().textContent).toContain('Owner');
+    expect(sidebar().textContent).toContain('Leader');
     expect(breadcrumbs()?.textContent).toBe('ProjectsGraduation project');
 
     await click('Join');
@@ -230,7 +230,7 @@ describe('application shell', () => {
     expect(currentNav()).toEqual(['Weekly syncLive status']);
   });
 
-  it('offers Finalize & process on ended meetings to owners and leaders only', async () => {
+  it('offers Finalize & process on ended meetings to Leaders and Co-Leaders only', async () => {
     const endedMeeting = meeting({
       status: 'ended',
       endedAt: '2026-12-06T12:00:00.000Z',
@@ -333,7 +333,7 @@ describe('application shell', () => {
     expect(fake.getMeetingResults).toHaveBeenCalledWith(endedMeeting.id);
     // A member is told who processes the meeting, with no action.
     expect(container.textContent).toContain(
-      'Results appear here after an owner or leader processes the meeting.',
+      'Results appear here after a Leader or Co-Leader processes the meeting.',
     );
 
     // The meeting room offers the same destination.
@@ -407,7 +407,7 @@ describe('application shell', () => {
   it('isolates long Arabic and English names in the sidebar, breadcrumbs and title', async () => {
     await start(
       bridge({
-        projects: [{ project: project({ name: longName }), role: 'owner' }],
+        projects: [{ project: project({ name: longName }), role: 'leader' }],
       }),
     );
     await click(longName);
@@ -434,7 +434,7 @@ describe('application shell', () => {
     const longTitle = `مراجعة المقابلات · ${'Interview'.repeat(10)}`;
     await start(
       bridge({
-        projects: [{ project: project({ name: longName }), role: 'owner' }],
+        projects: [{ project: project({ name: longName }), role: 'leader' }],
         meetings: [meeting({ title: longTitle })],
       }),
     );

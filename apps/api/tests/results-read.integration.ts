@@ -108,7 +108,7 @@ describe('transcript read route', { timeout: 30_000 }, () => {
     await db().transaction(async (tx) => {
       await tx.insert(projects).values({ id: projectId, name: 'Fixture' });
       await tx.insert(projectMembers).values([
-        { projectId, userId: owner.id, roleKey: 'owner' },
+        { projectId, userId: owner.id, roleKey: 'leader' },
         { projectId, userId: member.id, roleKey: 'member' },
       ]);
     });

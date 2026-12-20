@@ -11,10 +11,7 @@ import { ParticipantRecorder } from '../components/RecordingPanel';
 import { UploadStatusPanel } from '../components/UploadStatusPanel';
 import { formatDateTime } from '../meetings/labels';
 import { LifecycleDialog } from '../meetings/LifecycleDialog';
-import {
-  canManageMeetings,
-  canStartMeetings,
-} from '../meetings/meeting-fields';
+import { canManageMeetings } from '../meetings/meeting-fields';
 import { MeetingState } from '../meetings/MeetingState';
 import { ConsentStep, JoinStep, RecordingStep } from '../meetings/MeetingSteps';
 import { meetingUnavailable, useMeetingRoom } from '../meetings/useMeetingRoom';
@@ -42,8 +39,7 @@ const transitionDone: Record<MeetingTransitionTarget, string> = {
  * The meeting room for every state. Joining, recording consent and local
  * recording are separate steps. Recording consent belongs to the account
  * (ADR 037): the room shows it and can change it, and any change made
- * elsewhere shows here at once. The leader starts the meeting here, and
- * owners and leaders end it (FIX-05).
+ * elsewhere shows here at once. Leaders and Co-Leaders can start or end it.
  */
 export function JoinPage({
   controller,
@@ -71,7 +67,6 @@ export function JoinPage({
   const consent = useRecordingConsent(controller);
   const { meeting, participant, load } = room;
   const manage = canManageMeetings(role);
-  const start = canStartMeetings(role);
   const live = meeting.status === 'in_progress';
   const ready = load.status === 'ready';
 
@@ -162,7 +157,7 @@ export function JoinPage({
   const lifecycleAction =
     manage && ready ? (
       meeting.status === 'scheduled' ? (
-        start && (
+        manage && (
           <Button
             key="start"
             variant="primary"
@@ -286,11 +281,9 @@ export function JoinPage({
           >
             <h2 id="meeting-not-started">Not started yet</h2>
             <p>
-              {start
-                ? 'Start the meeting when the team is ready. Members can then join, and TraceMate records those whose account agrees to recording.'
-                : manage
-                  ? 'Only the project leader starts meetings. Members can join once the leader starts it. Select Refresh to check again.'
-                  : 'You can join after the project leader starts this meeting. Select Refresh to check again.'}
+              {manage
+                ? 'Start the meeting when the team is ready. Members can then join. Recording depends on each participant’s consent and local controls.'
+                : 'You can join after the Leader or Co-Leader starts this meeting.'}
             </p>
           </section>
         )}

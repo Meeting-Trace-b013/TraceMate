@@ -244,7 +244,7 @@ describe('auth controller', () => {
     {
       ok: true,
       value: {
-        items: [{ project: project(), role: 'owner' }],
+        items: [{ project: project(), role: 'leader' }],
         nextCursor: null,
       },
     },

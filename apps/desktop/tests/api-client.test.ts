@@ -310,7 +310,7 @@ describe('response validation', () => {
             projectId,
             userId,
             displayName: 'سارة أحمد',
-            roleKey: 'reviewer',
+            roleKey: 'co_leader',
             joinedAt: '2026-12-01T00:00:00.000Z',
           },
         ],

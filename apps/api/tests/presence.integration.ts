@@ -169,10 +169,10 @@ describe('recorder presence HTTP API (FR-019)', { timeout: 60_000 }, () => {
     );
     const projectPath = `/api/v1/projects/${created.body.id}`;
     for (const [user, roleKey] of [
-      [leader, 'leader'],
+      [leader, 'co_leader'],
       [a, 'member'],
       [b, 'member'],
-      [reviewer, 'reviewer'],
+      [reviewer, 'member'],
     ] as const) {
       expect(
         (
@@ -180,11 +180,22 @@ describe('recorder presence HTTP API (FR-019)', { timeout: 60_000 }, () => {
             'POST',
             `${projectPath}/members`,
             owner.token,
-            { email: user.email, roleKey },
+            { email: user.email },
             { key: randomUUID() },
           )
         ).status,
       ).toBe(201);
+      if (roleKey === 'co_leader')
+        expect(
+          (
+            await request(
+              'PUT',
+              `${projectPath}/members/${user.id}`,
+              owner.token,
+              { roleKey },
+            )
+          ).status,
+        ).toBe(200);
     }
     const meeting = await request<Meeting>(
       'POST',

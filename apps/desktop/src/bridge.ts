@@ -197,7 +197,7 @@ export interface RequestProcessingInput {
 }
 
 /**
- * Finalize & process (Task 3.21, ADR 030). Owners and leaders read coverage
+ * Finalize & process (Task 3.21, ADR 030). Leaders and Co-Leaders read coverage
  * and start processing. Any member can read the latest job. The server
  * rechecks coverage, consent and role on every request.
  */
@@ -350,6 +350,7 @@ export const createProjectChannel = 'tracemate:create-project';
 export const getProjectChannel = 'tracemate:get-project';
 export const getProjectSummaryChannel = 'tracemate:get-project-summary';
 export const listProjectMembersChannel = 'tracemate:list-project-members';
+export const deleteProjectChannel = 'tracemate:delete-project';
 export const addProjectMemberChannel = 'tracemate:add-project-member';
 export const updateProjectMemberRoleChannel =
   'tracemate:update-project-member-role';
@@ -431,11 +432,8 @@ export interface CreateProjectInput {
   requestId: string;
 }
 
-export type AssignableProjectRole = Exclude<ProjectRoleKey, 'owner'>;
-
 export interface AddProjectMemberInput {
   email: string;
-  roleKey: AssignableProjectRole;
   /** Reused for retries of the same submission (Idempotency-Key). */
   requestId: string;
 }
@@ -505,8 +503,9 @@ export interface AccountBridge {
   updateProjectMemberRole(
     projectId: string,
     userId: string,
-    roleKey: AssignableProjectRole,
+    roleKey: ProjectRoleKey,
   ): Promise<DesktopResult<ProjectMember>>;
+  deleteProject(projectId: string): Promise<DesktopResult<null>>;
   updateProjectSettings(
     projectId: string,
     settings: ProjectAiSettings,
@@ -515,13 +514,13 @@ export interface AccountBridge {
     projectId: string,
     cursor: string | null,
   ): Promise<DesktopResult<MeetingPage>>;
-  /** Owners and leaders schedule a meeting (FR-005). */
+  /** Leaders and Co-Leaders schedule a meeting (FR-005). */
   createMeeting(
     projectId: string,
     input: CreateMeetingInput,
   ): Promise<DesktopResult<Meeting>>;
   /**
-   * Owners and leaders start or end a meeting. Repeating the current target
+   * Leaders and Co-Leaders start or end a meeting. Repeating the current target
    * returns the meeting unchanged. Skipping or reversing a state is a
    * conflict (`invalid_meeting_transition`).
    */

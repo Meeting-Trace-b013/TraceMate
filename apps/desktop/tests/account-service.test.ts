@@ -397,7 +397,7 @@ describe('projects', () => {
         nextCursor: 'next',
       }),
       [membersPath]: ok({
-        items: [member(otherUserId, 'owner')],
+        items: [member(otherUserId, 'leader')],
         nextCursor: 'page 2',
       }),
       [`${membersPath}?cursor=page%202`]: ok({
@@ -491,7 +491,6 @@ describe('projects', () => {
       (
         await accounts.addProjectMember(projectId, {
           email: 'example@example.test',
-          roleKey: 'member',
           requestId: 'retry-key',
         })
       ).ok,
@@ -509,7 +508,7 @@ describe('projects', () => {
     expect(requests[2]).toMatchObject({
       method: 'POST',
       idempotencyKey: 'retry-key',
-      body: { email: 'example@example.test', roleKey: 'member' },
+      body: { email: 'example@example.test' },
     });
     expect(requests[3]?.body).toEqual({ roleKey: 'leader' });
     expect(requests[4]?.body).toEqual(settings);
@@ -532,7 +531,7 @@ describe('projects', () => {
       ok: true,
       value: { project: project(), role: 'leader' },
     });
-    // An owner changed the role since. Nothing is cached.
+    // A Leader changed the role since. Nothing is cached.
     role = 'member';
     expect(await accounts.getProjectSummary(projectId)).toEqual({
       ok: true,
@@ -617,9 +616,21 @@ describe('projects', () => {
     expect(!result.ok && result.error.kind).toBe('invalid-response');
   });
 
-  it('creates a project with the submission key and makes the caller owner', async () => {
+  it('creates a project with the submission key and reads the current role even on a creation replay', async () => {
     const { accounts, requests } = await signedIn({
       'POST /api/v1/projects': ok(project(), 201),
+      [`GET /api/v1/projects/${projectId}/members`]: ok({
+        items: [
+          {
+            projectId,
+            userId,
+            displayName: user.displayName,
+            roleKey: 'member',
+            joinedAt: project().createdAt,
+          },
+        ],
+        nextCursor: null,
+      }),
     });
     const result = await accounts.createProject({
       name: 'Graduation project',
@@ -627,7 +638,7 @@ describe('projects', () => {
     });
     expect(result).toEqual({
       ok: true,
-      value: { project: project(), role: 'owner' },
+      value: { project: project(), role: 'member' },
     });
     expect(requests[0]).toMatchObject({
       body: { name: 'Graduation project' },

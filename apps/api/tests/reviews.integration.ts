@@ -116,9 +116,9 @@ describe('reviews over HTTP and PostgreSQL', { timeout: 30_000 }, () => {
         .insert(projects)
         .values({ id: projectId, name: 'Fixture project' });
       await tx.insert(projectMembers).values([
-        { projectId, userId: owner.id, roleKey: 'owner' },
-        { projectId, userId: leader.id, roleKey: 'leader' },
-        { projectId, userId: reviewer.id, roleKey: 'reviewer' },
+        { projectId, userId: owner.id, roleKey: 'leader' },
+        { projectId, userId: leader.id, roleKey: 'co_leader' },
+        { projectId, userId: reviewer.id, roleKey: 'member', canReview: true },
         { projectId, userId: member.id, roleKey: 'member' },
       ]);
     });
@@ -601,7 +601,7 @@ describe('reviews over HTTP and PostgreSQL', { timeout: 30_000 }, () => {
     );
     await db()
       .update(projectMembers)
-      .set({ roleKey: 'member' })
+      .set({ canReview: false })
       .where(
         and(
           eq(projectMembers.projectId, f.projectId),

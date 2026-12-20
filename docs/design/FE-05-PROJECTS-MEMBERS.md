@@ -1,5 +1,9 @@
 # FE-05 · Projects and members
 
+## Current project roles
+
+[ADR 039](../decisions/039-project-leadership.md) governs the current Members page. The Leader and Co-Leader can add a registered email as a Member. The Leader alone sees Change role for other project members, can appoint or demote a Co-Leader, and sees a confirmation message before transferring leadership. Project settings and the Delete project confirmation are Leader-only. Realtime membership changes update the roster, the current role and available controls. The screenshots and sections below record the original FE-05 release.
+
 **Base** `31c0c1e` on `origin/dev`, including the [FE-04 merge](https://github.com/Meeting-Trace-b013/TraceMate/pull/59). **Scope** [FR-004](../requirements/SRS.md#fr-004), [FR-018](../requirements/SRS.md#fr-018) and [NFR-002](../requirements/SRS.md#nfr-002).
 
 ## Desktop workflows

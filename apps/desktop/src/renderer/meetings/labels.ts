@@ -12,9 +12,8 @@ export const meetingStatusLabels: Record<Meeting['status'], string> = {
 };
 
 export const roleLabels: Record<ProjectRoleKey, string> = {
-  owner: 'Owner',
   leader: 'Leader',
-  reviewer: 'Reviewer',
+  co_leader: 'Co-Leader',
   member: 'Member',
 };
 

@@ -5,10 +5,10 @@ import {
   getProjectSummaryChannel,
   listProjectMembersChannel,
   addProjectMemberChannel,
+  deleteProjectChannel,
   updateProjectMemberRoleChannel,
   updateProjectSettingsChannel,
   type AddProjectMemberInput,
-  type AssignableProjectRole,
   attendMeetingChannel,
   createMeetingChannel,
   transitionMeetingChannel,
@@ -41,7 +41,11 @@ import {
   type SignInInput,
 } from '../bridge';
 import type { AccountService } from './account-service';
-import { isConferenceApp, isProjectAiSettings } from './api-validation';
+import {
+  isConferenceApp,
+  isProjectAiSettings,
+  isProjectRole,
+} from './api-validation';
 
 type Fields = Record<string, unknown>;
 
@@ -174,22 +178,16 @@ export function readCreateProjectInput(
   }
 }
 
-function isAssignableRole(value: unknown): value is AssignableProjectRole {
-  return value === 'leader' || value === 'reviewer' || value === 'member';
-}
-
 function readAddMemberInput(value: unknown): AddProjectMemberInput | undefined {
-  const input = fields(value, ['email', 'roleKey', 'requestId']);
+  const input = fields(value, ['email', 'requestId']);
   if (
     input &&
     boundedString(input.email, 254) &&
-    isAssignableRole(input.roleKey) &&
     typeof input.requestId === 'string' &&
     requestId.test(input.requestId)
   ) {
     return {
       email: input.email,
-      roleKey: input.roleKey,
       requestId: input.requestId,
     };
   }
@@ -332,9 +330,15 @@ export function createAccountHandlers(
         : invalidInput();
     },
     [updateProjectMemberRoleChannel]: async (projectId, userId, roleKey) =>
-      isEntityId(projectId) && isEntityId(userId) && isAssignableRole(roleKey)
+      isEntityId(projectId) && isEntityId(userId) && isProjectRole(roleKey)
         ? service.updateProjectMemberRole(projectId, userId, roleKey)
         : invalidInput(),
+    [deleteProjectChannel]: async (...args) => {
+      const [projectId] = args;
+      return args.length === 1 && isEntityId(projectId)
+        ? service.deleteProject(projectId)
+        : invalidInput();
+    },
     [updateProjectSettingsChannel]: async (projectId, value) => {
       const settings = fields(value, [
         'speechLanguage',

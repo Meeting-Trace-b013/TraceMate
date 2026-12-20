@@ -432,26 +432,29 @@ describe('policy acceptance and account recording consent (ADR 037, FEAT-01)', (
     );
     expect(project.status).toBe(201);
     const projectId = project.body.id;
+    for (const person of [leader, old]) {
+      expect(
+        (
+          await request(
+            'POST',
+            `/api/v1/projects/${projectId}/members`,
+            owner.token,
+            { email: person.email },
+            randomUUID(),
+          )
+        ).status,
+      ).toBe(201);
+    }
     expect(
       (
         await request(
           'PUT',
           `/api/v1/projects/${projectId}/members/${leader.id}`,
           owner.token,
-          { roleKey: 'leader' },
+          { roleKey: 'co_leader' },
         )
       ).status,
-    ).toBeLessThan(300);
-    expect(
-      (
-        await request(
-          'PUT',
-          `/api/v1/projects/${projectId}/members/${old.id}`,
-          owner.token,
-          { roleKey: 'member' },
-        )
-      ).status,
-    ).toBeLessThan(300);
+    ).toBe(200);
     const meeting = await request<Meeting>(
       'POST',
       `/api/v1/projects/${projectId}/meetings`,

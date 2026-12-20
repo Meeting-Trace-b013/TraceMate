@@ -92,7 +92,7 @@ export function ProjectsPage({
           {projects?.length === 0 && !page?.nextCursor && (
             <EmptyState
               title="No projects yet"
-              description="Create a project or ask a project owner to add your registered email."
+              description="Create a project or ask a Leader or Co-Leader to add your registered email."
             />
           )}
           {projects && projects.length > 0 && (
@@ -195,7 +195,7 @@ function CreateProjectDialog({
     <Dialog
       open={open}
       title="Create project"
-      description="You’ll be the owner and can add team members."
+      description="You’ll be the Leader and can add team members."
       initialFocus={input}
       dismissDisabled={saving}
       onDismiss={onDismiss}

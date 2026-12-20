@@ -26,13 +26,13 @@ describe('withheldFromViewer (FIX-08)', () => {
       projectAccess: role ? { projectId: 'x', userId: 'y', role } : undefined,
     }) as unknown as FastifyRequest;
 
-  it('gives the lists to an owner and a leader', () => {
-    for (const role of ['owner', 'leader'])
+  it('gives the lists to Leaders and Co-Leaders', () => {
+    for (const role of ['leader', 'co_leader'])
       expect(withheldFromViewer(asRole(role), body)).toBe(body);
   });
 
   it('keeps the coverage and empties the lists for anyone else', () => {
-    for (const role of ['reviewer', 'member', undefined])
+    for (const role of ['member', undefined])
       expect(withheldFromViewer(asRole(role), body)).toEqual({
         inputCoverage: 'partial',
         omissions: [],
@@ -156,9 +156,9 @@ describe('readRecordingFinalize', () => {
 });
 
 describe('processing capabilities', () => {
-  it('lets only owners and leaders read coverage and request processing', () => {
+  it('lets only Leaders and Co-Leaders read coverage and request processing', () => {
     for (const role of projectRoles) {
-      const manager = role === 'owner' || role === 'leader';
+      const manager = role === 'co_leader' || role === 'leader';
       expect(hasCapability(role, 'recordings.readCoverage')).toBe(manager);
       expect(hasCapability(role, 'processing.request')).toBe(manager);
       expect(hasCapability(role, 'processing.read')).toBe(true);

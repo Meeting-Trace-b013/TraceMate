@@ -39,7 +39,7 @@ const owner: ProjectMember = {
   projectId,
   userId: user.id,
   displayName: user.displayName,
-  roleKey: 'owner',
+  roleKey: 'leader',
   joinedAt: first.createdAt,
 };
 const member: ProjectMember = {
@@ -53,9 +53,7 @@ function page<T>(items: T[], nextCursor: string | null = null) {
   return ok({ items, nextCursor });
 }
 
-function makeBridge(
-  role: 'owner' | 'leader' | 'reviewer' | 'member' = 'owner',
-) {
+function makeBridge(role: 'leader' | 'co_leader' | 'member' = 'leader') {
   return {
     getAgreements: vi.fn(async () => ok(answeredAgreements)),
     getSession: vi.fn<AccountBridge['getSession']>(async () => ({
@@ -72,10 +70,10 @@ function makeBridge(
     listMeetings: vi.fn<AccountBridge['listMeetings']>(async () => page([])),
     getProject: vi.fn<AccountBridge['getProject']>(async () => ok(first)),
     listProjectMembers: vi.fn<AccountBridge['listProjectMembers']>(async () =>
-      page(role === 'owner' ? [owner, member] : [{ ...owner, roleKey: role }]),
+      page(role === 'leader' ? [owner, member] : [{ ...owner, roleKey: role }]),
     ),
     createProject: vi.fn<AccountBridge['createProject']>(async () =>
-      ok({ project: second, role: 'owner' }),
+      ok({ project: second, role: 'leader' }),
     ),
     addProjectMember: vi.fn<AccountBridge['addProjectMember']>(async () =>
       ok({ ...member, userId: second.id, displayName: 'Added Person' }),
@@ -172,8 +170,8 @@ describe('project workspace', () => {
     );
   }
 
-  it.each(['leader', 'reviewer', 'member'] as const)(
-    'keeps roster access read-only for %s',
+  it.each(['co_leader', 'member'] as const)(
+    'keeps role editing and settings Leader-only for %s',
     async (role) => {
       const bridge = await start(makeBridge(role));
       await open();
@@ -182,17 +180,16 @@ describe('project workspace', () => {
       expect(button('Members', nav()).getAttribute('aria-current')).toBe(
         'page',
       );
-      expect(text()).toContain(role[0]!.toUpperCase() + role.slice(1));
+      expect(text()).toContain(role === 'co_leader' ? 'Co-Leader' : 'Member');
       expect(main().querySelector('.project-identity')?.textContent).toContain(
         user.displayName,
       );
       expect(
         [...container.querySelectorAll('button')].some((item) =>
-          ['Add member', 'Change role', 'Settings'].includes(
-            item.textContent ?? '',
-          ),
+          ['Change role', 'Settings'].includes(item.textContent ?? ''),
         ),
       ).toBe(false);
+      expect(text().includes('Add member')).toBe(role === 'co_leader');
       expect(bridge.listProjectMembers).toHaveBeenCalledWith(projectId, null);
       expect(bridge.getProject).not.toHaveBeenCalled();
     },
@@ -204,13 +201,13 @@ describe('project workspace', () => {
       ...member,
       userId: '22222222-2222-4222-8222-222222222222',
       displayName: 'Omar Ali',
-      roleKey: 'reviewer',
+      roleKey: 'co_leader',
     };
     const twinB: ProjectMember = {
       ...member,
       userId: '33333333-3333-4333-8333-333333333333',
       displayName: ' omar ali ',
-      roleKey: 'leader',
+      roleKey: 'member',
     };
     const long: ProjectMember = {
       ...member,
@@ -245,8 +242,8 @@ describe('project workspace', () => {
     const twins = labels.filter((label) => /omar ali/i.test(label ?? ''));
     expect(twins).toHaveLength(2);
     expect(new Set(twins).size).toBe(2);
-    expect(twins.join(' ')).toContain('Reviewer');
-    expect(twins.join(' ')).toContain('Leader');
+    expect(twins.join(' ')).toContain('Co-Leader');
+    expect(twins.join(' ')).toContain('Member');
 
     await act(() =>
       main()
@@ -305,15 +302,17 @@ describe('project workspace', () => {
     expect(dialog().textContent).not.toContain(member.userId);
     expect(
       [...dialog().querySelectorAll('option')].map((option) => option.value),
-    ).toEqual(['member', 'leader', 'reviewer']);
+    ).toEqual(['member', 'co_leader', 'leader']);
     await enter('dialog[open] select', 'leader');
+    expect(dialog().textContent).toContain('You will become a Member');
+    expect(dialog().textContent).toContain('Transfer leadership');
     await submit(dialog());
     expect(bridge.updateProjectMemberRole).toHaveBeenCalledWith(
       projectId,
       member.userId,
       'leader',
     );
-    expect(section().textContent).toContain('Role updated.');
+    expect(section().textContent).toContain('Leadership transferred.');
     expect(section().textContent).toContain('Leader');
   });
 
@@ -321,11 +320,11 @@ describe('project workspace', () => {
     const bridge = makeBridge();
     const waiting = deferred<DesktopResult<ProjectSummaryPage>>();
     bridge.listProjects
-      .mockResolvedValueOnce(page([{ project: first, role: 'owner' }], 'p2'))
+      .mockResolvedValueOnce(page([{ project: first, role: 'leader' }], 'p2'))
       .mockImplementationOnce(() => waiting.promise)
       .mockResolvedValueOnce(
         page([
-          { project: first, role: 'owner' },
+          { project: first, role: 'leader' },
           { project: second, role: 'leader' },
         ]),
       )
@@ -394,7 +393,7 @@ describe('project workspace', () => {
     const late = deferred<DesktopResult<ProjectMemberPage>>();
     bridge.listProjects.mockResolvedValue(
       page([
-        { project: first, role: 'owner' },
+        { project: first, role: 'leader' },
         { project: second, role: 'member' },
       ]),
     );

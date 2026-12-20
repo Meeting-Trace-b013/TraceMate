@@ -92,7 +92,7 @@ describe('meeting results model', () => {
       }),
     ).toEqual({
       title: 'Some audio is missing',
-      text: 'Part of the meeting audio was not processed, so some of what was said is not in this transcript or summary. The project owner or leader can see whose audio is missing.',
+      text: 'Part of the meeting audio was not processed, so some of what was said is not in this transcript or summary. A Leader or Co-Leader can see whose audio is missing.',
     });
   });
 

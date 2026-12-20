@@ -1,10 +1,10 @@
-import type { AccountUser, ProjectMember } from '@tracemate/contracts';
-import { useCallback, useRef, useState, type FormEvent } from 'react';
 import type {
-  AssignableProjectRole,
-  DesktopError,
-  ProjectSummary,
-} from '../../bridge';
+  AccountUser,
+  ProjectMember,
+  ProjectRoleKey,
+} from '@tracemate/contracts';
+import { useCallback, useRef, useState, type FormEvent } from 'react';
+import type { DesktopError, ProjectSummary } from '../../bridge';
 import type { AuthController } from '../auth/auth-controller';
 import { roleLabels } from '../meetings/labels';
 import {
@@ -80,17 +80,22 @@ export function MembersPage({
       ),
     [controller, projectId],
   );
-  const { page, pending, failure, load, reload, upsert, discard } =
-    useProjectList(read, identify);
+  const { page, pending, failure, load, reload, discard } = useProjectList(
+    read,
+    identify,
+  );
   // Someone added to the project or given another role appears at once, on
   // every device that has this page open (ADR 038).
   useRealtime(['members'], { projectId }, reload);
   const [operation, setOperation] = useState<Operation | null>(null);
   const [success, setSuccess] = useState<string>();
   const addAttempt = useRef<{ body: string; key: string } | null>(null);
-  const manage = summary.role === 'owner' && !!page;
+  const manage = summary.role === 'leader' && !!page;
+  const invite =
+    (summary.role === 'leader' || summary.role === 'co_leader') && !!page;
+  const roleOrder = { leader: 0, co_leader: 1, member: 2 };
   const members = page?.items.toSorted(
-    (a, b) => Number(b.roleKey === 'owner') - Number(a.roleKey === 'owner'),
+    (a, b) => roleOrder[a.roleKey] - roleOrder[b.roleKey],
   );
   const shared = sharedNames(page?.items ?? []);
 
@@ -116,7 +121,7 @@ export function MembersPage({
             >
               Refresh
             </Button>
-            {manage && (
+            {invite && (
               <Button
                 variant="primary"
                 icon="plus"
@@ -185,7 +190,7 @@ export function MembersPage({
                     <span className="project-role">
                       {roleLabels[member.roleKey]}
                     </span>
-                    {manage && member.roleKey !== 'owner' && (
+                    {manage && member.roleKey !== 'leader' && !own && (
                       <Button
                         disabled={!!pending}
                         onClick={() => openOperation({ type: 'edit', member })}
@@ -201,7 +206,7 @@ export function MembersPage({
           )}
         </ProjectListFeedback>
       </section>
-      {operation && (
+      {operation && (operation.type === 'add' ? invite : manage) && (
         <MemberDialog
           operation={operation}
           editingLabel={
@@ -220,9 +225,13 @@ export function MembersPage({
           projectId={projectId}
           onDismiss={() => setOperation(null)}
           onSuccess={(member) => {
-            upsert(member);
+            reload();
             setSuccess(
-              operation.type === 'add' ? 'Member added.' : 'Role updated.',
+              operation.type === 'add'
+                ? 'Member added.'
+                : member.roleKey === 'leader'
+                  ? 'Leadership transferred.'
+                  : 'Role updated.',
             );
             setOperation(null);
           }}
@@ -258,13 +267,12 @@ function MemberDialog({
   onAccessLost: (error: DesktopError) => void;
 }) {
   const editing = operation.type === 'edit' ? operation.member : null;
-  const initialRole =
-    editing && editing.roleKey !== 'owner' ? editing.roleKey : 'member';
+  const initialRole = editing?.roleKey ?? 'member';
   const emailInput = useRef<HTMLInputElement>(null);
   const roleInput = useRef<HTMLSelectElement>(null);
   const sending = useRef(false);
   const [email, setEmail] = useState('');
-  const [role, setRole] = useState<AssignableProjectRole>(initialRole);
+  const [role, setRole] = useState<ProjectRoleKey>(initialRole);
   const [emailError, setEmailError] = useState<string>();
   const [error, setError] = useState<string>();
   const [saving, setSaving] = useState(false);
@@ -280,7 +288,7 @@ function MemberDialog({
       emailInput.current?.focus();
       return;
     }
-    const requestId = editing ? '' : addKey(JSON.stringify([normalized, role]));
+    const requestId = editing ? '' : addKey(normalized);
     sending.current = true;
     setSaving(true);
     const result = await runProjectRequest(controller, (bridge) =>
@@ -288,7 +296,6 @@ function MemberDialog({
         ? bridge.updateProjectMemberRole(projectId, editing.userId, role)
         : bridge.addProjectMember(projectId, {
             email: normalized,
-            roleKey: role,
             requestId,
           }),
     );
@@ -309,9 +316,7 @@ function MemberDialog({
       );
       emailInput.current?.focus();
     } else if (!editing && failure.code === 'already_member') {
-      setEmailError(
-        'This account is already a member. Change its role from the roster.',
-      );
+      setEmailError('This account is already a member of the project.');
       emailInput.current?.focus();
     } else {
       if (failure.code === 'idempotency_key_conflict') resetAddKey();
@@ -371,30 +376,35 @@ function MemberDialog({
             )}
           </FormField>
         )}
-        <FormField label="Role" required>
-          {(field) => (
-            <Select
-              {...field}
-              ref={roleInput}
-              name="role"
-              disabled={saving}
-              value={role}
-              onChange={(event) => {
-                const next = assignableRoles.find(
-                  (role) => role === event.target.value,
-                );
-                if (next) setRole(next);
-                setError(undefined);
-              }}
-            >
-              {assignableRoles.map((role) => (
-                <option key={role} value={role}>
-                  {roleLabels[role]}
-                </option>
-              ))}
-            </Select>
-          )}
-        </FormField>
+        {editing && (
+          <FormField label="Role" required>
+            {(field) => (
+              <Select
+                {...field}
+                ref={roleInput}
+                name="role"
+                disabled={saving}
+                value={role}
+                onChange={(event) => {
+                  const next = assignableRoles.find(
+                    (role) => role === event.target.value,
+                  );
+                  if (next) setRole(next);
+                  setError(undefined);
+                }}
+              >
+                {assignableRoles.map((role) => (
+                  <option key={role} value={role}>
+                    {roleLabels[role]}
+                  </option>
+                ))}
+              </Select>
+            )}
+          </FormField>
+        )}
+        {editing && role === 'leader' && (
+          <p>You will become a Member when you transfer leadership.</p>
+        )}
         {error && (
           <p className="tm-field-error" role="alert">
             {error}
@@ -413,7 +423,9 @@ function MemberDialog({
             {editing
               ? saving
                 ? 'Saving…'
-                : 'Save role'
+                : role === 'leader'
+                  ? 'Transfer leadership'
+                  : 'Save role'
               : saving
                 ? 'Adding…'
                 : 'Add member'}

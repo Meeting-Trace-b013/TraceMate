@@ -254,7 +254,21 @@ describe.skipIf(!audioVolumeSupported)(
       };
     }
 
-    async function liveMeeting(token: string) {
+    async function liveMeeting(token: string, legacyUserId?: string) {
+      if (legacyUserId) {
+        const projectId = randomUUID();
+        const id = randomUUID();
+        await db().transaction(async (tx) => {
+          await tx.execute(
+            sql`insert into projects (id, name) values (${projectId}, 'Audio tests')`,
+          );
+          await tx.execute(sql`insert into project_members (project_id, user_id, role_key)
+            values (${projectId}, ${legacyUserId}, 'owner')`);
+          await tx.execute(sql`insert into meetings (id, project_id, title, starts_at, started_at, status)
+            values (${id}, ${projectId}, 'Audio intake', now(), now(), 'in_progress')`);
+        });
+        return { projectId, id };
+      }
       const project = await request<{ id: string }>(
         'POST',
         '/projects',
@@ -270,21 +284,9 @@ describe.skipIf(!audioVolumeSupported)(
         keyed(),
       );
       expect(result.status).toBe(201);
-      // Only a leader starts a meeting (FIX-05).
-      const leader = await account();
       expect(
         (
-          await request(
-            'PUT',
-            `/projects/${project.body.id}/members/${leader.userId}`,
-            token,
-            { roleKey: 'leader' },
-          )
-        ).status,
-      ).toBe(201);
-      expect(
-        (
-          await request('PATCH', '/meetings/' + result.body.id, leader.token, {
+          await request('PATCH', '/meetings/' + result.body.id, token, {
             status: 'in_progress',
           })
         ).status,
@@ -1571,7 +1573,7 @@ describe.skipIf(!audioVolumeSupported)(
     it('upgrades a populated Task 2.4 schema and replays the intake migrations', async () => {
       await migrateLegacy(4);
       const owner = await account();
-      const meeting = await liveMeeting(owner.token);
+      const meeting = await liveMeeting(owner.token, owner.userId);
       const participantId = await seedAttendance(meeting, owner.userId);
       // The grant is written directly: the consent route checks the policy
       // tables, which this older schema does not have yet.
@@ -1612,7 +1614,7 @@ describe.skipIf(!audioVolumeSupported)(
     it('adopts a populated pre-binding Task 2.5 volume only after verifying all receipts', async () => {
       await migrateLegacy(5);
       const owner = await account();
-      const meeting = await liveMeeting(owner.token);
+      const meeting = await liveMeeting(owner.token, owner.userId);
       const participantId = await seedAttendance(meeting, owner.userId);
       const startedAt = new Date(Date.now() - 60_000);
       await db()

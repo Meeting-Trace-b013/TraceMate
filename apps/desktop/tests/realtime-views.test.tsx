@@ -18,7 +18,7 @@ import {
 } from './fakes/api';
 import { deferred } from './fakes/deferred';
 
-type Role = 'owner' | 'leader' | 'reviewer' | 'member';
+type Role = 'leader' | 'co_leader' | 'member';
 
 const ok = <T,>(value: T): DesktopResult<T> => ({ ok: true, value });
 const fail = (
@@ -39,7 +39,7 @@ const owner: ProjectMember = {
   projectId,
   userId: user.id,
   displayName: user.displayName,
-  roleKey: 'owner',
+  roleKey: 'leader',
   joinedAt: first.createdAt,
 };
 const newcomer: ProjectMember = {
@@ -206,7 +206,7 @@ describe('screens follow realtime signals (ADR 038, FIX-07)', () => {
   });
 
   it('shows a member who was added on the Members page of every device', async () => {
-    const server = makeServer('owner');
+    const server = makeServer('leader');
     await start(server);
     await openProject();
     await click('Members', nav());
@@ -219,16 +219,29 @@ describe('screens follow realtime signals (ADR 038, FIX-07)', () => {
   });
 
   it('updates the role in the navigation and hides what the new role does not allow', async () => {
-    const server = makeServer('owner');
+    const server = makeServer('leader');
     await start(server);
     await openProject();
     expect(nav().textContent).toContain('Settings');
+    await click('Members', nav());
+
+    server.state.role = 'co_leader';
+    await server.emit(signal('members', { projectId }));
+    expect(nav().textContent).toContain('Co-Leader');
+    expect(nav().textContent).not.toContain('Settings');
+    expect(text()).toContain('Add member');
 
     server.state.role = 'member';
     await server.emit(signal('members', { projectId }));
 
     expect(nav().textContent).not.toContain('Settings');
     expect(nav().textContent).toContain('Member');
+    expect(text()).not.toContain('Add member');
+
+    server.state.role = 'leader';
+    await server.emit(signal('projects', { projectId }));
+    expect(nav().textContent).toContain('Leader');
+    expect(nav().textContent).toContain('Settings');
   });
 
   it('returns to the project list with a notice when access to the open project is lost', async () => {
@@ -279,7 +292,7 @@ describe('screens follow realtime signals (ADR 038, FIX-07)', () => {
   });
 
   it('reads everything again when the stream reconnects', async () => {
-    const server = makeServer('owner');
+    const server = makeServer('leader');
     await start(server);
     await openProject();
     await click('Members', nav());

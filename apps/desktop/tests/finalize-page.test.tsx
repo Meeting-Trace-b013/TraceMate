@@ -469,7 +469,7 @@ describe('Finalize & process screen (Task 3.21)', () => {
   it('shows nothing to choose for a role that cannot finalize', async () => {
     const fake = fakeBridge();
     await show(fake, 'member');
-    expect(text()).toContain('available to owners and leaders');
+    expect(text()).toContain('available to Leaders and Co-Leaders');
     expect(fake.getFinalizeOverview).not.toHaveBeenCalled();
   });
 

@@ -475,7 +475,10 @@ export function writeReview(
     },
     async (tx) => {
       const [member] = await tx
-        .select({ role: projectMembers.roleKey })
+        .select({
+          role: projectMembers.roleKey,
+          canReview: projectMembers.canReview,
+        })
         .from(projectMembers)
         .where(
           and(
@@ -486,7 +489,7 @@ export function writeReview(
         .for('share');
       if (!isProjectRole(member?.role))
         return failure(404, itemMissing.code, itemMissing.message);
-      if (!hasCapability(member.role, 'reviews.write'))
+      if (!hasCapability(member.role, 'reviews.write', member.canReview))
         return failure(
           403,
           'forbidden',

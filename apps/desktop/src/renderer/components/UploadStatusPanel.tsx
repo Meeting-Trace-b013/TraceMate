@@ -49,7 +49,7 @@ export const reasonCopy: Record<UploadReason, { text: string; next: string }> =
     },
     not_permitted: {
       text: 'Your project role does not allow this upload. The audio is kept.',
-      next: 'Ask your project owner to check your role.',
+      next: 'Ask your project Leader to check your role.',
     },
     window_closed: {
       text: 'The upload window for this meeting has closed. The audio stays on this computer.',

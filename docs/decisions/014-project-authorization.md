@@ -1,5 +1,9 @@
 # ADR 014 · Project membership and authorization
 
+## Current project capabilities
+
+[ADR 039](039-project-leadership.md)The current capability matrix, role integrity, leadership transfer, migration and concurrency rules are in ADR 039. The sections below record how earlier releases implemented authorization.
+
 **Status** Accepted for Task 2.3 on 2026-12-06. Items marked **Proposed** or **Open** need team confirmation. The [Features specification, pp. 2–3](../requirements/TraceMate-Features-2026-11-30.pdf#page=2) names the four project roles and the owner's membership and settings authority. [FR-004](../requirements/SRS.md#fr-004), [FR-018](../requirements/SRS.md#fr-018) and [NFR-002](../requirements/SRS.md#nfr-002) apply. [ADR 006](006-reviewer-permissions.md) defines the role capabilities.
 
 ## Authorization model

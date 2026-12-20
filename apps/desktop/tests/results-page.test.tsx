@@ -479,7 +479,7 @@ describe('meeting results screen', () => {
       onFinalize: vi.fn(),
     });
     expect(text()).toContain(
-      'Results appear here after an owner or leader processes the meeting.',
+      'Results appear here after a Leader or Co-Leader processes the meeting.',
     );
     expect(button('Finalize & process')).toBeUndefined();
   });

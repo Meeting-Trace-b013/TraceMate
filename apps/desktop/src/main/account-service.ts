@@ -715,6 +715,8 @@ export function createAccountService({
     },
 
     async createProject(input) {
+      const session = await activeSession();
+      if (!session) return fail('signed-out', signedOutMessage);
       const created = await projectRequest(
         {
           method: 'POST',
@@ -723,11 +725,14 @@ export function createAccountService({
           idempotencyKey: input.requestId,
         },
         isProject,
+        session,
       );
-      // The API makes the creator the project's owner.
-      return created.ok
-        ? { ok: true, value: { project: created.value, role: 'owner' } }
-        : created;
+      if (!created.ok) return created;
+      // An idempotent replay can arrive after the creator transfers leadership.
+      const role = await roleIn(created.value.id, session);
+      return role.ok
+        ? { ok: true, value: { project: created.value, role: role.value } }
+        : role;
     },
 
     getProject(projectId) {
@@ -762,18 +767,18 @@ export function createAccountService({
 
     listProjectMembers: membersPage,
 
-    addProjectMember(projectId, { email, roleKey, requestId }) {
+    addProjectMember(projectId, { email, requestId }) {
       return projectRequest(
         {
           method: 'POST',
           path: `${projectPath(projectId)}/members`,
-          body: { email, roleKey },
+          body: { email },
           idempotencyKey: requestId,
         },
         (body): body is ProjectMember =>
           isProjectMember(body) &&
           matchesId(body.projectId, projectId) &&
-          body.roleKey === roleKey,
+          body.roleKey === 'member',
       );
     },
 
@@ -789,6 +794,13 @@ export function createAccountService({
           matchesId(body.projectId, projectId) &&
           matchesId(body.userId, userId) &&
           body.roleKey === roleKey,
+      );
+    },
+
+    deleteProject(projectId) {
+      return projectRequest(
+        { method: 'DELETE', path: projectPath(projectId) },
+        (body): body is null => body === null,
       );
     },
 

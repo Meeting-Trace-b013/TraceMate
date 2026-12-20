@@ -430,7 +430,7 @@ describe('live status entry point and page', () => {
       (button) => button.textContent === 'Live status',
     );
 
-  it.each(['owner', 'leader'] as const)(
+  it.each(['leader', 'co_leader'] as const)(
     'offers Live status to the %s on a live meeting only',
     async (role) => {
       const onLiveStatus = await renderMeetings(role);
@@ -440,7 +440,7 @@ describe('live status entry point and page', () => {
     },
   );
 
-  it.each(['member', 'reviewer', null] as const)(
+  it.each(['member', null] as const)(
     'never shows Live status to %s',
     async (role) => {
       await renderMeetings(role);
@@ -494,7 +494,7 @@ describe('live status entry point and page', () => {
       root.render(
         <LiveStatusPage
           controller={controller}
-          summary={summary('owner')}
+          summary={summary('leader')}
           meeting={meeting()}
         />,
       );

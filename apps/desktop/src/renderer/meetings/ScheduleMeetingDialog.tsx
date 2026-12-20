@@ -14,7 +14,7 @@ import {
 type FieldErrors = Partial<Record<'title' | 'date' | 'time', string>>;
 
 /**
- * Schedules a meeting (owners and leaders). Mount it with a new key for each
+ * Schedules a meeting (Leaders and Co-Leaders). Mount it with a new key for each
  * opening so it starts from a fresh form.
  */
 export function ScheduleMeetingDialog({

@@ -44,6 +44,7 @@ const accountChannels = [
   bridgeModule.getProjectSummaryChannel,
   bridgeModule.listProjectMembersChannel,
   bridgeModule.addProjectMemberChannel,
+  bridgeModule.deleteProjectChannel,
   bridgeModule.updateProjectMemberRoleChannel,
   bridgeModule.updateProjectSettingsChannel,
   bridgeModule.listMeetingsChannel,
@@ -78,6 +79,7 @@ function fakeService(): AccountService &
     getProjectSummary: vi.fn(async () => result),
     listProjectMembers: vi.fn(async () => result),
     addProjectMember: vi.fn(async () => result),
+    deleteProject: vi.fn(async () => result),
     updateProjectMemberRole: vi.fn(async () => result),
     updateProjectSettings: vi.fn(async () => result),
     listMeetings: vi.fn(async () => result),
@@ -103,7 +105,6 @@ const invalid = {
 
 const addMember = {
   email: 'new@example.test',
-  roleKey: 'reviewer',
   requestId: 'member-1',
 } as const;
 const settings = project().aiSettings;
@@ -281,6 +282,7 @@ describe('account IPC handlers', () => {
       [bridgeModule.getProjectSummaryChannel, '../projects'],
       [bridgeModule.getProjectSummaryChannel, projectId, 'extra'],
       [bridgeModule.listProjectMembersChannel, projectId, ''],
+      [bridgeModule.deleteProjectChannel, 'invalid'],
       [
         bridgeModule.addProjectMemberChannel,
         projectId,
@@ -329,6 +331,8 @@ describe('account IPC handlers', () => {
       userId,
       'leader',
     );
+    await call(bridgeModule.deleteProjectChannel, projectId);
+    expect(service.deleteProject).toHaveBeenCalledWith(projectId);
     await call(bridgeModule.updateProjectSettingsChannel, projectId, settings);
     expect(service.getProject).toHaveBeenCalledWith(projectId);
     expect(service.listProjectMembers).toHaveBeenCalledWith(
@@ -737,6 +741,7 @@ describe('preload bridge', () => {
     await bridge.listProjectMembers(projectId, 'cursor');
     await bridge.addProjectMember(projectId, addMember);
     await bridge.updateProjectMemberRole(projectId, userId, 'leader');
+    await bridge.deleteProject(projectId);
     await bridge.updateProjectSettings(projectId, settings);
     await bridge.changeRecordingConsent(validWithdrawal as never);
     await bridge.createMeeting(projectId, validMeeting as never);
@@ -772,6 +777,7 @@ describe('preload bridge', () => {
         userId,
         'leader',
       ],
+      [bridgeModule.deleteProjectChannel, projectId],
       [bridgeModule.updateProjectSettingsChannel, projectId, settings],
       [bridgeModule.changeRecordingConsentChannel, validWithdrawal],
       [bridgeModule.createMeetingChannel, projectId, validMeeting],

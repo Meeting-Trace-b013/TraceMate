@@ -9,6 +9,7 @@ import {
 } from '../projects/project-requests';
 import {
   Button,
+  Dialog,
   ErrorState,
   FormField,
   LoadingState,
@@ -38,12 +39,33 @@ type SettingsState =
 export function ProjectSettingsPage({
   controller,
   projectId,
+  onDeleted,
 }: {
   controller: AuthController;
   projectId: string;
+  onDeleted: () => void;
 }) {
   const [state, setState] = useState<SettingsState>({ status: 'loading' });
   const [attempt, setAttempt] = useState(0);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string>();
+  const cancelDelete = useRef<HTMLButtonElement>(null);
+  const sendingDelete = useRef(false);
+
+  async function removeProject() {
+    if (sendingDelete.current) return;
+    sendingDelete.current = true;
+    setDeleting(true);
+    setDeleteError(undefined);
+    const result = await runProjectRequest(controller, (bridge) =>
+      bridge.deleteProject(projectId),
+    );
+    sendingDelete.current = false;
+    setDeleting(false);
+    if (result.ok) onDeleted();
+    else setDeleteError(result.error.message);
+  }
 
   useEffect(() => {
     let active = true;
@@ -64,7 +86,21 @@ export function ProjectSettingsPage({
 
   return (
     <>
-      <PageHeader title="Project settings" id="project-settings-title" />
+      <PageHeader
+        title="Project settings"
+        id="project-settings-title"
+        actions={
+          <Button
+            variant="danger"
+            onClick={() => {
+              setDeleteError(undefined);
+              setConfirmDelete(true);
+            }}
+          >
+            Delete project
+          </Button>
+        }
+      />
       <section
         className="project-section"
         aria-labelledby="project-settings-title"
@@ -97,6 +133,38 @@ export function ProjectSettingsPage({
           />
         )}
       </section>
+      {confirmDelete && (
+        <Dialog
+          open
+          title="Delete project"
+          description="Deleting this project removes access for all its members. Projects with meeting or task history are kept."
+          initialFocus={cancelDelete}
+          dismissDisabled={deleting}
+          onDismiss={() => setConfirmDelete(false)}
+        >
+          {deleteError && (
+            <p className="tm-field-error" role="alert">
+              {deleteError}
+            </p>
+          )}
+          <div className="project-form-actions">
+            <Button
+              ref={cancelDelete}
+              disabled={deleting}
+              onClick={() => setConfirmDelete(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              loading={deleting}
+              onClick={() => void removeProject()}
+            >
+              Delete project
+            </Button>
+          </div>
+        </Dialog>
+      )}
     </>
   );
 }

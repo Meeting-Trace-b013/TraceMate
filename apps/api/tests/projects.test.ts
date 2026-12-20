@@ -12,7 +12,7 @@ import {
   readAiSettings,
   readIdempotencyKey,
   readMemberAdd,
-  readMemberUpsert,
+  readMemberRoleChange,
   readProjectCreate,
 } from '../src/modules/projects/inputs.js';
 import { buildServer } from '../src/server.js';
@@ -34,33 +34,18 @@ describe('project capability matrix', () => {
         ),
       ]),
     );
+    expect(hasCapability('member', 'reviews.write', true)).toBe(true);
+    expect(hasCapability('member', 'members.manageRoles', true)).toBe(false);
     expect(granted).toEqual({
-      owner: [
-        'project.read',
-        'members.read',
-        'members.manage',
-        'settings.manage',
-        'meetings.read',
-        'meetings.manage',
-        'meetings.join',
-        'attendance.read',
-        'recordings.writeOwn',
-        'presence.reportOwn',
-        'recordings.readCoverage',
-        'processing.request',
-        'processing.rerun',
-        'processing.read',
-        'transcripts.read',
-        'summaries.read',
-        'reviews.read',
-        'reviews.write',
-      ],
       leader: [
         'project.read',
         'members.read',
+        'members.invite',
+        'members.manageRoles',
+        'settings.manage',
+        'project.delete',
         'meetings.read',
         'meetings.manage',
-        'meetings.start',
         'meetings.join',
         'attendance.read',
         'recordings.writeOwn',
@@ -74,13 +59,19 @@ describe('project capability matrix', () => {
         'reviews.read',
         'reviews.write',
       ],
-      reviewer: [
+      co_leader: [
         'project.read',
         'members.read',
+        'members.invite',
         'meetings.read',
+        'meetings.manage',
         'meetings.join',
+        'attendance.read',
         'recordings.writeOwn',
         'presence.reportOwn',
+        'recordings.readCoverage',
+        'processing.request',
+        'processing.rerun',
         'processing.read',
         'transcripts.read',
         'summaries.read',
@@ -127,11 +118,11 @@ describe('project input validation', () => {
   });
 
   it('normalizes member emails and accepts only supported roles', () => {
-    expect(
-      readMemberAdd({ email: '  Person@Example.TEST ', roleKey: 'reviewer' }),
-    ).toEqual({ email: 'person@example.test', roleKey: 'reviewer' });
+    expect(readMemberAdd({ email: '  Person@Example.TEST ' })).toEqual({
+      email: 'person@example.test',
+    });
     for (const invalid of [
-      { email: 'person@example.test' },
+      { email: 'person@example.test', roleKey: 'co_leader' },
       { email: 'not-an-email', roleKey: 'member' },
       { email: 'person@example.test', roleKey: 'admin' },
       { email: 'person@example.test', roleKey: 'MEMBER' },
@@ -139,10 +130,10 @@ describe('project input validation', () => {
     ]) {
       expect(readMemberAdd(invalid)).toBeUndefined();
     }
-    expect(readMemberUpsert({ roleKey: 'leader' })).toEqual({
+    expect(readMemberRoleChange({ roleKey: 'leader' })).toEqual({
       roleKey: 'leader',
     });
-    expect(readMemberUpsert({ roleKey: 'leader', userId: projectId })).toBe(
+    expect(readMemberRoleChange({ roleKey: 'leader', userId: projectId })).toBe(
       undefined,
     );
   });

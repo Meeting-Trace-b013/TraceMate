@@ -147,21 +147,33 @@ describe(
         randomUUID(),
       );
       for (const [person, roleKey] of [
-        [leader, 'leader'],
-        [reviewer, 'reviewer'],
+        [leader, 'co_leader'],
+        [reviewer, 'member'],
         [member, 'member'],
-      ] as const)
+      ] as const) {
         expect(
           (
             await request(
               'POST',
               `/api/v1/projects/${project.body.id}/members`,
               owner.token,
-              { email: person.email, roleKey },
+              { email: person.email },
               randomUUID(),
             )
           ).status,
         ).toBe(201);
+        if (roleKey === 'co_leader')
+          expect(
+            (
+              await request(
+                'PUT',
+                `/api/v1/projects/${project.body.id}/members/${person.id}`,
+                owner.token,
+                { roleKey },
+              )
+            ).status,
+          ).toBe(200);
+      }
       const scheduled = await request<Meeting>(
         'POST',
         `/api/v1/projects/${project.body.id}/meetings`,

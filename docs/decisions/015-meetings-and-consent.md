@@ -1,5 +1,9 @@
 # ADR 015 · Meeting lifecycle and participant consent
 
+## Project leadership amendment
+
+[ADR 039](039-project-leadership.md) authorizes Leaders and Co-Leaders to schedule, start and end meetings and view attendance. Account recording consent remains governed by ADR 037.
+
 **Status** Task 2.4 implementation of the approved lifecycle and consent requirements. The open decisions below remain pending team agreement. [ADR 034](034-leader-orchestrated-recording.md) amends it on 2026-12-15 ([below](#amended-by-adr-034)). [Features pp. 2–3](../requirements/TraceMate-Features-2026-11-30.pdf#page=3), [SRS FR-005–008](../requirements/SRS.md#fr-005) and [ADR 001](001-participant-recording.md)
 
 ## Project access and lifecycle

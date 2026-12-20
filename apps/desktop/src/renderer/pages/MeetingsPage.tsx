@@ -31,13 +31,14 @@ export function MeetingsPage({
   /** Opens the meeting room for a meeting in any state. */
   onOpen: (meeting: Meeting) => void;
   onLiveStatus?: (meeting: Meeting) => void;
-  /** Owners and leaders check recordings and start processing (Task 3.21). */
+  /** Leaders and Co-Leaders check recordings and start processing (Task 3.21). */
   onFinalize?: (meeting: Meeting) => void;
   /** Every member reads an ended meeting's transcript and summary. */
   onResults?: (meeting: Meeting) => void;
 }) {
   const { project, role } = summary;
   const manage = canManageMeetings(role);
+  const finalize = manage ? onFinalize : undefined;
   const read = useCallback(
     (cursor: string | null) =>
       runProjectRequest(controller, (bridge) =>
@@ -113,11 +114,9 @@ export function MeetingsPage({
             <EmptyState
               title="No meetings yet"
               description={
-                role === 'leader'
+                manage
                   ? 'Schedule the first meeting, then start it when the team is ready.'
-                  : manage
-                    ? 'Schedule the first meeting. The project leader starts it when the team is ready.'
-                    : 'Owners and leaders schedule meetings. They appear here when they do.'
+                  : 'Leaders and Co-Leaders schedule meetings. They appear here when they do.'
               }
               action={
                 manage && <Button onClick={openSchedule}>New meeting</Button>
@@ -145,27 +144,26 @@ export function MeetingsPage({
                     </span>
                     <Icon name="chevron-right" />
                   </button>
-                  {meeting.status === 'ended' &&
-                    (onResults || (manage && onFinalize)) && (
-                      <div className="project-row-actions">
-                        {onResults && (
-                          <Button
-                            onClick={() => onResults(meeting)}
-                            aria-label={`Results of ${meeting.title}`}
-                          >
-                            Results
-                          </Button>
-                        )}
-                        {manage && onFinalize && (
-                          <Button
-                            onClick={() => onFinalize(meeting)}
-                            aria-label={`Finalize & process ${meeting.title}`}
-                          >
-                            Finalize & process
-                          </Button>
-                        )}
-                      </div>
-                    )}
+                  {meeting.status === 'ended' && (onResults || finalize) && (
+                    <div className="project-row-actions">
+                      {onResults && (
+                        <Button
+                          onClick={() => onResults(meeting)}
+                          aria-label={`Results of ${meeting.title}`}
+                        >
+                          Results
+                        </Button>
+                      )}
+                      {finalize && (
+                        <Button
+                          onClick={() => finalize(meeting)}
+                          aria-label={`Finalize & process ${meeting.title}`}
+                        >
+                          Finalize & process
+                        </Button>
+                      )}
+                    </div>
+                  )}
                   {meeting.status === 'in_progress' && (
                     <div className="project-row-actions">
                       {onLiveStatus && canSeeLiveStatus(role) && (

@@ -18,6 +18,7 @@ import type {
   ProjectSummary,
   ResultPart,
 } from '../../bridge';
+import { canManageMeetings } from '../meetings/meeting-fields';
 import type { AuthController } from '../auth/auth-controller';
 import { useProcessingJob } from '../hooks/useProcessingJob';
 import {
@@ -26,7 +27,6 @@ import {
   stageLabels,
 } from '../meetings/finalize-labels';
 import { isFinished } from '../meetings/finalize-model';
-import { canManageMeetings } from '../meetings/meeting-fields';
 import {
   coverageWarning,
   findSegment,
@@ -91,7 +91,7 @@ export function ResultsPage({
   controller: AuthController;
   summary: ProjectSummary;
   meeting: Meeting;
-  /** Opens Finalize & process; offered to owners and leaders only. */
+  /** Opens Finalize & process; offered to Leaders only. */
   onFinalize?: (meeting: Meeting) => void;
 }) {
   const [load, setLoad] = useState<Load>({ status: 'loading' });
@@ -207,10 +207,10 @@ function ResultsView({
         title="This meeting has not been processed"
         description={
           !ended
-            ? 'Results are available after the meeting ends and an owner or leader processes it.'
+            ? 'Results are available after the meeting ends and a Leader or Co-Leader processes it.'
             : onFinalize
               ? 'Check the recordings and start processing to get a transcript and summary.'
-              : 'Results appear here after an owner or leader processes the meeting.'
+              : 'Results appear here after a Leader or Co-Leader processes the meeting.'
         }
         action={
           ended &&

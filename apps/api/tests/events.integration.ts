@@ -123,7 +123,11 @@ describe('realtime event stream (ADR 038, FIX-07)', () => {
       { email, password },
     );
     expect(signedIn.status).toBe(201);
-    return { id: signedIn.body.user.id, token: signedIn.body.accessToken };
+    return {
+      id: signedIn.body.user.id,
+      token: signedIn.body.accessToken,
+      email,
+    };
   }
 
   async function listen(token?: string): Promise<Stream> {
@@ -248,16 +252,24 @@ describe('realtime event stream (ADR 038, FIX-07)', () => {
   async function addAs(
     projectId: string,
     owner: { token: string },
-    who: { id: string },
-    roleKey: string,
+    who: { id: string; email: string },
+    roleKey: 'member' | 'co_leader',
   ) {
+    const path = `${projectsPath}/${projectId}/members`;
     const response = await request(
-      'PUT',
-      `${projectsPath}/${projectId}/members/${who.id}`,
+      'POST',
+      path,
       owner.token,
-      { roleKey },
+      { email: who.email },
+      randomUUID(),
     );
-    expect([200, 201]).toContain(response.status);
+    expect(response.status).toBe(201);
+    if (roleKey === 'co_leader') {
+      expect(
+        (await request('PUT', `${path}/${who.id}`, owner.token, { roleKey }))
+          .status,
+      ).toBe(200);
+    }
   }
 
   it('refuses a stream without a valid session', async () => {
@@ -282,7 +294,7 @@ describe('realtime event stream (ADR 038, FIX-07)', () => {
     const member = await account('member');
     const outsider = await account('outsider');
     const projectId = await projectOf(owner);
-    await addAs(projectId, owner, leader, 'leader');
+    await addAs(projectId, owner, leader, 'co_leader');
     await addAs(projectId, owner, member, 'member');
 
     const heard = {
@@ -334,7 +346,7 @@ describe('realtime event stream (ADR 038, FIX-07)', () => {
     const heardMember = await listening(member.token);
     const heardNewcomer = await listening(newcomer.token);
 
-    await addAs(projectId, owner, newcomer, 'reviewer');
+    await addAs(projectId, owner, newcomer, 'member');
 
     await heardNewcomer.next(topic('projects', projectId), 'newcomer projects');
     await heardNewcomer.next(topic('members', projectId), 'newcomer members');
@@ -355,24 +367,54 @@ describe('realtime event stream (ADR 038, FIX-07)', () => {
     const heardOwner = await listening(owner.token);
     const heardOutsider = await listening(outsider.token);
 
-    await addAs(projectId, owner, member, 'leader');
+    expect(
+      (
+        await request(
+          'PUT',
+          `${projectsPath}/${projectId}/members/${member.id}`,
+          owner.token,
+          { roleKey: 'co_leader' },
+        )
+      ).status,
+    ).toBe(200);
 
     await heardMember.next(topic('projects', projectId), 'own role');
     await heardMember.next(topic('members', projectId), 'own members');
     await heardPeer.next(topic('members', projectId), 'peer members');
     await heardOwner.next(topic('members', projectId), 'owner members');
+    expect(
+      (
+        await request(
+          'PUT',
+          `${projectsPath}/${projectId}/members/${member.id}`,
+          owner.token,
+          { roleKey: 'leader' },
+        )
+      ).status,
+    ).toBe(200);
+    await heardMember.next(topic('projects', projectId), 'new Leader');
+    await heardOwner.next(topic('projects', projectId), 'former Leader');
+    const roster = await request<{
+      items: { userId: string; roleKey: string }[];
+    }>('GET', `${projectsPath}/${projectId}/members`, member.token);
+    expect(roster.body.items).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ userId: owner.id, roleKey: 'member' }),
+        expect.objectContaining({ userId: member.id, roleKey: 'leader' }),
+      ]),
+    );
     expect(await quiet(heardOutsider)).toEqual([]);
   }, 30_000);
 
-  it('tells only owners and leaders about attendance', async () => {
+  it('tells only Leaders and Co-Leaders about attendance', async () => {
     await start();
     const owner = await account('owner');
     const leader = await account('leader');
     const reviewer = await account('reviewer');
     const member = await account('member');
     const projectId = await projectOf(owner);
-    await addAs(projectId, owner, leader, 'leader');
-    await addAs(projectId, owner, reviewer, 'reviewer');
+    await addAs(projectId, owner, leader, 'co_leader');
+    await addAs(projectId, owner, reviewer, 'member');
     await addAs(projectId, owner, member, 'member');
     const scheduled = await request<Meeting>(
       'POST',
@@ -425,7 +467,7 @@ describe('realtime event stream (ADR 038, FIX-07)', () => {
     const member = await account('member');
     const outsider = await account('outsider');
     const projectId = await projectOf(owner);
-    await addAs(projectId, owner, leader, 'leader');
+    await addAs(projectId, owner, leader, 'co_leader');
     await addAs(projectId, owner, member, 'member');
     const scheduled = await request<Meeting>(
       'POST',

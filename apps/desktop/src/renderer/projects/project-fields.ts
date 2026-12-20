@@ -1,10 +1,10 @@
-import type { AssignableProjectRole } from '../../bridge';
+import type { ProjectRoleKey } from '@tracemate/contracts';
 import { newRequestId } from '../services/request-id';
 
-export const assignableRoles: readonly AssignableProjectRole[] = [
+export const assignableRoles: readonly ProjectRoleKey[] = [
   'member',
+  'co_leader',
   'leader',
-  'reviewer',
 ];
 
 export function normalizeMemberEmail(value: string): string {

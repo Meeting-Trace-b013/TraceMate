@@ -1,7 +1,7 @@
 /** Proposed v1 wire shapes. See docs/api/openapi.yaml and CONTRACT_NOTES.md. */
 export type EntityId = string; // UUID
 export type UtcTimestamp = string; // RFC 3339 UTC
-export type ProjectRoleKey = 'owner' | 'leader' | 'reviewer' | 'member';
+export type ProjectRoleKey = 'leader' | 'co_leader' | 'member';
 export type ExtractionTypeKey =
   'task' | 'decision' | 'agreement' | 'problem' | 'question' | 'progress';
 export type JsonValue =
@@ -131,10 +131,10 @@ export interface ProjectCreate {
 
 export interface MemberAddByEmail {
   email: string;
-  roleKey: ProjectRoleKey;
+  roleKey?: 'member';
 }
 
-export interface MemberUpsert {
+export interface MemberRoleChange {
   roleKey: ProjectRoleKey;
 }
 
