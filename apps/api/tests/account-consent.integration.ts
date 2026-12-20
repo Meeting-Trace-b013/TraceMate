@@ -489,13 +489,27 @@ describe('account recording consent in Settings (ADR 037, FEAT-02 and FEAT-03)',
 
     // Decided offline, after the grant: that moment closes the window.
     const decidedAt = new Date(opened!.recorded_at.getTime() + 5);
-    const arrival = Date.now();
+    // Establish that the synthetic offline decision is in the past on the
+    // database clock, even if the fixture reaches this point in one tick.
+    await expect
+      .poll(async () => {
+        const { rows } = await db.query<{ after_decision: boolean }>(
+          'SELECT clock_timestamp() > $1::timestamptz AS after_decision',
+          [decidedAt.toISOString()],
+        );
+        return rows[0]?.after_decision;
+      })
+      .toBe(true);
+
     expect((await withdraw(member.token, decidedAt.toISOString())).status).toBe(
       201,
     );
-    const [, closed] = await meetingRecords(participantId);
-    expect(closed!.recorded_at.getTime()).toBe(decidedAt.getTime());
-    expect(closed!.recorded_at.getTime()).toBeLessThan(arrival);
+    const { rows: offline } = await db.query(
+      `SELECT recorded_at = $2::timestamptz AS at_decision
+       FROM consent_records WHERE participant_id = $1 AND event_number = 2`,
+      [participantId, decidedAt.toISOString()],
+    );
+    expect(offline).toEqual([{ at_decision: true }]);
 
     // A time before the grant is clamped to the grant, and one in the future
     // to the arrival.
@@ -508,13 +522,18 @@ describe('account recording consent in Settings (ADR 037, FEAT-02 and FEAT-03)',
       reopened.recorded_at,
     );
     expect((await grant(member.token)).status).toBe(201);
-    const before = Date.now();
+    const {
+      rows: [before],
+    } = await db.query<{ at: string }>('SELECT clock_timestamp()::text AS at');
     expect(
       (await withdraw(member.token, '2099-01-01T00:00:00.000Z')).status,
     ).toBe(201);
-    const future = (await meetingRecords(participantId))[5]!;
-    expect(future.recorded_at.getTime()).toBeLessThanOrEqual(Date.now() + 1);
-    expect(future.recorded_at.getTime()).toBeGreaterThanOrEqual(before - 1_000);
+    const { rows } = await db.query(
+      `SELECT recorded_at BETWEEN $2::timestamptz AND clock_timestamp() AS at_receipt
+       FROM consent_records WHERE participant_id = $1 AND event_number = 6`,
+      [participantId, before!.at],
+    );
+    expect(rows).toEqual([{ at_receipt: true }]);
 
     // The account history stays in order.
     const times = (

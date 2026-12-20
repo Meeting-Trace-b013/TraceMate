@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { compare } from 'bcrypt';
 import { eq, sql } from 'drizzle-orm';
+import { readMigrationFiles } from 'drizzle-orm/migrator';
 import { Client } from 'pg';
 import type {
   AccountUser,
@@ -117,6 +118,20 @@ describe('PostgreSQL persistence', () => {
   const knownMigrations = () =>
     database.execute(sql`select hash from drizzle.__drizzle_migrations`);
 
+  const checkedInMigrations = readMigrationFiles({ migrationsFolder }).map(
+    ({ hash, folderMillis }) => ({ hash, appliedAt: String(folderMillis) }),
+  );
+
+  async function expectAllMigrationsApplied() {
+    const applied = await database.execute(sql`
+      select hash, created_at::text as "appliedAt"
+      from drizzle.__drizzle_migrations
+      order by id
+    `);
+    expect(applied.rowCount).toBe(checkedInMigrations.length);
+    expect(applied.rows).toEqual(checkedInMigrations);
+  }
+
   it('connects through Fastify and closes the pool with the API', async () => {
     expect((await database.execute(sql`select 1 as ping`)).rows).toEqual([
       { ping: 1 },
@@ -145,7 +160,7 @@ describe('PostgreSQL persistence', () => {
       .values(accountRow)
       .returning();
     expect(accounts).toEqual([{ ...accountRow, id: expect.any(String) }]);
-    expect((await knownMigrations()).rowCount).toBe(16);
+    await expectAllMigrationsApplied();
 
     await expect(
       database.insert(users).values(accountRow),
@@ -167,7 +182,7 @@ describe('PostgreSQL persistence', () => {
       .returning();
     await applyMigrations(config);
     expect(await database.select().from(users)).toEqual([original]);
-    expect((await knownMigrations()).rowCount).toBe(16);
+    await expectAllMigrationsApplied();
   });
 
   it('upgrades the Task 2.1 schema without modifying existing accounts', async () => {
@@ -200,7 +215,7 @@ describe('PostgreSQL persistence', () => {
       await applyMigrations(config);
       expect(await database.select().from(users)).toEqual([original]);
       expect(await database.select().from(authSessions)).toEqual([]);
-      expect((await knownMigrations()).rowCount).toBe(16);
+      await expectAllMigrationsApplied();
     } finally {
       await rm(folder, { recursive: true, force: true });
     }
@@ -231,7 +246,7 @@ describe('PostgreSQL persistence', () => {
         .returning();
 
       await applyMigrations(config);
-      expect((await knownMigrations()).rowCount).toBe(16);
+      await expectAllMigrationsApplied();
       expect(await database.select().from(users)).toEqual([original]);
       const tables = await database.execute(
         sql`select table_name from information_schema.tables
@@ -286,7 +301,7 @@ describe('PostgreSQL persistence', () => {
       await client.query('RESET session_replication_role');
 
       await applyMigrations(config);
-      expect((await knownMigrations()).rowCount).toBe(16);
+      await expectAllMigrationsApplied();
       const { rows } = await client.query(
         `SELECT status, lease_epoch, previous_job_id, rerun_mode, superseded_at
          FROM processing_jobs WHERE id = $1`,
@@ -385,7 +400,7 @@ describe('PostgreSQL persistence', () => {
       await client.query('RESET session_replication_role');
 
       await applyMigrations(config);
-      expect((await knownMigrations()).rowCount).toBe(16);
+      await expectAllMigrationsApplied();
       const { rows } = await client.query(
         `SELECT job_id = $1 AS first, text, line_number, clock_uncertainty_ms, quality_flags,
                 published_epoch, source_segment_id, media_start_ms, duplicate_of_line
@@ -486,7 +501,7 @@ describe('PostgreSQL persistence', () => {
       await client.query('RESET session_replication_role');
 
       await applyMigrations(config);
-      expect((await knownMigrations()).rowCount).toBe(16);
+      await expectAllMigrationsApplied();
       const { rows } = await client.query(
         `SELECT id, line_number, duplicate_of_line FROM transcript_segments ORDER BY line_number`,
       );
@@ -555,7 +570,7 @@ describe('PostgreSQL persistence', () => {
       await client.query('RESET session_replication_role');
 
       await applyMigrations(config);
-      expect((await knownMigrations()).rowCount).toBe(16);
+      await expectAllMigrationsApplied();
       const sources = await client.query(
         `SELECT task_id, item_id FROM task_source_items`,
       );
@@ -619,7 +634,7 @@ describe('PostgreSQL persistence', () => {
       await client.query('RESET session_replication_role');
 
       await applyMigrations(config);
-      expect((await knownMigrations()).rowCount).toBe(16);
+      await expectAllMigrationsApplied();
       const job = await client.query(
         `SELECT input_coverage, partial_inputs FROM processing_jobs WHERE id = $1`,
         [jobId],
@@ -711,7 +726,7 @@ describe('PostgreSQL persistence', () => {
       expect(account).toBeDefined();
 
       await applyMigrations(config);
-      expect((await knownMigrations()).rowCount).toBe(16);
+      await expectAllMigrationsApplied();
       const users = await client.query('SELECT email FROM users');
       expect(users.rows).toEqual([{ email: 'earlier@example.test' }]);
       const documents = await client.query(
@@ -779,7 +794,7 @@ describe('PostgreSQL persistence', () => {
       await client.query('RESET session_replication_role');
 
       await applyMigrations(config);
-      expect((await knownMigrations()).rowCount).toBe(16);
+      await expectAllMigrationsApplied();
       // The new columns are filled for existing rows without rewriting them.
       const records = await client.query(
         'SELECT id, source FROM consent_records',
@@ -868,7 +883,7 @@ describe('PostgreSQL persistence', () => {
     }
 
     await applyMigrations(migrationConfig);
-    expect((await knownMigrations()).rowCount).toBe(16);
+    await expectAllMigrationsApplied();
   }, 15_000);
 
   it('rolls back a failed migration and allows the checked-in migration to run afterward', async () => {
@@ -906,7 +921,7 @@ describe('PostgreSQL persistence', () => {
       expect((await knownMigrations()).rowCount).toBe(0);
 
       await applyMigrations(config);
-      expect((await knownMigrations()).rowCount).toBe(16);
+      await expectAllMigrationsApplied();
     } finally {
       await rm(folder, { recursive: true, force: true });
     }
