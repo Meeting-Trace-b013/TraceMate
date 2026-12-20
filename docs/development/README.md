@@ -12,6 +12,8 @@ If the desktop still shows **Backend unavailable** after the API starts, open `h
 
 Use `npm ci` when reproducing CI with the checked-in npm lockfile.
 
+To try a meeting with several participants on one Mac, follow [Run TraceMate on one Mac](LOCAL_TESTING.md).
+
 ## PostgreSQL and migrations
 
 Copy `.env.example` to the root `.env` when setting up a local database for the first time. Keep `DATABASE_URL` aligned with the host port, role, password, and database in Compose. Percent-encode URL credentials as needed. Leave the URL unset for health-only development. Treat connection URLs as secrets outside the disposable local setup.

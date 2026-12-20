@@ -1,5 +1,9 @@
 # Documentation change history
 
+## 2026-12-20 · Local testing on one Mac (unassigned)
+
+Adds the [local testing guide](development/LOCAL_TESTING.md) for `scripts/dev/tm.sh`, which starts the disposable development stack and opens one desktop window per participant, each with its own profile. Linked it from the [development notes](development/README.md) and the [scripts README](../scripts/README.md). No product behavior, requirement or contract changes.
+
 ## 2026-12-17 · Summary publishing (unassigned)
 
 Delivers the summary half of [ADR 033](decisions/033-results-persistence.md#summary-publishing-unassigned): the worker route `PUT /jobs/{jobId}/stages/summarizing/summary` stores the summary, completing the summarizing stage seals it, `tm-extract summarize` writes and publishes it, and the speech worker runs that command for the stage. R13 withholds a summary offered after a withdrawal. Updated the [worker API](api/WORKER_API.md#publishing-the-summary), [ADR 036](decisions/036-worker-job-loop.md) (the stage table, the new `summary_failed` code, and its open item on the summarizing stage is closed), [traceability](requirements/TRACEABILITY.md#summary-publishing-unassigned) (FR-017 Partly implemented), the [test strategy](TEST_STRATEGY.md#summary-publishing-unassigned) and the worker READMEs. No requirement wording changes and no migration. Hosted CI is Deferred.
