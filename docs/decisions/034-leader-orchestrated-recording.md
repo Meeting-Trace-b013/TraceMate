@@ -1,5 +1,9 @@
 # ADR 034 · Leader-orchestrated distributed recording
 
+## Project leadership amendment
+
+[ADR 039](039-project-leadership.md) grants the future start and stop orchestration controls and the planned consent roster to Leaders and Co-Leaders. Either can act while the other is absent. Commands must serialize through a shared meeting state, and capture still requires the participant’s account consent and local privacy checks. The rules below record the original decision and its account-consent amendment.
+
 **Status** Accepted on 2026-12-15. The maintainer approved decisions D1 to D9 in the planning review for this redesign and settled three follow-up questions the same day ([below](#decisions)). The decisions are recorded in [PR #80](https://github.com/Meeting-Trace-b013/TraceMate/pull/80). This ADR is a requirements and design record only: **nothing in it is implemented yet**. Each [delivery step](#delivery-plan) is a separate PR. The rules under [Proposed details](#proposed-details-confirm-in-the-implementing-pr) are design choices within the approved decisions and are confirmed in the PR that implements them.
 
 [FR-003](../requirements/SRS.md#fr-003), [FR-005](../requirements/SRS.md#fr-005) to [FR-009](../requirements/SRS.md#fr-009), [FR-019](../requirements/SRS.md#fr-019), [FR-023](../requirements/SRS.md#fr-023), [FR-024](../requirements/SRS.md#fr-024), [FR-039](../requirements/SRS.md#fr-039), [FR-040](../requirements/SRS.md#fr-040) and [NFR-004](../requirements/SRS.md#nfr-004) apply. The design keeps [ADR 001](001-participant-recording.md): each consenting desktop records only its own participant's microphone as a separate track, with no meeting bot.

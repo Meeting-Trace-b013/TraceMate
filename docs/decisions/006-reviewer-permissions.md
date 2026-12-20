@@ -1,5 +1,9 @@
 # Reviewer permissions and publication
 
+## Project leadership amendment
+
+[ADR 039](039-project-leadership.md) defines the current roles. Leaders and Co-Leaders retain review authority. Migrated Owners and Reviewers retain a project-specific review grant, and the original decisions and audit history below describe the previous model.
+
 **Status** Accepted for the functional baseline. Implementation details and results are tracked separately.
 
 [Features, pp. 2–3 and 7](../requirements/TraceMate-Features-2026-11-30.pdf#page=2) names the four roles and allows an owner, leader or reviewer to make AI items official.

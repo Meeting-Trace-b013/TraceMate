@@ -1,5 +1,9 @@
 # ADR 029 · Leader live status panel and participant display names
 
+## Project leadership amendment
+
+[ADR 039](039-project-leadership.md) grants this view to Leaders and Co-Leaders. Each participant retains their own status and local controls.
+
 **Status** Implemented for Task 3.8 on 2026-12-11. Task 3.9 added the pause reason on 2026-12-11 ([below](#pause-reason-task-39)). FE-07 redesigned the presentation on 2026-12-13 with the same data ([below](#fe-07-presentation)). FIX-06 made the desktop read the caller's role again on 2026-12-16 ([below](#role-changes-fix-06)), and FIX-07 made the panel read at once when a signal says something changed ([below](#realtime-signals-fix-07)). Automated checks pass and the panel ran in the built Electron app on one Windows laptop against synthetic heartbeats ([evidence](../TEST_STRATEGY.md#leader-live-status-panel-task-38)). Nothing here is marked Verified: the two-laptop run, a screen reader and hosted CI have not run, and macOS ran only in the FE-07 pass. The `displayName` field below is a **contract change that needs team approval**. The rules in [Implemented choices](#implemented-choices) are choices within [ADR 028](028-recorder-presence.md), [ADR 027](027-upload-queue.md), [ADR 014](014-project-authorization.md) and [ADR 015](015-meetings-and-consent.md). [FR-019](../requirements/SRS.md#fr-019), [FR-010](../requirements/SRS.md#fr-010), [NFR-001](../requirements/SRS.md#nfr-001) and [NFR-003](../requirements/SRS.md#nfr-003) apply. The functional source is Features page 3 ("Live recording status") and page 5 ("Upload status"). [ADR 034](034-leader-orchestrated-recording.md) amends it on 2026-12-15 ([below](#amended-by-adr-034)).
 
 ## Behavior

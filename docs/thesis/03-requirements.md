@@ -7,3 +7,7 @@ The November 30 Features specification defines the product behavior. Independent
 Human review establishes a second boundary. A correct transcript can still lead to an unsupported assignment. The planned workflow preserves the AI suggestion, its evidence and the human decision. The four project roles distinguish membership management, meeting and task operation, review, and ordinary participation. The six extraction types feed review, and only a qualifying approval publishes an AI task. The project chatbot provides scoped access to evidence or abstains. [Features pp. 6–8](../requirements/TraceMate-Features-2026-11-30.pdf#page=6) and [traceability matrix](../requirements/TRACEABILITY.md)
 
 The SRS keeps requirement IDs stable and attaches acceptance criteria. The traceability matrix records implementation and verification separately. Exceptional withdrawal, reviewer edge cases and measurable release tolerances remain open in the [decision register](../decisions/README.md#open-decisions-and-implementation-follow-up).
+
+## Project leadership
+
+The approved role redesign assigns the project creator as Leader and invited accounts as Members. A Leader can appoint one Co-Leader to share meeting authority, including when the Leader is absent. Consent and recording controls are personal and follow the account and device, independent of the project role. [ADR 039](../decisions/039-project-leadership.md)

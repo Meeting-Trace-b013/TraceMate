@@ -4206,3 +4206,16 @@ The Docker job also runs [the backup smoke check](../scripts/deploy/backup-smoke
 The [local acceptance runner](development/TWO_LAPTOP_ACCEPTANCE.md#local-automated-runs) runs the same backup smoke in a separate disposable Compose project with fresh PostgreSQL and audio volumes. The smoke still requires exactly one restored audio receipt with a matching file. Electron's synthetic uploads stay in the deployment project, which avoids the failures recorded in [PR #78](https://github.com/Meeting-Trace-b013/TraceMate/pull/78) and [PR #81](https://github.com/Meeting-Trace-b013/TraceMate/pull/81). The runner records the smoke result separately from backup stack setup and cleanup.
 
 [Stack regression tests](../scripts/acceptance/stack.test.mjs) cover separate project identity, loopback binding and volume cleanup after success, partial startup failure and smoke failure. [PR #82](https://github.com/Meeting-Trace-b013/TraceMate/pull/82) records the full acceptance verification. Hosted TraceMate CI is **Deferred** until Actions quota returns. The Windows runner skips the POSIX backup smoke and still requires a Windows host for the full runner matrix.
+
+## Project leadership (ADR 039)
+
+- `projects.integration.ts` checks creator assignment, Member-only invitations, project-specific permissions, appointment and demotion, concurrent transfers, database uniqueness and mandatory leadership, legacy conversion and rollback on ambiguous data.
+- `meetings.integration.ts` checks independent leadership permissions, concurrent scheduling and transitions, attendance visibility and continued operation after the Leader signs out.
+- `events.integration.ts` and `realtime-views.test.tsx` check scoped signals, current-role reads, and immediate changes to role labels and controls. Existing account-consent, recording and processing suites continue to exercise participant ownership, consent gating and single accepted recording or job operations.
+- Compare the project list, role labels, Members roster and dialogs, project settings and meeting controls in Electron at default and compact sizes. Exercise invite, appointment, demotion, transfer and the deletion confirmation with keyboard navigation.
+
+The desktop change touches main-process validation and IPC and uses the platform-sensitive verification tier. [PR #104](https://github.com/Meeting-Trace-b013/TraceMate/pull/104) records candidate evidence and any required platform blockers.
+
+### Deferred verification
+
+- Hosted TraceMate CI runs when GitHub Actions capacity returns.
