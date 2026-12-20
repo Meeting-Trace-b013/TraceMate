@@ -88,7 +88,7 @@ case "${1:-help}" in
     ;;
   logs)
     need_docker
-    trap 'kill 0' EXIT
+    trap 'kill $(jobs -p) 2>/dev/null || true' EXIT
     docker logs -f --tail 30 tracemate-quick-dev-api-1 2>&1 | sed 's/^/[api] /' &
     docker logs -f --tail 30 tracemate-quick-dev-worker-1 2>&1 | sed 's/^/[worker] /' &
     wait
