@@ -16,11 +16,11 @@ Combine local OS input checks, hardware silence, desktop-app controls and a Chro
 
 Each cell tracks one required combination for FR-023. **Planned** means the adapter is still to be implemented. **Implemented** means the adapter exists and platform acceptance is pending. **Verified** requires a linked run with the relevant OS and app or browser versions, TraceMate revision and results in both modes. **Unsupported** records an evidenced compatibility limitation and requires a team decision on the affected requirement. It does not remove the combination from scope.
 
-| Desktop client          | Windows | macOS   |
-| ----------------------- | ------- | ------- |
-| Zoom Desktop            | Planned | Planned |
-| Microsoft Teams Desktop | Planned | Planned |
-| Discord Desktop         | Planned | Planned |
+| Desktop client          | Windows | macOS                          |
+| ----------------------- | ------- | ------------------------------ |
+| Zoom Desktop            | Planned | Implemented (development only) |
+| Microsoft Teams Desktop | Planned | Planned                        |
+| Discord Desktop         | Planned | Planned                        |
 
 | Web client          | Windows Chrome | Windows Edge | macOS Chrome | macOS Edge  |
 | ------------------- | -------------- | ------------ | ------------ | ----------- |
@@ -82,6 +82,16 @@ The program runs on the in-box .NET Framework. Warm starts took about 90 ms on t
 Some macOS devices expose only per-channel controls or no main gain or mute control. Use the physical main scalar and mute properties at the input scope. Apple's [virtual main volume](https://developer.apple.com/documentation/audiotoolbox/kaudiohardwareservicedeviceproperty_virtualmainvolume) can represent a preferred channel layout when a device has no main control. We have no verified mapping from that layout or a channel control to all channels Chromium captures. A missing or unreadable property produces unknown unless the other property confirms a mute. A hardware switch that only cuts the signal remains outside these OS property checks. A named selection stays unknown when its origin-scoped ID cannot be mapped safely. A default route change or helper failure ends the binding for the current session. The next explicit Start creates a new binding.
 
 The Task 2.13.3 checklist remains open until physical recording acceptance on macOS and Windows. The linked property probes, simulated recorder tests and ASAR smoke each cover a narrower verification scope.
+
+## Zoom Desktop Accessibility prototype (macOS)
+
+The [native helper](../../apps/desktop/native/macos-zoom-mute.m) verifies the signed `us.zoom.xos` process and binds its PID and kernel start time and the first uniquely identified `AXWindow` with `AXIdentifier=zm.meeting.window.main`. Within that window it reads the unique enabled direct child `AXButton` with `AXIdentifier=audio`. On Zoom Workplace 7.2.5 (90525) with macOS 26.7.3 on arm64, the English `AXDescription` was `Unmute my audio` when muted, `Mute my audio` when unmuted and `Join audio` when disconnected. The title and value were absent. The helper reads attributes and never performs an AX action. It returns fixed codes over the private pipe. Main maps the verified labels to local UI text without carrying a raw AX tree, meeting title, process identity or audio over the pipe.
+
+Main waits 150 ms after each reply before polling again. Each request has a 300 ms deadline, and a known observation expires 300 ms after the request that produced it began. Timeout, expiration, malformed output, a changed binding and helper exit invalidate the last observation. Missing or ambiguous controls, a hidden toolbar, minimizing, unavailable Accessibility permission and disconnected audio also yield unknown. After binding, only the kernel ends the binding. A missing PID, a zombie or a different start time means the process ended, and the check stays unknown for the rest of the run. The helper has no run loop, so `NSRunningApplication.terminated` never changes, and the scoped live trial showed LaunchServices briefly listing no Zoom app while the same process kept answering. A Zoom lookup with no entries therefore no longer reads as a closed app while the kernel confirms the bound, signature-verified process. A second listed Zoom process is still ambiguous, and a kernel read failure yields unknown. Phase 1 observed four clean transitions with AX sample windows of 154–159 ms. Click-to-AX delay and the missed-transition rate were not measured.
+
+The Phase 2 read-only search of the closed Zoom **Meeting** menu found no self-mic state item with the toolbar hidden, either with Zoom active or in the background. The prototype uses the meeting toolbar only. On the tested version, enabling **Keep meeting controls visible** restored the `audio` button and kept it exposed in the background. In Zoom Workplace, open **Settings → Meetings & webinars → In-meeting and in-webinar experience → Controls**. [Zoom settings reference](https://support.zoom.com/hc/en/article?id=zm_kb&sysparm_article=KB0060612)
+
+To opt in on macOS, launch the desktop dev server with `TRACEMATE_DEV_ZOOM_AX=1 TRACEMATE_RECORDER_MUTE_MODE=strict npm run dev -w @tracemate/desktop` and select Zoom for the test participant. The AX caller needs macOS Accessibility approval. The helper does not request that approval in the background. Development signing or rebuilding can change the attributed identity and require a fresh grant. The helper is excluded from production builds and the detector also checks that the renderer is a development renderer. The current Strict mode still has the legacy override. Production acceptance requires [ADR 034](034-leader-orchestrated-recording.md#recording-modes), recording privacy and consent evidence, a way to distinguish the intended desktop call from another Zoom call or Zoom Web, and per-version platform coverage. Arabic and menu-based detection have no verified mapping. [Scoped tests](../../apps/desktop/tests/macos-zoom-mute.test.ts)
 
 ## Risks and open details
 

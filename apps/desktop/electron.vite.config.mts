@@ -9,7 +9,7 @@ delete process.env.ELECTRON_RUN_AS_NODE;
 const rendererHost = '127.0.0.1';
 const rendererPort = 5173;
 
-export default defineConfig({
+export default defineConfig(({ command }) => ({
   main: {
     plugins:
       process.platform === 'darwin'
@@ -44,6 +44,37 @@ export default defineConfig({
                   ],
                   { stdio: 'inherit' },
                 );
+                if (
+                  command === 'serve' &&
+                  process.env.TRACEMATE_DEV_ZOOM_AX === '1'
+                ) {
+                  execFileSync(
+                    'xcrun',
+                    [
+                      'clang',
+                      '-fobjc-arc',
+                      '-O2',
+                      '-Wall',
+                      '-Wextra',
+                      '-Werror',
+                      '-mmacosx-version-min=12.0',
+                      '-arch',
+                      process.arch === 'x64' ? 'x86_64' : process.arch,
+                      fileURLToPath(
+                        new URL('./native/macos-zoom-mute.m', import.meta.url),
+                      ),
+                      '-framework',
+                      'AppKit',
+                      '-framework',
+                      'ApplicationServices',
+                      '-framework',
+                      'Security',
+                      '-o',
+                      join(dir, 'tracemate-macos-zoom-mute'),
+                    ],
+                    { stdio: 'inherit' },
+                  );
+                }
               },
             },
           ]
@@ -113,4 +144,4 @@ export default defineConfig({
       },
     ],
   },
-});
+}));

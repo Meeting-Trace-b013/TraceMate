@@ -14,7 +14,11 @@ export interface Helper {
 }
 
 export type HelperReply =
-  | { state: 'muted' | 'unmuted' | 'unknown'; reason: string }
+  | {
+      state: 'muted' | 'unmuted' | 'unknown';
+      reason: string;
+      controlText?: string;
+    }
   /** The binding is no longer valid. The check stays unknown for the run. */
   | { invalidate: string };
 
@@ -22,6 +26,7 @@ export type HelperReply =
 export interface HelperProtocol {
   id: string;
   label: string;
+  kind?: MuteDetector['kind'];
   /** Every allowed reply line, without its newline. */
   replies: Readonly<Record<string, HelperReply>>;
   reasons: {
@@ -33,6 +38,8 @@ export interface HelperProtocol {
   };
   /** Deadline for the first reply, which includes process start. */
   startupTimeoutMs?: number;
+  /** A known observation expires this long after its request began. */
+  freshness?: { maxAgeMs: number; reason: string };
 }
 
 export interface HelperDetectorOptions {
@@ -61,6 +68,7 @@ interface Run {
   ready(): void;
   closed?: Promise<void>;
   timer?: ReturnType<typeof setTimeout>;
+  expiryTimer?: ReturnType<typeof setTimeout>;
 }
 
 /**
@@ -90,6 +98,7 @@ export function createHelperMuteDetector(
     run: Run,
     state: 'muted' | 'unmuted' | 'unknown',
     reason: string,
+    controlText?: string,
   ) {
     if (active !== run) return;
     lastObservedAt = Math.max(lastObservedAt, now());
@@ -99,6 +108,7 @@ export function createHelperMuteDetector(
         state,
         reason,
         observedAt: lastObservedAt,
+        ...(controlText === undefined ? {} : { controlText }),
       });
     }
     run.ready();
@@ -106,6 +116,7 @@ export function createHelperMuteDetector(
 
   function closeHelper(run: Run): void {
     clearTimeout(run.timer);
+    clearTimeout(run.expiryTimer);
     const child = run.child;
     run.child = null;
     child?.kill('SIGKILL');
@@ -118,22 +129,33 @@ export function createHelperMuteDetector(
 
   function watch(run: Run, child: Helper): void {
     let deadline: number | null = null;
+    let requestStartedAt = 0;
+    let validUntil: number | null = null;
     let reply = '';
     let first = true;
+    const freshness = protocol.freshness;
     const helperFailed = () => {
       if (run.child === child) stopObserving(run, reasons.stopped);
     };
     const permissionLost = () => stopObserving(run, reasons.permission);
     const expired = () => stopObserving(run, reasons.timeout);
+    const stale = () => {
+      if (freshness) stopObserving(run, freshness.reason);
+    };
 
     function poll(): void {
+      if (validUntil !== null && monotonicNow() >= validUntil) {
+        stale();
+        return;
+      }
       if (!microphoneAllowed()) {
         permissionLost();
         return;
       }
       const timeout = first ? startupTimeoutMs : responseTimeoutMs;
       first = false;
-      deadline = monotonicNow() + timeout;
+      requestStartedAt = monotonicNow();
+      deadline = requestStartedAt + timeout;
       run.timer = setTimeout(expired, timeout);
       child.stdin.write('r');
     }
@@ -153,7 +175,12 @@ export function createHelperMuteDetector(
         stopObserving(run, reasons.invalid);
         return;
       }
-      if (monotonicNow() >= deadline) {
+      const receivedAt = monotonicNow();
+      if (validUntil !== null && receivedAt >= validUntil) {
+        stale();
+        return;
+      }
+      if (receivedAt >= deadline) {
         expired();
         return;
       }
@@ -179,7 +206,17 @@ export function createHelperMuteDetector(
         stopObserving(run, outcome.invalidate);
         return;
       }
-      report(run, outcome.state, outcome.reason);
+      clearTimeout(run.expiryTimer);
+      validUntil = null;
+      if (freshness && outcome.state !== 'unknown') {
+        validUntil = requestStartedAt + freshness.maxAgeMs;
+        if (receivedAt >= validUntil) {
+          stale();
+          return;
+        }
+        run.expiryTimer = setTimeout(stale, validUntil - receivedAt);
+      }
+      report(run, outcome.state, outcome.reason, outcome.controlText);
       if (run.child === child) run.timer = setTimeout(poll, pollMs);
     });
     poll();
@@ -187,7 +224,7 @@ export function createHelperMuteDetector(
 
   return {
     id: protocol.id,
-    kind: 'system-microphone',
+    kind: protocol.kind ?? 'system-microphone',
     label: protocol.label,
     start() {
       if (active) return active.firstReading;
