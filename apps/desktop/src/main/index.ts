@@ -54,6 +54,7 @@ import {
 } from './mute/extension-link';
 import { defaultExtensionLinkPort } from './mute/extension-protocol';
 import { loadOrCreateExtensionToken } from './mute/extension-token';
+import { developmentZoomDetectors } from './mute/macos-zoom-mute';
 import { createSystemMuteDetectors } from './mute/system-mute';
 import {
   createPolicyBroadcaster,
@@ -483,6 +484,17 @@ async function launch(): Promise<void> {
                 () =>
                   createBrowserExtensionDetector({ tracker: browserMeeting }),
               ),
+              ...developmentZoomDetectors({
+                platform: process.platform,
+                developmentRenderer:
+                  import.meta.env.DEV && rendererDevUrl !== undefined,
+                optIn: process.env.TRACEMATE_DEV_ZOOM_AX,
+                muteMode,
+                conferenceApp: authorization.conferenceApp(input.participantId),
+                mainDirectory: __dirname,
+                microphoneAllowed: () =>
+                  microphoneAccess.read().status === 'granted',
+              }),
             ]
           : [],
         mode: muteMode === 'strict' ? 'strict' : 'default',
