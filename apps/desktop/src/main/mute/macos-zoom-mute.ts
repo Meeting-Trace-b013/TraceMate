@@ -54,6 +54,9 @@ const zoomProtocol: HelperProtocol = {
       state: 'unknown',
       reason: 'Zoom Desktop is unavailable.',
     },
+    'app-terminated': {
+      invalidate: 'The observed Zoom Desktop process ended.',
+    },
     'binding-changed': {
       invalidate: 'The observed Zoom process or meeting window changed.',
     },

@@ -216,6 +216,35 @@ describe('macOS Zoom helper', () => {
     await detector.stop();
   });
 
+  it('invalidates the check when the kernel confirms the bound Zoom process ended', async () => {
+    const { detector, helper, events } = setup();
+    await detector.start();
+    helper.reply = 'app-terminated\n';
+    vi.advanceTimersByTime(150);
+    expect(events.at(-1)).toMatchObject({
+      state: 'unknown',
+      reason: expect.stringContaining('ended'),
+    });
+    expect(events.at(-1)).not.toHaveProperty('controlText');
+    helper.reply = 'unmuted\n';
+    vi.advanceTimersByTime(600);
+    expect(helper.requests).toEqual(['r', 'r']);
+    expect(helper.killed).toBe(true);
+    await detector.stop();
+  });
+
+  it('keeps polling after an unbound app-closed reading without trusting a stale state', async () => {
+    const { detector, helper, events } = setup();
+    helper.reply = 'app-closed\n';
+    await detector.start();
+    expect(events.at(-1)).toMatchObject({ state: 'unknown' });
+    helper.reply = 'muted\n';
+    vi.advanceTimersByTime(150);
+    expect(events.at(-1)).toMatchObject({ state: 'muted' });
+    expect(helper.killed).toBe(false);
+    await detector.stop();
+  });
+
   it('clears a known observation when the helper exits unexpectedly', async () => {
     const { detector, helper, events } = setup();
     await detector.start();

@@ -1,16 +1,30 @@
 #import <AppKit/AppKit.h>
 #import <ApplicationServices/ApplicationServices.h>
 #import <Security/Security.h>
+#include <errno.h>
+#include <libproc.h>
 #include <stdio.h>
+#include <sys/proc.h>
+#include <sys/proc_info.h>
 #include <time.h>
 
 static NSString *const zoomBundleID = @"us.zoom.xos";
 static const uint64_t scanBudgetNs = 120 * NSEC_PER_MSEC;
 
+// The kernel identity of the bound Zoom process: PID plus start time, so a
+// reused PID never inherits the binding.
 typedef struct {
-    NSRunningApplication *__strong process;
+    pid_t pid;
+    uint64_t startSec;
+    uint64_t startUsec;
+} ProcessIdentity;
+
+typedef struct {
+    ProcessIdentity process;
     AXUIElementRef window;
 } ZoomBinding;
+
+typedef enum { ProcessAlive, ProcessExited, ProcessUnreadable } ProcessStatus;
 
 static uint64_t monotonicTime(void) {
     return clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
@@ -30,6 +44,37 @@ static BOOL isSignedZoom(NSRunningApplication *process) {
     if (requirement) CFRelease(requirement);
     CFRelease(code);
     return verified;
+}
+
+// Without a run loop, NSRunningApplication.terminated never changes and
+// LaunchServices can briefly omit a live app. Only the kernel confirms an exit.
+static ProcessStatus classifyProcess(int bytes, int error, const struct proc_bsdinfo *info,
+                                     const ProcessIdentity *bound) {
+    if (bytes != (int)sizeof *info) return error == ESRCH ? ProcessExited : ProcessUnreadable;
+    if (info->pbi_status == SZOMB) return ProcessExited;
+    if (bound && (info->pbi_start_tvsec != bound->startSec ||
+                  info->pbi_start_tvusec != bound->startUsec)) return ProcessExited;
+    return ProcessAlive;
+}
+
+static ProcessStatus readProcess(pid_t pid, const ProcessIdentity *bound, ProcessIdentity *current) {
+    struct proc_bsdinfo info = {0};
+    errno = 0;
+    int bytes = proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, sizeof info);
+    ProcessStatus status = classifyProcess(bytes, errno, &info, bound);
+    if (current && status == ProcessAlive)
+        *current = (ProcessIdentity){pid, info.pbi_start_tvsec, info.pbi_start_tvusec};
+    return status;
+}
+
+// Decides a poll for a bound process from the kernel status and the PIDs that
+// LaunchServices currently lists for the Zoom bundle. NULL means read the AX tree.
+static const char *boundProcessCheck(ProcessStatus status, NSArray<NSNumber *> *listed, pid_t bound) {
+    if (status == ProcessExited) return "app-terminated";
+    if (status != ProcessAlive) return "read-failed";
+    if (listed.count > 1) return "ambiguous";
+    if (listed.count == 1 && listed.firstObject.intValue != bound) return "binding-changed";
+    return NULL;
 }
 
 static id readAttribute(AXUIElementRef element, CFStringRef attribute) {
@@ -143,25 +188,34 @@ static const char *observe(ZoomBinding *binding) {
     if (!AXIsProcessTrusted()) return "permission-denied";
     uint64_t deadline = monotonicTime() + scanBudgetNs;
     NSArray<NSRunningApplication *> *running = [NSRunningApplication runningApplicationsWithBundleIdentifier:zoomBundleID];
-    if (running.count > 1) return "ambiguous";
-    NSRunningApplication *process = running.firstObject;
-    if (binding->process) {
-        if (binding->process.terminated) return "binding-changed";
-        if (!process) return "app-closed";
-        if (process.processIdentifier != binding->process.processIdentifier ||
-            ![process.launchDate isEqualToDate:binding->process.launchDate]) return "binding-changed";
+    pid_t pid = binding->process.pid;
+    if (pid) {
+        NSMutableArray<NSNumber *> *listed = [NSMutableArray arrayWithCapacity:running.count];
+        for (NSRunningApplication *app in running) [listed addObject:@(app.processIdentifier)];
+        const char *failure = boundProcessCheck(readProcess(pid, &binding->process, NULL), listed, pid);
+        if (failure) return failure;
     } else {
-        if (!process || process.terminated) return "app-closed";
-        if (!process.launchDate || !isSignedZoom(process) || process.terminated) return "untrusted-app";
-        binding->process = process;
+        if (running.count > 1) return "ambiguous";
+        NSRunningApplication *process = running.firstObject;
+        if (!process) return "app-closed";
+        ProcessIdentity identity = {0};
+        ProcessStatus status = readProcess(process.processIdentifier, NULL, &identity);
+        if (status != ProcessAlive) return status == ProcessExited ? "app-closed" : "read-failed";
+        if (!isSignedZoom(process)) return "untrusted-app";
+        // The signature check must apply to the same process that gets bound.
+        status = readProcess(identity.pid, &identity, NULL);
+        if (status != ProcessAlive) return status == ProcessExited ? "app-closed" : "read-failed";
+        binding->process = identity;
+        pid = identity.pid;
     }
 
-    AXUIElementRef app = AXUIElementCreateApplication(process.processIdentifier);
+    AXUIElementRef app = AXUIElementCreateApplication(pid);
     const char *state = readMeeting(app, binding, deadline);
     CFRelease(app);
     if (!AXIsProcessTrusted()) return "permission-denied";
-    if (process.terminated) return "binding-changed";
-    return state;
+    // Discard a reading taken while the bound process was exiting.
+    const char *ended = boundProcessCheck(readProcess(pid, &binding->process, NULL), @[], pid);
+    return ended ? ended : state;
 }
 
 int main(void) {
