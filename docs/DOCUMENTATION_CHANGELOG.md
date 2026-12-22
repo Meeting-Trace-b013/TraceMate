@@ -1,5 +1,15 @@
 # Documentation change history
 
+## 2026-12-22 · Zoom Desktop Smart Mute on Windows (FR-023)
+
+This entry records a development-only Windows Zoom Desktop check. It reads the MSAA name of Zoom's own toolbar mic button, because UI Automation exposed no names on the tested version. The changes are:
+
+- [ADR 002](decisions/002-mute-observations.md#zoom-desktop-accessibility-prototype-windows) marks the Windows Zoom Desktop cell **Implemented (development only)**. It adds the selectors, the binding, the timing and the live evidence from Zoom Workplace 7.2.5 on Windows 10, and updates its risks.
+- [Traceability](requirements/TRACEABILITY.md#zoom-desktop-smart-mute--macos-and-windows-development-prototypes) covers both prototypes.
+- The [test strategy](TEST_STRATEGY.md#zoom-desktop-on-windows-development-prototype) records the procedure and results, and its platform count now includes both Zoom Desktop cells.
+
+No requirement wording changes, so the baseline stays 0.21.0. The macOS checks for this change are Blocked because no Mac is available. Hosted CI is Deferred.
+
 ## 0.21.0 · 2026-12-22 · Meeting panel (FEAT-07)
 
 [FR-039](requirements/SRS.md#fr-039) is **Implemented**: the meeting Host and the project Leader see every project member in a panel beside the live meeting room, with attendance, account consent, microphone readiness and recorder state, and the separate Live status page is retired. FR-039's acceptance text no longer says a Leader who joins can read only their own state, which contradicted the Leader's panel, and says that a member who has not joined shows attendance and consent only. [ADR 040](decisions/040-meeting-host-authorization.md#meeting-panel-as-delivered-feat-07-2026-12-22) records the roster and microphone routes, migration 0018 and the wider realtime audience, amending [ADR 038](decisions/038-realtime-events.md) and noting the retired page in [ADR 029](decisions/029-leader-live-status.md); [ADR 037](decisions/037-account-recording-consent.md#delivery-plan) marks the side panel step delivered. Updated: [contract notes](api/CONTRACT_NOTES.md#meeting-panel-feat-07), [database design](architecture/DATABASE_DESIGN.md), [system architecture](architecture/SYSTEM_ARCHITECTURE.md), [test strategy](TEST_STRATEGY.md#meeting-panel-feat-07), [design system](design/DESIGN_SYSTEM.md), [demo story](DEMO_STORY.md) and the thesis ([chapter 5](thesis/05-implementation.md), [chapter 6](thesis/06-evaluation.md)). Links to the deleted page and its tests now point to their last version on `dev`. Evidence: automated API and desktop suites and one Electron run on Windows; not verified on two laptops. Migration 0018 awaits the maintainer's approval in the PR.

@@ -4177,9 +4177,59 @@ The Electron UI smoke in the acceptance runner now joins with account consent, r
 
 ## Smart Mute platform verification
 
-Use the [ADR 002 coverage matrix](decisions/002-mute-observations.md#required-platform-coverage) as the per-combination tracker. Run Zoom Desktop, Microsoft Teams Desktop and Discord Desktop on Windows and macOS. Run Google Meet, Microsoft Teams Web, Zoom Web and Discord Web on Chrome and Edge on each OS. The four Google Meet cells are **Implemented** since [Task 2.15](#browser-extension-task-215). The other 18 combinations are **Planned**.
+Use the [ADR 002 coverage matrix](decisions/002-mute-observations.md#required-platform-coverage) as the per-combination tracker. Run Zoom Desktop, Microsoft Teams Desktop and Discord Desktop on Windows and macOS. Run Google Meet, Microsoft Teams Web, Zoom Web and Discord Web on Chrome and Edge on each OS. The four Google Meet cells are **Implemented** since [Task 2.15](#browser-extension-task-215). Zoom Desktop on macOS and Windows is **Implemented (development only)**. The other 16 combinations are **Planned**.
 
 For every cell, capture the OS and app or browser versions, extension version where applicable, TraceMate revision, recording mode, input device and dated run evidence. Exercise known mute, automatic resume, unavailable detection, both interface languages, ignored host controls and manual Pause and Stop. Verify the pause reason and compare recorded markers to the expected privacy boundary. With other checks passing, Default can capture while conferencing detection is unavailable. Strict pauses. Check OS permission loss and digital hardware silence separately. Update that cell to **Implemented**, **Verified** or **Unsupported** only with the evidence required by the ADR. Mock tests and CI builds cover code paths and build compatibility.
+
+### Zoom Desktop on Windows (development prototype)
+
+[ADR 002](decisions/002-mute-observations.md#zoom-desktop-accessibility-prototype-windows) describes the helper, its selectors and its limits.
+
+**Automated checks.** [`windows-zoom-mute.test.ts`](../apps/desktop/tests/windows-zoom-mute.test.ts) drives the detector with the fake helper and covers the following:
+
+- the shared conformance suite, the verified labels and polling 150 ms after each reply
+- each unknown code, and `disconnected` showing **Join audio**
+- the 5-second first deadline, with `starting` accepted at 4,999 ms, and the 300 ms deadline after it
+- expired and late readings, and a known first reading older than 300 ms being discarded
+- `binding-changed` and `app-terminated` ending the check, and `app-closed` polling on
+- lost microphone permission, helper exit, stop cleanup and malformed replies
+- the gate table: only `win32`, a development renderer, `TRACEMATE_DEV_ZOOM_MSAA=1`, Strict and Zoom register the check
+
+On Windows it also compiles [the C# selector test](../apps/desktop/tests/native/windows-zoom-mute.test.cs) with the helper. That test checks the exact labels, near-misses such as **Mute All**, **Ask All to Unmute**, case changes, Arabic and empty names, and every binding decision. [`windows-zoom-mute-helper.test.ts`](../apps/desktop/tests/windows-zoom-mute-helper.test.ts) builds the real helper into a folder whose path holds a space and an `&`. It checks that the first reply is `starting`, that every reply is allowlisted, that EOF exits with 0, an argument with 2 and a byte other than `r` with 1, and that a missing executable reports the stopped reason.
+
+**Live helper trial.** Requires Windows 10 or 11 and Zoom Workplace signed in, in English, with a meeting the tester hosts alone.
+
+1. Turn on Zoom's setting that keeps meeting controls visible.
+2. Compile the helper with the command in `electron.vite.config.mts`.
+3. Send `r` about every 150 ms from a small driver and log each reply with its time.
+4. Mute and unmute by click and by Alt+A. Leave computer audio, then join it again. Minimize the meeting and restore it. Turn the controls setting off and let the toolbar hide. Open the participants panel. End the meeting.
+
+**Expected.** Each step gives `muted`, `unmuted`, `disconnected`, `minimized`, `missing-control` and finally `missing-window` and then `app-terminated`. **Mute All** never matches.
+
+**Observed, 2026-12-22.** Windows 10 19045 en-US and Zoom Workplace 7.2.5 (51704), run with a helper build before the `starting` reply. Every expected reply appeared. Over 1,451 reads, the median was 9.5 ms, the p95 20.5 ms, the p99 26.5 ms and the maximum 127.2 ms. A few transient `read-failed` replies came at the 120 ms budget while Zoom rebuilt its toolbar.
+
+**Dev app run.**
+
+1. Run `npm run infra:up` and `npm run db:migrate`.
+2. In PowerShell, set `$env:TRACEMATE_DEV_ZOOM_MSAA='1'` and `$env:TRACEMATE_RECORDER_MUTE_MODE='strict'`, then run `npm run dev`.
+3. Confirm that `apps/desktop/out/main/tracemate-windows-zoom-mute.exe` was built.
+4. With a Zoom meeting running, join a TraceMate meeting with Zoom selected, start group recording as Host and enable the microphone.
+
+**Expected.** The mute checks list shows **Zoom Desktop** with **Mute my audio**. A mute in Zoom pauses the recording with **Unmute my audio**, an unmute resumes it, and ending the Zoom meeting turns the check unknown and pauses the recording.
+
+**Observed, 2026-12-22.** Same machine, with the final helper and a single tester. The observed behavior matched the expected behavior. The run used the working tree of this change before it was committed. Its code matches the PR's first commit.
+
+**Not covered:**
+
+- Arabic or other Zoom UI languages
+- other Zoom versions
+- Windows 11
+- a second participant
+- Compatibility mode
+- timed mute latency in the app
+- a screen reader running at the same time
+
+Final verification also checks that a production build contains no Zoom helper, and the PR records the result. The macOS desktop checks for this change are **Blocked** because no Mac is available. Hosted CI is **Deferred** while the Actions quota is unavailable.
 
 ## Speech and extraction evaluation
 

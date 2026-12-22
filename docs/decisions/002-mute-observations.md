@@ -16,11 +16,11 @@ Combine local OS input checks, hardware silence, desktop-app controls and a Chro
 
 Each cell tracks one required combination for FR-023. **Planned** means the adapter is still to be implemented. **Implemented** means the adapter exists and platform acceptance is pending. **Verified** requires a linked run with the relevant OS and app or browser versions, TraceMate revision and results in both modes. **Unsupported** records an evidenced compatibility limitation and requires a team decision on the affected requirement. It does not remove the combination from scope.
 
-| Desktop client          | Windows | macOS                          |
-| ----------------------- | ------- | ------------------------------ |
-| Zoom Desktop            | Planned | Implemented (development only) |
-| Microsoft Teams Desktop | Planned | Planned                        |
-| Discord Desktop         | Planned | Planned                        |
+| Desktop client          | Windows                        | macOS                          |
+| ----------------------- | ------------------------------ | ------------------------------ |
+| Zoom Desktop            | Implemented (development only) | Implemented (development only) |
+| Microsoft Teams Desktop | Planned                        | Planned                        |
+| Discord Desktop         | Planned                        | Planned                        |
 
 | Web client          | Windows Chrome | Windows Edge | macOS Chrome | macOS Edge  |
 | ------------------- | -------------- | ------------ | ------------ | ----------- |
@@ -93,6 +93,45 @@ The Phase 2 read-only search of the closed Zoom **Meeting** menu found no self-m
 
 To opt in on macOS, launch the desktop dev server with `TRACEMATE_DEV_ZOOM_AX=1 TRACEMATE_RECORDER_MUTE_MODE=strict npm run dev -w @tracemate/desktop` and select Zoom for the test participant. The AX caller needs macOS Accessibility approval. The helper does not request that approval in the background. Development signing or rebuilding can change the attributed identity and require a fresh grant. The helper is excluded from production builds and the detector also checks that the renderer is a development renderer. The current Strict mode still has the legacy override. Production acceptance requires [ADR 034](034-leader-orchestrated-recording.md#recording-modes), recording privacy and consent evidence, a way to distinguish the intended desktop call from another Zoom call or Zoom Web, and per-version platform coverage. Arabic and menu-based detection have no verified mapping. [Scoped tests](../../apps/desktop/tests/macos-zoom-mute.test.ts)
 
+## Zoom Desktop accessibility prototype (Windows)
+
+The [native helper](../../apps/desktop/native/windows-zoom-mute.cs) is a C# 5 console program built with the same in-box .NET Framework 4.8 compiler as the [Windows system check](#windows-core-audio-detector). It uses the transport, polling interval, deadlines and freshness rule of the macOS prototype. Like that prototype, it reads properties only. It never performs an action, sets focus or sends input.
+
+**Why MSAA.** [Features, p. 4](../requirements/TraceMate-Features-2026-11-30.pdf#page=4) names UI Automation for Windows. On Zoom Workplace 7.2.5 (51704) with Windows 10 19045 en-US, UI Automation's control view returned empty names for every meeting toolbar button. The same buttons' Microsoft Active Accessibility (MSAA) names, read through `oleacc`, carry the mute state. The helper therefore reads MSAA. That is the platform's other accessibility interface, and it needs no permission. The control view's video tiles also mention the participant's audio, but they carry the participant's display name, so the helper never reads them.
+
+**Selectors.** During a meeting Zoom runs two `Zoom.exe` processes. The meeting is a visible top-level window of class `ConfMultiTabContentWndClass`. Its child window `ZPControlPanelClass` holds the toolbar. The helper reads the push buttons (role 43) four levels below that panel's client object, skips invisible ones, and reads at most 64 nodes. The start of the name decides the state. The rest carries the shortcut and settings such as noise removal:
+
+| Accessible name on the tested version                        | Reply          |
+| ------------------------------------------------------------ | -------------- |
+| `Unmute, currently muted, Alt+A, Unmute my audio (Alt+A). …` | `muted`        |
+| `Mute, currently unmuted, Alt+A, Noise removal is on. …`     | `unmuted`      |
+| `Join audio`, exactly                                        | `disconnected` |
+
+A second match is `ambiguous`. No match is `unrecognized`, and so are **Mute All**, **Ask All to Unmute**, a change of case and any other wording. A matched button marked unavailable is `read-failed`. With no visible panel the reply is `missing-control`. Minimizing hides the meeting window and shows a floating `ZPFloatVideoWndClass` window, which replies `minimized`. The helper doesn't read the floating window's own mute button.
+
+**Binding.** The helper binds the single meeting window and the process that owns it. That process must run `Zoom.exe` and pass `WinVerifyTrust`, with no network revocation check, with the signer name `Zoom Communications, Inc.`. Otherwise it replies `untrusted-app` and caches the rejection for that process. The helper holds a process handle so Windows can't reuse the PID. A signalled handle means `app-terminated`. A second meeting window is `ambiguous` while the bound one stays visible, otherwise `binding-changed`. `app-terminated` and `binding-changed` end the check for the rest of the run, as on macOS. Before binding, no Zoom process is `app-closed` and Zoom without a meeting window is `missing-window`. Main reads Electron's microphone privacy state before launch, before each request and on each reply, as for the system check.
+
+**Timing.** Each read runs on one worker thread with a 120 ms budget. An overrun, or a request while the last read is still running, replies `read-failed` and the helper keeps running. Main still applies its 300 ms deadline. A first start of a new executable can take seconds while Defender scans it, and main discards a known reading older than 300 ms. So the helper answers the first request `starting` at once and binds in the background. In a live trial of 1,451 reads, the median was 9.5 ms, the p95 20.5 ms, the p99 26.5 ms and the maximum 127.2 ms. None reached 300 ms. A few transient `read-failed` replies came at the 120 ms budget while Zoom rebuilt its toolbar: joining audio, opening the participants panel and entering full screen.
+
+**Live evidence.** On 2026-12-22, on the configuration above, the helper reported these states, each matching what Zoom showed:
+
+- muted and unmuted, by click and by Alt+A
+- disconnected, after **Leave Computer Audio**
+- minimized
+- `missing-control`, with the toolbar auto-hidden
+- `missing-window`, then `app-terminated` after **End meeting**
+
+With the participants panel open, **Mute All** was never matched. The trial build predates the `starting` reply. The dev app run below used the final helper. The dev app ran in Strict mode with a real meeting and Zoom selected. Muting in Zoom paused the recording and showed `Unmute my audio`, unmuting resumed it, and ending the Zoom meeting turned the check unknown and paused the recording.
+
+**Opt in and limits.** In PowerShell, run `$env:TRACEMATE_DEV_ZOOM_MSAA='1'; $env:TRACEMATE_RECORDER_MUTE_MODE='strict'; npm run dev`, and select Zoom for the test participant. Only the dev server compiles the helper, and only with that variable set. The detector also requires `win32`, a development renderer, Strict mode and Zoom. Production builds don't include the helper. Several limits apply:
+
+- Only the English labels above are mapped. Arabic and other UI languages have no verified mapping.
+- The toolbar must stay visible, or the check reports `missing-control`. The tester turned on Zoom's setting that keeps meeting controls visible. It wasn't under the macOS menu path above on this Windows build, and its actual path wasn't recorded.
+- A minimized meeting stays unknown.
+- Production acceptance has the same prerequisites as the macOS prototype.
+
+[Scoped tests](../../apps/desktop/tests/windows-zoom-mute.test.ts) · [Helper tests](../../apps/desktop/tests/windows-zoom-mute-helper.test.ts) · [Selector tests](../../apps/desktop/tests/native/windows-zoom-mute.test.cs)
+
 ## Risks and open details
 
-Windows UI Automation, the pending macOS input-volume check and conferencing Accessibility adapters need feasibility evidence for each supported combination. Task 2.15 prototypes the MV3 bridge for Google Meet ([ADR 026](026-browser-extension-link.md)). Teams Web, Zoom Web and Discord Web still need adapters and evidence. Aim for roughly half a second where feasible. Teams and Discord on macOS may take about two seconds per Features. Device silence is a hardware signal, never proof of conferencing mute.
+The pending macOS input-volume check and the remaining conferencing accessibility adapters need feasibility evidence for each supported combination. Each new Zoom version on Windows may change the MSAA names or the window classes, and then the check reports unknown until the selectors are verified again. Task 2.15 prototypes the MV3 bridge for Google Meet ([ADR 026](026-browser-extension-link.md)). Teams Web, Zoom Web and Discord Web still need adapters and evidence. Aim for roughly half a second where feasible. Teams and Discord on macOS may take about two seconds per Features. Device silence is a hardware signal, never proof of conferencing mute.

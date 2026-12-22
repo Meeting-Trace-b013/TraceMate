@@ -89,21 +89,24 @@ export default defineConfig(({ command }) => ({
                     );
                   // The C# 5 compiler ships with .NET Framework 4.8 in
                   // Windows 10 and 11, so no SDK is needed. ADR 002.
+                  const framework = join(
+                    process.env.SystemRoot ?? 'C:\\Windows',
+                    'Microsoft.NET',
+                    'Framework64',
+                    'v4.0.30319',
+                  );
+                  const compilerFlags = [
+                    '-nologo',
+                    '-noconfig',
+                    '-warnaserror+',
+                    '-optimize+',
+                    '-target:exe',
+                    '-platform:anycpu',
+                  ];
                   execFileSync(
-                    join(
-                      process.env.SystemRoot ?? 'C:\\Windows',
-                      'Microsoft.NET',
-                      'Framework64',
-                      'v4.0.30319',
-                      'csc.exe',
-                    ),
+                    join(framework, 'csc.exe'),
                     [
-                      '-nologo',
-                      '-noconfig',
-                      '-warnaserror+',
-                      '-optimize+',
-                      '-target:exe',
-                      '-platform:anycpu',
+                      ...compilerFlags,
                       `-out:${join(dir, 'tracemate-windows-mute.exe')}`,
                       fileURLToPath(
                         new URL(
@@ -114,6 +117,29 @@ export default defineConfig(({ command }) => ({
                     ],
                     { stdio: 'inherit' },
                   );
+                  // The Zoom Desktop check is development only. Production
+                  // builds never contain this helper.
+                  if (
+                    command === 'serve' &&
+                    process.env.TRACEMATE_DEV_ZOOM_MSAA === '1'
+                  ) {
+                    execFileSync(
+                      join(framework, 'csc.exe'),
+                      [
+                        ...compilerFlags,
+                        `-r:${join(framework, 'System.dll')}`,
+                        `-r:${join(framework, 'Accessibility.dll')}`,
+                        `-out:${join(dir, 'tracemate-windows-zoom-mute.exe')}`,
+                        fileURLToPath(
+                          new URL(
+                            './native/windows-zoom-mute.cs',
+                            import.meta.url,
+                          ),
+                        ),
+                      ],
+                      { stdio: 'inherit' },
+                    );
+                  }
                 },
               },
             ]
