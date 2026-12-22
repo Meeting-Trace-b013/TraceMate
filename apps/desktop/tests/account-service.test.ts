@@ -389,6 +389,7 @@ describe('projects', () => {
       userId: id,
       displayName: 'Mona Adel',
       roleKey,
+      canReview: false,
       joinedAt: '2026-12-01T09:00:00.000Z',
     });
     const { accounts, requests } = await signedIn({
@@ -464,6 +465,7 @@ describe('projects', () => {
       userId: otherUserId,
       displayName: 'سارة أحمد',
       roleKey: 'member',
+      canReview: false,
       joinedAt: project().createdAt,
     };
     const settings = {
@@ -520,6 +522,7 @@ describe('projects', () => {
       userId,
       displayName: user.displayName,
       roleKey,
+      canReview: false,
       joinedAt: project().createdAt,
     });
     let role = 'leader';
@@ -568,6 +571,7 @@ describe('projects', () => {
             userId,
             displayName: 'Mona Adel',
             roleKey: 'member',
+            canReview: false,
             joinedAt: project().createdAt,
           },
         ],
@@ -626,6 +630,7 @@ describe('projects', () => {
             userId,
             displayName: user.displayName,
             roleKey: 'member',
+            canReview: false,
             joinedAt: project().createdAt,
           },
         ],
@@ -936,6 +941,182 @@ describe('meetings and joining', () => {
     const plain = await signedIn({ [joinPath]: ok(participant(), 201) });
     const read = await plain.accounts.attendMeeting(meetingId, 'zoom');
     expect(!read.ok && read.error.kind).toBe('invalid-response');
+  });
+});
+
+describe('tasks (FR-016, FR-030)', () => {
+  const taskId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+  const changeId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+  const task = (overrides: Record<string, unknown> = {}) => ({
+    id: taskId,
+    projectId,
+    sourceItemId: null,
+    sourceMeetingId: null,
+    evidenceSegmentIds: [],
+    title: 'مراجعة the survey',
+    description: null,
+    assigneeId: userId,
+    dueAt: '2026-12-24T21:59:59.999Z',
+    status: 'todo',
+    priority: 'high',
+    overdue: false,
+    revision: 1,
+    ...overrides,
+  });
+  const tasksPath = `/api/v1/projects/${projectId}/tasks`;
+
+  it('lists tasks with only the filters asked for, and checks the project', async () => {
+    const { accounts, requests } = await signedIn({
+      [`GET ${tasksPath}`]: ok({ items: [task()], nextCursor: 'next' }),
+      [`GET ${tasksPath}?mine=true&includeCancelled=true&cursor=a%2Fb`]: ok({
+        items: [],
+        nextCursor: null,
+      }),
+    });
+    expect(
+      await accounts.listTasks(projectId, {
+        mine: false,
+        includeCancelled: false,
+        cursor: null,
+      }),
+    ).toEqual({ ok: true, value: { items: [task()], nextCursor: 'next' } });
+    expect(
+      await accounts.listTasks(projectId, {
+        mine: true,
+        includeCancelled: true,
+        cursor: 'a/b',
+      }),
+    ).toMatchObject({ ok: true });
+    expect(requests.map((request) => request.token)).toEqual([
+      secretToken,
+      secretToken,
+    ]);
+
+    for (const bad of [
+      task({ projectId: otherUserId }),
+      task({ status: 'archived' }),
+      task({ priority: 'urgent' }),
+      task({ revision: 0 }),
+      task({ overdue: 'no' }),
+      task({ title: '' }),
+    ]) {
+      const other = await signedIn({
+        [`GET ${tasksPath}`]: ok({ items: [bad], nextCursor: null }),
+      });
+      const result = await other.accounts.listTasks(projectId, {
+        mine: false,
+        includeCancelled: false,
+        cursor: null,
+      });
+      expect(!result.ok && result.error.kind).toBe('invalid-response');
+    }
+  });
+
+  it('creates and changes a task with its key, never sending the key in the body', async () => {
+    const patchPath = `PATCH /api/v1/tasks/${taskId}`;
+    const { accounts, requests } = await signedIn({
+      [`POST ${tasksPath}`]: ok(task(), 201),
+      [patchPath]: ok(task({ status: 'blocked', revision: 2 })),
+    });
+    expect(
+      await accounts.createTask(projectId, {
+        title: 'مراجعة the survey',
+        priority: 'high',
+        requestId: 'task-1',
+      }),
+    ).toEqual({ ok: true, value: task() });
+    expect(
+      await accounts.updateTask(taskId, {
+        expectedRevision: 1,
+        status: 'blocked',
+        note: 'Waiting.',
+        requestId: 'task-2',
+      }),
+    ).toMatchObject({ ok: true, value: { status: 'blocked' } });
+    expect(
+      requests.map(({ method, body, idempotencyKey }) => [
+        method,
+        body,
+        idempotencyKey,
+      ]),
+    ).toEqual([
+      ['POST', { title: 'مراجعة the survey', priority: 'high' }, 'task-1'],
+      [
+        'PATCH',
+        { expectedRevision: 1, status: 'blocked', note: 'Waiting.' },
+        'task-2',
+      ],
+    ]);
+
+    const wrongTask = await signedIn({
+      [patchPath]: ok(task({ id: changeId })),
+    });
+    const mismatch = await wrongTask.accounts.updateTask(taskId, {
+      expectedRevision: 1,
+      status: 'done',
+      requestId: 'task-3',
+    });
+    expect(!mismatch.ok && mismatch.error.kind).toBe('invalid-response');
+
+    const stale = await signedIn({
+      [patchPath]: {
+        kind: 'error',
+        status: 409,
+        error: {
+          error: 'Conflict',
+          code: 'revision_conflict',
+          message: 'The task changed.',
+        },
+      },
+    });
+    const conflict = await stale.accounts.updateTask(taskId, {
+      expectedRevision: 1,
+      status: 'done',
+      requestId: 'task-4',
+    });
+    expect(!conflict.ok && conflict.error).toMatchObject({
+      kind: 'conflict',
+      code: 'revision_conflict',
+    });
+    const denied = await signedIn({ [patchPath]: apiError(403, 'forbidden') });
+    const refused = await denied.accounts.updateTask(taskId, {
+      expectedRevision: 1,
+      status: 'cancelled',
+      requestId: 'task-5',
+    });
+    expect(!refused.ok && refused.error.kind).toBe('forbidden');
+  });
+
+  it('reads a task history and refuses an entry of another task', async () => {
+    const path = `GET /api/v1/tasks/${taskId}/history`;
+    const entry = {
+      id: changeId,
+      taskId,
+      actorId: userId,
+      actorName: 'Mona Member',
+      recordedAt: '2026-12-23T10:00:00.000Z',
+      note: null,
+      changes: { status: { from: 'todo', to: 'done' } },
+    };
+    const { accounts } = await signedIn({
+      [path]: ok({ items: [entry], nextCursor: null }),
+    });
+    expect(await accounts.listTaskHistory(taskId, null)).toEqual({
+      ok: true,
+      value: { items: [entry], nextCursor: null },
+    });
+    for (const bad of [
+      { ...entry, taskId: changeId },
+      { ...entry, changes: {} },
+      { ...entry, changes: { overdue: { from: false, to: true } } },
+      { ...entry, changes: { status: { to: 'done' } } },
+    ]) {
+      const other = await signedIn({
+        [path]: ok({ items: [bad], nextCursor: null }),
+      });
+      const result = await other.accounts.listTaskHistory(taskId, null);
+      expect(!result.ok && result.error.kind).toBe('invalid-response');
+    }
   });
 });
 

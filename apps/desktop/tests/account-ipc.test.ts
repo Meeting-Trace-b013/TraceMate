@@ -4,6 +4,8 @@ import type { DesktopBridge } from '../src/bridge';
 import {
   createAccountHandlers,
   readCreateMeetingInput,
+  readCreateTaskInput,
+  readUpdateTaskInput,
   readRecordingConsentInput,
   readRequestProcessingInput,
   readTranscriptPageInput,
@@ -64,6 +66,10 @@ const accountChannels = [
   bridgeModule.requestProcessingChannel,
   bridgeModule.getMeetingResultsChannel,
   bridgeModule.listTranscriptSegmentsChannel,
+  bridgeModule.listTasksChannel,
+  bridgeModule.createTaskChannel,
+  bridgeModule.updateTaskChannel,
+  bridgeModule.listTaskHistoryChannel,
 ];
 
 function fakeService(): AccountService &
@@ -103,6 +109,10 @@ function fakeService(): AccountService &
     requestProcessing: vi.fn(async () => result),
     getMeetingResults: vi.fn(async () => result),
     listTranscriptSegments: vi.fn(async () => result),
+    listTasks: vi.fn(async () => result),
+    createTask: vi.fn(async () => result),
+    updateTask: vi.fn(async () => result),
+    listTaskHistory: vi.fn(async () => result),
   } as never;
 }
 
@@ -722,6 +732,152 @@ describe('meeting results IPC', () => {
     expect(service.listTranscriptSegments).not.toHaveBeenCalled();
     const longest = { meetingId, jobId, cursor: 'c'.repeat(4096) };
     expect(readTranscriptPageInput(longest)).toEqual(longest);
+  });
+});
+
+describe('task IPC (FR-016, FR-030)', () => {
+  const taskId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+  const due = '2026-12-24T21:59:59.999Z';
+
+  it('passes valid task requests to the service', async () => {
+    const service = fakeService();
+    const handlers = createAccountHandlers(service);
+    const call = (channel: string, ...args: unknown[]) =>
+      (handlers[channel] as IpcHandler)(...args);
+    const list = { mine: true, includeCancelled: false, cursor: null };
+    const create = {
+      title: 'مراجعة the survey',
+      description: 'Line one\nline two',
+      assigneeId: userId,
+      dueAt: due,
+      priority: 'high',
+      requestId: 'task-1',
+    };
+    const change = {
+      expectedRevision: 2,
+      status: 'blocked',
+      note: 'Waiting for the lab.',
+      requestId: 'task-2',
+    };
+
+    await call(bridgeModule.listTasksChannel, projectId, list);
+    await call(bridgeModule.createTaskChannel, projectId, create);
+    await call(bridgeModule.createTaskChannel, projectId, {
+      title: 'Only a title',
+      requestId: 'task-3',
+    });
+    await call(bridgeModule.updateTaskChannel, taskId, change);
+    await call(bridgeModule.updateTaskChannel, taskId, {
+      expectedRevision: 1,
+      assigneeId: null,
+      dueAt: null,
+      priority: null,
+      description: null,
+      requestId: 'task-4',
+    });
+    await call(bridgeModule.listTaskHistoryChannel, taskId, 'opaque');
+
+    expect(service.listTasks).toHaveBeenCalledWith(projectId, list);
+    expect(service.createTask).toHaveBeenNthCalledWith(1, projectId, create);
+    expect(service.createTask).toHaveBeenNthCalledWith(2, projectId, {
+      title: 'Only a title',
+      requestId: 'task-3',
+    });
+    expect(service.updateTask).toHaveBeenNthCalledWith(1, taskId, change);
+    expect(service.updateTask).toHaveBeenNthCalledWith(2, taskId, {
+      expectedRevision: 1,
+      assigneeId: null,
+      dueAt: null,
+      priority: null,
+      description: null,
+      requestId: 'task-4',
+    });
+    expect(service.listTaskHistory).toHaveBeenCalledWith(taskId, 'opaque');
+  });
+
+  it('refuses task requests the API would refuse, before the service', async () => {
+    const service = fakeService();
+    const handlers = createAccountHandlers(service);
+    const call = (channel: string, ...args: unknown[]) =>
+      (handlers[channel] as IpcHandler)(...args);
+    const key = { requestId: 'task-1' };
+
+    for (const bad of [
+      null,
+      { mine: 'true', includeCancelled: false, cursor: null },
+      { mine: true, includeCancelled: false },
+      { mine: true, includeCancelled: false, cursor: '' },
+      { mine: true, includeCancelled: false, cursor: null, extra: 1 },
+    ])
+      expect(await call(bridgeModule.listTasksChannel, projectId, bad)).toEqual(
+        invalid,
+      );
+    expect(
+      await call(bridgeModule.listTasksChannel, 'x', {
+        mine: false,
+        includeCancelled: false,
+        cursor: null,
+      }),
+    ).toEqual(invalid);
+
+    for (const bad of [
+      { ...key },
+      { ...key, title: '' },
+      { ...key, title: ' padded ' },
+      { ...key, title: 'Two\nlines' },
+      { ...key, title: 'x'.repeat(201) },
+      { ...key, title: 'Bell\u0007' },
+      { ...key, title: 'A', description: 'x'.repeat(4001) },
+      { ...key, title: 'A', assigneeId: 'not-a-uuid' },
+      { ...key, title: 'A', dueAt: '2026-12-24' },
+      { ...key, title: 'A', priority: 'urgent' },
+      { ...key, title: 'A', sourceItemId: taskId },
+      { title: 'A', requestId: '' },
+    ])
+      expect(
+        await call(bridgeModule.createTaskChannel, projectId, bad),
+      ).toEqual(invalid);
+
+    for (const bad of [
+      { ...key, status: 'done' },
+      { ...key, expectedRevision: 0, status: 'done' },
+      { ...key, expectedRevision: 1.5, status: 'done' },
+      { ...key, expectedRevision: 1 },
+      { ...key, expectedRevision: 1, note: 'Only a note' },
+      { ...key, expectedRevision: 1, status: 'archived' },
+      { ...key, expectedRevision: 1, status: 'done', note: 'x'.repeat(1001) },
+      { ...key, expectedRevision: 1, title: 'Two\nlines' },
+      { ...key, expectedRevision: 1, status: 'done', overdue: true },
+      { expectedRevision: 1, status: 'done' },
+    ])
+      expect(await call(bridgeModule.updateTaskChannel, taskId, bad)).toEqual(
+        invalid,
+      );
+    expect(
+      await call(bridgeModule.updateTaskChannel, '../x', {
+        ...key,
+        expectedRevision: 1,
+        status: 'done',
+      }),
+    ).toEqual(invalid);
+    expect(await call(bridgeModule.listTaskHistoryChannel, taskId, '')).toEqual(
+      invalid,
+    );
+    expect(await call(bridgeModule.listTaskHistoryChannel, taskId)).toEqual(
+      invalid,
+    );
+
+    expect(service.listTasks).not.toHaveBeenCalled();
+    expect(service.createTask).not.toHaveBeenCalled();
+    expect(service.updateTask).not.toHaveBeenCalled();
+    expect(service.listTaskHistory).not.toHaveBeenCalled();
+    expect(readCreateTaskInput({ ...key, title: 'x'.repeat(200) })).toEqual({
+      ...key,
+      title: 'x'.repeat(200),
+    });
+    expect(
+      readUpdateTaskInput({ ...key, expectedRevision: 3, status: 'done' }),
+    ).toEqual({ ...key, expectedRevision: 3, status: 'done' });
   });
 });
 

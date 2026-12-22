@@ -32,6 +32,10 @@ import {
   requestProcessingChannel,
   getMeetingResultsChannel,
   listTranscriptSegmentsChannel,
+  listTasksChannel,
+  createTaskChannel,
+  updateTaskChannel,
+  listTaskHistoryChannel,
   listMeetingsChannel,
   listProjectsChannel,
   acceptAgreementsChannel,
@@ -160,6 +164,14 @@ const bridge: DesktopBridge = {
     ipcRenderer.invoke(getMeetingResultsChannel, meetingId),
   listTranscriptSegments: (input) =>
     ipcRenderer.invoke(listTranscriptSegmentsChannel, input),
+  listTasks: (projectId, input) =>
+    ipcRenderer.invoke(listTasksChannel, projectId, input),
+  createTask: (projectId, input) =>
+    ipcRenderer.invoke(createTaskChannel, projectId, input),
+  updateTask: (taskId, input) =>
+    ipcRenderer.invoke(updateTaskChannel, taskId, input),
+  listTaskHistory: (taskId, cursor) =>
+    ipcRenderer.invoke(listTaskHistoryChannel, taskId, cursor),
   getRecordingPolicy: () => ipcRenderer.invoke(getRecordingPolicyChannel),
   requestUnknownOverride: (sessionId, action) =>
     ipcRenderer.invoke(recordingOverrideChannel, sessionId, action),

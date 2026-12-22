@@ -1,0 +1,240 @@
+/* Tasks page (FR-016, FR-030): a board with one column per status. */
+
+.task-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-block-end: var(--space-4);
+}
+
+.task-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+}
+
+.task-column-title {
+  margin: 0;
+  color: var(--text-primary);
+  font: var(--weight-semibold) var(--type-control) var(--font-ui);
+}
+
+.task-count {
+  margin-inline-start: var(--space-1);
+  color: var(--text-muted);
+  font: var(--weight-medium) var(--type-meta) var(--font-ui);
+  font-variant-numeric: tabular-nums;
+}
+
+.task-cards {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  min-inline-size: 0;
+}
+
+/* An overdue card carries a danger bar on the inline start, beside the
+   Overdue badge that says the same in words. */
+.task-card[data-overdue] {
+  border-inline-start: 3px solid var(--status-danger);
+}
+
+.task-card-main {
+  display: grid;
+  gap: var(--space-1);
+  min-inline-size: 0;
+}
+
+.task-title {
+  justify-self: start;
+  max-inline-size: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text-primary);
+  font: var(--weight-semibold) var(--type-control) var(--font-ui);
+  text-align: start;
+  overflow-wrap: anywhere;
+  unicode-bidi: plaintext;
+  cursor: pointer;
+}
+
+.task-title:hover {
+  color: var(--action-hover);
+  text-decoration: underline;
+}
+
+.task-title:focus-visible {
+  outline: var(--focus-width) solid var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+.task-meta {
+  margin: 0;
+  color: var(--text-muted);
+  font: var(--weight-normal) var(--type-meta) var(--font-ui);
+  overflow-wrap: anywhere;
+}
+
+.task-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: 0;
+}
+
+.task-status-button {
+  white-space: nowrap;
+}
+
+/* Board: one column per status. Columns wrap onto new rows before the page
+   would scroll sideways. */
+.task-board {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  align-items: start;
+  gap: var(--space-3);
+  min-inline-size: 0;
+}
+
+.task-column {
+  display: grid;
+  gap: var(--space-2);
+  min-inline-size: 0;
+  padding: var(--space-3);
+  border-radius: var(--radius-surface);
+  background: var(--surface-panel);
+}
+
+.task-cards > .task-card {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: var(--border-width) solid var(--border-subtle);
+  border-radius: var(--radius-control);
+  background: var(--surface-canvas);
+}
+
+.task-cards .task-status-button {
+  justify-self: start;
+}
+
+/* Dialogs */
+.task-status-choices {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.task-status-choices legend {
+  margin-block-end: var(--space-2);
+}
+
+.task-status-choice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-block-size: var(--control-compact);
+  padding-inline: var(--space-3);
+  border: var(--border-width) solid var(--border-control);
+  border-radius: var(--radius-control);
+  background: var(--surface-panel);
+  color: var(--text-primary);
+  font: var(--weight-medium) var(--type-control) var(--font-ui);
+  cursor: pointer;
+}
+
+.task-status-choice:hover {
+  background: var(--surface-raised);
+}
+
+.task-status-choice:has(input:checked) {
+  border-color: var(--action-primary);
+  background: var(--surface-selected);
+}
+
+.task-status-choice:has(input:focus-visible) {
+  outline: var(--focus-width) solid var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+.task-status-choice input {
+  margin: 0;
+  accent-color: var(--action-primary);
+}
+
+.task-form-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+  gap: var(--space-3);
+}
+
+.task-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+  gap: var(--space-3);
+  margin: 0;
+}
+
+.task-facts dt {
+  color: var(--text-muted);
+  font: var(--weight-medium) var(--type-meta) var(--font-ui);
+}
+
+.task-facts dd {
+  margin: 0;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.task-description {
+  margin: 0;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  unicode-bidi: plaintext;
+  overflow-wrap: anywhere;
+}
+
+.task-history {
+  display: grid;
+  gap: var(--space-2);
+  padding-block-start: var(--space-3);
+  border-block-start: var(--border-width) solid var(--border-subtle);
+}
+
+.task-history-title {
+  margin: 0;
+  font: var(--weight-semibold) var(--type-control) var(--font-ui);
+}
+
+.task-history-list {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.task-history-changes {
+  margin: var(--space-1) 0 0;
+  padding-inline-start: var(--space-4);
+  color: var(--text-secondary);
+}
+
+.task-history-note {
+  margin: var(--space-1) 0 0;
+  padding-inline-start: var(--space-3);
+  border-inline-start: 2px solid var(--border-control);
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  unicode-bidi: plaintext;
+  overflow-wrap: anywhere;
+}

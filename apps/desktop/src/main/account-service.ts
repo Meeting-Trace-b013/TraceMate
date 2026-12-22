@@ -11,6 +11,7 @@ import type {
   ProjectRoleKey,
   RecordingConsentChange,
   RecordingConsentStatus,
+  Task,
 } from '@tracemate/contracts';
 import type {
   AccountBridge,
@@ -19,6 +20,7 @@ import type {
   MeetingResults,
   ResultPart,
   ResultsBridge,
+  TasksBridge,
   DesktopResult,
   FinalizeOverview,
   SessionState,
@@ -44,6 +46,10 @@ import {
   isProjectMemberPage,
   isProjectPage,
   isRecordingConsentStatus,
+  isTask,
+  isTaskChangePageOf,
+  isTaskOf,
+  isTaskPageOf,
   isTranscriptSegmentPageFor,
 } from './api-validation';
 import { apiOriginMessage } from './backend-health';
@@ -54,7 +60,10 @@ import type { TransportDiagnostic } from './transport-diagnostic';
 const recordingConsentPath = '/api/v1/users/me/recording-consent';
 
 /** The account operations main performs for the renderer. */
-export type AccountService = AccountBridge & FinalizeBridge & ResultsBridge;
+export type AccountService = AccountBridge &
+  FinalizeBridge &
+  ResultsBridge &
+  TasksBridge;
 
 export interface RecordingAccount {
   userId: string;
@@ -158,6 +167,10 @@ function matchesId(actual: string, expected: string): boolean {
 
 function invalidResponse<T>(): DesktopResult<T> {
   return fail('invalid-response', invalidResponseMessage);
+}
+
+function taskPath(taskId: string): string {
+  return `/api/v1/tasks/${encodeURIComponent(taskId)}`;
 }
 
 function jobPath(jobId: string): string {
@@ -1083,6 +1096,52 @@ export function createAccountService({
           transcript: toResultPart(transcript),
         },
       };
+    },
+
+    listTasks(projectId, { mine, includeCancelled, cursor }) {
+      const query = new URLSearchParams();
+      if (mine) query.set('mine', 'true');
+      if (includeCancelled) query.set('includeCancelled', 'true');
+      if (cursor) query.set('cursor', cursor);
+      const search = query.size ? `?${query.toString()}` : '';
+      return projectRequest(
+        { method: 'GET', path: `${projectPath(projectId)}/tasks${search}` },
+        isTaskPageOf(projectId),
+      );
+    },
+
+    createTask(projectId, { requestId, ...body }) {
+      return projectRequest(
+        {
+          method: 'POST',
+          path: `${projectPath(projectId)}/tasks`,
+          body,
+          idempotencyKey: requestId,
+        },
+        isTaskOf(projectId),
+      );
+    },
+
+    updateTask(taskId, { requestId, ...body }) {
+      return projectRequest(
+        {
+          method: 'PATCH',
+          path: taskPath(taskId),
+          body,
+          idempotencyKey: requestId,
+        },
+        (value): value is Task => isTask(value) && matchesId(value.id, taskId),
+      );
+    },
+
+    listTaskHistory(taskId, cursor) {
+      return projectRequest(
+        {
+          method: 'GET',
+          path: `${taskPath(taskId)}/history${cursorQuery(cursor)}`,
+        },
+        isTaskChangePageOf(taskId),
+      );
     },
 
     listTranscriptSegments({ meetingId, jobId, cursor }) {

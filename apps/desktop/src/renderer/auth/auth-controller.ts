@@ -3,6 +3,7 @@ import type {
   AccountBridge,
   DesktopResult,
   FinalizeBridge,
+  TasksBridge,
   ResultsBridge,
   RegisterInput,
   SessionSummary,
@@ -21,7 +22,10 @@ export interface AuthTimers {
 }
 
 /** The request methods the controller runs on the signed-in account. */
-export type ControlledBridge = AccountBridge & FinalizeBridge & ResultsBridge;
+export type ControlledBridge = AccountBridge &
+  FinalizeBridge &
+  ResultsBridge &
+  TasksBridge;
 
 export interface AuthController {
   getState(): AuthState;
