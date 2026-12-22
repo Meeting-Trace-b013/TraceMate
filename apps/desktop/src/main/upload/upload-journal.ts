@@ -288,6 +288,35 @@ export function createUploadJournal(
       ).run(origin, accountId, requestId);
     },
 
+    // --- The participant's Privacy stop (FR-040) ------------------------------
+
+    /** Holds recording off for one meeting until Record again. */
+    setPrivacyHold(origin: string, accountId: string, meetingId: string) {
+      db.prepare(
+        `INSERT OR IGNORE INTO privacy_holds
+           (api_origin, account_id, meeting_id, held_at)
+         VALUES (?, ?, ?, ?)`,
+      ).run(origin, accountId, meetingId, now());
+    },
+
+    privacyHeld(origin: string, accountId: string, meetingId: string): boolean {
+      return (
+        db
+          .prepare(
+            `SELECT 1 AS held FROM privacy_holds
+             WHERE api_origin = ? AND account_id = ? AND meeting_id = ?`,
+          )
+          .get(origin, accountId, meetingId) !== undefined
+      );
+    },
+
+    clearPrivacyHold(origin: string, accountId: string, meetingId: string) {
+      db.prepare(
+        `DELETE FROM privacy_holds
+         WHERE api_origin = ? AND account_id = ? AND meeting_id = ?`,
+      ).run(origin, accountId, meetingId);
+    },
+
     // --- Queue ---------------------------------------------------------------
 
     /**

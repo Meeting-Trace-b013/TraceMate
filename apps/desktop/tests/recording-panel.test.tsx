@@ -33,9 +33,8 @@ const mocks = vi.hoisted(() => ({
   picker: 'live' as PickerStatus,
   uploadRenders: 0,
   pickerRenders: 0,
+  selected: 'usb',
   start: vi.fn(),
-  pause: vi.fn(),
-  resume: vi.fn(),
   stop: vi.fn(),
 }));
 
@@ -46,8 +45,6 @@ vi.mock('../src/renderer/hooks/useRecorder', async () => {
     useRecorder: () => ({
       state: mocks.view ?? initialRecorderViewState,
       start: mocks.start,
-      pause: mocks.pause,
-      resume: mocks.resume,
       stop: mocks.stop,
     }),
   };
@@ -73,8 +70,15 @@ vi.mock('../src/renderer/hooks/useMicrophonePicker', () => ({
       devices:
         mocks.picker === 'no-device'
           ? []
-          : [{ deviceId: 'usb', label: 'USB headset', isSystemDefault: true }],
-      selectedId: mocks.picker === 'live' ? 'usb' : null,
+          : [
+              { deviceId: 'usb', label: 'USB headset', isSystemDefault: true },
+              {
+                deviceId: 'desk',
+                label: 'Desk microphone',
+                isSystemDefault: false,
+              },
+            ],
+      selectedId: mocks.picker === 'live' ? mocks.selected : null,
       notice: null,
       error: null,
       reading: silentReading,
@@ -133,9 +137,16 @@ describe('recording panel (FE-07)', () => {
   let enable: ReturnType<typeof deferred<DesktopResult<null>>>;
   const phases: RecorderStatus[] = [];
   const lost = new Set<(message: string) => void>();
+  const signals = new Set<() => void>();
   const bridge = {
     enableMicrophone: vi.fn(() => enable.promise),
+    recordAgain: vi.fn(() => enable.promise),
     disableMicrophone: vi.fn(async () => undefined),
+    privacyStop: vi.fn(async () => undefined),
+    onRealtimeSignal: vi.fn((listener: () => void) => {
+      signals.add(listener);
+      return () => signals.delete(listener);
+    }),
     onMicrophoneAuthorizationLost: vi.fn(
       (listener: (message: string) => void) => {
         lost.add(listener);
@@ -151,8 +162,10 @@ describe('recording panel (FE-07)', () => {
     mocks.view = null;
     mocks.policy = policy();
     mocks.picker = 'live';
+    mocks.selected = 'usb';
     phases.length = 0;
     lost.clear();
+    signals.clear();
     enable = deferred<DesktopResult<null>>();
     vi.stubGlobal('traceMate', bridge);
     container = document.createElement('div');
@@ -189,48 +202,41 @@ describe('recording panel (FE-07)', () => {
       (item) => item.textContent?.trim() === label,
     );
 
-  async function enableMicrophone() {
-    act(() => main().click());
-    await act(async () => enable.resolve({ ok: true, value: null }));
-  }
+  const scope = { meetingId, participantId };
+  const granted = async () =>
+    act(async () => enable.resolve({ ok: true, value: null }));
 
-  it('enables the microphone, then starts capture on its own, with focus on one button (ADR 040)', async () => {
+  it('starts recording by itself, with no click and focus on one button (FR-040)', async () => {
     render();
+    // The Host's start is the only press: the room asks main at once.
+    expect(bridge.enableMicrophone).toHaveBeenCalledTimes(1);
+    expect(bridge.enableMicrophone).toHaveBeenCalledWith(scope);
     const first = main();
-    expect(first.dataset.action).toBe('enable-microphone');
+    expect(first.dataset.action).toBe('privacy-stop');
+    expect(state()).toContain('TraceMate is checking your recording consent.');
+    // Nothing opens the microphone before main allows it.
     expect(container.querySelector('#microphone-title')).toBeNull();
+    expect(mocks.start).not.toHaveBeenCalled();
     first.focus();
 
-    act(() => first.click());
-    expect(bridge.enableMicrophone).toHaveBeenCalledWith({
-      meetingId,
-      participantId,
-    });
-    expect(main()).toBe(first);
-    expect(first.textContent).toBe('Checking consent…');
-    expect(first.getAttribute('aria-disabled')).toBe('true');
-    act(() => first.click());
-    expect(bridge.enableMicrophone).toHaveBeenCalledTimes(1);
-
-    await act(async () => enable.resolve({ ok: true, value: null }));
+    await granted();
     expect(container.querySelector('#microphone-title')).not.toBeNull();
-    expect(main()).toBe(first);
-    expect(document.activeElement).toBe(first);
-    expect(first.dataset.action).toBe('start-recording');
-    expect(state()).toContain('Ready to record');
-    // The group window is open, so capture starts without a manual Start.
     expect(mocks.start).toHaveBeenCalledTimes(1);
     expect(mocks.start).toHaveBeenCalledWith(participantId, 'usb');
-    expect(first.textContent).toBe('Preparing microphone…');
-
-    // There is no manual Start: the button cannot open a second capture.
-    act(() => first.click());
-    expect(mocks.start).toHaveBeenCalledTimes(1);
+    expect(main()).toBe(first);
+    expect(document.activeElement).toBe(first);
+    expect(first.dataset.action).toBe('privacy-stop');
+    for (const label of [
+      'Enable microphone',
+      'Start recording',
+      'Disable microphone',
+      'Pause',
+    ])
+      expect(button(label)).toBeUndefined();
   });
 
-  it('keeps Enable available and says why when the consent check fails', async () => {
+  it('says why, offers Try again and retries on the next signal when the consent check fails', async () => {
     render();
-    act(() => main().click());
     await act(async () =>
       enable.resolve({
         ok: false,
@@ -244,8 +250,22 @@ describe('recording panel (FE-07)', () => {
     expect(state()).toContain(
       'TraceMate could not confirm your recording consent. Nothing is being recorded.',
     );
-    expect(main().dataset.action).toBe('enable-microphone');
+    expect(main().dataset.action).toBe('retry');
     expect(main().getAttribute('aria-disabled')).toBeNull();
+
+    // A realtime signal, such as the resync after a reconnect, tries again.
+    enable = deferred<DesktopResult<null>>();
+    act(() => signals.forEach((listener) => listener()));
+    expect(bridge.enableMicrophone).toHaveBeenCalledTimes(2);
+    await granted();
+    expect(mocks.start).toHaveBeenCalledWith(participantId, 'usb');
+    expect(signals.size).toBe(0);
+
+    // Try again does the same by hand.
+    enable = deferred<DesktopResult<null>>();
+    act(() => lost.forEach((listener) => listener('Lost.')));
+    act(() => main().click());
+    expect(bridge.enableMicrophone).toHaveBeenCalledTimes(3);
   });
 
   it.each([
@@ -257,11 +277,14 @@ describe('recording panel (FE-07)', () => {
     async (picker, problem) => {
       mocks.picker = picker;
       render();
-      await enableMicrophone();
+      await granted();
       expect(state()).toContain('Recording unavailable');
       expect(state()).toContain(problem);
-      expect(main().dataset.action).toBe('start-recording');
-      expect(main().getAttribute('aria-disabled')).toBe('true');
+      expect(mocks.start).not.toHaveBeenCalled();
+      // The Microphone section says what to do; Privacy stop still holds.
+      expect(button('Check Again')).toBeDefined();
+      if (picker === 'blocked') expect(button('Open Settings')).toBeDefined();
+      expect(main().dataset.action).toBe('privacy-stop');
       expect(
         container.querySelector<HTMLElement>('.recorder-console')!.dataset
           .recorder,
@@ -269,34 +292,101 @@ describe('recording panel (FE-07)', () => {
     },
   );
 
+  it('treats a bridge that throws at once as a refused check, with no unhandled rejection', async () => {
+    const rejections: unknown[] = [];
+    const onRejection = (reason: unknown) => void rejections.push(reason);
+    process.on('unhandledRejection', onRejection);
+    try {
+      bridge.enableMicrophone.mockImplementationOnce(() => {
+        throw new TypeError('enableMicrophone is not a function');
+      });
+      render();
+      await act(async () => undefined);
+      expect(state()).toContain('Recording unavailable');
+      expect(state()).toContain(
+        'TraceMate could not verify recording authorization.',
+      );
+      expect(main().dataset.action).toBe('retry');
+      expect(mocks.start).not.toHaveBeenCalled();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(rejections).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onRejection);
+    }
+  });
+
   it('asks for access while the picker needs it', async () => {
     mocks.picker = 'needs-access';
     render();
-    await enableMicrophone();
+    await granted();
     expect(state()).toContain('Allow microphone access under Microphone');
     expect(button('Allow Microphone')).toBeDefined();
   });
 
-  it('closes the preview again with Disable microphone', async () => {
+  it('Privacy stop holds until Record again, which lifts it and records again', async () => {
     render();
-    await enableMicrophone();
-    act(() => button('Disable microphone')!.click());
-    expect(bridge.disableMicrophone).toHaveBeenCalledWith({
-      meetingId,
-      participantId,
-    });
+    await granted();
+    mocks.view = capture('recording', { status: 'recording', chunksSaved: 1 });
+    render();
+    act(() => main().click());
+    expect(bridge.privacyStop).toHaveBeenCalledWith(scope);
+    expect(mocks.stop).toHaveBeenCalledTimes(1);
     expect(container.querySelector('#microphone-title')).toBeNull();
-    expect(main().dataset.action).toBe('enable-microphone');
+
+    mocks.view = capture('idle', { chunksSaved: 1, stopReason: 'user' });
+    render();
+    expect(state()).toContain('Recording stopped');
+    expect(state()).toContain('until you select Record again');
+    expect(main().dataset.action).toBe('record-again');
+    // Nothing restarts by itself, whatever arrives.
+    act(() => signals.forEach((listener) => listener()));
+    expect(bridge.enableMicrophone).toHaveBeenCalledTimes(1);
+
+    enable = deferred<DesktopResult<null>>();
+    act(() => main().click());
+    expect(bridge.recordAgain).toHaveBeenCalledWith(scope);
+    expect(main().dataset.action).toBe('privacy-stop');
+    await granted();
+    expect(container.querySelector('#microphone-title')).not.toBeNull();
+    expect(mocks.start).toHaveBeenCalledTimes(2);
   });
 
-  it('reports a lost authorization in the console and offers Enable again', async () => {
+  it('Privacy stop before capture starts invalidates the running consent check', async () => {
     render();
-    await enableMicrophone();
-    expect(main().dataset.action).toBe('start-recording');
+    act(() => main().click());
+    expect(bridge.privacyStop).toHaveBeenCalledWith(scope);
+    await granted();
+    expect(container.querySelector('#microphone-title')).toBeNull();
+    expect(mocks.start).not.toHaveBeenCalled();
+    expect(main().dataset.action).toBe('record-again');
+  });
+
+  it('offers Record again when main still holds this meeting’s Privacy stop', async () => {
+    render();
+    await act(async () =>
+      enable.resolve({
+        ok: false,
+        error: {
+          kind: 'conflict',
+          code: 'privacy_hold',
+          message: 'Privacy stop is on for this meeting.',
+        },
+      }),
+    );
+    expect(state()).toContain('Not recording');
+    expect(state()).toContain('until you select Record again');
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+    expect(main().dataset.action).toBe('record-again');
+    expect(signals.size).toBe(0);
+  });
+
+  it('reports a lost authorization in the console and offers Try again', async () => {
+    render();
+    await granted();
     act(() =>
       lost.forEach((listener) =>
         listener(
-          'TraceMate could not reach the server to verify recording consent. Reconnect and enable the microphone again.',
+          'TraceMate could not reach the server to verify recording consent. TraceMate tries again when it reconnects.',
         ),
       ),
     );
@@ -305,16 +395,44 @@ describe('recording panel (FE-07)', () => {
     expect(state()).toContain(
       'TraceMate could not reach the server to verify recording consent.',
     );
-    expect(main().dataset.action).toBe('enable-microphone');
+    expect(main().dataset.action).toBe('retry');
     expect(main().getAttribute('aria-disabled')).toBeNull();
-    // Enabling again clears the message.
+    // Trying again clears the message.
+    enable = deferred<DesktopResult<null>>();
     act(() => main().click());
     expect(state()).not.toContain('could not reach the server');
   });
 
+  it('switches to another microphone by saving this recording and starting a new one', async () => {
+    render();
+    await granted();
+    expect(mocks.start).toHaveBeenLastCalledWith(participantId, 'usb');
+    enable = deferred<DesktopResult<null>>();
+    mocks.selected = 'desk';
+    mocks.view = capture('recording', { status: 'recording', chunksSaved: 1 });
+    render();
+    expect(mocks.stop).toHaveBeenCalledTimes(1);
+    // The choice waits while the old recording is saved.
+    expect(container.textContent).toContain('Switching to this microphone…');
+    expect(
+      container.querySelector<HTMLSelectElement>('#microphone-select')!
+        .disabled,
+    ).toBe(true);
+    expect(bridge.privacyStop).not.toHaveBeenCalled();
+
+    mocks.view = capture('idle', { chunksSaved: 1, stopReason: 'user' });
+    render();
+    // No Privacy stop: the room starts again at once with the new device.
+    expect(bridge.disableMicrophone).not.toHaveBeenCalled();
+    expect(bridge.enableMicrophone).toHaveBeenCalledTimes(2);
+    expect(main().dataset.action).toBe('privacy-stop');
+    await granted();
+    expect(mocks.start).toHaveBeenLastCalledWith(participantId, 'desk');
+  });
+
   it('keeps Privacy stop in the sticky console and reports the phase to the shell guard', async () => {
     render();
-    await enableMicrophone();
+    await granted();
     mocks.view = capture('recording', { status: 'recording', chunksSaved: 1 });
     render();
     const panel = container.querySelector<HTMLElement>(
@@ -327,11 +445,14 @@ describe('recording panel (FE-07)', () => {
     expect(main().textContent).toBe('Privacy stop');
     // The workspace's navigation guard still hears the recorder phase.
     expect(phases.at(-1)).toBe('recording');
-    // The device is locked while recording.
+    // The member can change the microphone while recording.
     expect(
       container.querySelector<HTMLSelectElement>('#microphone-select')!
         .disabled,
-    ).toBe(true);
+    ).toBe(false);
+    expect(container.textContent).toContain(
+      'If you choose another microphone, TraceMate saves what it recorded',
+    );
 
     act(() => main().click());
     expect(mocks.stop).toHaveBeenCalledTimes(1);
@@ -339,7 +460,7 @@ describe('recording panel (FE-07)', () => {
 
   it('re-renders only the console for the snapshot sent with each audio batch (FIX-02)', async () => {
     render();
-    await enableMicrophone();
+    await granted();
     mocks.view = capture('recording', { status: 'recording', chunksSaved: 1 });
     render();
     const uploads = mocks.uploadRenders;
@@ -367,10 +488,10 @@ describe('recording panel (FE-07)', () => {
 
   it('says the microphone is off while paused', async () => {
     render();
-    await enableMicrophone();
+    await granted();
     mocks.view = capture('paused', {
       status: 'paused',
-      pauseReason: 'manual',
+      pauseReason: 'mute_detected',
       chunksSaved: 1,
     });
     render();
@@ -379,7 +500,7 @@ describe('recording panel (FE-07)', () => {
       container.querySelector('#microphone-released-title')?.closest('section')
         ?.textContent,
     ).toContain('Microphone off while paused');
-    expect(state()).toContain('Paused by you.');
+    expect(state()).toContain('Smart Mute found your microphone muted.');
     expect(phases.at(-1)).toBe('paused');
   });
 
@@ -402,7 +523,7 @@ describe('recording panel (FE-07)', () => {
     expect(section.textContent).toContain('Strict mode');
     expect(section.textContent).toContain('The checks run while you record.');
     expect(section.textContent).toContain(
-      'Smart Mute never resumes a recording you paused yourself.',
+      'Smart Mute never restarts a recording you ended with Privacy stop.',
     );
     expect(section.querySelector('.smart-mute-summary')).toBeNull();
 

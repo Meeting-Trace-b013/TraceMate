@@ -240,10 +240,6 @@ function fakeBridge() {
   let state = idleRecorderSnapshot;
   const bridge = {
     getRecorderState: vi.fn(async () => state),
-    requestRecordingIntent: vi.fn(async () => ({
-      ok: false as const,
-      error: { kind: 'conflict' as const, message: 'Already set.' },
-    })),
     startRecording: vi.fn(async () => {
       state = activeSnapshot;
       return {
@@ -405,25 +401,16 @@ describe('renderer recorder controller', () => {
       expect(bridge.appendRecordingAudio).toHaveBeenCalledOnce(),
     );
     before.onSamples(Int16Array.from([2]));
-    await controller.pause();
-    expect(bridge.requestRecordingIntent).toHaveBeenCalledWith(
-      sessionId,
-      'pause',
-    );
+    // Main pauses on a detected mute and resumes in a new generation.
     push({
       ...activeSnapshot,
       status: 'paused',
       captureGeneration: null,
-      pauseReason: 'manual',
+      pauseReason: 'mute_detected',
     });
     expect(track.stopped).toBe(true);
     expect(controller.getState().phase).toBe('paused');
     before.onSamples(Int16Array.from([3]));
-    await controller.resume();
-    expect(bridge.requestRecordingIntent).toHaveBeenLastCalledWith(
-      sessionId,
-      'resume',
-    );
     push({ ...activeSnapshot, captureGeneration: 2 });
     delivery.resolve(false);
     await vi.waitFor(() => expect(openCaptureSpy).toHaveBeenCalledTimes(2));

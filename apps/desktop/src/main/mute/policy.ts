@@ -2,7 +2,6 @@ import type { MuteMode, PauseReason } from '@tracemate/contracts';
 import {
   meetingAppDetectorKinds,
   type ManualControlState,
-  type ManualIntent,
   type MuteCheckStatus,
   type MuteCheckVerdict,
   type MuteDetectorKind,
@@ -29,7 +28,7 @@ export interface PolicyInput {
   /**
    * The participant's Strict-mode override (Task 2.14). It clears only the
    * unknown blockers for the checks it names. It never touches a muted
-   * check, consent, a manual Pause or Stop, and Default ignores it.
+   * check, consent or Stop, and Default ignores it.
    */
   override?: Pick<UnknownOverride, 'checks' | 'coversMissingMeetingApp'> | null;
 }
@@ -57,10 +56,10 @@ export function checkVerdict(
  * same decision, so recorded traces can be replayed under each mode (FR-024).
  *
  * - No consent or a Stop means idle: recording never runs.
- * - A manual Pause, a muted check, or in Strict an unknown check or a missing
- *   meeting-app check means paused.
- * - Otherwise recording runs. Observations alone never clear consent, Pause or
- *   Stop, because those are separate inputs that only the participant and the
+ * - A muted check, or in Strict an unknown check or a missing meeting-app
+ *   check, means paused.
+ * - Otherwise recording runs. Observations alone never clear consent or Stop,
+ *   because those are separate inputs that only the participant and the
  *   server change.
  */
 export function evaluateRecordingPolicy(input: PolicyInput): PolicyEvaluation {
@@ -87,7 +86,6 @@ export function evaluateRecordingPolicy(input: PolicyInput): PolicyEvaluation {
     blockers.push({ kind: 'consent', consent: input.consent });
   }
   if (input.manual === 'stopped') blockers.push({ kind: 'manual-stop' });
-  if (input.manual === 'paused') blockers.push({ kind: 'manual-pause' });
 
   for (const check of checks) {
     if (check.observation.state === 'muted') {
@@ -134,39 +132,9 @@ export function evaluateRecordingPolicy(input: PolicyInput): PolicyEvaluation {
   };
 }
 
-/** Manual Pause wins over a detected mute, which wins over unavailable. */
+/** A detected mute wins over unavailable detection. */
 function pauseReasonFor(blockers: readonly RecordingBlocker[]): PauseReason {
-  if (blockers.some((blocker) => blocker.kind === 'manual-pause')) {
-    return 'manual';
-  }
-  if (blockers.some((blocker) => blocker.kind === 'muted')) {
-    return 'mute_detected';
-  }
-  return 'mute_unavailable';
-}
-
-export interface ManualTransition {
-  state: ManualControlState;
-  /** False when the intent does not apply, such as Resume after Stop. */
-  accepted: boolean;
-}
-
-/**
- * Applies a Pause, Resume or Stop intent. Stop is final: nothing leaves the
- * stopped state. Resume only clears a manual Pause. It cannot override
- * consent or a detected mute, which the evaluator still applies.
- */
-export function applyManualIntent(
-  current: ManualControlState,
-  intent: ManualIntent,
-): ManualTransition {
-  if (current === 'stopped') return { state: 'stopped', accepted: false };
-  switch (intent) {
-    case 'stop':
-      return { state: 'stopped', accepted: true };
-    case 'pause':
-      return { state: 'paused', accepted: current === 'active' };
-    case 'resume':
-      return { state: 'active', accepted: current === 'paused' };
-  }
+  return blockers.some((blocker) => blocker.kind === 'muted')
+    ? 'mute_detected'
+    : 'mute_unavailable';
 }

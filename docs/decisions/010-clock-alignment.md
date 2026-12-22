@@ -28,7 +28,7 @@ Electron main reads the monotonic clock just before the request (`t0`) and just 
 
 | Event                                                                 | Requests                    | Why                                                                                                                           |
 | --------------------------------------------------------------------- | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| Microphone lease starts (Enable microphone)                           | Burst of 6, keep lowest RTT | Six fit in about half a second on a LAN and give a tight first bound before Start. More add little once queueing is gone.     |
+| Microphone lease starts (the meeting room starts the microphone)      | Burst of 6, keep lowest RTT | Six fit in about half a second on a LAN and give a tight first bound before Start. More add little once queueing is gone.     |
 | Every 30 s while the lease or a recording is active                   | 1                           | Laptop crystals drift up to about 50 ppm, 1.5 ms per 30 s, far below the RTT bound. It also keeps a sample within each chunk. |
 | Resume, system resume, a wall-clock jump of 1 s or more, reconnection | Burst of 3, keep lowest RTT | These are the moments the mapping may have changed.                                                                           |
 | Pause                                                                 | 1                           | Ends the stretch with a sample, so interpolation never spans a sleep or network change during the pause.                      |

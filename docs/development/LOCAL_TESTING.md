@@ -42,8 +42,8 @@ This starts the backend, builds the desktop app and opens two windows:
 2. In the leader window, create a project and add the member's email under **Members**.
 3. Create a meeting and select **Start meeting**.
 4. In both windows, open the meeting, choose a meeting app and select **Join meeting**.
-5. In both windows, select **Enable microphone**, then **Start recording**.
-6. Select **Stop recording** in both windows, then **End meeting** in the leader window.
+5. In the Host window, select **Start group recording**. Both windows start recording by themselves.
+6. Select **Stop group recording**, then **End meeting** in the Host window. **Privacy stop** stops one window on its own until **Record again**.
 7. When the uploads finish, open Finalize in the leader window and start processing.
 
 ## Commands

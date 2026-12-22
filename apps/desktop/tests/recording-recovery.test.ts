@@ -106,7 +106,7 @@ it.each(['recording', 'paused', 'staged'] as const)(
       expect(
         db.prepare('SELECT event, reason FROM recording_events').all(),
       ).toEqual(
-        phase === 'paused' ? [{ event: 'pause', reason: 'manual' }] : [],
+        phase === 'paused' ? [{ event: 'pause', reason: 'mute_detected' }] : [],
       );
       expect(db.prepare('PRAGMA integrity_check').get()).toEqual({
         integrity_check: 'ok',

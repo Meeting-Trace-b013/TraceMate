@@ -36,7 +36,6 @@ import type {
 } from './recorder';
 import type { UploadScopeInput, UploadStatus } from './upload';
 import type {
-  ManualIntent,
   OverrideAction,
   RecordingPolicySnapshot,
 } from './recording-policy';
@@ -85,24 +84,21 @@ export interface DesktopBridge
 }
 
 export const getRecordingPolicyChannel = 'tracemate:get-recording-policy';
-export const recordingIntentChannel = 'tracemate:recording-intent';
 export const recordingOverrideChannel = 'tracemate:recording-override';
 /** Main to renderer only: a new recording-policy snapshot. */
 export const recordingPolicyChangedChannel =
   'tracemate:recording-policy-changed';
 
-/** Smart Mute decision and manual Pause, Resume and Stop (Task 2.12). */
+/**
+ * The Smart Mute decision (Task 2.12). There is no manual Pause or Resume:
+ * recording pauses only automatically (FR-040).
+ */
 export interface RecordingPolicyBridge {
   getRecordingPolicy(): Promise<RecordingPolicySnapshot>;
-  /** Stop is final. Resume clears only a manual Pause. */
-  requestRecordingIntent(
-    sessionId: string,
-    intent: ManualIntent,
-  ): Promise<DesktopResult<RecordingPolicySnapshot>>;
   /**
    * Strict mode only (Task 2.14). `start` records through the checks that are
    * unknown now. `end` returns to the normal policy. It never clears a
-   * detected mute, consent, a manual Pause or Stop.
+   * detected mute, consent or Stop.
    */
   requestUnknownOverride(
     sessionId: string,
@@ -285,6 +281,10 @@ export interface RecordingScope {
 
 export const enableMicrophoneChannel = 'tracemate:enable-meeting-microphone';
 export const disableMicrophoneChannel = 'tracemate:disable-meeting-microphone';
+export const privacyStopChannel = 'tracemate:privacy-stop-meeting-microphone';
+export const recordAgainChannel = 'tracemate:record-again-meeting-microphone';
+/** The `code` of an enable refused because of the participant's Privacy stop. */
+export const privacyHoldCode = 'privacy_hold';
 export const reportMicrophoneReadinessChannel =
   'tracemate:report-microphone-readiness';
 export const microphoneAuthorizationLostChannel =
@@ -308,8 +308,22 @@ export const recordingChunkSavedChannel = 'tracemate:recording-chunk-saved';
  * file path or filesystem access.
  */
 export interface RecorderBridge {
+  /**
+   * The meeting room calls this by itself once the Host's group recording is
+   * on (FR-040). Main refuses with `privacyHoldCode` while the participant's
+   * Privacy stop holds for this meeting.
+   */
   enableMicrophone(scope: RecordingScope): Promise<DesktopResult<null>>;
   disableMicrophone(scope: RecordingScope): Promise<void>;
+  /**
+   * Privacy stop: closes the microphone and holds it off for this meeting
+   * until the participant selects Record again. Main keeps the hold in the
+   * local journal for this account, so neither the automatic start, a new
+   * group recording window, a microphone change nor a restart lifts it.
+   */
+  privacyStop(scope: RecordingScope): Promise<void>;
+  /** Record again: lifts the participant's own Privacy stop, then enables. */
+  recordAgain(scope: RecordingScope): Promise<DesktopResult<null>>;
   /**
    * Tells the meeting panel whether this computer could record (FR-039).
    * Main adds the OS microphone permission. It never opens the microphone

@@ -1,13 +1,12 @@
 import type { MeetingParticipant } from '@tracemate/contracts';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { DesktopResult } from '../../bridge';
+import { privacyHoldCode, type DesktopResult } from '../../bridge';
 import type { PickerStatus } from '../audio/microphone-picker';
 import { useBrowserExtension } from '../hooks/useBrowserExtension';
 import { useMicrophonePicker } from '../hooks/useMicrophonePicker';
 import { useRecorder } from '../hooks/useRecorder';
 import { useRecordingPolicy } from '../hooks/useRecordingPolicy';
 import { useReportRecorderPhase } from '../shell/recording-activity';
-import { Button } from '../ui';
 import { BrowserExtensionPanel } from './BrowserExtensionPanel';
 import { MicrophonePanel } from './MicrophonePanel';
 import { microphoneSetup, muteModeCopy } from './recorder-copy';
@@ -31,16 +30,16 @@ const BrowserExtensionSection = memo(BrowserExtensionPanel);
 const MicrophonePreview = memo(function MicrophonePreview({
   participantId,
   locked,
+  recording,
   onDeviceChange,
   onStatusChange,
-  onDisable,
 }: {
   participantId: string;
   locked: boolean;
+  /** Capture is running, so a change starts a new recording. */
+  recording: boolean;
   onDeviceChange(deviceId: string | null): void;
   onStatusChange(status: PickerStatus | null): void;
-  /** Close the preview before recording starts. */
-  onDisable: (() => void) | null;
 }) {
   const picker = useMicrophonePicker(participantId);
   const { status } = picker.state;
@@ -55,12 +54,11 @@ const MicrophonePreview = memo(function MicrophonePreview({
   }, [status, onStatusChange]);
   return (
     <MicrophonePanel picker={picker} locked={locked}>
-      {onDisable && (
-        <div className="recorder-section-actions">
-          <Button variant="ghost" onClick={onDisable}>
-            Disable microphone
-          </Button>
-        </div>
+      {recording && !locked && (
+        <p className="recorder-note">
+          If you choose another microphone, TraceMate saves what it recorded and
+          goes on recording with the new one.
+        </p>
       )}
     </MicrophonePanel>
   );
@@ -102,6 +100,16 @@ function MicrophoneReleased({ stopping }: { stopping: boolean }) {
   );
 }
 
+type EnableResult = DesktopResult<null> | null;
+
+/**
+ * The participant's recorder in the meeting room. It starts by itself once
+ * the Host's group recording is on (FR-040): the room mounts it only while
+ * the meeting is live, a group recording window is open and the account
+ * consents, and the server checks the same again. The participant presses
+ * nothing to record. Privacy stop holds recording off for this meeting
+ * until they select Record again.
+ */
 export function RecordingPanel({
   participant,
 }: {
@@ -119,6 +127,8 @@ export function RecordingPanel({
   useReportRecorderPhase(phase);
   const [preview, setPreview] = useState(false);
   const [enabling, setEnabling] = useState(false);
+  const [held, setHeld] = useState(false);
+  const [switching, setSwitching] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const [pickerStatus, setPickerStatus] = useState<PickerStatus | null>(null);
   const [authorizationError, setAuthorizationError] = useState<string | null>(
@@ -126,6 +136,14 @@ export function RecordingPanel({
   );
   const generation = useRef(0);
   const hasStarted = useRef(false);
+  /**
+   * Main allowed the microphone and the preview may start capture. A ref,
+   * because the start below runs in the same commit as a stop that closes
+   * the preview, and must not see the stale state.
+   */
+  const allowed = useRef(false);
+  /** The device the running capture uses. */
+  const recordingDevice = useRef<string | null>(null);
   const panelRef = useRef<HTMLElement>(null);
   const headRef = useRef<HTMLDivElement>(null);
   const stickyRef = useRef<HTMLDivElement>(null);
@@ -135,14 +153,20 @@ export function RecordingPanel({
     ownSession &&
     (snapshot.status === 'recording' || snapshot.status === 'paused');
 
+  const closePreview = useCallback(() => {
+    allowed.current = false;
+    setPreview(false);
+  }, []);
+
   useEffect(() => {
     const bridge = window.traceMate;
     // While the recorder is on screen it reports the loss itself, so the
     // meeting step does not repeat it.
     const unsubscribe = bridge?.onMicrophoneAuthorizationLost((message) => {
       generation.current += 1;
-      setPreview(false);
+      closePreview();
       setEnabling(false);
+      setSwitching(false);
       setAuthorizationError(message);
     });
     return () => {
@@ -150,7 +174,61 @@ export function RecordingPanel({
       unsubscribe?.();
       void bridge?.disableMicrophone(scope).catch(() => undefined);
     };
-  }, [scope]);
+  }, [scope, closePreview]);
+
+  /**
+   * Asks main to open the microphone lease. `again` is Record again, which
+   * lifts the participant's own Privacy stop first. Main refuses a plain
+   * enable while that stop holds.
+   */
+  const enable = useCallback(
+    async (again = false) => {
+      const request = ++generation.current;
+      const bridge = window.traceMate;
+      setEnabling(true);
+      setAuthorizationError(null);
+      if (again) setHeld(false);
+      // A throw, synchronous or not, counts as a refused check, so the
+      // automatic start never leaves an unhandled rejection behind.
+      let result: EnableResult = null;
+      try {
+        if (bridge) {
+          result = await (again
+            ? bridge.recordAgain(scope)
+            : bridge.enableMicrophone(scope));
+        }
+      } catch {
+        result = null;
+      }
+      if (request !== generation.current) return;
+      setEnabling(false);
+      if (result?.ok) {
+        allowed.current = true;
+        setPreview(true);
+      } else if (result?.error.code === privacyHoldCode) {
+        setHeld(true);
+      } else {
+        setAuthorizationError(
+          result?.error.message ??
+            'TraceMate could not verify recording authorization.',
+        );
+      }
+    },
+    [scope],
+  );
+
+  // The Host's start is the only press: opening the room while group
+  // recording is on starts the microphone, for a late joiner too.
+  useEffect(() => {
+    void enable();
+  }, [enable]);
+
+  // A failed consent check tries again on the next realtime signal, such as
+  // the resync after a reconnect.
+  useEffect(() => {
+    if (!authorizationError || held || preview || enabling) return undefined;
+    return window.traceMate?.onRealtimeSignal(() => void enable());
+  }, [authorizationError, held, preview, enabling, enable]);
 
   useEffect(() => {
     if (!hasStarted.current) return;
@@ -160,31 +238,26 @@ export function RecordingPanel({
       snapshot.status === 'stopping' && snapshot.stopReason !== 'user';
     if (!stopped && !interrupted) return;
     hasStarted.current = false;
-    setPreview(false);
+    recordingDevice.current = null;
+    closePreview();
+    if (switching && stopped && error === null) {
+      // A new microphone: the old recording is saved, a new one starts.
+      setSwitching(false);
+      void enable();
+      return;
+    }
+    setSwitching(false);
     void window.traceMate?.disableMicrophone(scope).catch(() => undefined);
-  }, [phase, snapshot.status, snapshot.stopReason, error, scope]);
-
-  async function enable() {
-    const request = ++generation.current;
-    setEnabling(true);
-    setAuthorizationError(null);
-    const result = await window.traceMate
-      ?.enableMicrophone(scope)
-      .catch(() => null);
-    if (request !== generation.current) return;
-    setEnabling(false);
-    if (result?.ok) setPreview(true);
-    else
-      setAuthorizationError(
-        result?.error.message ??
-          'TraceMate could not verify recording authorization.',
-      );
-  }
-
-  const disable = useCallback(() => {
-    setPreview(false);
-    void window.traceMate?.disableMicrophone(scope).catch(() => undefined);
-  }, [scope]);
+  }, [
+    phase,
+    snapshot.status,
+    snapshot.stopReason,
+    error,
+    scope,
+    switching,
+    enable,
+    closePreview,
+  ]);
 
   const microphone = microphoneSetup({
     preview,
@@ -193,18 +266,49 @@ export function RecordingPanel({
     picker: pickerStatus,
     selected: selected !== null,
   });
-  const start = recorder.start;
+  const { start, stop } = recorder;
   useEffect(() => {
     if (
       preview &&
+      allowed.current &&
       selected !== null &&
       phase === 'idle' &&
       !hasStarted.current
     ) {
       hasStarted.current = true;
+      recordingDevice.current = selected;
       start(participant.id, selected);
     }
   }, [phase, preview, selected, start, participant.id]);
+
+  // Choosing another microphone while recording ends this recording, which
+  // keeps everything saved, and the effect above starts a new one with it.
+  // A choice made while capture is still starting waits until it runs, so
+  // the stop always has a session to end.
+  useEffect(() => {
+    if (
+      switching ||
+      selected === null ||
+      recordingDevice.current === null ||
+      selected === recordingDevice.current ||
+      phase !== 'recording'
+    )
+      return;
+    setSwitching(true);
+    stop();
+  }, [selected, phase, switching, stop]);
+
+  const privacyStop = useCallback(() => {
+    // Invalidates a consent check still running, so it cannot reopen.
+    generation.current += 1;
+    setHeld(true);
+    setEnabling(false);
+    setSwitching(false);
+    closePreview();
+    setAuthorizationError(null);
+    void window.traceMate?.privacyStop(scope).catch(() => undefined);
+    stop();
+  }, [scope, stop, closePreview]);
 
   const showPreview =
     preview &&
@@ -239,21 +343,15 @@ export function RecordingPanel({
         <RecorderControls
           view={recorder.state}
           participantId={participant.id}
-          canStart={false}
-          groupManaged
           microphone={microphone}
-          onEnable={() => void enable()}
+          held={held}
           policy={policy}
           clocks={
             <RecorderClocks snapshot={snapshot} ownSession={ownSession} />
           }
-          onStart={() => undefined}
-          onStop={() => {
-            setPreview(false);
-            recorder.stop();
-          }}
-          onPause={recorder.pause}
-          onResume={recorder.resume}
+          onStop={privacyStop}
+          onRecordAgain={() => void enable(true)}
+          onRetry={() => void enable()}
         />
       </div>
 
@@ -261,10 +359,10 @@ export function RecordingPanel({
         <MicrophonePreview
           key={snapshot.captureGeneration ?? 1}
           participantId={participant.id}
-          locked={phase !== 'idle'}
+          locked={switching}
+          recording={phase === 'recording'}
           onDeviceChange={setSelected}
           onStatusChange={setPickerStatus}
-          onDisable={phase === 'idle' ? disable : null}
         />
       )}
       {released && <MicrophoneReleased stopping={phase === 'stopping'} />}
@@ -290,7 +388,6 @@ export function RecordingPanel({
                   },
                 })
               }
-              onStayPaused={recorder.pause}
             />
           )
         }

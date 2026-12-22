@@ -364,7 +364,7 @@ export function JoinPage({
               <h2 id="meeting-group-recording">Group recording</h2>
               <p role="status">
                 {meeting.recordingStartedAt
-                  ? 'Recording requested. Each microphone needs consent and local permission.'
+                  ? 'Group recording is on. Each member who joined and agreed to recording records automatically.'
                   : 'Group recording is off.'}
               </p>
               {manage && (
@@ -395,7 +395,7 @@ export function JoinPage({
               <h2 id="meeting-not-started">Not started yet</h2>
               <p>
                 {manage
-                  ? 'Start the meeting when the team is ready. Members can then join. Recording depends on each participant’s consent and local controls.'
+                  ? 'Start the meeting when the team is ready. Members can then join. When you start group recording, everyone who joined and agreed to recording records automatically.'
                   : 'You can join after the Host starts this meeting.'}
               </p>
             </section>

@@ -51,8 +51,6 @@ export function useRecorder() {
     () => ({
       start: (participantId: string, deviceId: string) =>
         void controllerRef.current?.start(participantId, deviceId),
-      pause: () => void controllerRef.current?.pause(),
-      resume: () => void controllerRef.current?.resume(),
       stop: () => void controllerRef.current?.stop(),
     }),
     [],

@@ -19,7 +19,6 @@ import {
   recorderDisplay,
   type RecorderControlsProps,
 } from '../src/renderer/components/RecorderControls';
-import type { MicrophoneSetup } from '../src/renderer/components/recorder-copy';
 import type { RecordingPolicySnapshot } from '../src/recording-policy';
 import { ParticipantRecorder } from '../src/renderer/components/RecordingPanel';
 import { participant, participantId } from './fakes/api';
@@ -60,37 +59,57 @@ function buttonNamed(host: ParentNode, label: string) {
   );
 }
 
-function render(state: RecorderViewState, canStart = true) {
+function render(
+  state: RecorderViewState,
+  props: Partial<RecorderControlsProps> = {},
+) {
   return renderToStaticMarkup(
     <RecorderControls
       view={state}
       participantId={participantId}
-      canStart={canStart}
-      onStart={vi.fn()}
       onStop={vi.fn()}
-      onPause={vi.fn()}
-      onResume={vi.fn()}
+      onRecordAgain={vi.fn()}
+      onRetry={vi.fn()}
+      {...props}
     />,
   );
 }
 
 describe('recorder controls', () => {
-  it('offers Start only when a microphone is ready and says nothing is recorded yet', () => {
-    const ready = parse(render(initialRecorderViewState));
-    expect(ready.textContent).toContain('Ready to record');
-    expect(ready.textContent).toContain('Nothing is recorded until you start.');
-    const start = mainButton(ready);
-    expect(start.dataset.action).toBe('start-recording');
-    expect(start.textContent).toBe('Start recording');
-    expect(start.getAttribute('aria-disabled')).toBeNull();
-    expect(start.disabled).toBe(false);
-    expect(ready.textContent).not.toContain('Stop recording');
+  it('offers only Privacy stop while recording starts by itself (FR-040)', () => {
+    const ready = parse(
+      render(initialRecorderViewState, {
+        microphone: { stage: 'ready', enabled: true },
+      }),
+    );
+    expect(ready.textContent).toContain('Starting recording…');
+    expect(ready.textContent).toContain('Recording starts in a moment.');
+    const stop = mainButton(ready);
+    expect(stop.dataset.action).toBe('privacy-stop');
+    expect(stop.textContent).toBe('Privacy stop');
+    expect(stop.getAttribute('aria-disabled')).toBeNull();
+    expect(stop.disabled).toBe(false);
+    // Nothing to enable, start, pause or resume.
+    expect(ready.querySelectorAll('button')).toHaveLength(1);
+    for (const label of [
+      'Enable microphone',
+      'Start recording',
+      'Pause',
+      'Resume',
+      'Keep paused',
+    ])
+      expect(buttonNamed(ready, label)).toBeUndefined();
 
-    // FE-07: an unavailable Start stays focusable instead of `disabled`.
-    const blocked = mainButton(parse(render(initialRecorderViewState, false)));
-    expect(blocked.dataset.action).toBe('start-recording');
-    expect(blocked.getAttribute('aria-disabled')).toBe('true');
-    expect(blocked.disabled).toBe(false);
+    const checking = parse(
+      render(initialRecorderViewState, {
+        microphone: { stage: 'enabling', enabled: false },
+      }),
+    );
+    expect(checking.textContent).toContain(
+      'The Host started group recording. TraceMate is checking your recording consent.',
+    );
+    // Privacy stop stays available before capture starts.
+    expect(mainButton(checking).getAttribute('aria-disabled')).toBeNull();
   });
 
   it('shows local capture and the saved count while recording', () => {
@@ -100,8 +119,8 @@ describe('recorder controls', () => {
     expect(first).toContain('data-status="recorder-recording"');
     expect(first).toContain('>Recording<');
     expect(first).toContain('every 10 seconds');
-    expect(first).toContain('Stop recording');
-    expect(first).not.toContain('Start recording');
+    expect(first).toContain('>Privacy stop</button>');
+    expect(first).not.toContain('>Pause</button>');
     expect(first).not.toMatch(/upload/iu);
 
     expect(
@@ -116,11 +135,10 @@ describe('recorder controls', () => {
 
   it('keeps the button focusable during a transition and ignores presses', () => {
     // Regression: disabling the focused button moved keyboard focus to the
-    // page when Start was pressed with Enter.
+    // page when it was pressed with Enter.
     const starting = mainButton(parse(render(view('starting'))));
-    expect(starting.dataset.action).toBe('start-recording');
-    expect(starting.getAttribute('aria-disabled')).toBe('true');
-    expect(starting.getAttribute('aria-busy')).toBe('true');
+    expect(starting.dataset.action).toBe('privacy-stop');
+    expect(starting.getAttribute('aria-disabled')).toBeNull();
     expect(starting.disabled).toBe(false);
     const stopping = mainButton(
       parse(
@@ -129,46 +147,55 @@ describe('recorder controls', () => {
         ),
       ),
     );
-    expect(stopping.dataset.action).toBe('stop-recording');
+    expect(stopping.dataset.action).toBe('privacy-stop');
     expect(stopping.getAttribute('aria-disabled')).toBe('true');
     expect(stopping.getAttribute('aria-busy')).toBe('true');
     expect(stopping.disabled).toBe(false);
   });
 
-  it('offers Resume for manual pauses and lets the participant hold a Smart Mute pause', () => {
-    const manual = render(
-      view('paused', {
-        status: 'paused',
-        session,
-        pauseReason: 'manual',
-        chunksSaved: 1,
-      }),
+  it('offers no Pause, Resume or Keep paused: only Smart Mute pauses', () => {
+    const strict = parse(
+      render(
+        view('paused', {
+          status: 'paused',
+          session,
+          pauseReason: 'mute_unavailable',
+          chunksSaved: 1,
+        }),
+      ),
     );
-    expect(manual).toContain('Recording paused');
-    expect(manual).toContain('Paused by you.');
-    expect(manual).toContain('>Resume</button>');
-    expect(manual).toContain('>Stop recording</button>');
-    expect(manual).toContain('>Open folder</button>');
-    const strict = render(
-      view('paused', {
-        status: 'paused',
-        session,
-        pauseReason: 'mute_unavailable',
-      }),
+    expect(strict.textContent).toContain('Recording paused');
+    expect(strict.textContent).toContain(
+      'Strict mode is waiting for mute detection.',
     );
-    expect(strict).toContain('Strict mode is waiting for mute detection.');
-    expect(strict).toContain('>Keep paused</button>');
-    expect(strict).not.toContain('>Resume</button>');
-    expect(strict).not.toContain('>Open folder</button>');
+    expect(mainButton(strict).textContent).toBe('Privacy stop');
+    expect(buttonNamed(strict, 'Open folder')).toBeDefined();
+    for (const label of ['Pause', 'Resume', 'Keep paused'])
+      expect(buttonNamed(strict, label)).toBeUndefined();
+    expect(strict.querySelector('.recorder-hint')).toBeNull();
   });
 
-  it('reports a stop and keeps the saved count', () => {
-    const stopped = render(
-      view('idle', { session, chunksSaved: 4, stopReason: 'user' }),
+  it('after a Privacy stop offers Record again and says nothing restarts by itself', () => {
+    const stopped = parse(
+      render(view('idle', { session, chunksSaved: 4, stopReason: 'user' }), {
+        held: true,
+      }),
     );
-    expect(stopped).toContain('Recording stopped');
-    expect(stopped).toContain('4 chunks saved on this computer.');
-    expect(stopped).not.toContain('role="alert"');
+    expect(stopped.textContent).toContain('Recording stopped');
+    expect(stopped.textContent).toContain(
+      'Privacy stop is on. Nothing is recorded in this meeting until you select Record again.',
+    );
+    expect(stopped.textContent).toContain('4 chunks saved on this computer.');
+    expect(stopped.querySelector('[role="alert"]')).toBeNull();
+    const again = mainButton(stopped);
+    expect(again.dataset.action).toBe('record-again');
+    expect(again.textContent).toBe('Record again');
+
+    // Reopening the room while the stop holds shows the same choice.
+    const reopened = parse(render(initialRecorderViewState, { held: true }));
+    expect(reopened.textContent).toContain('Not recording');
+    expect(reopened.textContent).toContain('until you select Record again');
+    expect(mainButton(reopened).dataset.action).toBe('record-again');
   });
 
   it('announces reconnecting with capture paused and preserves the Stop action', () => {
@@ -178,7 +205,7 @@ describe('recorder controls', () => {
       reconnecting: true,
       pauseReason: 'authorization_unavailable',
     } as const;
-    const markup = render(view('paused', recovery), false);
+    const markup = render(view('paused', recovery));
     expect(markup).toContain('role="status" aria-atomic="true"');
     expect(markup).toContain('Reconnecting</p>');
     expect(markup).toContain(
@@ -186,16 +213,9 @@ describe('recorder controls', () => {
     );
     const host = parse(markup);
     const stop = mainButton(host);
-    expect(stop.textContent).toBe('Stop recording');
+    expect(stop.textContent).toBe('Privacy stop');
     expect(stop.getAttribute('aria-disabled')).toBeNull();
-    expect(buttonNamed(host, 'Keep paused')).toBeDefined();
-    expect(buttonNamed(host, 'Start recording')).toBeUndefined();
-    const manual = parse(
-      render(view('paused', { ...recovery, pauseReason: 'manual' }), false),
-    );
-    expect(buttonNamed(manual, 'Resume')?.getAttribute('aria-disabled')).toBe(
-      'true',
-    );
+    expect(host.querySelectorAll('button')).toHaveLength(1);
   });
 
   it('explains an interruption such as an unplugged microphone', () => {
@@ -215,10 +235,13 @@ describe('recorder controls', () => {
     expect(alert?.textContent).toContain(message);
     // FE-07: every interruption names the next step.
     expect(alert?.textContent).toContain(
-      'Next step: Reconnect your microphone, then enable it and start recording again.',
+      'Next step: Reconnect your microphone, then select Try again.',
     );
     expect(parse(markup).querySelectorAll('[role="alert"]')).toHaveLength(1);
     expect(markup).toContain('2 chunks saved on this computer.');
+    const retry = mainButton(parse(markup));
+    expect(retry.dataset.action).toBe('retry');
+    expect(retry.textContent).toBe('Try again');
   });
 
   it.each([
@@ -247,7 +270,7 @@ describe('recorder controls', () => {
     },
   );
 
-  it('shows why Start failed next to the action', () => {
+  it('shows why the start failed next to the action', () => {
     const markup = render(
       view('idle', {}, 'TraceMate could not save audio on this computer.'),
     );
@@ -299,7 +322,7 @@ describe('microphone panel while recording', () => {
     openSettings: vi.fn(),
   };
 
-  it('locks the device choice and explains why', () => {
+  it('locks the device choice while switching and says so', () => {
     const locked = renderToStaticMarkup(
       <MicrophonePanel picker={picker} locked>
         <p>controls</p>
@@ -307,7 +330,7 @@ describe('microphone panel while recording', () => {
     );
     expect(locked).toMatch(/<select[^>]*disabled=""/u);
     expect(locked).toContain('aria-describedby="microphone-locked"');
-    expect(locked).toContain('Stop recording to change the microphone.');
+    expect(locked).toContain('Switching to this microphone…');
     expect(locked).toContain('<p>controls</p>');
 
     const open = renderToStaticMarkup(<MicrophonePanel picker={picker} />);
@@ -376,7 +399,7 @@ describe('participant recorder', () => {
     },
   );
 
-  it('requires deliberate microphone enablement after a grant', () => {
+  it('starts by itself after a grant, with no Enable or Start button (FR-040)', () => {
     const host = parse(
       renderToStaticMarkup(
         <ParticipantRecorder
@@ -384,14 +407,16 @@ describe('participant recorder', () => {
         />,
       ),
     );
+    // The microphone section appears once main allows it, so nothing opens
+    // before the consent check.
     expect(host.querySelector('#microphone-title')).toBeNull();
-    // FE-07: one main button enables the microphone, then starts, then
-    // stops, so Start is not offered before the microphone is on.
     const main = mainButton(host);
-    expect(main.dataset.action).toBe('enable-microphone');
-    expect(main.textContent).toBe('Enable microphone');
+    expect(main.dataset.action).toBe('privacy-stop');
+    expect(main.textContent).toBe('Privacy stop');
+    expect(buttonNamed(host, 'Enable microphone')).toBeUndefined();
     expect(buttonNamed(host, 'Start recording')).toBeUndefined();
-    expect(host.textContent).toContain('Not recording');
+    expect(buttonNamed(host, 'Disable microphone')).toBeUndefined();
+    expect(host.textContent).toContain('Starting recording…');
     expect(host.textContent).toContain('Captured audio');
     expect(host.textContent).toContain('Elapsed');
   });
@@ -401,11 +426,9 @@ describe('recorder console (FE-07)', () => {
   let container: HTMLDivElement;
   let root: Root;
   const handlers = () => ({
-    onStart: vi.fn(),
     onStop: vi.fn(),
-    onPause: vi.fn(),
-    onResume: vi.fn(),
-    onEnable: vi.fn(),
+    onRecordAgain: vi.fn(),
+    onRetry: vi.fn(),
   });
 
   beforeEach(() => {
@@ -428,7 +451,6 @@ describe('recorder console (FE-07)', () => {
         <RecorderControls
           view={state}
           participantId={participantId}
-          canStart={false}
           {...handlers()}
           {...props}
         />,
@@ -437,69 +459,50 @@ describe('recorder console (FE-07)', () => {
     return mainButton(container);
   }
 
-  const off: MicrophoneSetup = { stage: 'off', enabled: false };
-
-  it('keeps one focused main button from Enable through Start to Stop', () => {
+  it('keeps one focused main button from Privacy stop to Record again and back', () => {
     const calls = handlers();
-    const enable = show(initialRecorderViewState, {
-      ...calls,
-      microphone: off,
+    const ready = { stage: 'ready', enabled: true } as const;
+    const recording = view('recording', {
+      status: 'recording',
+      session,
+      chunksSaved: 1,
     });
-    expect(enable.dataset.action).toBe('enable-microphone');
-    enable.focus();
-    act(() => enable.click());
-    expect(calls.onEnable).toHaveBeenCalledTimes(1);
-
-    // Main checks consent: the button says so and ignores presses.
-    const checking = show(initialRecorderViewState, {
-      ...calls,
-      microphone: { stage: 'enabling', enabled: false },
-    });
-    expect(checking).toBe(enable);
-    expect(checking.textContent).toBe('Checking consent…');
-    expect(checking.getAttribute('aria-disabled')).toBe('true');
-    act(() => checking.click());
-    expect(calls.onEnable).toHaveBeenCalledTimes(1);
-
-    const start = show(initialRecorderViewState, {
-      ...calls,
-      canStart: true,
-      microphone: { stage: 'ready', enabled: true },
-    });
-    expect(start).toBe(enable);
-    expect(start.dataset.action).toBe('start-recording');
-    act(() => start.click());
-    expect(calls.onStart).toHaveBeenCalledTimes(1);
-
-    const starting = show(view('starting'), {
-      ...calls,
-      microphone: { stage: 'ready', enabled: true },
-    });
-    act(() => starting.click());
-    expect(calls.onStart).toHaveBeenCalledTimes(1);
-
-    const stop = show(
-      view('recording', { status: 'recording', session, chunksSaved: 1 }),
-      { ...calls, microphone: { stage: 'ready', enabled: true } },
-    );
-    expect(stop).toBe(enable);
-    expect(stop.dataset.action).toBe('stop-recording');
-    expect(document.activeElement).toBe(stop);
+    const stop = show(recording, { ...calls, microphone: ready });
+    expect(stop.dataset.action).toBe('privacy-stop');
+    stop.focus();
     act(() => stop.click());
     expect(calls.onStop).toHaveBeenCalledTimes(1);
-  });
 
-  it('pauses and resumes from the second button', () => {
-    const calls = handlers();
-    show(view('recording', { status: 'recording', session }), calls);
-    act(() => buttonNamed(container, 'Pause')!.click());
-    expect(calls.onPause).toHaveBeenCalledTimes(1);
-    show(
-      view('paused', { status: 'paused', session, pauseReason: 'manual' }),
-      calls,
+    // Saving the last chunk: the button waits and ignores presses.
+    const stopping = show(
+      view('stopping', { status: 'stopping', session, chunksSaved: 1 }),
+      { ...calls, held: true },
     );
-    act(() => buttonNamed(container, 'Resume')!.click());
-    expect(calls.onResume).toHaveBeenCalledTimes(1);
+    expect(stopping).toBe(stop);
+    expect(stopping.getAttribute('aria-disabled')).toBe('true');
+    act(() => stopping.click());
+    expect(calls.onStop).toHaveBeenCalledTimes(1);
+
+    const again = show(
+      view('idle', { session, chunksSaved: 1, stopReason: 'user' }),
+      { ...calls, held: true, microphone: { stage: 'off', enabled: false } },
+    );
+    expect(again).toBe(stop);
+    expect(again.dataset.action).toBe('record-again');
+    expect(document.activeElement).toBe(again);
+    act(() => again.click());
+    expect(calls.onRecordAgain).toHaveBeenCalledTimes(1);
+
+    // Record again: the new start replaces the last session's end.
+    const restarting = show(
+      view('idle', { session, chunksSaved: 1, stopReason: 'user' }),
+      { ...calls, microphone: { stage: 'enabling', enabled: false } },
+    );
+    expect(restarting).toBe(stop);
+    expect(restarting.dataset.action).toBe('privacy-stop');
+    expect(container.textContent).toContain('Starting recording…');
+    expect(container.textContent).not.toContain('Recording stopped');
+    expect(calls.onRetry).not.toHaveBeenCalled();
   });
 
   it('says recording is unavailable when the microphone cannot be used', () => {
@@ -516,19 +519,25 @@ describe('recorder console (FE-07)', () => {
     expect(container.querySelector('[role="status"]')?.textContent).toContain(
       'Recording unavailableMicrophone access is blocked for TraceMate. Nothing is being recorded.',
     );
-    expect(start.getAttribute('aria-disabled')).toBe('true');
+    // The Microphone section offers Open Settings; Privacy stop still holds.
+    expect(start.dataset.action).toBe('privacy-stop');
+    expect(start.getAttribute('aria-disabled')).toBeNull();
   });
 
-  it('offers Enable again with the consent check failure when enabling fails', () => {
-    const enable = show(initialRecorderViewState, {
+  it('offers Try again with the consent check failure when the start fails', () => {
+    const calls = handlers();
+    const retry = show(initialRecorderViewState, {
+      ...calls,
       microphone: {
         stage: 'unavailable',
         enabled: false,
         problem: 'Recording consent could not be verified.',
       },
     });
-    expect(enable.dataset.action).toBe('enable-microphone');
-    expect(enable.getAttribute('aria-disabled')).toBeNull();
+    expect(retry.dataset.action).toBe('retry');
+    expect(retry.getAttribute('aria-disabled')).toBeNull();
+    act(() => retry.click());
+    expect(calls.onRetry).toHaveBeenCalledTimes(1);
     expect(container.textContent).toContain(
       'Recording consent could not be verified. Nothing is being recorded.',
     );
@@ -576,11 +585,7 @@ describe('recorder console (FE-07)', () => {
     expect(container.querySelector('[role="status"]')?.textContent).toContain(
       'Smart Mute found your microphone muted (macOS input volume). Recording resumes on its own when you unmute.',
     );
-    expect(buttonNamed(container, 'Keep paused')).toBeDefined();
-    const hint = container.querySelector('.recorder-hint');
-    expect(
-      buttonNamed(container, 'Keep paused')?.getAttribute('aria-describedby'),
-    ).toBe(hint?.id);
+    expect(buttonNamed(container, 'Keep paused')).toBeUndefined();
   });
 
   it('gives the console the recording tone only while capture runs', () => {
@@ -588,7 +593,13 @@ describe('recorder console (FE-07)', () => {
     expect(
       container.querySelector<HTMLElement>('.recorder-console')!.dataset.tone,
     ).toBe('recording');
-    show(view('paused', { status: 'paused', session, pauseReason: 'manual' }));
+    show(
+      view('paused', {
+        status: 'paused',
+        session,
+        pauseReason: 'mute_detected',
+      }),
+    );
     expect(
       container.querySelector<HTMLElement>('.recorder-console')!.dataset.tone,
     ).toBe('warning');
@@ -607,6 +618,6 @@ describe('recorder console (FE-07)', () => {
       }),
     );
     expect(container.textContent).toContain('Resuming recording…');
-    expect(mainButton(container).dataset.action).toBe('stop-recording');
+    expect(mainButton(container).dataset.action).toBe('privacy-stop');
   });
 });

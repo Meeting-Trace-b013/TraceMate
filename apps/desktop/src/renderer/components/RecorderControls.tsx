@@ -1,4 +1,4 @@
-import { useId, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import type { RecordingPolicySnapshot } from '../../recording-policy';
 import type { RecorderViewState } from '../audio/recorder-controller';
 import { Button } from '../ui';
@@ -17,20 +17,19 @@ export interface RecorderControlsProps {
   view: RecorderViewState;
   /** The participant this screen records, to ignore other meetings' state. */
   participantId: string;
-  /** A microphone is open and selected in the picker. */
-  canStart: boolean;
-  groupManaged?: boolean;
-  onStart: () => void;
-  onStop: () => void;
-  onPause: () => void;
-  onResume: () => void;
   /**
-   * The microphone before Start. When the participant has not enabled it,
-   * the main button enables it, so one button carries keyboard focus from
-   * Enable to Start to Stop. Omitted, Start depends on `canStart` alone.
+   * The microphone as the meeting room starts it by itself (FR-040).
+   * Omitted, it counts as not open.
    */
   microphone?: MicrophoneSetup;
-  onEnable?: () => void;
+  /** The participant's Privacy stop holds for this meeting. */
+  held?: boolean;
+  /** Privacy stop: ends recording and holds it off until Record again. */
+  onStop: () => void;
+  /** Lifts the participant's own Privacy stop. */
+  onRecordAgain: () => void;
+  /** Starts again after an interruption or a failed consent check. */
+  onRetry: () => void;
   /** Main's Smart Mute decision, to name the check behind a pause. */
   policy?: RecordingPolicySnapshot | null;
   /** The elapsed and captured clocks, shown beside the state. */
@@ -62,12 +61,12 @@ function savedText(count: number): string {
     : `${count} chunks saved on this computer.`;
 }
 
-type MainAction = 'enable' | 'start' | 'stop';
+type MainAction = 'stop' | 'record-again' | 'retry';
 
 const mainLabels: Record<MainAction, string> = {
-  enable: 'Enable microphone',
-  start: 'Start recording',
-  stop: 'Stop recording',
+  stop: 'Privacy stop',
+  'record-again': 'Record again',
+  retry: 'Try again',
 };
 
 /**
@@ -80,23 +79,28 @@ const mainLabels: Record<MainAction, string> = {
 export function RecorderControls({
   view,
   participantId,
-  canStart,
-  groupManaged = false,
-  onStart,
-  onStop,
-  onPause,
-  onResume,
   microphone: setup,
-  onEnable,
+  held = false,
+  onStop,
+  onRecordAgain,
+  onRetry,
   policy = null,
   clocks,
 }: RecorderControlsProps) {
-  const hintId = useId();
-  const display = recorderDisplay(view, participantId);
   const microphone: MicrophoneSetup = setup ?? {
-    stage: 'ready',
-    enabled: true,
+    stage: 'off',
+    enabled: false,
   };
+  const last = recorderDisplay(view, participantId);
+  // Starting again after a stop or an interruption shows the new start, not
+  // the last session's end.
+  const display: RecorderDisplay =
+    (last === 'stopped' || last === 'interrupted') &&
+    (microphone.stage === 'enabling' ||
+      microphone.stage === 'opening' ||
+      microphone.stage === 'ready')
+      ? 'ready'
+      : last;
   const state = panelState(display, microphone);
   const { snapshot } = view;
   const ownSession =
@@ -107,14 +111,12 @@ export function RecorderControls({
     display === 'reconnecting' ||
     display === 'stopping' ||
     (display === 'starting' && ownSession && snapshot.status === 'recording');
-  const busy = (display === 'starting' && !active) || display === 'stopping';
-  const manualPause = snapshot.pauseReason === 'manual';
-  const resumeUnavailable = display === 'reconnecting' && manualPause;
   const captureStarting = display === 'starting' && active;
   const headline = recorderHeadline(state, {
     snapshot,
     microphone,
     policy,
+    held,
     resuming: captureStarting && (snapshot.captureGeneration ?? 0) > 1,
   });
   const showSaved =
@@ -123,31 +125,30 @@ export function RecorderControls({
     (snapshot.session?.chunkDurationMs ?? 10_000) / 1000,
   );
 
-  // Before Start the main button enables the microphone, then starts; once
-  // capture is active it stops. It is the same element throughout, and a
+  // The meeting room starts recording by itself, so the main button is
+  // Privacy stop from the start, even while the microphone opens. After a
+  // Privacy stop it is Record again; after an interruption or a failed
+  // consent check, Try again. It is the same element throughout, and a
   // transition marks it unavailable instead of disabling it, because
   // disabling a focused button moves focus to the page.
+  const failed =
+    display === 'interrupted' ||
+    display === 'stopped' ||
+    (microphone.stage === 'unavailable' && !microphone.enabled);
   const action: MainAction = active
     ? 'stop'
-    : !busy && onEnable && !microphone.enabled
-      ? 'enable'
-      : 'start';
-  const enabling = action === 'enable' && microphone.stage === 'enabling';
-  const unavailable = busy || enabling || (action === 'start' && !canStart);
+    : held
+      ? 'record-again'
+      : failed
+        ? 'retry'
+        : 'stop';
+  const busy = display === 'stopping';
   const onMain =
-    action === 'stop' ? onStop : action === 'start' ? onStart : onEnable;
-
-  const second =
-    display === 'recording' ||
-    display === 'paused' ||
-    display === 'reconnecting' ||
-    captureStarting
-      ? manualPause
-        ? 'resume'
-        : display === 'paused' || display === 'reconnecting'
-          ? 'keep-paused'
-          : 'pause'
-      : null;
+    action === 'stop'
+      ? onStop
+      : action === 'record-again'
+        ? onRecordAgain
+        : onRetry;
 
   const interruption =
     display === 'interrupted' && snapshot.error ? snapshot.error : null;
@@ -191,50 +192,21 @@ export function RecorderControls({
           icon={
             action === 'stop'
               ? 'stop'
-              : action === 'enable'
-                ? 'microphone'
+              : action === 'retry'
+                ? 'refresh'
                 : 'record'
           }
           className="recorder-main-action"
-          data-action={`${action === 'enable' ? 'enable-microphone' : `${action}-recording`}`}
-          loading={busy || enabling}
-          aria-disabled={unavailable || undefined}
+          data-action={action === 'stop' ? 'privacy-stop' : action}
+          loading={busy}
           onClick={onMain}
         >
-          {enabling
-            ? 'Checking consent…'
-            : groupManaged && action === 'stop'
-              ? 'Privacy stop'
-              : groupManaged && action === 'start'
-                ? 'Preparing microphone…'
-                : mainLabels[action]}
+          {mainLabels[action]}
         </Button>
-        {second && !groupManaged && (
-          <Button
-            variant={second === 'resume' ? 'primary' : 'secondary'}
-            icon={second === 'resume' ? 'play' : 'pause'}
-            data-action={second}
-            aria-disabled={resumeUnavailable || undefined}
-            aria-describedby={second === 'keep-paused' ? hintId : undefined}
-            onClick={second === 'resume' ? onResume : onPause}
-          >
-            {second === 'resume'
-              ? 'Resume'
-              : second === 'keep-paused'
-                ? 'Keep paused'
-                : 'Pause'}
-          </Button>
-        )}
         {ownSession && snapshot.session && snapshot.chunksSaved > 0 && (
           <RecordingFolderButton sessionId={snapshot.session.sessionId} />
         )}
       </div>
-      {second === 'keep-paused' && (
-        <p id={hintId} className="recorder-hint">
-          Keep paused holds the pause until you select Resume, even after
-          TraceMate can record again.
-        </p>
-      )}
 
       {(clocks || showSaved) && (
         <div className="recorder-readouts">

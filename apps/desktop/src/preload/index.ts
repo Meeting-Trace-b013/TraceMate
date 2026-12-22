@@ -21,6 +21,8 @@ import {
   enableMicrophoneChannel,
   reportMicrophoneReadinessChannel,
   disableMicrophoneChannel,
+  privacyStopChannel,
+  recordAgainChannel,
   microphoneAuthorizationLostChannel,
   getSessionChannel,
   getRecordingConsentChannel,
@@ -42,7 +44,6 @@ import {
   openMicrophoneSettingsChannel,
   requestMicrophoneAccessChannel,
   getRecordingPolicyChannel,
-  recordingIntentChannel,
   recordingOverrideChannel,
   recordingPolicyChangedChannel,
   getRecorderStateChannel,
@@ -160,8 +161,6 @@ const bridge: DesktopBridge = {
   listTranscriptSegments: (input) =>
     ipcRenderer.invoke(listTranscriptSegmentsChannel, input),
   getRecordingPolicy: () => ipcRenderer.invoke(getRecordingPolicyChannel),
-  requestRecordingIntent: (sessionId, intent) =>
-    ipcRenderer.invoke(recordingIntentChannel, sessionId, intent),
   requestUnknownOverride: (sessionId, action) =>
     ipcRenderer.invoke(recordingOverrideChannel, sessionId, action),
   onRecordingPolicyChanged: (listener) => {
@@ -193,6 +192,18 @@ const bridge: DesktopBridge = {
   disableMicrophone: (scope) =>
     ipcRenderer.invoke(
       disableMicrophoneChannel,
+      scope.meetingId,
+      scope.participantId,
+    ),
+  privacyStop: (scope) =>
+    ipcRenderer.invoke(
+      privacyStopChannel,
+      scope.meetingId,
+      scope.participantId,
+    ),
+  recordAgain: (scope) =>
+    ipcRenderer.invoke(
+      recordAgainChannel,
       scope.meetingId,
       scope.participantId,
     ),

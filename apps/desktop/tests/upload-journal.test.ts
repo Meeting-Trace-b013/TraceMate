@@ -39,7 +39,9 @@ const chunk = (
 const a = 'aaaaaaaa-0000-4000-8000-00000000000a';
 const b = 'bbbbbbbb-0000-4000-8000-00000000000b';
 
-const dropV8 = `
+const dropV9 = `
+  DROP TABLE privacy_holds;`;
+const dropV8 = `${dropV9}
   DROP TABLE consent_withdrawals;
   ALTER TABLE recording_sessions DROP COLUMN consent_id;`;
 const dropV7 = `${dropV8}
@@ -67,7 +69,7 @@ describe('schema v5 migration', () => {
     migrateRecordingDatabase(db);
 
     expect(db.prepare('PRAGMA user_version').get()).toEqual({
-      user_version: 8,
+      user_version: 9,
     });
     expect(
       db.prepare('SELECT * FROM recording_chunks ORDER BY sequence').all(),
@@ -105,7 +107,7 @@ describe('schema v5 migration', () => {
     db.exec(chunk(a, 1, 'x/1.flac', 'pending'));
     migrateRecordingDatabase(db);
     expect(db.prepare('PRAGMA user_version').get()).toEqual({
-      user_version: 8,
+      user_version: 9,
     });
     expect(
       db
@@ -356,6 +358,48 @@ describe('journal behavior', () => {
     expect(journal.withdrawal(origin, userId)).toBeNull();
   });
 
+  it('keeps a Privacy stop per server, account and meeting until it is cleared (FR-040)', () => {
+    const journal = createUploadJournal(
+      db,
+      root,
+      () => '2026-12-22T10:00:00.000Z',
+    );
+    const meeting = '44444444-4444-4444-8444-444444444444';
+    expect(journal.privacyHeld(origin, userId, meeting)).toBe(false);
+    journal.setPrivacyHold(origin, userId, meeting);
+    journal.setPrivacyHold(origin, userId, meeting);
+    expect(journal.privacyHeld(origin, userId, meeting)).toBe(true);
+    expect(db.prepare('SELECT * FROM privacy_holds').all()).toEqual([
+      {
+        api_origin: origin,
+        account_id: userId,
+        meeting_id: meeting,
+        held_at: '2026-12-22T10:00:00.000Z',
+      },
+    ]);
+    // Another account, server or meeting is separate.
+    expect(journal.privacyHeld(origin, otherUserId, meeting)).toBe(false);
+    expect(journal.privacyHeld('https://other.example', userId, meeting)).toBe(
+      false,
+    );
+    expect(
+      journal.privacyHeld(
+        origin,
+        userId,
+        '77777777-7777-4777-8777-777777777777',
+      ),
+    ).toBe(false);
+    journal.clearPrivacyHold(origin, userId, meeting);
+    expect(journal.privacyHeld(origin, userId, meeting)).toBe(false);
+    // IDs and a time only.
+    expect(
+      db
+        .prepare('PRAGMA table_info(privacy_holds)')
+        .all()
+        .map((column) => column.name),
+    ).toEqual(['api_origin', 'account_id', 'meeting_id', 'held_at']);
+  });
+
   it('opens the API session with the grant its first local session began under', () => {
     const journal = createUploadJournal(db, root);
     // An older session carries no grant: the one remembered for it is used.
@@ -477,7 +521,7 @@ describe('schema v6 migration', () => {
     migrateRecordingDatabase(db);
 
     expect(db.prepare('PRAGMA user_version').get()).toEqual({
-      user_version: 8,
+      user_version: 9,
     });
     // Schemas v7 and v8 add recording_sessions.clock_source and consent_id,
     // NULL for older rows. Schema v8 turns the held decline into a
@@ -630,7 +674,7 @@ describe('schema v8 migration (FEAT-03, ADR 037)', () => {
     migrateRecordingDatabase(db);
 
     expect(db.prepare('PRAGMA user_version').get()).toEqual({
-      user_version: 8,
+      user_version: 9,
     });
     // Each account's earliest decision, with a new key and no decision time:
     // the hold's laptop time could be days old and would close the windows of

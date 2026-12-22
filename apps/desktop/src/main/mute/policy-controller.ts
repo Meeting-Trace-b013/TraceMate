@@ -2,7 +2,6 @@ import type { MuteMode } from '@tracemate/contracts';
 import {
   meetingAppDetectorKinds,
   type ManualControlState,
-  type ManualIntent,
   type MuteObservation,
   type OverrideEndReason,
   type RecordingConsent,
@@ -18,7 +17,7 @@ import {
   stoppedObservation,
   type MuteDetector,
 } from './detector';
-import { applyManualIntent, evaluateRecordingPolicy } from './policy';
+import { evaluateRecordingPolicy } from './policy';
 
 /**
  * How long an automatic resume waits for the inputs to settle. A change that
@@ -68,7 +67,7 @@ export interface IntentResult {
 
 /**
  * Combines every detector's latest observation with the mode, consent and the
- * participant's manual control, and publishes the recording decision. Task
+ * session's Stop, and publishes the recording decision. Task
  * 2.11 subscribes to start and stop the recorder; the renderer receives the
  * same snapshots through the preload bridge.
  */
@@ -79,14 +78,13 @@ export interface RecordingPolicyController {
   stop(): Promise<void>;
   snapshot(): RecordingPolicySnapshot;
   subscribe(listener: (snapshot: RecordingPolicySnapshot) => void): () => void;
-  applyIntent(intent: ManualIntent): IntentResult;
   /** Set by main from the server's consent record, never by the renderer. */
   setConsent(consent: RecordingConsent): void;
   setMode(mode: MuteMode): void;
   /**
    * The participant chooses to record through the checks that are unknown
-   * now. Strict only. Rejected for a detected mute, missing consent, a manual
-   * Pause or Stop, and while checks are still starting. Main calls this only
+   * now. Strict only. Rejected for a detected mute, missing consent or
+   * Stop, and while checks are still starting. Main calls this only
    * for a validated request from the participant's own renderer.
    */
   startOverride(): IntentResult;
@@ -226,7 +224,6 @@ export function createRecordingPolicyController(
     let reason: OverrideEndReason | null = null;
     if (consent !== 'granted') reason = 'consent';
     else if (manual === 'stopped') reason = 'stop';
-    else if (manual === 'paused') reason = 'manual_pause';
     else if (mode !== 'strict') reason = 'mode_switch';
     else if (entries.some((entry) => entry.observation.state === 'muted'))
       reason = 'muted';
@@ -394,15 +391,6 @@ export function createRecordingPolicyController(
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
-    },
-
-    applyIntent(intent) {
-      const transition = applyManualIntent(manual, intent);
-      if (transition.accepted) {
-        manual = transition.state;
-        update('control');
-      }
-      return { accepted: transition.accepted, snapshot: published };
     },
 
     setConsent(next) {

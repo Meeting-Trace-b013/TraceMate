@@ -16,8 +16,6 @@ import { loadEnvFile } from 'node:process';
 import { pathToFileURL } from 'node:url';
 import {
   checkBackendChannel,
-  disableMicrophoneChannel,
-  enableMicrophoneChannel,
   microphoneAuthorizationLostChannel,
   getMicrophoneAccessChannel,
   openMicrophoneSettingsChannel,
@@ -28,11 +26,7 @@ import {
   liveStatusChangedChannel,
   realtimeSignalChannel,
 } from '../bridge';
-import {
-  createAccountHandlers,
-  isEntityId,
-  registerTrustedHandlers,
-} from './account-ipc';
+import { createAccountHandlers, registerTrustedHandlers } from './account-ipc';
 import { createAccountService } from './account-service';
 import { createApiTransport } from './api-client';
 import { createClockSync, type ClockLogEvent } from './clock/clock-sync';
@@ -78,6 +72,10 @@ import {
   type AuthorizationLoss,
 } from './recorder/consent-gate';
 import { meetingEndSource } from './recorder/meeting-end';
+import {
+  createMicrophoneHandlers,
+  createPrivacyHolds,
+} from './recorder/microphone-ipc';
 import {
   createRecorderHandlers,
   createRendererBroadcaster,
@@ -693,43 +691,44 @@ async function launch(): Promise<void> {
     return microphoneAccess.request();
   });
 
-  function scope(meetingId: unknown, participantId: unknown) {
-    return isEntityId(meetingId) && isEntityId(participantId)
-      ? { meetingId, participantId }
-      : null;
-  }
+  // The participant's Privacy stop per meeting (FR-040, FR-008), kept in the
+  // local journal for the signed-in account on this server.
+  const privacyHolds = createPrivacyHolds({
+    storage: () => store.uploadJournal(),
+    async owner() {
+      const account = await signedInAccounts.getRecordingAccount();
+      return apiOrigin && account?.isCurrent()
+        ? { apiOrigin: apiOrigin.origin, accountId: account.userId }
+        : null;
+    },
+  });
 
   registerTrustedHandlers(
     ipcMain,
     {
-      [enableMicrophoneChannel]: async (meetingId, participantId) => {
-        const input = scope(meetingId, participantId);
-        if (!input)
-          return {
-            ok: false,
-            error: {
-              kind: 'invalid-input',
-              message: 'The request is invalid.',
-            },
-          };
-        const result = await authorization.enable(input);
-        const identity = result.ok
-          ? authorization.currentIdentity(input.participantId)
-          : null;
-        if (identity) {
-          presence.start(identity);
-          clockSync.activate();
-        }
-        return result;
-      },
-      [disableMicrophoneChannel]: async (meetingId, participantId) => {
-        const input = scope(meetingId, participantId);
-        if (input && authorization.disable(input)) {
-          presence.stop({ final: true });
-          clockSync.deactivate();
-          await recorder.stop('user');
-        }
-      },
+      ...createMicrophoneHandlers(
+        {
+          async enable(input) {
+            const result = await authorization.enable(input);
+            const identity = result.ok
+              ? authorization.currentIdentity(input.participantId)
+              : null;
+            if (identity) {
+              presence.start(identity);
+              clockSync.activate();
+            }
+            return result;
+          },
+          async disable(input) {
+            if (authorization.disable(input)) {
+              presence.stop({ final: true });
+              clockSync.deactivate();
+              await recorder.stop('user');
+            }
+          },
+        },
+        privacyHolds,
+      ),
       ...createAccountHandlers({
         ...signedInAccounts,
         async transitionMeeting(meetingId, status) {
@@ -887,7 +886,6 @@ async function launch(): Promise<void> {
     ipcMain,
     createRecordingPolicyHandlers(
       recorder.policySnapshot,
-      recorder.applyIntent,
       recorder.applyOverride,
     ),
     assertTrustedSender,

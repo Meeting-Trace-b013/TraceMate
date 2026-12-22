@@ -7,11 +7,9 @@ import { createRecordingPolicyController } from '../src/main/mute/policy-control
 import {
   createPolicyBroadcaster,
   createRecordingPolicyHandlers,
-  isManualIntent,
   type PolicyTarget,
 } from '../src/main/mute/policy-ipc';
 import { createScriptedDetector } from '../src/main/mute/scripted-detector';
-import type { RecordingPolicySnapshot } from '../src/recording-policy';
 
 const electron = vi.hoisted(() => ({
   exposeInMainWorld: vi.fn(),
@@ -53,8 +51,6 @@ describe('recording policy handlers', () => {
     const { controller } = await grantedController();
     const handlers = createRecordingPolicyHandlers(
       () => controller.snapshot(),
-      (id, intent) =>
-        id === sessionId ? controller.applyIntent(intent) : null,
       noOverride,
     );
     await expect(
@@ -62,75 +58,19 @@ describe('recording policy handlers', () => {
     ).resolves.toBe(controller.snapshot());
   });
 
-  it('applies Pause, Resume and Stop and refuses intents after Stop', async () => {
+  it('offers no channel that sets consent, mode, observations or a manual Pause', async () => {
     const { controller } = await grantedController();
-    const intent = createRecordingPolicyHandlers(
-      () => controller.snapshot(),
-      (id, intent) =>
-        id === sessionId ? controller.applyIntent(intent) : null,
-      noOverride,
-    )[bridgeModule.recordingIntentChannel];
-
-    const paused = (await intent?.(sessionId, 'pause')) as {
-      ok: true;
-      value: RecordingPolicySnapshot;
-    };
-    expect(paused.ok).toBe(true);
-    expect(paused.value.decision.pauseReason).toBe('manual');
-
-    await expect(intent?.(sessionId, 'pause')).resolves.toMatchObject({
-      ok: false,
-      error: { kind: 'conflict' },
-    });
-    await expect(intent?.(sessionId, 'stop')).resolves.toMatchObject({
-      ok: true,
-    });
-    await expect(intent?.(sessionId, 'resume')).resolves.toEqual({
-      ok: false,
-      error: {
-        kind: 'conflict',
-        message: 'This recording session has ended.',
-      },
-    });
-    expect(controller.snapshot().decision.state).toBe('idle');
-  });
-
-  it.each([null, undefined, 'PAUSE', 'start', 1, {}, ['pause']])(
-    'refuses the malformed intent %j without touching the controller',
-    async (value) => {
-      const { controller } = await grantedController();
-      const applyIntent = vi.spyOn(controller, 'applyIntent');
-      const intent = createRecordingPolicyHandlers(
-        () => controller.snapshot(),
-        (id, intent) =>
-          id === sessionId ? controller.applyIntent(intent) : null,
-        noOverride,
-      )[bridgeModule.recordingIntentChannel];
-      await expect(intent?.(sessionId, value)).resolves.toMatchObject({
-        ok: false,
-        error: { kind: 'invalid-input' },
-      });
-      expect(applyIntent).not.toHaveBeenCalled();
-      expect(isManualIntent(value)).toBe(false);
-    },
-  );
-
-  it('offers no channel that sets consent, mode or observations', async () => {
-    const { controller } = await grantedController();
+    // FR-040: recording pauses only automatically, so no Pause, Resume or
+    // Stop intent reaches the policy from the renderer.
     expect(
       Object.keys(
-        createRecordingPolicyHandlers(
-          () => controller.snapshot(),
-          (id, intent) =>
-            id === sessionId ? controller.applyIntent(intent) : null,
-          noOverride,
-        ),
+        createRecordingPolicyHandlers(() => controller.snapshot(), noOverride),
       ),
     ).toEqual([
       bridgeModule.recordingOverrideChannel,
       bridgeModule.getRecordingPolicyChannel,
-      bridgeModule.recordingIntentChannel,
     ]);
+    expect(bridgeModule).not.toHaveProperty('recordingIntentChannel');
   });
 });
 
@@ -140,20 +80,15 @@ describe('recording policy sender validation', () => {
 
   async function setup() {
     const { controller } = await grantedController();
-    const applyIntent = vi.spyOn(controller, 'applyIntent');
     const snapshot = vi.spyOn(controller, 'snapshot');
+    const applyOverride = vi.fn(noOverride);
     const listeners = new Map<
       string,
       (event: FakeEvent, ...args: unknown[]) => unknown
     >();
     registerTrustedHandlers<FakeEvent>(
       { handle: (channel, listener) => listeners.set(channel, listener) },
-      createRecordingPolicyHandlers(
-        () => controller.snapshot(),
-        (id, intent) =>
-          id === sessionId ? controller.applyIntent(intent) : null,
-        noOverride,
-      ),
+      createRecordingPolicyHandlers(() => controller.snapshot(), applyOverride),
       (event, action) => {
         if (
           !isTrustedIpcSender(
@@ -166,43 +101,47 @@ describe('recording policy sender validation', () => {
         }
       },
     );
-    return { listeners, applyIntent, snapshot };
+    return { listeners, applyOverride, snapshot };
   }
 
   it('serves the app renderer main frame', async () => {
-    const { listeners, applyIntent } = await setup();
+    const { listeners, snapshot } = await setup();
     const frame = { url: rendererUrl };
     await expect(
-      listeners.get(bridgeModule.recordingIntentChannel)?.(
-        { senderFrame: frame, sender: { mainFrame: frame } },
-        sessionId,
-        'pause',
-      ),
-    ).resolves.toMatchObject({ ok: true });
-    expect(applyIntent).toHaveBeenCalledWith('pause');
+      listeners.get(bridgeModule.getRecordingPolicyChannel)?.({
+        senderFrame: frame,
+        sender: { mainFrame: frame },
+      }),
+    ).resolves.toMatchObject({ mode: 'default' });
+    expect(snapshot).toHaveBeenCalled();
   });
 
   it('refuses subframes and other origins before reading or changing state', async () => {
-    const { listeners, applyIntent, snapshot } = await setup();
+    const { listeners, applyOverride, snapshot } = await setup();
     snapshot.mockClear();
     const main = { url: rendererUrl };
     const evil = { url: 'https://evil.example/' };
     for (const channel of [
       bridgeModule.getRecordingPolicyChannel,
-      bridgeModule.recordingIntentChannel,
+      bridgeModule.recordingOverrideChannel,
     ]) {
       const listener = listeners.get(channel);
       expect(() =>
         listener?.(
           { senderFrame: { url: rendererUrl }, sender: { mainFrame: main } },
-          'stop',
+          sessionId,
+          'start',
         ),
       ).toThrow(new RegExp(`cannot use ${channel}`, 'u'));
       expect(() =>
-        listener?.({ senderFrame: evil, sender: { mainFrame: evil } }, 'stop'),
+        listener?.(
+          { senderFrame: evil, sender: { mainFrame: evil } },
+          sessionId,
+          'start',
+        ),
       ).toThrow();
     }
-    expect(applyIntent).not.toHaveBeenCalled();
+    expect(applyOverride).not.toHaveBeenCalled();
     expect(snapshot).not.toHaveBeenCalled();
   });
 });
@@ -246,13 +185,14 @@ describe('recording policy preload methods', () => {
     bridge = electron.exposeInMainWorld.mock.calls[0]?.[1] as DesktopBridge;
   });
 
-  it('invokes the policy channels', async () => {
+  it('invokes the policy channels and offers no manual Pause', async () => {
     await bridge.getRecordingPolicy();
-    await bridge.requestRecordingIntent(sessionId, 'pause');
+    await bridge.requestUnknownOverride(sessionId, 'start');
     expect(electron.invoke.mock.calls).toEqual([
       [bridgeModule.getRecordingPolicyChannel],
-      [bridgeModule.recordingIntentChannel, sessionId, 'pause'],
+      [bridgeModule.recordingOverrideChannel, sessionId, 'start'],
     ]);
+    expect(bridge).not.toHaveProperty('requestRecordingIntent');
   });
 
   it('forwards only the snapshot and removes the listener', () => {

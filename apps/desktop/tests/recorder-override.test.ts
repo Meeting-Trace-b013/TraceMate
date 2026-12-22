@@ -206,7 +206,7 @@ describe('Strict unknown override through the recorder', () => {
     ).toEqual({ end_reason: 'session_end' });
   });
 
-  it('ends on manual Pause and never survives into a new session', async () => {
+  it('ends at Privacy stop and never survives into a new session', async () => {
     const first = setup();
     await first.recorder.start({ participantId, deviceId: 'default' });
     first.mic.report('unmuted');
@@ -214,16 +214,9 @@ describe('Strict unknown override through the recorder', () => {
     await vi.advanceTimersByTimeAsync(10);
     first.recorder.applyOverride(firstSession, 'start');
     await vi.advanceTimersByTimeAsync(10);
-    first.recorder.applyIntent(firstSession, 'pause');
-    expect(first.recorder.policySnapshot().override).toBeNull();
-    first.recorder.applyIntent(firstSession, 'resume');
-    await vi.advanceTimersByTimeAsync(10);
-    // Back to paused on unknown: the participant has to choose again.
-    expect(first.recorder.snapshot()).toMatchObject({
-      status: 'paused',
-      pauseReason: 'mute_unavailable',
-    });
+    expect(first.recorder.policySnapshot().override).not.toBeNull();
     await first.recorder.stop('user');
+    expect(first.recorder.policySnapshot().override).toBeNull();
 
     // A restart or recovered session begins with no override at all.
     const restarted = setup('strict', [secondSession]);

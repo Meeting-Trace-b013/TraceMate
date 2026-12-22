@@ -389,8 +389,10 @@ describe('recorder service', () => {
       fetch.mockImplementationOnce(reset).mockReturnValueOnce(retry.promise);
       await vi.advanceTimersByTimeAsync(1_001);
       const signal = fetch.mock.lastCall?.[1]?.signal;
-      if (action === 'withdrawal') authorization.revokeConsent('withdrawn');
-      else expect(recorder.applyIntent(sessionId, 'stop')?.accepted).toBe(true);
+      const stopping =
+        action === 'withdrawal'
+          ? (authorization.revokeConsent('withdrawn'), null)
+          : recorder.stop('user');
       expect(signal?.aborted).toBe(true);
       retry.resolve(Response.json(grant));
       await vi.advanceTimersByTimeAsync(0);
@@ -398,38 +400,12 @@ describe('recorder service', () => {
       expect(diagnostic).toHaveBeenLastCalledWith(
         expect.objectContaining({ event: 'late_response' }),
       );
-      expect(await recorder.stop('user')).toMatchObject({
+      expect(await (stopping ?? recorder.stop('user'))).toMatchObject({
         stopReason: action === 'Stop' ? 'user' : 'authorization-lost',
       });
       expect(recorder.append(sessionId, 2, tone(1_600, 660))).toBe(false);
     },
   );
-
-  it('holds manual Pause after recovery until an explicit, freshly verified Resume', async () => {
-    const { recorder, fetch, grant, reset } = await setupRecovery();
-    const retry = deferred<Response>();
-    fetch.mockImplementationOnce(reset).mockReturnValueOnce(retry.promise);
-    await vi.advanceTimersByTimeAsync(1_001);
-    expect(recorder.applyIntent(sessionId, 'pause')?.accepted).toBe(true);
-    expect(recorder.applyIntent(sessionId, 'resume')?.accepted).toBe(false);
-    retry.resolve(Response.json(grant));
-    await vi.advanceTimersByTimeAsync(0);
-    expect(recorder.snapshot()).toMatchObject({
-      status: 'paused',
-      pauseReason: 'manual',
-      reconnecting: false,
-      captureGeneration: null,
-    });
-    expect(recorder.append(sessionId, 2, tone(1_600, 660))).toBe(false);
-    expect(recorder.applyIntent(sessionId, 'resume')?.accepted).toBe(true);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(recorder.snapshot()).toMatchObject({
-      status: 'recording',
-      captureGeneration: 2,
-    });
-    expect(fetch).toHaveBeenCalledTimes(3);
-    await recorder.stop('user');
-  });
 
   it('keeps Strict paused without a detector when a retry verifies consent', async () => {
     const { recorder, fetch, grant, reset } = await setupRecovery(() =>
@@ -961,9 +937,19 @@ describe('recorder service', () => {
   it('seals an unaligned partial, drops paused and stale markers, and keeps a monotonic timeline', async () => {
     let time = 0;
     let wall = clock;
+    const conference = createScriptedDetector({
+      id: 'conference',
+      kind: 'desktop-meeting-app',
+    });
     const { recorder, chunks } = setup({
       monotonicNow: () => time,
       now: () => wall,
+      createPolicy: () =>
+        createRecordingPolicyController({
+          detectors: [conference],
+          mode: 'default',
+          resumeSettleMs: 0,
+        }),
     });
     await recorder.start({ participantId, deviceId: 'default' });
     const before = tone(1_601, 440);
@@ -972,11 +958,11 @@ describe('recorder service', () => {
     time = 170;
     expect(recorder.append(sessionId, 1, before)).toBe(true);
     time = 250;
-    expect(recorder.applyIntent(sessionId, 'pause')?.accepted).toBe(true);
-    expect(recorder.applyIntent(sessionId, 'pause')?.accepted).toBe(false);
+    conference.report('muted');
+    conference.report('muted');
     expect(recorder.snapshot()).toMatchObject({
       status: 'paused',
-      pauseReason: 'manual',
+      pauseReason: 'mute_detected',
       captureGeneration: null,
       recordedMs: 100,
       elapsedMs: 250,
@@ -986,8 +972,7 @@ describe('recorder service', () => {
     recorder.checkCaptureGap();
     expect(recorder.append(sessionId, 1, paused)).toBe(false);
     expect(recorder.append(sessionId, 2, paused)).toBe(false);
-    expect(recorder.applyIntent(sessionId, 'resume')?.accepted).toBe(true);
-    expect(recorder.applyIntent(sessionId, 'resume')?.accepted).toBe(false);
+    conference.report('unmuted');
     await vi.waitFor(() =>
       expect(recorder.snapshot()).toMatchObject({
         status: 'recording',
@@ -1008,7 +993,6 @@ describe('recorder service', () => {
       elapsedMs: 2_400,
       chunksSaved: 2,
     });
-    expect(recorder.applyIntent(sessionId, 'resume')).toBeNull();
     expect(chunks).toMatchObject([
       { sequence: 0, startOffsetMs: 0, durationMs: 101, sampleCount: 1_601 },
       {
@@ -1038,14 +1022,14 @@ describe('recorder service', () => {
       {
         sequence: 0,
         event: 'pause',
-        reason: 'manual',
+        reason: 'mute_detected',
         elapsed_ms: 250,
         captured_samples: 1_601,
       },
       {
         sequence: 1,
         event: 'resume',
-        reason: 'manual',
+        reason: 'mute_detected',
         elapsed_ms: 2_000,
         captured_samples: 1_601,
       },
@@ -1076,14 +1060,24 @@ describe('recorder service', () => {
       refresh
         .mockResolvedValueOnce({ ok: true, value: identity })
         .mockReturnValueOnce(fresh.promise);
+      const conference = createScriptedDetector({
+        id: 'conference',
+        kind: 'desktop-meeting-app',
+      });
       const { recorder } = setup({
         authorization: { refresh, currentIdentity: () => identity },
+        createPolicy: () =>
+          createRecordingPolicyController({
+            detectors: [conference],
+            mode: 'default',
+            resumeSettleMs: 0,
+          }),
       });
       await recorder.start({ participantId, deviceId: 'default' });
       expect(recorder.append(sessionId, 1, tone(1_600, 440))).toBe(true);
-      recorder.applyIntent(sessionId, 'pause');
-      recorder.applyIntent(sessionId, 'resume');
-      expect(refresh).toHaveBeenCalledTimes(2);
+      conference.report('muted');
+      conference.report('unmuted');
+      await vi.waitFor(() => expect(refresh).toHaveBeenCalledTimes(2));
       const stopped = recorder.stop(reason, sessionId);
       const duplicate = recorder.stop('user', sessionId);
       fresh.resolve({ ok: true, value: identity });
@@ -1098,7 +1092,7 @@ describe('recorder service', () => {
     },
   );
 
-  it('keeps a second manual pause in force while stale verification completes', async () => {
+  it('keeps a second automatic pause in force while stale verification completes', async () => {
     const first = deferred<{ ok: true; value: typeof identity }>();
     const second = deferred<{ ok: true; value: typeof identity }>();
     const refresh = vi.fn(async () => ({ ok: true as const, value: identity }));
@@ -1106,14 +1100,26 @@ describe('recorder service', () => {
       .mockResolvedValueOnce({ ok: true, value: identity })
       .mockReturnValueOnce(first.promise)
       .mockReturnValueOnce(second.promise);
+    const conference = createScriptedDetector({
+      id: 'conference',
+      kind: 'desktop-meeting-app',
+    });
     const { recorder } = setup({
       authorization: { refresh, currentIdentity: () => identity },
+      createPolicy: () =>
+        createRecordingPolicyController({
+          detectors: [conference],
+          mode: 'default',
+          resumeSettleMs: 0,
+        }),
     });
     await recorder.start({ participantId, deviceId: 'default' });
-    recorder.applyIntent(sessionId, 'pause');
-    recorder.applyIntent(sessionId, 'resume');
-    recorder.applyIntent(sessionId, 'pause');
-    recorder.applyIntent(sessionId, 'resume');
+    conference.report('muted');
+    conference.report('unmuted');
+    await vi.waitFor(() => expect(refresh).toHaveBeenCalledTimes(2));
+    conference.report('muted');
+    conference.report('unmuted');
+    await vi.waitFor(() => expect(refresh).toHaveBeenCalledTimes(3));
     first.resolve({ ok: true, value: identity });
     await first.promise;
     expect(recorder.snapshot().status).toBe('paused');
@@ -1187,15 +1193,10 @@ describe('recorder service', () => {
       });
       expect(recorder.append(sessionId, 2, tone(1_600, 400))).toBe(false);
 
-      recorder.applyIntent(sessionId, 'pause');
+      // The meeting app's mute holds the pause after the system unmutes.
       conference.report('muted');
       helper.reply = 'unmuted\n';
       await vi.advanceTimersByTimeAsync(600);
-      expect(recorder.snapshot()).toMatchObject({
-        status: 'paused',
-        pauseReason: 'manual',
-      });
-      recorder.applyIntent(sessionId, 'resume');
       expect(recorder.snapshot()).toMatchObject({
         status: 'paused',
         pauseReason: 'mute_detected',
@@ -1210,7 +1211,6 @@ describe('recorder service', () => {
         status: 'paused',
         pauseReason: 'mute_detected',
       });
-      recorder.applyIntent(sessionId, 'stop');
       await recorder.stop('user');
       expect(helper.killed).toBe(true);
       helper.output('unmuted\n');
@@ -1331,13 +1331,7 @@ describe('recorder service', () => {
       expect(recorder.append(sessionId, generation, tone(1_600, 400))).toBe(
         false,
       );
-      recorder.applyIntent(sessionId, 'pause');
       detector.report('unmuted');
-      expect(recorder.snapshot()).toMatchObject({
-        status: 'paused',
-        pauseReason: 'manual',
-      });
-      recorder.applyIntent(sessionId, 'resume');
       await vi.waitFor(() =>
         expect(recorder.snapshot().captureGeneration).toBe(generation + 1),
       );
@@ -1355,7 +1349,6 @@ describe('recorder service', () => {
         }),
       );
       expect(detector.running).toBe(false);
-      expect(recorder.applyIntent(sessionId, 'resume')).toBeNull();
     },
   );
 
@@ -1446,7 +1439,6 @@ describe('recorder service', () => {
       helper.output('unmuted\n');
       await vi.advanceTimersByTimeAsync(155);
       expect(recorder.snapshot().captureGeneration).toBeNull();
-      expect(recorder.applyIntent(sessionId, 'resume')).toBeNull();
       expect(recorder.append(sessionId, 2, tone(1_600, 440))).toBe(false);
       conference.report('unmuted');
       nextHelper.reply = 'unmuted\n';

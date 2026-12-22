@@ -1,4 +1,4 @@
-import type { RecorderBridge, RecordingPolicyBridge } from '../../bridge';
+import type { RecorderBridge } from '../../bridge';
 import {
   idleRecorderSnapshot,
   type RecorderSnapshot,
@@ -22,8 +22,7 @@ export type RecorderControllerBridge = Pick<
   | 'appendRecordingAudio'
   | 'stopRecording'
   | 'onRecorderStateChanged'
-> &
-  Pick<RecordingPolicyBridge, 'requestRecordingIntent'>;
+>;
 
 export interface RecorderControllerDependencies {
   bridge: RecorderControllerBridge;
@@ -38,8 +37,6 @@ export interface RecorderController {
   getState(): RecorderViewState;
   subscribe(listener: () => void): () => void;
   start(participantId: string, deviceId: string): Promise<void>;
-  pause(): Promise<void>;
-  resume(): Promise<void>;
   stop(): Promise<void>;
   dispose(): Promise<void>;
   interrupt(): void;
@@ -283,22 +280,6 @@ export function createRecorderController({
     () => undefined,
   );
 
-  async function intent(action: 'pause' | 'resume'): Promise<void> {
-    const id = sessionId;
-    if (!id || state.phase === 'stopping') return;
-    const result = await bridge
-      .requestRecordingIntent(id, action)
-      .catch(() => null);
-    if (sessionId !== id || ending) return;
-    // Duplicate clicks are harmless. Main publishes authoritative state.
-    if (!result || (!result.ok && result.error.kind !== 'conflict'))
-      update({
-        error:
-          result?.error.message ??
-          'TraceMate could not change recording state.',
-      });
-  }
-
   return {
     getState: () => state,
     subscribe(listener) {
@@ -340,8 +321,6 @@ export function createRecorderController({
       );
       await opening;
     },
-    pause: () => intent('pause'),
-    resume: () => intent('resume'),
     stop: () => stop('user'),
     interrupt() {
       attempt += 1;

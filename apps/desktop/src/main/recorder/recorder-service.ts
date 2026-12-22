@@ -2,7 +2,6 @@ import { createHash, randomUUID } from 'node:crypto';
 import { encodeFlac } from '@tracemate/shared';
 import type { DesktopError, DesktopResult } from '../../bridge';
 import type {
-  ManualIntent,
   OverrideAction,
   RecordingPolicySnapshot,
 } from '../../recording-policy';
@@ -140,7 +139,6 @@ export const maxJournaledClockSamples = 2_000;
 export interface RecorderService {
   snapshot(accountId?: string | null): RecorderSnapshot;
   policySnapshot(): RecordingPolicySnapshot;
-  applyIntent(sessionId: string, intent: ManualIntent): IntentResult | null;
   /** Strict unknown override (Task 2.14). Null when the session is not open. */
   applyOverride(sessionId: string, action: OverrideAction): IntentResult | null;
   suspendAuthorization(identity: RecordingIdentity): boolean;
@@ -380,10 +378,7 @@ export function createRecorderService({
       elapsedMs: session.stoppedElapsedMs ?? elapsed(session),
       captureGeneration:
         status === 'recording' ? session.captureGeneration : null,
-      pauseReason:
-        session.reconnecting && session.policy.snapshot().manual === 'paused'
-          ? 'manual'
-          : session.pauseReason,
+      pauseReason: session.pauseReason,
       reconnecting: session.reconnecting,
       stopReason: stoppingReason,
       error: activeError(session),
@@ -1034,16 +1029,6 @@ export function createRecorderService({
   return {
     snapshot,
     policySnapshot: () => policySnapshot,
-    applyIntent(sessionId, intent) {
-      if (
-        session?.id !== sessionId ||
-        (status !== 'recording' && status !== 'paused')
-      )
-        return null;
-      if (session.reconnecting && intent === 'resume')
-        return { accepted: false, snapshot: session.policy.snapshot() };
-      return session.policy.applyIntent(intent);
-    },
     applyOverride(sessionId, action) {
       if (
         session?.id !== sessionId ||

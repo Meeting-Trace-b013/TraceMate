@@ -142,7 +142,8 @@ describe('microphone setup before Start', () => {
 
 describe('pause reasons', () => {
   it.each<[RecordingPauseReason | null, RegExp]>([
-    ['manual', /^Paused by you\. Select Resume to continue\.$/u],
+    // Only an older desktop pauses by hand; nothing offers Resume (FR-040).
+    ['manual', /^Recording is paused\.$/u],
     ['mute_detected', /^Smart Mute found your microphone muted\./u],
     ['mute_unavailable', /^Strict mode is waiting for mute detection\./u],
     ['device_interrupted', /stopped sending audio/u],
@@ -218,10 +219,10 @@ describe('recorder headline', () => {
     });
   });
 
-  it('says what happens before Start at each microphone stage', () => {
+  it('says what happens while recording starts by itself at each microphone stage', () => {
     expect(headline('ready', { stage: 'off', enabled: false })).toMatchObject({
-      title: 'Not recording',
-      detail: expect.stringMatching(/Enable your microphone/u),
+      title: 'Starting recording…',
+      detail: expect.stringMatching(/^The Host started group recording\./u),
     });
     expect(
       headline('ready', { stage: 'enabling', enabled: false }).detail,
@@ -233,7 +234,13 @@ describe('recorder headline', () => {
         needsAccess: true,
       }).detail,
     ).toMatch(/Allow microphone access/u);
-    expect(headline('ready').title).toBe('Ready to record');
+    expect(headline('ready').detail).toMatch(
+      /^Recording starts in a moment\./u,
+    );
+    for (const stage of ['off', 'enabling', 'opening', 'ready'] as const)
+      expect(
+        headline('ready', { stage, enabled: stage !== 'off' }).detail,
+      ).not.toMatch(/Enable|until you start/u);
   });
 
   it('names the pause reason in the paused state', () => {
@@ -250,7 +257,25 @@ describe('recorder headline', () => {
     expect(headline('stopped')).toEqual({
       title: 'Recording stopped',
       detail:
-        'Your audio is saved on this computer. Enable the microphone to record again.',
+        'Your audio is saved on this computer. Select Try again to record again.',
+      tone: 'neutral',
+    });
+  });
+
+  it('names Record again while the participant’s Privacy stop holds', () => {
+    const held = (state: Parameters<typeof recorderHeadline>[0]) =>
+      recorderHeadline(state, {
+        snapshot: idleRecorderSnapshot,
+        microphone: { stage: 'off', enabled: false },
+        held: true,
+      });
+    expect(held('stopped').detail).toBe(
+      'Privacy stop is on. Nothing is recorded in this meeting until you select Record again. Your audio is saved on this computer.',
+    );
+    expect(held('ready')).toEqual({
+      title: 'Not recording',
+      detail:
+        'Privacy stop is on. Nothing is recorded in this meeting until you select Record again.',
       tone: 'neutral',
     });
   });

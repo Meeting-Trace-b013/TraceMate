@@ -51,8 +51,6 @@ async function strictPaused() {
   const startOverride = vi.spyOn(controller, 'startOverride');
   const handlers = createRecordingPolicyHandlers(
     () => controller.snapshot(),
-    (id, intent) =>
-      id === active.current ? controller.applyIntent(intent) : null,
     (id, action) =>
       id !== active.current
         ? null
@@ -148,13 +146,6 @@ describe('override IPC', () => {
     expect(controller.snapshot().decision.pauseReason).toBe('mute_detected');
     mic.report('unmuted');
 
-    controller.applyIntent('pause');
-    await expect(handler(sessionId, 'start')).resolves.toMatchObject({
-      ok: false,
-    });
-    expect(controller.snapshot().decision.pauseReason).toBe('manual');
-    controller.applyIntent('resume');
-
     controller.setConsent('withdrawn');
     await expect(handler(sessionId, 'start')).resolves.toMatchObject({
       ok: false,
@@ -162,7 +153,7 @@ describe('override IPC', () => {
     expect(controller.snapshot().decision.state).toBe('idle');
     controller.setConsent('granted');
 
-    controller.applyIntent('stop');
+    await controller.stop();
     await expect(handler(sessionId, 'start')).resolves.toMatchObject({
       ok: false,
     });

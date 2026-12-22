@@ -96,6 +96,14 @@ function bridge({
     ),
     getOwnAttendance: vi.fn(async () => ok(attendance)),
     onMicrophoneAuthorizationLost: () => () => undefined,
+    // The room starts the microphone by itself (FR-040); the consent check
+    // stays pending, as the shell tests are not about capture.
+    enableMicrophone: vi.fn(
+      () => new Promise<DesktopResult<null>>(() => undefined),
+    ),
+    recordAgain: vi.fn(async () => ok(null)),
+    privacyStop: vi.fn(async () => undefined),
+    onRealtimeSignal: () => () => undefined,
     disableMicrophone: vi.fn(async () => ok(null)),
     onRecordingPolicyChanged: () => () => undefined,
     getRecordingPolicy: vi.fn(async () => null),
