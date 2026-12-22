@@ -581,6 +581,13 @@ export interface SummaryNextStep {
   evidenceSegmentIds: [EntityId, ...EntityId[]];
 }
 
+export type SummaryLanguageTag = 'ar' | 'en';
+
+/** The language the signed-in account reads summaries in (ADR 041). */
+export interface SummaryLanguagePreference {
+  language: SummaryLanguageTag;
+}
+
 export interface MeetingSummary {
   meetingId: EntityId;
   processingJobId: EntityId;
@@ -590,7 +597,10 @@ export interface MeetingSummary {
   summary: string;
   topics: SummaryTopic[];
   nextSteps: SummaryNextStep[];
-  languageTag: string;
+  /** The language of this summary. */
+  languageTag: SummaryLanguageTag;
+  /** Every language this meeting's summary can be read in (ADR 041). */
+  availableLanguages: SummaryLanguageTag[];
 }
 
 export type ReviewStatus = 'pending' | 'approved' | 'rejected';

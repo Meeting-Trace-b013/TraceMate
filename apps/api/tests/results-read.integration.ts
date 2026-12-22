@@ -222,6 +222,7 @@ describe('transcript read route', { timeout: 30_000 }, () => {
       owner,
       member,
       outsider,
+      projectId,
       meetingId,
       participantId,
       jobId,
@@ -285,10 +286,11 @@ describe('transcript read route', { timeout: 30_000 }, () => {
     expect(response.body).toMatchObject({ code: 'invalid_cursor' });
   });
 
-  async function readSummary(jobId: string, token: string) {
+  async function readSummary(jobId: string, token: string, language?: string) {
+    const query = language ? `?language=${language}` : '';
     const response = await app.inject({
       method: 'GET',
-      url: `/api/v1/processing-jobs/${jobId}/summary`,
+      url: `/api/v1/processing-jobs/${jobId}/summary${query}`,
       headers: { authorization: `Bearer ${token}` },
     });
     return { status: response.statusCode, body: response.json() };
@@ -312,6 +314,7 @@ describe('transcript read route', { timeout: 30_000 }, () => {
       jobId: f.jobId,
       overview: 'Fixture overview',
       languageTag: 'en',
+      isMain: true,
       publishedEpoch: 1,
     });
     await db()
@@ -319,6 +322,7 @@ describe('transcript read route', { timeout: 30_000 }, () => {
       .values([
         {
           jobId: f.jobId,
+          languageTag: 'en',
           kind: 'topic',
           position: 1,
           title: 'Fixture topic',
@@ -326,6 +330,7 @@ describe('transcript read route', { timeout: 30_000 }, () => {
         },
         {
           jobId: f.jobId,
+          languageTag: 'en',
           kind: 'next_step',
           position: 1,
           body: 'Fixture next step',
@@ -334,8 +339,20 @@ describe('transcript read route', { timeout: 30_000 }, () => {
     await db()
       .insert(summaryEvidence)
       .values([
-        { jobId: f.jobId, kind: 'topic', position: 1, segmentId: first },
-        { jobId: f.jobId, kind: 'next_step', position: 1, segmentId: second },
+        {
+          jobId: f.jobId,
+          languageTag: 'en',
+          kind: 'topic',
+          position: 1,
+          segmentId: first,
+        },
+        {
+          jobId: f.jobId,
+          languageTag: 'en',
+          kind: 'next_step',
+          position: 1,
+          segmentId: second,
+        },
       ]);
     await db()
       .update(meetingSummaries)
@@ -360,7 +377,93 @@ describe('transcript read route', { timeout: 30_000 }, () => {
       ],
       nextSteps: [{ text: 'Fixture next step', evidenceSegmentIds: [second] }],
       languageTag: 'en',
+      availableLanguages: ['en'],
     });
+    // A meeting with one language answers with it, whatever is asked.
+    const other = await readSummary(f.jobId, f.member.token, 'ar');
+    expect(other.status).toBe(200);
+    expect(other.body).toEqual(response.body);
+  });
+
+  it('returns the requested language, else the reader’s, the project’s or the main one (ADR 041)', async () => {
+    const f = await fixture();
+    const cited = await f.line(1);
+    await f.seal(1);
+    for (const [languageTag, isMain] of [
+      ['ar', true],
+      ['en', false],
+    ] as const) {
+      const key = { jobId: f.jobId, languageTag };
+      await db()
+        .insert(meetingSummaries)
+        .values({
+          ...key,
+          isMain,
+          overview: `Overview ${languageTag}`,
+          publishedEpoch: 1,
+        });
+      const place = { ...key, kind: 'topic' as const, position: 1 };
+      await db()
+        .insert(summaryEntries)
+        .values({ ...place, title: `Topic ${languageTag}`, body: '' });
+      await db()
+        .insert(summaryEvidence)
+        .values({ ...place, segmentId: cited });
+    }
+    await db()
+      .update(meetingSummaries)
+      .set({ sealedAt: new Date() })
+      .where(eq(meetingSummaries.jobId, f.jobId));
+
+    const expectLanguage = async (tag: string, language?: string) => {
+      const response = await readSummary(f.jobId, f.member.token, language);
+      expect(response.status).toBe(200);
+      expect(response.body).toMatchObject({
+        languageTag: tag,
+        availableLanguages: ['ar', 'en'],
+        summary: `Overview ${tag}`,
+        topics: [{ title: `Topic ${tag}`, evidenceSegmentIds: [cited] }],
+      });
+    };
+    await expectLanguage('ar');
+    await expectLanguage('en', 'en');
+    await expectLanguage('ar', 'ar');
+
+    // The project's fixed language applies only when none is asked for.
+    await db()
+      .update(projects)
+      .set({ summaryLanguage: 'english' })
+      .where(eq(projects.id, f.projectId));
+    await expectLanguage('en');
+    await expectLanguage('ar', 'ar');
+
+    // A reader's own choice wins over the project's, for that reader only.
+    const choose = (token: string | null, payload: unknown) =>
+      app.inject({
+        method: 'PUT',
+        url: '/api/v1/users/me/summary-language',
+        headers: token ? { authorization: `Bearer ${token}` } : {},
+        payload: payload as object,
+      });
+    const saved = await choose(f.member.token, { language: 'ar' });
+    expect(saved.statusCode).toBe(200);
+    expect(saved.json()).toEqual({ language: 'ar' });
+    await expectLanguage('ar');
+    await expectLanguage('en', 'en');
+    expect((await readSummary(f.jobId, f.owner.token)).body).toMatchObject({
+      languageTag: 'en',
+    });
+    for (const bad of [{}, { language: 'fr' }, { language: 'ar', extra: 1 }]) {
+      const response = await choose(f.member.token, bad);
+      expect(response.statusCode).toBe(400);
+      expect(response.json()).toMatchObject({ code: 'invalid_input' });
+    }
+    expect((await choose(null, { language: 'en' })).statusCode).toBe(401);
+    await expectLanguage('ar');
+
+    const refused = await readSummary(f.jobId, f.member.token, 'fr');
+    expect(refused.status).toBe(400);
+    expect(refused.body).toMatchObject({ code: 'invalid_input' });
   });
 
   it('names who was left out to the owner only, and the coverage to a member (FIX-08)', async () => {
@@ -381,6 +484,7 @@ describe('transcript read route', { timeout: 30_000 }, () => {
       jobId: f.jobId,
       overview: 'Fixture overview',
       languageTag: 'en',
+      isMain: true,
       publishedEpoch: 1,
     });
     await db()

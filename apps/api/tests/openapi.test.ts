@@ -27,6 +27,7 @@ import {
   type RecorderPresence,
   type RecordingConsentChange,
   type RecordingConsentStatus,
+  type SummaryLanguagePreference,
   type RecordingHeartbeat,
   type RecordingSession,
   type RegisterAccount,
@@ -295,6 +296,9 @@ const examples = {
     ],
     nextCursor: null,
   } satisfies TranscriptSegmentPage,
+  SummaryLanguagePreference: {
+    language: 'ar',
+  } satisfies SummaryLanguagePreference,
   MeetingSummary: {
     meetingId: id,
     processingJobId: id,
@@ -307,6 +311,7 @@ const examples = {
     ],
     nextSteps: [{ text: 'Share the build.', evidenceSegmentIds: [id] }],
     languageTag: 'en',
+    availableLanguages: ['ar', 'en'],
   } satisfies MeetingSummary,
   ExtractedItem: {
     id,
@@ -591,6 +596,7 @@ describe('v1 design contracts', () => {
       'getCurrentPolicies',
       'getRecordingConsent',
       'changeRecordingConsent',
+      'setSummaryLanguage',
       'listProjects',
       'createProject',
       'getProject',

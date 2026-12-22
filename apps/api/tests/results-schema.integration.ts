@@ -224,15 +224,22 @@ describe(
 
     async function summary(
       jobId: string,
-      values: { epoch?: number | null; sourceJobId?: string | null } = {},
+      values: {
+        epoch?: number | null;
+        sourceJobId?: string | null;
+        language?: string;
+        main?: boolean;
+      } = {},
     ) {
       await db.query(
-        `INSERT INTO meeting_summaries (job_id, overview, language_tag, published_epoch, source_job_id)
-       VALUES ($1, 'Synthetic overview', 'en', $2, $3)`,
+        `INSERT INTO meeting_summaries (job_id, overview, published_epoch, source_job_id, language_tag, is_main)
+       VALUES ($1, 'Synthetic overview', $2, $3, $4, $5)`,
         [
           jobId,
           values.epoch === undefined ? 1 : values.epoch,
           values.sourceJobId ?? null,
+          values.language ?? 'en',
+          values.main ?? true,
         ],
       );
     }
@@ -243,10 +250,11 @@ describe(
       position: number,
       title: string | null,
       body: string,
+      language = 'en',
     ) {
       return db.query(
-        `INSERT INTO summary_entries (job_id, kind, position, title, body) VALUES ($1, $2, $3, $4, $5)`,
-        [jobId, kind, position, title, body],
+        `INSERT INTO summary_entries (job_id, kind, position, title, body, language_tag) VALUES ($1, $2, $3, $4, $5, $6)`,
+        [jobId, kind, position, title, body, language],
       );
     }
 
@@ -255,10 +263,11 @@ describe(
       kind: 'topic' | 'next_step',
       position: number,
       segmentId: string,
+      language = 'en',
     ) {
       return db.query(
-        `INSERT INTO summary_evidence (job_id, kind, position, segment_id) VALUES ($1, $2, $3, $4)`,
-        [jobId, kind, position, segmentId],
+        `INSERT INTO summary_evidence (job_id, kind, position, segment_id, language_tag) VALUES ($1, $2, $3, $4, $5)`,
+        [jobId, kind, position, segmentId, language],
       );
     }
 
@@ -508,6 +517,47 @@ describe(
       const empty = (await sealedJob(m)).jobId;
       await summary(empty);
       await sealSummary(empty);
+    });
+
+    it('keeps an Arabic and an English summary of one job apart (ADR 041)', async () => {
+      const m = await meeting();
+      const { jobId, kept } = await sealedJob(m);
+      await summary(jobId, { language: 'ar' });
+      await expect(
+        summary(jobId, { language: 'en', main: true }),
+      ).rejects.toMatchObject({
+        code: '23505',
+        constraint: 'meeting_summaries_one_main_idx',
+      });
+      await summary(jobId, { language: 'en', main: false });
+      await expect(
+        summary(jobId, { language: 'en', main: false }),
+      ).rejects.toMatchObject({ code: '23505' });
+      await expect(
+        summary(jobId, { language: 'fr', main: false }),
+      ).rejects.toMatchObject(checkFailed('meeting_summaries_language_valid'));
+
+      // The same place in both languages, but only the Arabic one has evidence.
+      await entry(jobId, 'topic', 1, 'موضوع', 'تفاصيل', 'ar');
+      await entry(jobId, 'topic', 1, 'Topic', 'Detail', 'en');
+      await evidence(jobId, 'topic', 1, kept, 'ar');
+      await expect(sealSummary(jobId)).rejects.toMatchObject(
+        refused('Every summary entry cites at least one transcript line'),
+      );
+
+      // Sealing one language fixes that one only.
+      await db.query(
+        `UPDATE meeting_summaries SET sealed_at = now() WHERE job_id = $1 AND language_tag = 'ar'`,
+        [jobId],
+      );
+      await expect(
+        entry(jobId, 'topic', 2, 'متأخر', '', 'ar'),
+      ).rejects.toMatchObject(refused('A sealed summary is fixed'));
+      await evidence(jobId, 'topic', 1, kept, 'en');
+      await db.query(
+        `UPDATE meeting_summaries SET sealed_at = now() WHERE job_id = $1 AND language_tag = 'en'`,
+        [jobId],
+      );
     });
 
     it('replaces an unsealed summary and refuses inconsistent provenance', async () => {
