@@ -229,36 +229,78 @@ def chain(*replies) -> tuple[ModelChain, ScriptedChat]:
     return ModelChain([model]), model
 
 
-def test_summarizes_publishes_and_completes_the_stage():
+SUMMARY_REPLY_AR = {
+    "overview": "خطط الفريق للتقرير.",
+    "topics": [{"title": "التقرير", "summary": "سارة ترسله يوم الجمعة.", "evidence": [1]}],
+    "next_steps": [],
+}
+
+
+def published_summaries(fake: FakeApi) -> list[dict]:
+    return [b for _, p, b, _ in fake.calls if p == "stages/summarizing/summary"]
+
+
+def test_summarizes_in_both_languages_publishes_and_completes_the_stage():
     fake = FakeApi()
-    models, model = chain(SUMMARY_REPLY)
+    models, model = chain(SUMMARY_REPLY, SUMMARY_REPLY_AR)
     outcome = run_summarizing_stage(api(fake), JOB, models, language="en")
     assert outcome.status == "published"
-    assert (outcome.language, outcome.topics, outcome.next_steps) == ("en", 1, 1)
+    assert (outcome.language, outcome.other_language) == ("en", "ar")
+    assert (outcome.topics, outcome.next_steps) == (1, 1)
     assert fake.keys() == [
         "GET checkpoints",
         "POST stages/summarizing/start",
         "GET transcript",
         "PUT stages/summarizing/summary",
+        "PUT stages/summarizing/summary",
         "POST stages/summarizing/complete",
     ]
-    body = next(b for m, p, b, _ in fake.calls if p == "stages/summarizing/summary")
-    assert body["language"] == "en"
+    body, other = published_summaries(fake)
+    assert (body["language"], body["isMain"]) == ("en", True)
+    assert (other["language"], other["isMain"]) == ("ar", False)
+    assert other["overview"] == "خطط الفريق للتقرير."
     assert body["overview"] == "The team planned the synthetic report."
     # The topic citing a line that is not in the transcript is dropped before publishing.
     assert body["topics"] == [{"title": "Synthetic report", "summary": "Sara sends it by Friday.", "evidence": [1]}]
     assert body["nextSteps"] == [{"text": "Send the synthetic report", "evidence": [1, 3]}]
-    assert len(model.calls) == 1
+    assert len(model.calls) == 2
 
 
-def test_an_empty_transcript_publishes_an_empty_summary_without_a_model():
+def test_the_main_summary_follows_the_meeting_language():
+    lines = [{"line": 1, "speaker": "Sara", "text": "هبعت التقرير يوم الجمعة"}]
+    fake = FakeApi({"GET transcript": [Response(200, {"jobId": JOB, "lines": lines, "withheldLineCount": 0})]})
+    outcome = run_summarizing_stage(api(fake), JOB, chain(SUMMARY_REPLY_AR, SUMMARY_REPLY)[0])
+    assert (outcome.language, outcome.other_language) == ("ar", "en")
+    assert [(b["language"], b["isMain"]) for b in published_summaries(fake)] == [("ar", True), ("en", False)]
+
+
+def test_keeps_the_main_summary_when_no_model_answers_for_the_other_language():
+    fake = FakeApi()
+    models, _ = chain(SUMMARY_REPLY, ModelUnavailable("quota", 3600.0))
+    outcome = run_summarizing_stage(api(fake), JOB, models)
+    assert (outcome.status, outcome.language, outcome.other_language) == ("published", "en", "")
+    assert [b["language"] for b in published_summaries(fake)] == ["en"]
+    assert fake.keys()[-1] == "POST stages/summarizing/complete"
+
+
+def test_a_withheld_main_summary_skips_the_other_language():
+    fake = FakeApi({"PUT stages/summarizing/summary": [Response(200, {"jobId": JOB, "withheld": True, "topics": 0})]})
+    models, model = chain(SUMMARY_REPLY)
+    outcome = run_summarizing_stage(api(fake), JOB, models)
+    assert (outcome.result or {})["withheld"] is True
+    assert len(model.calls) == len(published_summaries(fake)) == 1
+    assert fake.keys()[-1] == "POST stages/summarizing/complete"
+
+
+def test_an_empty_transcript_publishes_empty_summaries_without_a_model():
     fake = FakeApi({"GET transcript": [Response(200, {"jobId": JOB, "lines": [], "withheldLineCount": 0})]})
     models, model = chain()  # no reply left: a model call would fail
     outcome = run_summarizing_stage(api(fake), JOB, models)
     assert outcome.status == "published"
     assert model.calls == []
-    body = next(b for m, p, b, _ in fake.calls if p == "stages/summarizing/summary")
-    assert (body["overview"], body["topics"], body["nextSteps"]) == ("", [], [])
+    bodies = published_summaries(fake)
+    assert [b["language"] for b in bodies] == ["ar", "en"]
+    assert all((b["overview"], b["topics"], b["nextSteps"]) == ("", [], []) for b in bodies)
     assert fake.keys()[-1] == "POST stages/summarizing/complete"
 
 
