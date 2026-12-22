@@ -17,8 +17,10 @@
 | Manage own recording consent, capture, uploads and presence                  | Yes    | Yes       | Yes                            | Account and participant ownership checks, with the existing consent and privacy gates |
 | Edit, approve or reject AI suggestions                                       | Yes    | Yes       | Existing project review grants | `reviews.read`, `reviews.write`                                                       |
 | Manage project tasks                                                         | Yes    | Yes       | Own task status                | Existing task policy                                                                  |
+| See the meeting panel of every live meeting                                  | Yes    | Yes       | No                             | Meeting panel gate of ADR 040 (FEAT-07, FEAT-08)                                      |
+| Take over hosting from a Host whose TraceMate is gone                        | Yes    | Yes       | No                             | Host takeover of ADR 040 (FEAT-08)                                                    |
 
-Role authority is scoped to the project. There is exactly one Leader and at most one Co-Leader. The creator becomes Leader in the creation transaction. Meeting authority is assigned independently under [ADR 040](040-meeting-host-authorization.md).
+Role authority is scoped to the project. There is exactly one Leader and at most one Co-Leader. The creator becomes Leader in the creation transaction. Meeting authority is assigned independently under [ADR 040](040-meeting-host-authorization.md). On 2026-12-22 the maintainer made the Co-Leader distinct from a Member in practice: the [last two rows](040-meeting-host-authorization.md#co-leader-meeting-powers-feat-08-2026-12-22) are delivered by FEAT-08, and the review and task rows get their desktop screens with the task board.
 
 ## Transfer and storage
 
