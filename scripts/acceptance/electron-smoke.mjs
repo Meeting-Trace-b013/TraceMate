@@ -206,11 +206,13 @@ async function smoke(origin, directory) {
       type: 'keyDown',
       key: 'Escape',
       code: 'Escape',
+      windowsVirtualKeyCode: 27,
     });
     await client.send('Input.dispatchKeyEvent', {
       type: 'keyUp',
       key: 'Escape',
       code: 'Escape',
+      windowsVirtualKeyCode: 27,
     });
     await wait(
       'transfer dialog closed by Escape',
@@ -260,9 +262,15 @@ async function smoke(origin, directory) {
       `Boolean(document.querySelector('[data-consent="granted"]'))`,
     );
     await click('Start group recording');
+    await click('Enable microphone');
     await wait(
-      'microphone available again',
-      'Boolean(document.querySelector("#microphone-title"))',
+      'capture in a new group window',
+      'window.traceMate.getRecorderState().then(s => s.status === "recording" && s.chunksSaved >= 1)',
+    );
+    await click('Stop group recording');
+    await wait(
+      'capture stopped by the Host',
+      'window.traceMate.getRecorderState().then(s => s.status === "idle")',
     );
   } finally {
     client?.close();

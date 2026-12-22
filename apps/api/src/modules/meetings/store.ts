@@ -501,7 +501,7 @@ export function changeGroupRecording(
           meetingId: id,
           startedAt: sql`greatest(
             date_trunc('milliseconds', clock_timestamp()),
-            (select max(${meetingRecordingWindows.startedAt}) + interval '1 millisecond'
+            (select date_trunc('milliseconds', max(greatest(${meetingRecordingWindows.startedAt}, ${meetingRecordingWindows.stoppedAt}))) + interval '1 millisecond'
               from ${meetingRecordingWindows} where ${meetingRecordingWindows.meetingId} = ${id})
           )`,
         })

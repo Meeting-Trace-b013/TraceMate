@@ -197,6 +197,26 @@ describe('screens follow realtime signals (ADR 038, FIX-07)', () => {
     expect(text()).toContain('Design review');
   });
 
+  it('refreshes Host controls after transfer without changing the project role', async () => {
+    const server = makeServer('member');
+    server.state.meetings = [meeting()];
+    await start(server);
+    await openProject();
+    expect(text()).toContain('Host');
+    expect(
+      main().querySelector('[aria-label="Live status for Weekly sync"]'),
+    ).not.toBeNull();
+
+    server.state.meetings = [meeting({ hostUserId: otherUserId })];
+    await server.emit(signal('meetings', { projectId, meetingId }));
+
+    expect(text()).toContain('Participant');
+    expect(nav().textContent).toContain('Member');
+    expect(
+      main().querySelector('[aria-label="Live status for Weekly sync"]'),
+    ).toBeNull();
+  });
+
   it('ignores a meeting signal about another project', async () => {
     const server = makeServer('member');
     await start(server);

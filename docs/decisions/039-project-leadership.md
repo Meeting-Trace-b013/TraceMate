@@ -10,20 +10,15 @@
 | Delete project                                                               | Yes    | No        | No                             | `project.delete` for projects without meeting or task history                         |
 | Appoint or demote a Co-Leader and transfer leadership                        | Yes    | No        | No                             | `members.manageRoles`                                                                 |
 | Invite by registered email                                                   | Yes    | Yes       | No                             | `members.invite`, creates a Member                                                    |
-| Remove members                                                               | Yes    | No        | No                             | FEAT-05, planned                                                                      |
-| Schedule, start and end meetings                                             | Yes    | Yes       | No                             | `meetings.manage`                                                                     |
-| Start or stop orchestrated recording                                         | Yes    | Yes       | No                             | Planned                                                                               |
-| View full project consent roster                                             | Yes    | Yes       | No                             | Planned                                                                               |
-| Receive project consent-change notifications                                 | Yes    | Yes       | No                             | FEAT-04, planned                                                                      |
-| View live recording status                                                   | Yes    | Yes       | No                             | `attendance.read`, `recordings.readCoverage`                                          |
+| Remove members                                                               | Yes    | No        | No                             | `members.remove`                                                                      |
+| Create meetings                                                              | Yes    | Yes       | Yes                            | `meetings.create`                                                                     |
 | Join a live meeting                                                          | Yes    | Yes       | Yes                            | `meetings.join`                                                                       |
 | Read project, roster, meetings, transcripts, summaries and processing status | Yes    | Yes       | Yes                            | Project-scoped reads                                                                  |
 | Manage own recording consent, capture, uploads and presence                  | Yes    | Yes       | Yes                            | Account and participant ownership checks, with the existing consent and privacy gates |
-| Request processing and reruns                                                | Yes    | Yes       | No                             | `processing.request`, `processing.rerun`                                              |
 | Edit, approve or reject AI suggestions                                       | Yes    | Yes       | Existing project review grants | `reviews.read`, `reviews.write`                                                       |
 | Manage project tasks                                                         | Yes    | Yes       | Own task status                | Existing task policy                                                                  |
 
-Role authority is scoped to the project. There is exactly one Leader and at most one Co-Leader. The creator becomes Leader in the creation transaction. The Co-Leader has independent meeting authority while the Leader is absent or offline.
+Role authority is scoped to the project. There is exactly one Leader and at most one Co-Leader. The creator becomes Leader in the creation transaction. Meeting authority is assigned independently under [ADR 040](040-meeting-host-authorization.md).
 
 ## Transfer and storage
 
@@ -33,12 +28,6 @@ Migration 0016 keeps a sole existing Leader, or promotes the former Owner if no 
 
 The former fixed-Owner model supported only one immutable administrator. A single transferable Leader and an optional Co-Leader give a project a clear administrator and allow meetings to proceed when that person is away. Deletion of projects with meeting or task history requires a separate retention decision.
 
-## Meeting concurrency and realtime
+## Membership removal and meeting authority
 
-Both managers share the lifecycle transition for a meeting. The project lock coalesces scheduling requests for the same title and time while the meeting is scheduled or live. The meeting row lock makes repeated start or end commands return one transition and its original timestamps. Existing participant-owned recording and job uniqueness checks still apply.
-
-After a committed role change, SSE invalidates the roster for project members and the project list for affected accounts. Both sides of a transfer receive the signal. The desktop reads the current role through the authenticated API and updates controls and live-status visibility. Stream reconnects perform the same reads.
-
-## Planned recording and membership steps
-
-A future orchestration command may come from either manager. Concurrent commands must share one authoritative state transition. Each participant device must independently satisfy account consent, local permission, recording notice, Smart Mute and privacy-hold checks. Manager disconnect does not end the meeting or stop eligible capture. The FEAT-04 notification audience is the current Leader and Co-Leader of each affected project. The consent roster uses the same current project roles. FEAT-05 reserves member removal for the Leader and must require a leadership transfer before a Leader can leave.
+[ADR 040](040-meeting-host-authorization.md) supersedes this ADR’s original project-role requirements for meeting creation, lifecycle, recording, attendance and consent visibility, meeting notifications, and finalization and reruns. Project membership changes publish roster and project-list invalidations. The Leader can remove a Co-Leader or Member under the safety and retention rules in ADR 040.

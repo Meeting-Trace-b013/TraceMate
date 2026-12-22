@@ -1,5 +1,7 @@
 # ADR 034 · Leader-orchestrated distributed recording
 
+> [ADR 040](040-meeting-host-authorization.md) supersedes this decision where it assigns meeting powers or meeting consent notifications by project role. ADR 037 continues to govern account consent and consent windows.
+
 ## Project leadership amendment
 
 [ADR 039](039-project-leadership.md) grants the future start and stop orchestration controls and the planned consent roster to Leaders and Co-Leaders. Either can act while the other is absent. Commands must serialize through a shared meeting state, and capture still requires the participant’s account consent and local privacy checks. The rules below record the original decision and its account-consent amendment.

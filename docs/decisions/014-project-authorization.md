@@ -1,5 +1,7 @@
 # ADR 014 · Project membership and authorization
 
+> [ADR 040](040-meeting-host-authorization.md) supersedes this decision where it assigns meeting powers or meeting consent notifications by project role. ADR 037 continues to govern account consent and consent windows.
+
 ## Current project capabilities
 
 [ADR 039](039-project-leadership.md)The current capability matrix, role integrity, leadership transfer, migration and concurrency rules are in ADR 039. The sections below record how earlier releases implemented authorization.

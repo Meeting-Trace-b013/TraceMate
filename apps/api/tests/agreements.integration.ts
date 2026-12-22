@@ -523,7 +523,7 @@ describe('policy acceptance and account recording consent (ADR 037, FEAT-01)', (
       );
       expect(rows).toEqual([{ source: 'account', decision: 'granted' }]);
       await streams[0]!.waitFor('"topic":"consent"');
-      await streams[1]!.waitFor('"topic":"attendance"');
+      await streams[1]!.waitFor('"topic":"meeting-consent"');
       expect(streams[1]!.text()).toContain(`"meetingId":"${meeting.body.id}"`);
     } finally {
       await Promise.all(streams.map((stream) => stream.close()));

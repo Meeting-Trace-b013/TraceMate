@@ -121,6 +121,10 @@ try {
     token,
     body: { status: 'in_progress' },
   });
+  await call('PUT', meetingPath + '/recording', 200, {
+    token,
+    body: { recording: true },
+  });
   // Joining with the account's recording consent grants the attendance
   // (ADR 037), and the answer names that grant.
   const participant = await call('PUT', meetingPath + '/participants/me', 201, {

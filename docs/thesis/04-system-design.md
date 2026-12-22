@@ -14,4 +14,8 @@ The review schema binds each evidence link to an item and transcript segment fro
 
 ## Project leadership
 
-PostgreSQL enforces exactly one Leader and at most one Co-Leader per project. Role changes, meeting commands and project settings use a project lock to order concurrent management writes and recheck authority when a request acquires the lock. A transfer commits both membership changes together. [ADR 039](../decisions/039-project-leadership.md)
+PostgreSQL enforces exactly one Leader and at most one Co-Leader per project. Role changes and project settings use a project lock to order concurrent management writes and recheck authority when a request acquires the lock. A transfer commits both membership changes together. [ADR 039](../decisions/039-project-leadership.md)
+
+## Meeting hosting
+
+A non-null Host ID references a same-project membership. The meeting row lock serializes Host transfer, recording-window changes and processing requests. The old Host loses management when transfer commits. Project roles and the account’s consent remain independent. Migration assigns each legacy meeting an operational Host at rollout and keeps historical creation unattributed. [ADR 040](../decisions/040-meeting-host-authorization.md)

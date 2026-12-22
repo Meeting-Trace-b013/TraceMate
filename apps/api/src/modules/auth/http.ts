@@ -317,7 +317,7 @@ export function registerAuthentication(
       if (result === 'policy_version_stale') return staleVersion(reply);
       // The account's other devices read their consent again.
       events().users([userId], 'consent');
-      for (const id of granted) events().participant(id, 'attendance');
+      for (const id of granted) events().participant(id, 'meeting-consent');
       return reply.send(result);
     },
   );

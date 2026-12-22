@@ -1,0 +1,58 @@
+# ADR 040 · Project membership and meeting hosting
+
+**Status** Approved product model from Finalize Project and Meeting Roles & Permissions. [Delivery and verification in PR #106](https://github.com/Meeting-Trace-b013/TraceMate/pull/106).
+
+This decision supersedes ADR 039’s project-role rules for meeting creation, lifecycle, recording control, consent visibility and notifications, live status, finalization and reruns. It also supersedes the meeting authorization portions of ADRs 014, 015, 034, 037 and 038. ADR 037 governs account consent, and the existing task, review-grant and results access policies still apply.
+
+## Project permissions
+
+| Permission                  | Leader | Co-Leader | Member | Enforcement                                                         |
+| --------------------------- | ------ | --------- | ------ | ------------------------------------------------------------------- |
+| Edit project settings       | Yes    | No        | No     | `settings.manage`                                                   |
+| Delete project              | Yes    | No        | No     | `project.delete`, with history retention guard                      |
+| Assign or remove Co-Leader  | Yes    | No        | No     | `members.manageRoles`                                               |
+| Transfer project leadership | Yes    | No        | No     | `members.manageRoles`, serialized role change                       |
+| Invite members              | Yes    | Yes       | No     | `members.invite`                                                    |
+| Remove members              | Yes    | No        | No     | `members.remove`, serialized removal                                |
+| Create meetings             | Yes    | Yes       | Yes    | `meetings.create`                                                   |
+| Join meetings               | Yes    | Yes       | Yes    | `meetings.join`, lifecycle and own attendance                       |
+| Become Host                 | Yes    | Yes       | Yes    | Creation or transfer to eligible attendance                         |
+| View dashboard              | Yes    | Yes       | Yes    | `project.read`, scoped resources                                    |
+| View tasks                  | Yes    | Yes       | Yes    | `tasks.read` contract, scoped task resources                        |
+| View meeting results        | Yes    | Yes       | Yes    | Membership, job ownership scope and publication checks              |
+| Use project AI chatbot      | Yes    | Yes       | Yes    | `chat.use` contract, authorized project evidence and approved items |
+
+Task listing and project/meeting chatbot endpoints are future work. They must use the named membership capabilities and apply resource authorization to each data read. The meeting chat may draw only from the authorized meeting. Project and meeting hosts receive no additional task or AI review grant through hosting.
+
+## Meeting permissions
+
+| Permission                           | Host | Participant | Enforcement                                                               |
+| ------------------------------------ | ---- | ----------- | ------------------------------------------------------------------------- |
+| Start and end meeting                | Yes  | No          | Current Host under the meeting row lock                                   |
+| Initiate recording request           | Yes  | No          | Starting the group window is the recording request                        |
+| Manage own recording consent         | Yes  | Yes         | ADR 037 account endpoint                                                  |
+| Start and stop group recording       | Yes  | No          | Current Host under the meeting row lock                                   |
+| View consent panel                   | Yes  | No          | Host-only attendance list and live coverage                               |
+| Receive meeting consent notification | Yes  | No          | Host-only `meeting-consent` invalidation for affected attendance          |
+| View participants’ live status       | Yes  | No          | Host-only attendance and coverage                                         |
+| View own recording status            | Yes  | Yes         | Participant ownership or current Host                                     |
+| Transfer hosting                     | Yes  | No          | Atomic update to eligible joined project member                           |
+| Finalize or rerun processing         | Yes  | No          | Current Host under the meeting row lock, including key replay             |
+| View authorized results              | Yes  | Yes         | Membership and job publication checks; per-person omissions are Host-only |
+| Use authorized meeting chatbot       | Yes  | Yes         | Planned membership, meeting scope and evidence checks                     |
+
+## Persistence and rollout
+
+Migration 0017 adds a non-null Host user ID and a composite foreign key to the same project’s membership. Each existing meeting is assigned its project’s current Leader as the operational Host at migration time. Historical creator information is left unknown. The migration derives one group window from each existing live or ended meeting’s actual lifecycle so in-flight capture and eligible late uploads retain their historical bounds. Apply migrations before starting the API and upgrade the desktop with the API.
+
+The creator is stored as Host in the creation transaction. A scheduled meeting has no joined participants to transfer to until it goes live. Hosts can also hand off an ended meeting to a current member who attended so that person can finalize or rerun processing. Transfer and Host-only writes serialize on the meeting row and recheck current authority. The commit changes one Host field. The project role, recording window, participant records, consent and recording ownership stay as they were. Leadership transfer changes project roles only. Disconnects leave hosting and the group window in place.
+
+Member removal revokes access and frees the Co-Leader slot while retaining the membership key referenced by attendance and tasks. The Leader must first transfer leadership to leave. Removal rejects a Host of a scheduled or live meeting and any attendee of a live meeting. An ended meeting retains the Host assignment as history. If that Host is removed, a transfer before removal is the way to keep management available to another current member. Reinvitation restores a Member role, with no automatic review grant. Existing active review grants retain their behavior.
+
+## Consent and realtime
+
+Host Start opens a time-bounded group permission to record. The participant still enables their microphone locally in the joined meeting room. Main confirms the group window and account consent before capture, pins both during the capture lease, and rechecks on signals and polling. The participant can use Privacy stop. Smart Mute, permission checks and local recording ownership still apply. The server checks capture timing against both consent and group windows. Stop or End closes the group window and eligible audio from before the stop remains uploadable under the existing admission rules.
+
+The `meetings` signal invalidates the meeting list and open meeting surfaces when hosting, lifecycle or group recording changes. `attendance` and `meeting-consent` use the current Host audience. The account’s own `consent` event still goes to that account’s devices. Meeting notifications are live, payload-free invalidations; durable notification history remains a separate feature.
+
+[Permission verification and remaining platform checks](../requirements/TRACEABILITY.md#project-and-meeting-authorization-adr-040).
