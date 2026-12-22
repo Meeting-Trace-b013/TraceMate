@@ -426,6 +426,20 @@ describe('meetings and the meeting room', () => {
     expect(heading()).toBe(title);
   }
 
+  /** Back to the meeting room from Privacy & recording, opened from it. */
+  async function backToRoom(title = 'Weekly sync') {
+    await click(`Back to ${title}`, main());
+    expect(heading()).toBe(title);
+  }
+
+  /** Withdraw or agree in Privacy & recording, the only place to change it. */
+  async function inSettings(change: () => Promise<void>) {
+    await click('Privacy & recording settings', step('consent'));
+    expect(heading()).toBe('Privacy & recording');
+    await change();
+    await backToRoom();
+  }
+
   async function chooseApp(value: string) {
     const radio = main().querySelector<HTMLInputElement>(
       `input[name="conference-app"][value="${value}"]`,
@@ -1145,34 +1159,49 @@ describe('meetings and the meeting room', () => {
         expect(find('Enable microphone', recorderPanel()!)).toBeUndefined();
         expect(find('Privacy stop', recorderPanel()!)).toBeDefined();
 
-        // Withdrawing asks once, and keeps consent by default.
-        await click('Withdraw recording consent', step('consent'));
-        expect(dialog()?.textContent).toContain('Withdraw recording consent?');
-        expect(dialog()?.textContent).toContain(
-          'Audio already recorded is kept and processed.',
+        // The room shows consent in words, with no consent button: it is
+        // changed only in Privacy & recording (ADR 037 C1, FR-008).
+        expect(step('consent').textContent).toContain('Consented');
+        expect(step('consent').textContent).toContain(
+          'You change this in Privacy & recording. To stop recording now, use Privacy stop.',
         );
-        expect(document.activeElement).toBe(button('Keep consent', dialog()!));
-        await click('Keep consent', dialog()!);
-        expect(fake.changeRecordingConsent).not.toHaveBeenCalled();
-        expect(recorderPanel()).toBeTruthy();
+        expect(find('Withdraw recording consent', main())).toBeUndefined();
+        expect(find('Agree to recording', main())).toBeUndefined();
+        expect(find('Read the recording notice', step('consent'))).toBeTruthy();
 
-        await click('Withdraw recording consent', step('consent'));
-        const confirm = button('Withdraw', dialog()!);
-        await act(async () => {
-          confirm.click();
-          confirm.click();
+        // Withdrawing in Settings asks once, and keeps consent by default.
+        await inSettings(async () => {
+          await click('Withdraw recording consent', main());
+          expect(dialog()?.textContent).toContain(
+            'Withdraw recording consent?',
+          );
+          expect(dialog()?.textContent).toContain(
+            'Audio already recorded is kept and processed.',
+          );
+          expect(document.activeElement).toBe(
+            button('Keep consent', dialog()!),
+          );
+          await click('Keep consent', dialog()!);
+          expect(fake.changeRecordingConsent).not.toHaveBeenCalled();
+          await click('Withdraw recording consent', main());
+          const confirm = button('Withdraw', dialog()!);
+          await act(async () => {
+            confirm.click();
+            confirm.click();
+          });
+          expect(fake.changeRecordingConsent).toHaveBeenCalledTimes(1);
+          expect(dialog()).toBeNull();
         });
-        expect(fake.changeRecordingConsent).toHaveBeenCalledTimes(1);
-        expect(dialog()).toBeNull();
         expect(step('consent').getAttribute('data-consent')).toBe('withdrawn');
         expect(step('consent').textContent).toContain('Withdrawn');
         expect(recorderPanel()).toBeNull();
         expect(step('recording').textContent).toContain(
-          'Recording is off because you withdrew consent. If you agree again, recording starts here by itself while group recording is on.',
+          'Recording is off because you withdrew consent. If you agree again in Privacy & recording, recording starts here by itself while group recording is on.',
         );
 
-        // Agreeing again opens a new window in the same meeting.
-        await click('Agree to recording', step('consent'));
+        // Agreeing again in Settings opens a new window in the same meeting,
+        // and the room starts the microphone by itself.
+        await inSettings(() => click('Agree to recording', main()));
         expect(step('consent').getAttribute('data-consent')).toBe('granted');
         expect(recorderPanel()).toBeTruthy();
         expect(fake.enableMicrophone).toHaveBeenCalledTimes(2);
@@ -1194,7 +1223,7 @@ describe('meetings and the meeting room', () => {
       },
     );
 
-    it('joins an account without consent without recording, and records once it agrees in the room', async () => {
+    it('joins an account without consent without recording, and records once it agrees in Settings', async () => {
       const { fake } = server({ consent: 'declined' });
       await start(fake);
       await openMeeting('Weekly sync');
@@ -1207,8 +1236,9 @@ describe('meetings and the meeting room', () => {
       expect(step('recording').textContent).toContain(
         'Available after you agree to recording.',
       );
+      expect(find('Agree to recording', main())).toBeUndefined();
       expect(step('consent').textContent).toContain(
-        'start recording again after you agree',
+        'You change this in Privacy & recording.',
       );
 
       await click('Read the recording notice', step('consent'));
@@ -1218,9 +1248,15 @@ describe('meetings and the meeting room', () => {
       );
       await click('Close', dialog()!);
 
-      await click('Agree to recording', step('consent'));
+      await inSettings(async () => {
+        expect(text()).toContain(
+          'In a live meeting with group recording on, recording starts when you open its meeting room.',
+        );
+        await click('Agree to recording', main());
+      });
       expect(step('consent').getAttribute('data-consent')).toBe('granted');
       expect(recorderPanel()).toBeTruthy();
+      expect(fake.enableMicrophone).toHaveBeenCalledTimes(1);
     });
 
     it('shows a consent change made on another device at once, without a refresh', async () => {
@@ -1244,37 +1280,54 @@ describe('meetings and the meeting room', () => {
       expect(find('Refresh', main())).toBeTruthy();
     });
 
-    it('retries a failed withdrawal with the same key and hides the recorder at once', async () => {
-      const { fake } = server({
+    it('retries a failed withdrawal with the same key and keeps the recorder off while it is sent', async () => {
+      const { fake, state } = server({
         attendance: [
           ownParticipant({ meetingId: live.id, consentState: 'granted' }),
         ],
       });
       const change = fake.changeRecordingConsent.getMockImplementation()!;
+      const read = fake.getRecordingConsent.getMockImplementation()!;
       const writing =
         deferred<
           Awaited<ReturnType<AccountBridge['changeRecordingConsent']>>
         >();
+      // Like main: a withdrawal is kept on this computer before it is sent,
+      // and reads as pending until the server has it.
+      let sending = false;
+      fake.getRecordingConsent.mockImplementation(async () =>
+        sending ? ok({ status: null, withdrawalPending: true }) : read(),
+      );
       fake.changeRecordingConsent
         .mockResolvedValueOnce(fail('server-unavailable', 'Try again later.'))
-        .mockImplementationOnce(() => writing.promise);
+        .mockImplementationOnce(() => {
+          sending = true;
+          return writing.promise;
+        });
       await start(fake);
       await openMeeting('Weekly sync');
       expect(recorderPanel()).toBeTruthy();
 
-      await click('Withdraw recording consent', step('consent'));
+      await click('Privacy & recording settings', step('consent'));
+      await click('Withdraw recording consent', main());
       await click('Withdraw', dialog()!);
-      expect(step('consent').querySelector('[role="alert"]')?.textContent).toBe(
+      expect(main().querySelector('[role="alert"]')?.textContent).toBe(
         'Try again later.',
       );
 
-      await click('Withdraw recording consent', step('consent'));
+      await click('Withdraw recording consent', main());
       await click('Withdraw', dialog()!);
-      // The recorder is gone before the server answers.
+      // Back in the room before the server answers: the recorder is gone.
+      await backToRoom();
       expect(recorderPanel()).toBeNull();
       const [first, second] = fake.changeRecordingConsent.mock.calls;
       expect(second?.[0].requestId).toBe(first?.[0].requestId);
-      await act(async () => writing.resolve(await change(second![0])));
+      const answer = await change(second![0]);
+      sending = false;
+      await act(async () => writing.resolve(answer));
+      await act(async () =>
+        state.realtime.forEach((listener) => listener(consentSignal)),
+      );
       expect(step('consent').getAttribute('data-consent')).toBe('withdrawn');
       expect(recorderPanel()).toBeNull();
     });
@@ -1300,8 +1353,10 @@ describe('meetings and the meeting room', () => {
       );
       await start(fake);
       await openMeeting('Weekly sync');
-      await click('Withdraw recording consent', step('consent'));
-      await click('Withdraw', dialog()!);
+      await inSettings(async () => {
+        await click('Withdraw recording consent', main());
+        await click('Withdraw', dialog()!);
+      });
       expect(step('consent').textContent).toContain(
         'Your withdrawal is saved on this computer and is sent when TraceMate reaches the server.',
       );
@@ -1323,8 +1378,9 @@ describe('meetings and the meeting room', () => {
       fake.getRecordingConsent.mockImplementationOnce(async () =>
         ok({ status: shown, withdrawalPending: false }),
       );
-      await click('Agree to recording', step('consent'));
-      expect(step('consent').querySelector('[role="alert"]')?.textContent).toBe(
+      await click('Privacy & recording settings', step('consent'));
+      await click('Agree to recording', main());
+      expect(main().querySelector('[role="alert"]')?.textContent).toBe(
         'The recording notice has changed. Read the new version, then agree again.',
       );
       expect(fake.getRecordingConsent.mock.calls.length).toBeGreaterThan(1);
@@ -1442,13 +1498,53 @@ describe('meetings and the meeting room', () => {
       expect(find('Withdraw recording consent', main())).toBeTruthy();
     });
 
-    it('opens from the meeting room', async () => {
+    it('opens from the meeting room, and leads back to it', async () => {
       const { fake } = server();
       await start(fake);
       await openMeeting('Weekly sync');
       await click('Privacy & recording settings', main());
       expect(heading()).toBe('Privacy & recording');
+      expect(find('Withdraw recording consent', main())).toBeTruthy();
+      await click('Back to Weekly sync', main());
+      expect(heading()).toBe('Weekly sync');
+
+      // Opened from the navigation, it offers no way back to a meeting.
+      await click('Privacy & recording');
+      expect(heading()).toBe('Privacy & recording');
+      expect(
+        buttons(main()).some((item) =>
+          item.textContent?.trim().startsWith('Back to'),
+        ),
+      ).toBe(false);
     });
+
+    it.each([
+      ['consented', 'Consented'],
+      ['withdrawn', 'Withdrawn'],
+      ['declined', 'No consent'],
+    ] as const)(
+      'shows %s in the meeting room in words, with no consent button (ADR 037 C1)',
+      async (consent, label) => {
+        const { fake } = server({ consent });
+        await start(fake);
+        await openMeeting('Weekly sync');
+        expect(step('consent').textContent).toContain(label);
+        expect(step('consent').textContent).toContain(
+          'You change this in Privacy & recording. To stop recording now, use Privacy stop.',
+        );
+        for (const label of [
+          'Withdraw recording consent',
+          'Agree to recording',
+          'Agree to the new notice',
+        ])
+          expect(find(label, step('consent'))).toBeUndefined();
+        expect(find('Read the recording notice', step('consent'))).toBeTruthy();
+        expect(
+          find('Privacy & recording settings', step('consent')),
+        ).toBeTruthy();
+        expect(dialog()).toBeNull();
+      },
+    );
   });
 
   describe('loading and availability', () => {
