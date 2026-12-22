@@ -336,7 +336,7 @@ export function JoinPage({
               <p>
                 <bdi dir="auto">{host.displayName}</bdi>’s TraceMate is closed,
                 signed out, or has not reached the server for over 45 seconds.
-                Group recording continues on each member’s computer.
+                Recording continues on each member’s computer.
               </p>
               {participant ? (
                 <div className="project-row-actions">
@@ -361,11 +361,11 @@ export function JoinPage({
               className="meeting-note"
               aria-labelledby="meeting-group-recording"
             >
-              <h2 id="meeting-group-recording">Group recording</h2>
+              <h2 id="meeting-group-recording">Recording</h2>
               <p role="status">
                 {meeting.recordingStartedAt
-                  ? 'Group recording is on. Each member who joined and agreed to recording records automatically.'
-                  : 'Group recording is off.'}
+                  ? 'Recording is on. Each member who joined and agreed to recording records automatically.'
+                  : 'Recording is off.'}
               </p>
               {manage && (
                 <div className="project-row-actions">
@@ -375,8 +375,8 @@ export function JoinPage({
                       onClick={() => void toggleRecording()}
                     >
                       {meeting.recordingStartedAt
-                        ? 'Stop group recording'
-                        : 'Start group recording'}
+                        ? 'Stop recording'
+                        : 'Start recording'}
                     </Button>
                   )}
                   <Button onClick={() => setTransferOpen(true)}>
@@ -395,7 +395,7 @@ export function JoinPage({
               <h2 id="meeting-not-started">Not started yet</h2>
               <p>
                 {manage
-                  ? 'Start the meeting when the team is ready. Members can then join. When you start group recording, everyone who joined and agreed to recording records automatically.'
+                  ? 'Start the meeting when the team is ready. Members can then join. When you select Start recording, everyone who joined and agreed to recording records automatically.'
                   : 'You can join after the Host starts this meeting.'}
               </p>
             </section>

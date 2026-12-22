@@ -181,7 +181,7 @@ function readyDetail(microphone: MicrophoneSetup): string {
   switch (microphone.stage) {
     case 'off':
     case 'enabling':
-      return 'The Host started group recording. TraceMate is checking your recording consent.';
+      return 'The Host started recording. TraceMate is checking your recording consent.';
     case 'opening':
       return microphone.needsAccess
         ? 'Allow microphone access under Microphone so recording can start.'

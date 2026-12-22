@@ -730,9 +730,7 @@ describe('meetings and the meeting room', () => {
         expect(note()).toBeNull();
         // The new Host keeps the panel and gains the Host controls.
         expect(panel()).not.toBeNull();
-        expect(
-          find('Stop group recording') ?? find('Start group recording'),
-        ).toBeTruthy();
+        expect(find('Stop recording') ?? find('Start recording')).toBeTruthy();
         expect(document.activeElement?.id).toBe('join-title');
       },
     );
@@ -906,7 +904,7 @@ describe('meetings and the meeting room', () => {
       expect(facts).not.toContain('Scheduled');
       // Group recording stays a separate Host press (ADR 040).
       expect(state.meetings.get(createdId)?.recordingStartedAt).toBeNull();
-      expect(find('Start group recording')).toBeTruthy();
+      expect(find('Start recording')).toBeTruthy();
     });
 
     it('retries only the start when the meeting was created but did not start', async () => {
@@ -1031,7 +1029,7 @@ describe('meetings and the meeting room', () => {
       await click('Start meeting', actions());
       expect(dialog()?.textContent).toContain('Start this meeting?');
       expect(dialog()?.textContent).toContain(
-        'Recording starts only when you start group recording',
+        'Recording starts only when you select Start recording',
       );
       expect(dialog()?.textContent).toContain('cannot go back to scheduled');
       expect(document.activeElement).toBe(button('Start meeting', dialog()!));
@@ -1282,7 +1280,7 @@ describe('meetings and the meeting room', () => {
         expect(step('consent').textContent).toContain('Withdrawn');
         expect(recorderPanel()).toBeNull();
         expect(step('recording').textContent).toContain(
-          'Recording is off because you withdrew consent. If you agree again in Privacy & recording, recording starts here by itself while group recording is on.',
+          'Recording is off because you withdrew consent. If you agree again in Privacy & recording, recording starts here by itself while the Host has recording on.',
         );
 
         // Agreeing again in Settings opens a new window in the same meeting,
@@ -1336,7 +1334,7 @@ describe('meetings and the meeting room', () => {
 
       await inSettings(async () => {
         expect(text()).toContain(
-          'In a live meeting with group recording on, recording starts when you open its meeting room.',
+          'In a live meeting where the Host has recording on, recording starts when you open its meeting room.',
         );
         await click('Agree to recording', main());
       });

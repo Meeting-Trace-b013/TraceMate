@@ -106,7 +106,7 @@ describe('recorder controls', () => {
       }),
     );
     expect(checking.textContent).toContain(
-      'The Host started group recording. TraceMate is checking your recording consent.',
+      'The Host started recording. TraceMate is checking your recording consent.',
     );
     // Privacy stop stays available before capture starts.
     expect(mainButton(checking).getAttribute('aria-disabled')).toBeNull();

@@ -229,7 +229,7 @@ async function smoke(origin, directory) {
     await client.send('Emulation.clearDeviceMetricsOverride');
     // The Host's press is the only one: the room starts this desktop's
     // microphone by itself (FR-040).
-    await click('Start group recording');
+    await click('Start recording');
     await wait(
       'saved synthetic audio with no participant action',
       'window.traceMate.getRecorderState().then(s => s.chunksSaved >= 1)',
@@ -247,7 +247,7 @@ async function smoke(origin, directory) {
       'window.traceMate.getRecorderState().then(s => s.status === "idle" && s.chunksSaved >= 1)',
     );
     await wait('Record again offered', `Boolean(${button('Record again')})`);
-    await click('Stop group recording');
+    await click('Stop recording');
     // The meeting room shows consent but has no consent button (ADR 037 C1,
     // FR-008): it is withdrawn in Privacy & recording, asked once.
     assert.equal(
@@ -289,7 +289,7 @@ async function smoke(origin, directory) {
     );
     // A new group window does not lift this meeting's Privacy stop: only
     // the participant's Record again does.
-    await click('Start group recording');
+    await click('Start recording');
     await wait(
       'held after a new group window',
       `Boolean(${button('Record again')})`,
@@ -305,7 +305,7 @@ async function smoke(origin, directory) {
       'capture in a new group window',
       'window.traceMate.getRecorderState().then(s => s.status === "recording" && s.chunksSaved >= 1)',
     );
-    await click('Stop group recording');
+    await click('Stop recording');
     await wait(
       'capture stopped by the Host',
       'window.traceMate.getRecorderState().then(s => s.status === "idle")',

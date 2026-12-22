@@ -249,8 +249,8 @@ export function RecordingConsentPanel({
       {canAgree && (
         <p className="consent-panel-hint">
           Agreeing covers every meeting you join until you withdraw. In a live
-          meeting with group recording on, recording starts when you open its
-          meeting room.
+          meeting where the Host has recording on, recording starts when you
+          open its meeting room.
         </p>
       )}
 

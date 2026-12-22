@@ -410,7 +410,7 @@ export function createRecordingAuthorization(
       return lose(
         target,
         'group_recording_stopped',
-        'Group recording is off or its recording window changed.',
+        'The Host’s recording is off or its recording window changed.',
       );
     target.recordingStartedAt = recordingStartedAt;
     const verifiedAt = now();

@@ -114,7 +114,7 @@ export function StartMeetingDialog({
     <Dialog
       open={open}
       title="Start a meeting"
-      description="It goes live now and you are its Host. Members can join at once. You start group recording in the meeting room."
+      description="It goes live now and you are its Host. Members can join at once. You start recording in the meeting room."
       initialFocus={titleInput}
       dismissDisabled={saving}
       onDismiss={onDismiss}
