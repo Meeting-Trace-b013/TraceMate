@@ -15,6 +15,8 @@
 - [ ] Ran applicable local checks and verified CI on the latest PR commit.
 - [ ] While hosted CI is unavailable: posted a **Local verification** comment for the latest PR commit that gives each check as passed, failed, skipped, deferred or blocked and lists deferred items. See the [temporary policy](../docs/development/GIT_WORKFLOW.md#temporary-local-verification-while-hosted-ci-is-unavailable).
 
+- [ ] If requesting a development device deferral, listed each check and its missing prerequisite, linked its tracker entry and obtained exact-head maintainer acknowledgment before merge. See the [development policy](../docs/development/GIT_WORKFLOW.md#development-platform-verification).
+
 ## Verification evidence
 
 <!-- Give commands, outcomes and the CI link. Explain inapplicable, skipped or failed checks. -->

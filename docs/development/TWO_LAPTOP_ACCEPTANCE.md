@@ -2,6 +2,8 @@
 
 Use one MacBook (Apple Silicon), one Windows x64 laptop, one disposable API, and the same exact Git commit on both laptops. This run measures capture and recovery on each laptop and how the operators enter, leave and recover. The API audio intake and Python workers have their own standalone checks. Desktop upload, processing coordination, cross-track time alignment, echo separation, automatic summary and review are later work.
 
+A synthetic run supplies separate evidence from this physical protocol. Use the [development platform verification policy](GIT_WORKFLOW.md#development-platform-verification) and [tracker](CROSS_PLATFORM_VERIFICATION.md) if the paired devices are unavailable. Complete applicable physical checks on the promotion or release candidate.
+
 ## Cumulative matrix
 
 **Verified** applies to the evidence and scope stated in the row. **Implemented** means runnable code exists. **Partially verified** means a narrower test passed. **Blocked** identifies a missing prerequisite. **Not integrated** means the standalone code has no production connection to the other stages. The checklist establishes task names, and its checkmarks record delivery independently of acceptance. [Phase 2 checklist](https://docs.google.com/spreadsheets/d/197R_VdoJLFhITXGpwwer7ZhPESYe_WUXecO_fONYnOo/edit#gid=426813003) · [Traceability](../requirements/TRACEABILITY.md)

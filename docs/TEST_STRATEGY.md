@@ -23,6 +23,8 @@ GitHub Actions runs once for each pull request commit to `dev` or `main` and onc
 
 Pull requests to `main`, CI changes, any path the classifier does not recognise and any failure to compute the diff run every job. The manual [**CI full cross-platform**](../.github/workflows/ci-full.yml) workflow runs every job on every platform for milestones, releases and platform-sensitive work. The **TraceMate CI** aggregate fails unless Linux verification and job selection succeed and every selected job succeeds. A job may be skipped only when it was not selected. The aggregate also checks that release pull requests to `main` come from this repository's `dev`, and the small [Release source](../.github/workflows/release-source.yml) workflow repeats that check when a pull request is retargeted. Jobs have timeouts, and npm and pip downloads are cached. [Workflow](../.github/workflows/ci.yml)
 
+**Device availability.** Apply the [development platform verification policy](development/GIT_WORKFLOW.md#development-platform-verification) to eligible Windows and paired hardware checks on PRs to `dev`. Record each outstanding check in the [tracker](development/CROSS_PLATFORM_VERIFICATION.md). Windows and applicable hardware checks must pass on the promotion or release candidate. The CI job selection above still applies.
+
 **Temporary policy.** Use the [local verification requirements](development/GIT_WORKFLOW.md#temporary-local-verification-while-hosted-ci-is-unavailable) while hosted CI is unavailable.
 
 The classifier, the aggregate rules and the workflow structure have Vitest coverage in [`scripts/ci`](../scripts/ci/). To preview the selection locally, run `git diff --name-only origin/dev...HEAD | node scripts/ci/changed-areas.mjs`.
@@ -141,7 +143,7 @@ Run the built Electron app with an isolated profile against a disposable Fastify
 6. Sign in as member, leader and reviewer. Only the leader sees **New meeting** and **End meeting**. The member sees the waiting copy on a scheduled meeting. Repeat a join at 360 × 440 on the long Arabic title.
 7. Run a screen-reader pass of the steps, notice region and dialogs when available.
 
-FE-06 changes Electron main, preload and the bridge, so it is platform-sensitive. Record the baseline, package, acceptance runner and visual evidence for macOS and Windows under the [temporary local verification policy](development/GIT_WORKFLOW.md#temporary-local-verification-while-hosted-ci-is-unavailable). Windows cannot be deferred in this tier. [FE-06 record](design/FE-06-MEETINGS-CONSENT.md)
+FE-06 changes Electron main, preload and the bridge, so it is platform-sensitive. Record the baseline, package, acceptance runner and visual evidence for macOS and Windows under the [temporary local verification policy](development/GIT_WORKFLOW.md#temporary-local-verification-while-hosted-ci-is-unavailable). Eligibility for a development device deferral follows the [Git workflow](development/GIT_WORKFLOW.md#development-platform-verification). [FE-06 record](design/FE-06-MEETINGS-CONSENT.md)
 
 ### FE-07 live recording
 
@@ -3563,7 +3565,7 @@ With the development stack and synthetic accounts, end a meeting with one comple
 5. Drive the job with the development fake worker. Expect the stages, the percent bar and then **Processing complete**.
 6. Repeat with keyboard only, at the 360 × 440 minimum window, and with a long Arabic name.
 
-**Windows is Blocked:** no Windows machine is available. The change touches main, preload and the bridge, so the desktop tier is platform-sensitive and Windows cannot be deferred without the project lead's authorization. Hosted CI is Deferred under the [temporary policy](development/GIT_WORKFLOW.md#temporary-local-verification-while-hosted-ci-is-unavailable).
+**Windows is Blocked:** no Windows machine is available. The change touches main, preload and the bridge, so the desktop tier is platform-sensitive. The original Windows result remains Blocked. See the [current development device deferral rules](development/GIT_WORKFLOW.md#development-platform-verification). Hosted CI is Deferred under the [temporary policy](development/GIT_WORKFLOW.md#temporary-local-verification-while-hosted-ci-is-unavailable).
 
 ## Meeting results schema (unassigned)
 

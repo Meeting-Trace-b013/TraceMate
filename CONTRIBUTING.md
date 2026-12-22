@@ -12,4 +12,6 @@ The [Git workflow's definition of done](docs/development/GIT_WORKFLOW.md#definit
 
 ## Reviewing and merging
 
+For eligible development PRs with unavailable Windows or paired hardware, follow the [development platform verification policy](docs/development/GIT_WORKFLOW.md#development-platform-verification) and record the release obligations in the [tracker](docs/development/CROSS_PLATFORM_VERIFICATION.md).
+
 Use the [PR template](.github/PULL_REQUEST_TEMPLATE.md) and follow the [review and merge requirements](docs/development/GIT_WORKFLOW.md#handle-conflicts-and-reviews), including the [temporary local verification policy](docs/development/GIT_WORKFLOW.md#temporary-local-verification-while-hosted-ci-is-unavailable) while hosted CI is unavailable.
