@@ -1,0 +1,147 @@
+import type { ConferenceApp } from '@tracemate/contracts';
+import { join } from 'node:path';
+import type { MuteDetector } from './detector';
+import {
+  createHelperMuteDetector,
+  type HelperDetectorOptions,
+  type HelperProtocol,
+} from './system-mute-helper';
+
+/**
+ * The fixed protocol of the Windows Zoom Desktop helper. It reads the
+ * accessible name of Zoom's own microphone button and sends only these codes.
+ * Main shows the matching verified label locally. ADR 002.
+ */
+export const windowsZoomProtocol: HelperProtocol = {
+  id: 'windows-zoom-mute',
+  kind: 'desktop-meeting-app',
+  label: 'Zoom Desktop',
+  freshness: { maxAgeMs: 300, reason: 'The Zoom mute reading expired.' },
+  replies: {
+    // The helper's fixed answer to the first request, sent before it reads Zoom.
+    starting: {
+      state: 'unknown',
+      reason: 'The Zoom check is starting.',
+    },
+    muted: {
+      state: 'muted',
+      reason: 'Your Zoom microphone is muted.',
+      controlText: 'Unmute my audio',
+    },
+    unmuted: {
+      state: 'unmuted',
+      reason: 'Your Zoom microphone is unmuted.',
+      controlText: 'Mute my audio',
+    },
+    disconnected: {
+      state: 'unknown',
+      reason: 'Zoom computer audio is disconnected.',
+      controlText: 'Join audio',
+    },
+    'missing-control': {
+      state: 'unknown',
+      reason:
+        'The Zoom microphone control is unavailable. Keep meeting controls visible in Zoom.',
+    },
+    'missing-window': {
+      state: 'unknown',
+      reason: 'The Zoom meeting window is unavailable.',
+    },
+    minimized: {
+      state: 'unknown',
+      reason: 'The Zoom meeting window is minimized.',
+    },
+    ambiguous: {
+      state: 'unknown',
+      reason:
+        'TraceMate could not identify a unique Zoom meeting or microphone control.',
+    },
+    'app-closed': {
+      state: 'unknown',
+      reason: 'Zoom Desktop is unavailable.',
+    },
+    'app-terminated': {
+      invalidate: 'The observed Zoom Desktop process ended.',
+    },
+    'binding-changed': {
+      invalidate: 'The observed Zoom meeting window changed.',
+    },
+    'untrusted-app': {
+      state: 'unknown',
+      reason: 'TraceMate could not verify the Zoom Desktop process.',
+    },
+    unrecognized: {
+      state: 'unknown',
+      reason:
+        'The Zoom microphone control did not expose a recognized English state.',
+    },
+    'read-failed': {
+      state: 'unknown',
+      reason: 'Windows could not read the Zoom microphone control.',
+    },
+  },
+  reasons: {
+    stopped: 'The Zoom accessibility helper stopped.',
+    permission: 'Windows microphone permission is unavailable.',
+    timeout: 'The Zoom accessibility helper did not respond in time.',
+    invalid: 'The Zoom accessibility helper sent an invalid reading.',
+    launchFailed: 'The Zoom accessibility helper could not start.',
+  },
+  // A cold .NET Framework start while Defender scans a newly built helper can
+  // take seconds, as for the Windows input check. A known reading that late
+  // would already be stale, so the helper answers the first request with
+  // `starting` and binds in the background. Later requests use 300 ms.
+  startupTimeoutMs: 5_000,
+};
+
+export function createWindowsZoomMuteDetector(
+  options: Omit<HelperDetectorOptions, 'binding'>,
+): MuteDetector {
+  return createHelperMuteDetector(windowsZoomProtocol, {
+    ...options,
+    binding: { args: [] },
+  });
+}
+
+interface DevelopmentZoomOptions extends Omit<
+  HelperDetectorOptions,
+  'binding' | 'helperPath'
+> {
+  platform: NodeJS.Platform;
+  developmentRenderer: boolean;
+  optIn: string | undefined;
+  muteMode: string;
+  conferenceApp: ConferenceApp | null;
+  mainDirectory: string;
+}
+
+/**
+ * The Windows Zoom check runs only in an explicit development session: the dev
+ * renderer, TRACEMATE_DEV_ZOOM_MSAA=1, Strict mode and Zoom as the meeting
+ * app. Production builds never contain the helper. ADR 002.
+ */
+export function developmentWindowsZoomDetectors({
+  platform,
+  developmentRenderer,
+  optIn,
+  muteMode,
+  conferenceApp,
+  mainDirectory,
+  ...options
+}: DevelopmentZoomOptions): MuteDetector[] {
+  if (
+    platform !== 'win32' ||
+    !developmentRenderer ||
+    optIn !== '1' ||
+    muteMode !== 'strict' ||
+    conferenceApp !== 'zoom'
+  )
+    return [];
+
+  return [
+    createWindowsZoomMuteDetector({
+      ...options,
+      helperPath: join(mainDirectory, 'tracemate-windows-zoom-mute.exe'),
+    }),
+  ];
+}
