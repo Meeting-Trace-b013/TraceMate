@@ -10,4 +10,4 @@ The SRS keeps requirement IDs stable and attaches acceptance criteria. The trace
 
 ## Project leadership
 
-The approved role redesign assigns the project creator as Leader and invited accounts as Members. A Leader can appoint one Co-Leader and both can invite members. Any current member can create a meeting and becomes its Host. Meeting lifecycle, group recording and finalization follow that assignment, while personal consent stays with the account. [ADR 039](../decisions/039-project-leadership.md) · [ADR 040](../decisions/040-meeting-host-authorization.md)
+The approved role redesign assigns the project creator as Leader and invited accounts as Members. A Leader can appoint any number of Co-Leaders, and the Leader and Co-Leaders can invite members. Any current member can create a meeting and becomes its Host. Meeting lifecycle, group recording and finalization follow that assignment, while personal consent stays with the account. [ADR 039](../decisions/039-project-leadership.md) · [ADR 040](../decisions/040-meeting-host-authorization.md)

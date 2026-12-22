@@ -311,23 +311,7 @@ export function changeMemberRole(
         'Choose another member to transfer leadership.',
       );
 
-    if (roleKey === 'co_leader') {
-      const [existing] = await tx
-        .select({ userId: projectMembers.userId })
-        .from(projectMembers)
-        .where(
-          and(
-            eq(projectMembers.projectId, projectId),
-            eq(projectMembers.roleKey, 'co_leader'),
-          ),
-        );
-      if (existing && existing.userId !== current.member.userId)
-        return failure(
-          409,
-          'co_leader_exists',
-          'Demote the current Co-Leader before appointing another.',
-        );
-    }
+    // Any number of members may be Co-Leaders (FR-043, 2026-12-22).
     if (roleKey === 'leader') {
       await tx
         .update(projectMembers)

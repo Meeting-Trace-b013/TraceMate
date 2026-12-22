@@ -511,6 +511,50 @@ describe(
       expect(rows.get('host')?.participantId).toEqual(expect.any(String));
     });
 
+    it('gives every Co-Leader the panel, and two racing Co-Leaders leave exactly one Host (FR-043)', async () => {
+      const t = await liveMeeting();
+      // A second Co-Leader (FR-043, 2026-12-22).
+      expect(
+        (
+          await request(
+            'PUT',
+            `${t.projectPath}/members/${t.member.id}`,
+            t.leader.token,
+            { roleKey: 'co_leader' },
+          )
+        ).status,
+      ).toBe(200);
+      for (const user of [t.coLeader, t.member])
+        expect((await t.roster(user)).status).toBe(200);
+      await t.join(t.host);
+      await t.join(t.coLeader);
+      await t.join(t.member);
+      // The Host's TraceMate never reported; both Co-Leaders' run.
+      expect((await presence(t.coLeader, 'PUT')).status).toBe(204);
+      expect((await presence(t.member, 'PUT')).status).toBe(204);
+      const takeOver = (user: { id: string; token: string }) =>
+        request<Meeting | APIError>('PUT', `${t.path}/host`, user.token, {
+          userId: user.id,
+        });
+      const results = await Promise.all([
+        takeOver(t.coLeader),
+        takeOver(t.member),
+      ]);
+      const winners = results.filter((result) => result.status === 200);
+      expect(winners).toHaveLength(1);
+      const loser = results.find((result) => result.status !== 200)!;
+      expect(loser.status).toBe(409);
+      expect((loser.body as APIError).code).toBe('host_active');
+      const winner = winners[0]!.body as Meeting;
+      const rows = entries((await t.roster(t.leader)).body);
+      expect(
+        [...rows.values()].filter((row) => row.isHost).map((row) => row.userId),
+      ).toEqual([winner.hostUserId]);
+      // The other Co-Leader keeps the panel without hosting.
+      const other = winner.hostUserId === t.coLeader.id ? t.member : t.coLeader;
+      expect((await t.roster(other)).status).toBe(200);
+    });
+
     it('allows a takeover only while the meeting is live (FEAT-08)', async () => {
       const t = await liveMeeting();
       await t.join(t.host);

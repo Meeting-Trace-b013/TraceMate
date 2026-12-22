@@ -461,6 +461,54 @@ describe('realtime event stream (ADR 038, FIX-07)', () => {
     expect(memberHeard).toEqual([]);
   }, 30_000);
 
+  it('tells every Co-Leader about a consent change in a live meeting (FR-043)', async () => {
+    await start();
+    const owner = await account('owner');
+    const first = await account('first-co-leader');
+    const second = await account('second-co-leader');
+    const member = await account('member');
+    const projectId = await projectOf(owner);
+    await addAs(projectId, owner, first, 'co_leader');
+    await addAs(projectId, owner, second, 'co_leader');
+    await addAs(projectId, owner, member, 'member');
+    const scheduled = await request<Meeting>(
+      'POST',
+      `${projectsPath}/${projectId}/meetings`,
+      owner.token,
+      { title: 'Weekly', startsAt: '2026-12-20T17:00:00.000Z' },
+      randomUUID(),
+    );
+    const path = `/api/v1/meetings/${scheduled.body.id}`;
+    expect(
+      (await request('PATCH', path, owner.token, { status: 'in_progress' }))
+        .status,
+    ).toBe(200);
+    expect(
+      (
+        await request('PUT', `${path}/participants/me`, member.token, {
+          conferenceApp: 'teams',
+        })
+      ).status,
+    ).toBeLessThan(300);
+    const heard = {
+      first: await listening(first.token),
+      second: await listening(second.token),
+    };
+    expect(
+      (
+        await request(
+          'POST',
+          '/api/v1/users/me/recording-consent',
+          member.token,
+          { decision: 'withdrawn' },
+          randomUUID(),
+        )
+      ).status,
+    ).toBe(201);
+    await heard.first.next(topic('meeting-consent', projectId), 'first');
+    await heard.second.next(topic('meeting-consent', projectId), 'second');
+  }, 30_000);
+
   it('tells the account about its consent and the panel readers about a meeting change (ADR 037, FR-039)', async () => {
     await start();
     const owner = await account('owner');
