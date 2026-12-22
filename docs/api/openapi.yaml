@@ -688,8 +688,8 @@ paths:
         - Membership
       summary: Change an existing member's role
       description: >-
-        Set co_leader to appoint a Co-Leader, or member to demote one.
-        Appointing a second Co-Leader returns 409 co_leader_exists.
+        Set co_leader to appoint a Co-Leader, or member to demote one. A
+        project may have any number of Co-Leaders (FR-043).
         Setting leader transfers leadership to the target and makes the caller a
         Member in the same transaction. The current Leader cannot be edited
         directly. An unknown membership returns 404 member_not_found.

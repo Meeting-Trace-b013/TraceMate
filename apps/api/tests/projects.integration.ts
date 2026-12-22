@@ -1103,17 +1103,40 @@ describe('projects, membership and roles', () => {
       ).toBe(403);
     });
 
-    it('appoints and demotes the Co-Leader and reads the current role on the next request', async () => {
-      const { owner, leader, member, project } = await projectWithAllRoles();
-      const change = (actor: Actor, roleKey: string) =>
-        call(owner, 'PUT', projectUrl(project, `/members/${actor.id}`), {
+    it('appoints any number of Co-Leaders, demotes one alone and reads the current role on the next request (FR-043)', async () => {
+      const { owner, leader, reviewer, member, project } =
+        await projectWithAllRoles();
+      const change = (actor: Actor, roleKey: string, by: Actor = owner) =>
+        call(by, 'PUT', projectUrl(project, `/members/${actor.id}`), {
           roleKey,
         });
-      const taken = await change(member, 'co_leader');
-      expect(taken.statusCode).toBe(409);
-      expect(taken.json()).toMatchObject({ code: 'co_leader_exists' });
+      // Two more Co-Leaders beside the existing one, appointed at once.
+      const appointed = await Promise.all([
+        change(member, 'co_leader'),
+        change(reviewer, 'co_leader'),
+      ]);
+      expect(appointed.map((reply) => reply.statusCode)).toEqual([200, 200]);
+      let roles = await storedRoles(project.id);
+      expect(
+        [leader, reviewer, member].map((actor) => roles[actor.id]),
+      ).toEqual(['co_leader', 'co_leader', 'co_leader']);
+      expect(roles[owner.id]).toBe('leader');
+      const listed = (
+        await call(member, 'GET', projectUrl(project, '/members'))
+      ).json<ProjectMemberPage>();
+      expect(
+        listed.items.filter((item) => item.roleKey === 'co_leader'),
+      ).toHaveLength(3);
+      // Only the Leader appoints or demotes a Co-Leader.
+      expect((await change(reviewer, 'member', leader)).statusCode).toBe(403);
+      // Demoting one leaves the others.
+      expect((await change(reviewer, 'member')).statusCode).toBe(200);
       expect((await change(leader, 'member')).statusCode).toBe(200);
-      for (const role of ['co_leader', 'member']) {
+      roles = await storedRoles(project.id);
+      expect(roles[member.id]).toBe('co_leader');
+      expect(roles[reviewer.id]).toBe('member');
+      expect(roles[leader.id]).toBe('member');
+      for (const role of ['member', 'co_leader', 'member']) {
         expect((await change(member, role)).statusCode).toBe(200);
         expect(
           await findProjectMembership(database, project.id, member.id),
@@ -1397,7 +1420,7 @@ describe('projects, membership and roles', () => {
       expect(await countRows(projects)).toBe(2);
     });
 
-    it('allows one concurrent Co-Leader appointment and one concurrent transfer', async () => {
+    it('allows every concurrent Co-Leader appointment and one concurrent transfer', async () => {
       const owner = await createActor('owner');
       const project = await createProject(owner);
       const targets = await Promise.all(
@@ -1412,14 +1435,15 @@ describe('projects, membership and roles', () => {
             }),
           ),
         );
+      // Any number of Co-Leaders (FR-043, 2026-12-22).
       expect(
         (await change('co_leader')).map((r) => r.statusCode).sort(),
-      ).toEqual([200, 409, 409]);
+      ).toEqual([200, 200, 200]);
       expect(
         Object.values(await storedRoles(project.id)).filter(
           (role) => role === 'co_leader',
         ),
-      ).toHaveLength(1);
+      ).toHaveLength(3);
       expect((await change('leader')).map((r) => r.statusCode).sort()).toEqual([
         200, 403, 403,
       ]);
@@ -1435,6 +1459,7 @@ describe('projects, membership and roles', () => {
     it('enforces unique memberships, unique leadership and valid values in PostgreSQL', async () => {
       const { owner, leader, project } = await projectWithAllRoles();
       const guest = await createActor('guest');
+      const second = await createActor('second-co-leader');
 
       await expect(
         database.insert(projectMembers).values({
@@ -1450,13 +1475,14 @@ describe('projects, membership and roles', () => {
           roleKey: 'leader',
         }),
       ).rejects.toMatchObject({ cause: { code: '23505' } });
+      // A second Co-Leader is allowed: only the Leader is unique (FR-043).
       await expect(
         database.insert(projectMembers).values({
           projectId: project.id,
-          userId: guest.id,
+          userId: second.id,
           roleKey: 'co_leader',
         }),
-      ).rejects.toMatchObject({ cause: { code: '23505' } });
+      ).resolves.toBeDefined();
       await expect(
         database.insert(projectMembers).values({
           projectId: project.id,
@@ -1490,7 +1516,13 @@ describe('projects, membership and roles', () => {
       await expect(
         database.delete(users).where(eq(users.id, owner.id)),
       ).rejects.toMatchObject({ cause: { code: '23503' } });
-      expect(Object.keys(await storedRoles(project.id))).toHaveLength(4);
+      // The four members, plus the second Co-Leader inserted above.
+      const roles = await storedRoles(project.id);
+      expect(Object.keys(roles)).toHaveLength(5);
+      expect(roles[second.id]).toBe('co_leader');
+      expect(Object.values(roles).filter((role) => role === 'leader')).toEqual([
+        'leader',
+      ]);
     });
 
     it('preserves a project that has meeting history', async () => {
@@ -1735,7 +1767,7 @@ describe('projects, membership and roles', () => {
              (select count(*)::int from drizzle.__drizzle_migrations) as migrations`,
         );
         expect(counts.rows).toEqual([
-          { users: 1, sessions: 1, projects: 0, members: 0, migrations: 20 },
+          { users: 1, sessions: 1, projects: 0, members: 0, migrations: 21 },
         ]);
       } finally {
         await client.end();
