@@ -15,7 +15,8 @@ import { isMeetingHost } from '../meetings/useMeetingHost';
 import { TransferHostDialog } from '../meetings/TransferHostDialog';
 import { roleLabels } from '../meetings/labels';
 import { runProjectRequest } from '../projects/project-requests';
-import { MeetingPanel } from '../meetings/MeetingPanel';
+import { MeetingPanel, type PanelHost } from '../meetings/MeetingPanel';
+import { TakeOverHostDialog } from '../meetings/TakeOverHostDialog';
 import { MeetingState } from '../meetings/MeetingState';
 import { useMicrophoneReadiness } from '../meetings/useMicrophoneReadiness';
 import { ConsentStep, JoinStep, RecordingStep } from '../meetings/MeetingSteps';
@@ -45,8 +46,9 @@ const transitionDone: Record<MeetingTransitionTarget, string> = {
  * recording are separate steps. Recording consent belongs to the account
  * (ADR 037): the room shows it and can change it, and any change made
  * elsewhere shows here at once. The current Host can start or end it.
- * While it is live, the Host and the project Leader see every member beside
- * the room (FR-039).
+ * While it is live, the Host, the project Leader and the Co-Leader see every
+ * member beside the room (FR-039). If the Host's TraceMate is gone, the
+ * Leader or Co-Leader can take over hosting (FEAT-08).
  */
 export function JoinPage({
   controller,
@@ -80,7 +82,19 @@ export function JoinPage({
   const manage = isMeetingHost(controller, meeting);
   const live = meeting.status === 'in_progress';
   const ready = load.status === 'ready';
-  const showPanel = ready && live && (manage || role === 'leader');
+  const projectManager = role === 'leader' || role === 'co_leader';
+  const showPanel = ready && live && (manage || projectManager);
+  // The Host as the panel last read them, for an emergency takeover.
+  const [host, setHost] = useState<PanelHost | null>(null);
+  const hostGone =
+    showPanel && !manage && projectManager && host?.online === false;
+  const [takeOverOpen, setTakeOverOpen] = useState(false);
+  // A Host who comes back closes the offer; it never reopens by itself.
+  useEffect(() => {
+    if (!hostGone) setTakeOverOpen(false);
+  }, [hostGone]);
+  const auth = controller.getState();
+  const ownUserId = auth.status === 'signed-in' ? auth.session.user.id : null;
 
   useEffect(() => {
     onPanelChange?.(showPanel);
@@ -313,6 +327,35 @@ export function JoinPage({
             />
           )}
 
+          {hostGone && host && (
+            <section
+              className="meeting-note meeting-takeover"
+              aria-labelledby="meeting-host-gone"
+            >
+              <h2 id="meeting-host-gone">The Host is disconnected</h2>
+              <p>
+                <bdi dir="auto">{host.displayName}</bdi>’s TraceMate is closed,
+                signed out, or has not reached the server for over 45 seconds.
+                Group recording continues on each member’s computer.
+              </p>
+              {participant ? (
+                <div className="project-row-actions">
+                  <Button
+                    variant="primary"
+                    onClick={() => {
+                      setMessage(null);
+                      setTakeOverOpen(true);
+                    }}
+                  >
+                    Take over hosting
+                  </Button>
+                </div>
+              ) : (
+                <p>Join the meeting below, then you can take over hosting.</p>
+              )}
+            </section>
+          )}
+
           {ready && (live || (manage && meeting.status === 'ended')) && (
             <section
               className="meeting-note"
@@ -436,9 +479,43 @@ export function JoinPage({
             controller={controller}
             meetingId={meeting.id}
             onAccessLost={onAccessLost}
+            onHost={setHost}
           />
         )}
       </div>
+
+      {hostGone && host && participant && ownUserId && takeOverOpen && (
+        <TakeOverHostDialog
+          controller={controller}
+          meeting={meeting}
+          userId={ownUserId}
+          hostName={host.displayName}
+          onDismiss={() => setTakeOverOpen(false)}
+          onTakenOver={(updated) => {
+            room.updateMeeting(updated);
+            setTakeOverOpen(false);
+            setMessage({
+              tone: 'success',
+              text: 'You are now the Meeting Host.',
+            });
+            moveFocus(titleId);
+          }}
+          onRefused={(error) => {
+            setTakeOverOpen(false);
+            setMessage({
+              tone: 'warning',
+              text:
+                error.code === 'host_active'
+                  ? `${host.displayName} is connected again, so they are still the Host. Ask them to transfer hosting.`
+                  : error.code === 'host_target_ineligible'
+                    ? 'Join the meeting before you take over hosting.'
+                    : error.message,
+            });
+            void room.refresh({ quiet: true });
+            moveFocus(titleId);
+          }}
+        />
+      )}
 
       {manage && ready && transferOpen && (
         <TransferHostDialog

@@ -124,6 +124,13 @@
   margin: 0;
 }
 
+/* The member's TraceMate is not running (FEAT-08). Words carry it; the
+   weight only lifts it out of the muted line. */
+.meeting-panel-offline {
+  color: var(--text-secondary);
+  font-weight: var(--weight-medium);
+}
+
 .meeting-panel-facts {
   display: grid;
   /* One label width for every row, so values line up whether a member

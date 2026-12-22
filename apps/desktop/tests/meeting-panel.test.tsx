@@ -21,6 +21,7 @@ import { RecorderStatus } from '../src/renderer/components/RecorderStatus';
 import {
   MeetingPanel,
   MeetingPanelView,
+  panelHost,
 } from '../src/renderer/meetings/MeetingPanel';
 import {
   useMicrophoneReadiness,
@@ -124,6 +125,44 @@ describe('meeting panel view (FR-039)', () => {
     const row = /<li class="meeting-panel-member".*?<\/li>/u.exec(markup)![0];
     expect(text(row)).toMatch(/Consent\s+Consented/u);
     expect(text(row)).not.toMatch(/Microphone|Recording|Not reported yet/u);
+  });
+
+  it('says whose TraceMate is closed, joined or not, in words (FEAT-08)', () => {
+    const markup = html(
+      snapshot([
+        member(0, { online: false }),
+        member(1, { participantId: null, online: false }),
+        member(2),
+      ]),
+    );
+    const rows = markup.match(/<li class="meeting-panel-member".*?<\/li>/gu)!;
+    expect(text(rows[0]!)).toContain('TraceMate closed');
+    expect(text(rows[1]!)).toMatch(/Not joined\s+·\s+TraceMate closed/u);
+    expect(text(rows[2]!)).not.toContain('TraceMate closed');
+    expect(text(markup)).toMatch(
+      /TraceMate closed\s+Their TraceMate is closed, signed out, or has not reached the server for over 45 seconds\./u,
+    );
+  });
+
+  it('knows the Host only from a current read (FEAT-08)', () => {
+    const rows = [
+      member(0, { isHost: true, online: false, displayName: 'Hana' }),
+      member(1),
+    ];
+    expect(panelHost(snapshot(rows))).toEqual({
+      displayName: 'Hana',
+      online: false,
+    });
+    for (const state of [
+      'loading',
+      'stale',
+      'ended',
+      'forbidden',
+      'not_found',
+      'signed_out',
+    ] as const)
+      expect(panelHost(snapshot(rows, state))).toBeNull();
+    expect(panelHost(snapshot([member(1)]))).toBeNull();
   });
 
   it('marks each row by attendance, consent and recorder state apart', () => {
@@ -247,7 +286,7 @@ describe('meeting panel view (FR-039)', () => {
     ['ended', /meeting has ended\. The member list has stopped updating/u],
     [
       'forbidden',
-      /Only the current Meeting Host and the project Leader can see the member list/u,
+      /Only the current Meeting Host, the project Leader and the Co-Leader can see the member list/u,
     ],
     ['not_found', /no longer available to you/u],
     ['signed_out', /session has ended/u],
@@ -368,6 +407,47 @@ describe('meeting panel watching', () => {
       listeners[0]!(snapshot([], 'forbidden'));
     });
     expect(onAccessLost).toHaveBeenCalledTimes(1);
+  });
+
+  it('tells the room about the Host, and forgets them when it closes (FEAT-08)', async () => {
+    const onHost = vi.fn();
+    await act(async () => {
+      root.render(
+        <MeetingPanel
+          controller={controller}
+          meetingId={meetingId}
+          onHost={onHost}
+        />,
+      );
+    });
+    expect(onHost).toHaveBeenLastCalledWith(null);
+    const host = (online: boolean) =>
+      member(0, { isHost: true, online, displayName: 'Hana' });
+    await act(async () => {
+      listeners[0]!(snapshot([host(true), member(1)]));
+    });
+    expect(onHost).toHaveBeenLastCalledWith({
+      displayName: 'Hana',
+      online: true,
+    });
+    await act(async () => {
+      listeners[0]!(snapshot([host(false), member(1)]));
+    });
+    expect(onHost).toHaveBeenLastCalledWith({
+      displayName: 'Hana',
+      online: false,
+    });
+    // Old rows offer nothing.
+    await act(async () => {
+      listeners[0]!(snapshot([host(false)], 'stale'));
+    });
+    expect(onHost).toHaveBeenLastCalledWith(null);
+    await act(async () => {
+      listeners[0]!(snapshot([host(false)]));
+    });
+    act(() => root.unmount());
+    expect(onHost).toHaveBeenLastCalledWith(null);
+    root = createRoot(container);
   });
 
   it('returns the app to sign-in when main reports the session ended', async () => {

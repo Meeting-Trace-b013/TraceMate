@@ -127,6 +127,7 @@ describe('live status row mapping', () => {
       consent: 'consented',
       microphone: 'ready',
       conferenceApp: 'zoom',
+      online: true,
       recorder: 'not_reported',
       pauseReason: null,
       muteMode: null,
@@ -138,11 +139,12 @@ describe('live status row mapping', () => {
 
   it('maps a member who has not joined (FR-039)', () => {
     const row = toLiveStatusRow(
-      rosterEntry({ participantId: null, consent: 'withdrawn' }),
+      rosterEntry({ participantId: null, consent: 'withdrawn', online: false }),
     );
     expect(row).toMatchObject({
       participantId: null,
       joined: false,
+      online: false,
       consent: 'withdrawn',
       microphone: 'unknown',
       conferenceApp: null,
@@ -561,6 +563,8 @@ describe('roster validation for the panel (FR-039)', () => {
     ['an unknown microphone', { microphone: 'loud' }],
     ['an unknown role', { projectRole: 'owner' }],
     ['no Host flag', { isHost: undefined }],
+    ['no online flag (FEAT-08)', { online: undefined }],
+    ['an online flag that is not a boolean', { online: 'yes' }],
     ['an empty name', { displayName: '' }],
     ['a joined member without a join time', { joinedAt: null }],
     [
