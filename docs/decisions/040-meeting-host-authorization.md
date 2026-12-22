@@ -62,6 +62,7 @@ The `meetings` signal invalidates the meeting list and open meeting surfaces whe
 A review of the code against the maintainer's plan (DOC-01) found that this ADR delivers part of the side panel and Start Recording steps of [ADR 037](037-account-recording-consent.md#delivery-plan), not all of them. The maintainer decided:
 
 - **Every member may still create and host a meeting.** The maintainer kept this ADR's rule over the earlier "only the leader starts a meeting" decision ([FIX-05](../requirements/TRACEABILITY.md#fix-05--leader-only-meeting-start)), for now.
+- **Project chat moves to phase 2.** The chat permissions above stay as a contract for later. No chat route is built before the graduation demo.
 - **Host Stop stays.** Stop group recording remains, replacing the earlier rule that no one stops recording for everyone.
 - **Start Recording needs no participant action.** Starting group recording must start every joined device that has account consent and a ready microphone, including late joiners and reconnects. Today each participant must press Enable microphone first. [FR-040](../requirements/SRS.md#fr-040) is rewritten and stays partly implemented.
 - **The Leader sees the panel too.** The project Leader sees the panel in every live meeting, hosting or not. This changes "View consent panel" and "View participants’ live status" in the meeting permissions above from Host only to Host and Leader. The Leader gains no other Host permission.
