@@ -123,7 +123,7 @@ describe('unknown override in the pure evaluator', () => {
     'declined',
     'withdrawn',
   ];
-  const manuals: ManualControlState[] = ['active', 'paused', 'stopped'];
+  const manuals: ManualControlState[] = ['active', 'stopped'];
   const modes: MuteMode[] = ['default', 'strict'];
   const micStates: MuteState[] = ['muted', 'unmuted', 'unknown'];
   const appStates: MuteState[] = ['muted', 'unmuted', 'unknown'];
@@ -148,13 +148,9 @@ describe('unknown override in the pure evaluator', () => {
                 base.mode + consent + manual + mic + app,
               );
 
-              // Consent, Stop, manual Pause and a known mute are never cleared.
+              // Consent, Stop and a known mute are never cleared.
               if (consent !== 'granted' || manual === 'stopped') {
                 expect(withOverride.state, label).toBe('idle');
-              }
-              if (manual === 'paused' && consent === 'granted') {
-                expect(withOverride.state, label).toBe('paused');
-                expect(withOverride.pauseReason, label).toBe('manual');
               }
               if (mic === 'muted' || app === 'muted') {
                 if (consent === 'granted' && manual === 'active')

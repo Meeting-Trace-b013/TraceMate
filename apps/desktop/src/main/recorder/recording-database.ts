@@ -249,6 +249,18 @@ const migrations = [
 
   UPDATE upload_manifests SET blocked_reason = NULL
   WHERE blocked_reason = 'consent_not_current' AND sealed_at IS NULL;`,
+  // v9 (FR-040): the participant's Privacy stop for a meeting. The meeting
+  // room starts recording by itself, so the hold must outlast reconnection,
+  // a microphone change and a restart (FR-008, ADR 034). It names the server,
+  // the account and the meeting, and only the participant's Record again
+  // removes it. IDs and a time only.
+  `CREATE TABLE privacy_holds (
+    api_origin TEXT NOT NULL,
+    account_id TEXT NOT NULL,
+    meeting_id TEXT NOT NULL,
+    held_at TEXT NOT NULL,
+    PRIMARY KEY (api_origin, account_id, meeting_id)
+  ) STRICT;`,
 ];
 
 /** The schema version this build writes. */

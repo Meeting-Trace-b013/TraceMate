@@ -1,7 +1,6 @@
 import type { MuteMode } from '@tracemate/contracts';
 import { describe, expect, it } from 'vitest';
 import {
-  applyManualIntent,
   checkVerdict,
   evaluateRecordingPolicy,
   type PolicyCheckInput,
@@ -12,8 +11,6 @@ import {
   normalizeDetectorEvent,
 } from '../src/main/mute/detector';
 import type {
-  ManualControlState,
-  ManualIntent,
   MuteDetectorKind,
   MuteState,
   RecordingConsent,
@@ -156,27 +153,6 @@ describe('evaluateRecordingPolicy: consent and manual control', () => {
     expect(decision.blockers[0]).toEqual({ kind: 'consent', consent });
   });
 
-  it.each(modes)('a manual Pause holds while a mute clears (%s)', (mode) => {
-    const muted = evaluateRecordingPolicy(
-      input({
-        mode,
-        manual: 'paused',
-        checks: [check('zoom', 'desktop-meeting-app', 'muted')],
-      }),
-    );
-    const cleared = evaluateRecordingPolicy(
-      input({
-        mode,
-        manual: 'paused',
-        checks: [check('zoom', 'desktop-meeting-app', 'unmuted')],
-      }),
-    );
-    expect(muted.decision.pauseReason).toBe('manual');
-    expect(cleared.decision.state).toBe('paused');
-    expect(cleared.decision.pauseReason).toBe('manual');
-    expect(cleared.decision.blockers).toEqual([{ kind: 'manual-pause' }]);
-  });
-
   it.each(modes)('Stop is idle whatever the checks report (%s)', (mode) => {
     for (const state of states) {
       const { decision } = evaluateRecordingPolicy(
@@ -191,20 +167,25 @@ describe('evaluateRecordingPolicy: consent and manual control', () => {
     }
   });
 
-  it('reports a manual Pause before a mute and a mute before unknown', () => {
+  it('reports a mute before unknown, and never a manual pause (FR-040)', () => {
     const checks = [
       check('os-mic', 'system-microphone', 'unknown'),
       check('zoom', 'desktop-meeting-app', 'muted'),
     ];
-    expect(
-      evaluateRecordingPolicy(input({ mode: 'strict', checks })).decision
-        .pauseReason,
-    ).toBe('mute_detected');
-    expect(
-      evaluateRecordingPolicy(
-        input({ mode: 'strict', checks, manual: 'paused' }),
-      ).decision.pauseReason,
-    ).toBe('manual');
+    const { decision } = evaluateRecordingPolicy(
+      input({ mode: 'strict', checks }),
+    );
+    expect(decision.pauseReason).toBe('mute_detected');
+    for (const mode of modes)
+      for (const state of states) {
+        const each = evaluateRecordingPolicy(
+          input({
+            mode,
+            checks: [check('zoom', 'desktop-meeting-app', state)],
+          }),
+        ).decision;
+        expect(each.pauseReason).not.toBe('manual');
+      }
   });
 });
 
@@ -328,23 +309,4 @@ describe('detector errors become unknown, never unmuted', () => {
       controlText: 'إلغاء كتم الصوت',
     });
   });
-});
-
-describe('applyManualIntent', () => {
-  it.each([
-    ['active', 'pause', 'paused', true],
-    ['active', 'resume', 'active', false],
-    ['active', 'stop', 'stopped', true],
-    ['paused', 'pause', 'paused', false],
-    ['paused', 'resume', 'active', true],
-    ['paused', 'stop', 'stopped', true],
-    ['stopped', 'pause', 'stopped', false],
-    ['stopped', 'resume', 'stopped', false],
-    ['stopped', 'stop', 'stopped', false],
-  ] as [ManualControlState, ManualIntent, ManualControlState, boolean][])(
-    '%s + %s → %s (accepted %s)',
-    (current, intent, state, accepted) => {
-      expect(applyManualIntent(current, intent)).toEqual({ state, accepted });
-    },
-  );
 });

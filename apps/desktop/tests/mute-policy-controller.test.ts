@@ -149,50 +149,11 @@ describe('recording policy controller', () => {
     expect(events).toEqual([]);
   });
 
-  it('keeps a manual Pause while a mute clears, and Resume restores capture', async () => {
-    const { controller, zoom, events } = await recording();
-    zoom.report('muted');
-    expect(controller.applyIntent('pause').accepted).toBe(true);
-    zoom.report('unmuted');
-    await advance(2_000);
-    expect(controller.snapshot().decision.state).toBe('paused');
-    expect(controller.snapshot().decision.pauseReason).toBe('manual');
-
-    events.length = 0;
-    const result = controller.applyIntent('resume');
-    expect(result.accepted).toBe(true);
-    // A participant's Resume applies without waiting for the settle window.
-    expect(result.snapshot.decision.state).toBe('recording');
-    expect(states(events)).toEqual(['recording']);
-  });
-
-  it('Resume cannot override a detected mute', async () => {
-    const { controller, zoom } = await recording();
-    controller.applyIntent('pause');
-    zoom.report('muted');
-    const result = controller.applyIntent('resume');
-    expect(result.accepted).toBe(true);
-    expect(result.snapshot.decision.state).toBe('paused');
-    expect(result.snapshot.decision.pauseReason).toBe('mute_detected');
-  });
-
-  it('a manual Pause cancels a pending automatic resume', async () => {
-    const { controller, zoom } = await recording();
-    zoom.report('muted');
-    zoom.report('unmuted');
-    await advance(100);
-    controller.applyIntent('pause');
-    await advance(1_000);
-    expect(controller.snapshot().decision.pauseReason).toBe('manual');
-  });
-
   it('Stop is final', async () => {
     const { controller, zoom, mic } = await recording();
-    expect(controller.applyIntent('stop').accepted).toBe(true);
+    await controller.stop();
     expect(controller.snapshot().decision.state).toBe('idle');
 
-    expect(controller.applyIntent('resume').accepted).toBe(false);
-    expect(controller.applyIntent('pause').accepted).toBe(false);
     zoom.report('muted');
     zoom.report('unmuted');
     mic.report('unmuted');

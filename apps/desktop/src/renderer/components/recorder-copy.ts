@@ -31,17 +31,18 @@ export type RecorderDisplay =
 export type RecorderPanelState = RecorderDisplay | 'unavailable';
 
 /**
- * The microphone before Start. `off` until the participant enables it,
- * `enabling` while main checks consent, `opening` while the picker asks for
- * access or opens a device, `ready` once a device is live and selected, and
- * `unavailable` when access, the device or the consent check failed.
+ * The microphone as the meeting room starts it by itself (FR-040). `off`
+ * before the start or after a stop, `enabling` while main checks consent,
+ * `opening` while the picker asks for access or opens a device, `ready` once
+ * a device is live and selected, and `unavailable` when access, the device
+ * or the consent check failed.
  */
 export type MicrophoneStage =
   'off' | 'enabling' | 'opening' | 'ready' | 'unavailable';
 
 export interface MicrophoneSetup {
   stage: MicrophoneStage;
-  /** The participant enabled the microphone and the picker is open. */
+  /** Main allowed the microphone and the picker is open. */
   enabled: boolean;
   /** Why the microphone is unavailable, in the participant's words. */
   problem?: string | null;
@@ -72,9 +73,9 @@ const pickerProblem: Partial<Record<PickerStatus, string>> = {
 };
 
 /**
- * The microphone stage before Start, from the panel's own state and the
+ * The microphone stage before capture, from the panel's own state and the
  * picker it hosts. `authorizationError` is the consent check that failed
- * when the participant enabled the microphone.
+ * when the meeting room enabled the microphone.
  */
 export function microphoneSetup({
   preview,
@@ -145,8 +146,9 @@ export function pauseDetail(
   policy: RecordingPolicySnapshot | null = null,
 ): string {
   switch (reason) {
+    // Only an older desktop pauses by hand. This one never reports it.
     case 'manual':
-      return 'Paused by you. Select Resume to continue.';
+      return 'Recording is paused.';
     case 'mute_detected': {
       const labels = mutedCheckLabels(policy);
       return labels.length > 0
@@ -167,31 +169,31 @@ export function pauseDetail(
 
 /** What to do after each kind of interruption. */
 export const interruptionNextStep: Record<RecorderErrorKind, string> = {
-  'device-lost':
-    'Reconnect your microphone, then enable it and start recording again.',
+  'device-lost': 'Reconnect your microphone, then select Try again.',
   capture:
-    'Enable the microphone and start recording again. If it stops again, choose a different input device.',
-  storage:
-    'Make sure this computer has free space, then enable the microphone and start recording again.',
+    'Select Try again. If it stops again, choose a different input device.',
+  storage: 'Make sure this computer has free space, then select Try again.',
   authorization:
-    'Check your connection and that the meeting is still live, then enable the microphone again.',
+    'Check your connection and that the meeting is still live, then select Try again.',
 };
 
 function readyDetail(microphone: MicrophoneSetup): string {
   switch (microphone.stage) {
     case 'off':
-      return 'Nothing is recorded until you start. Enable your microphone to check its level first.';
     case 'enabling':
-      return 'Nothing is recorded until you start. TraceMate is checking your recording consent.';
+      return 'The Host started group recording. TraceMate is checking your recording consent.';
     case 'opening':
       return microphone.needsAccess
-        ? 'Nothing is recorded until you start. Allow microphone access under Microphone to continue.'
-        : 'Nothing is recorded until you start. TraceMate is opening your microphone.';
+        ? 'Allow microphone access under Microphone so recording can start.'
+        : 'TraceMate is opening your microphone. Recording starts in a moment.';
     case 'ready':
     case 'unavailable':
-      return 'Nothing is recorded until you start. TraceMate records only this microphone and saves it on this computer.';
+      return 'Recording starts in a moment. TraceMate records only this microphone and saves it on this computer.';
   }
 }
+
+const heldDetail =
+  'Privacy stop is on. Nothing is recorded in this meeting until you select Record again.';
 
 /** The state line at the top of the recorder: one title and one sentence. */
 export function recorderHeadline(
@@ -200,19 +202,23 @@ export function recorderHeadline(
     snapshot,
     microphone,
     policy = null,
+    held = false,
     resuming = false,
   }: {
     snapshot: RecorderSnapshot;
     microphone: MicrophoneSetup;
     policy?: RecordingPolicySnapshot | null;
+    /** The participant's Privacy stop holds for this meeting. */
+    held?: boolean;
     resuming?: boolean;
   },
 ): RecorderHeadline {
+  if (held && (state === 'ready' || state === 'unavailable'))
+    return { title: 'Not recording', detail: heldDetail, tone: 'neutral' };
   switch (state) {
     case 'ready':
       return {
-        title:
-          microphone.stage === 'ready' ? 'Ready to record' : 'Not recording',
+        title: 'Starting recording…',
         detail: readyDetail(microphone),
         tone: 'neutral',
       };
@@ -258,8 +264,9 @@ export function recorderHeadline(
     case 'stopped':
       return {
         title: 'Recording stopped',
-        detail:
-          'Your audio is saved on this computer. Enable the microphone to record again.',
+        detail: held
+          ? `${heldDetail} Your audio is saved on this computer.`
+          : 'Your audio is saved on this computer. Select Try again to record again.',
         tone: 'neutral',
       };
     case 'interrupted':

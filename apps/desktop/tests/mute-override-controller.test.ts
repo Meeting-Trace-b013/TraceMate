@@ -151,7 +151,7 @@ describe('starting an override', () => {
     expect(controller.snapshot().override?.coversMissingMeetingApp).toBe(true);
   });
 
-  it('is refused in Default, with a detected mute, without consent, and under manual control', async () => {
+  it('is refused in Default, with a detected mute, without consent, and after Stop', async () => {
     const def = await setup('default');
     def.mic.report('unmuted');
     def.zoom.unavailable();
@@ -167,11 +167,9 @@ describe('starting an override', () => {
       'mute_detected',
     );
 
-    const paused = await pausedOnUnknown();
-    paused.controller.applyIntent('pause');
-    expect(paused.controller.startOverride().accepted).toBe(false);
-    paused.controller.applyIntent('stop');
-    expect(paused.controller.startOverride().accepted).toBe(false);
+    const stopped = await pausedOnUnknown();
+    await stopped.controller.stop();
+    expect(stopped.controller.startOverride().accepted).toBe(false);
 
     const noConsent = await pausedOnUnknown();
     noConsent.controller.setConsent('withdrawn');
@@ -245,24 +243,6 @@ describe('ending an override', () => {
     await advance(500);
     expect(controller.snapshot().decision.state).toBe('paused');
     expect(controller.snapshot().override).toBeNull();
-  });
-
-  it('ends on manual Pause and does not resume with it', async () => {
-    const { controller, overrides } = await active();
-    controller.applyIntent('pause');
-    expect(overrides).toMatchObject([{ reason: 'manual_pause' }]);
-    controller.applyIntent('resume');
-    expect(controller.snapshot()).toMatchObject({
-      override: null,
-      decision: { state: 'paused', pauseReason: 'mute_unavailable' },
-    });
-  });
-
-  it('ends on Stop', async () => {
-    const { controller, overrides } = await active();
-    controller.applyIntent('stop');
-    expect(overrides).toMatchObject([{ reason: 'stop' }]);
-    expect(controller.snapshot().decision.state).toBe('idle');
   });
 
   it('ends on consent withdrawal and cannot be restored by granting again', async () => {

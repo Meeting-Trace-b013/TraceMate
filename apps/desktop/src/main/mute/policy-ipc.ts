@@ -1,14 +1,11 @@
 import {
   getRecordingPolicyChannel,
-  recordingIntentChannel,
   recordingOverrideChannel,
   recordingPolicyChangedChannel,
   type DesktopResult,
 } from '../../bridge';
 import {
-  manualIntents,
   overrideActions,
-  type ManualIntent,
   type OverrideAction,
   type RecordingPolicySnapshot,
 } from '../../recording-policy';
@@ -16,13 +13,6 @@ import type { IpcHandler } from '../account-ipc';
 import { isTrustedRendererUrl } from '../permissions';
 import { isRecordingSessionId } from '../recorder/recorder-ipc';
 import type { IntentResult } from './policy-controller';
-
-export function isManualIntent(value: unknown): value is ManualIntent {
-  return (
-    typeof value === 'string' &&
-    (manualIntents as readonly string[]).includes(value)
-  );
-}
 
 export function isOverrideAction(value: unknown): value is OverrideAction {
   return (
@@ -32,14 +22,14 @@ export function isOverrideAction(value: unknown): value is OverrideAction {
 }
 
 /**
- * Renderer access to the policy: read the snapshot, send Pause, Resume or
- * Stop, and start or end the Strict unknown-state override (Task 2.14). The
+ * Renderer access to the policy: read the snapshot, and start or end the
+ * Strict unknown-state override (Task 2.14). There is no manual Pause or
+ * Resume (FR-040); Privacy stop goes through the recorder bridge. The
  * renderer cannot set consent, mode or observations. Register these
  * with `registerTrustedHandlers`, which checks the sender first.
  */
 export function createRecordingPolicyHandlers(
   snapshot: () => RecordingPolicySnapshot,
-  applyIntent: (sessionId: string, intent: ManualIntent) => IntentResult | null,
   applyOverride: (
     sessionId: string,
     action: OverrideAction,
@@ -75,30 +65,6 @@ export function createRecordingPolicyHandlers(
           };
     },
     [getRecordingPolicyChannel]: async () => snapshot(),
-    [recordingIntentChannel]: async (
-      sessionId,
-      intent,
-    ): Promise<DesktopResult<RecordingPolicySnapshot>> => {
-      if (!isRecordingSessionId(sessionId) || !isManualIntent(intent)) {
-        return {
-          ok: false,
-          error: { kind: 'invalid-input', message: 'The request is invalid.' },
-        };
-      }
-      const result = applyIntent(sessionId, intent);
-      return result?.accepted
-        ? { ok: true, value: result.snapshot }
-        : {
-            ok: false,
-            error: {
-              kind: 'conflict',
-              message:
-                !result || result.snapshot.manual === 'stopped'
-                  ? 'This recording session has ended.'
-                  : 'Recording is already in that state.',
-            },
-          };
-    },
   };
 }
 

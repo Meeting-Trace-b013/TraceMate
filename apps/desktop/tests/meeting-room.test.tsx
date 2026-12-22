@@ -292,7 +292,14 @@ function server({
       state.authorizationLost.add(listener);
       return () => state.authorizationLost.delete(listener);
     },
+    // The room enables the microphone by itself once group recording is on
+    // (FR-040). These tests stop at main's answer: no device opens.
+    enableMicrophone: vi.fn(
+      async (): Promise<DesktopResult<null>> => new Promise(() => undefined),
+    ),
     disableMicrophone: vi.fn(async () => ok(null)),
+    privacyStop: vi.fn(async () => undefined),
+    recordAgain: vi.fn(async () => ok(null)),
     onRecordingPolicyChanged: () => () => undefined,
     getRecordingPolicy: vi.fn(async () => null),
     getUploadStatus: vi.fn(async () => ({ ok: false })),
@@ -1128,6 +1135,15 @@ describe('meetings and the meeting room', () => {
         expect(step('consent').getAttribute('data-progress')).toBe('done');
         expect(recorderPanel()).toBeTruthy();
         expect(fake.changeRecordingConsent).not.toHaveBeenCalled();
+        // The Host's start is the only press: joining while group recording
+        // is on asks main for the microphone at once, with no click (FR-040).
+        expect(fake.enableMicrophone).toHaveBeenCalledTimes(1);
+        expect(fake.enableMicrophone).toHaveBeenCalledWith({
+          meetingId: live.id,
+          participantId: expect.any(String),
+        });
+        expect(find('Enable microphone', recorderPanel()!)).toBeUndefined();
+        expect(find('Privacy stop', recorderPanel()!)).toBeDefined();
 
         // Withdrawing asks once, and keeps consent by default.
         await click('Withdraw recording consent', step('consent'));
@@ -1152,13 +1168,14 @@ describe('meetings and the meeting room', () => {
         expect(step('consent').textContent).toContain('Withdrawn');
         expect(recorderPanel()).toBeNull();
         expect(step('recording').textContent).toContain(
-          'Recording is off because you withdrew consent. If you agree again, start recording here.',
+          'Recording is off because you withdrew consent. If you agree again, recording starts here by itself while group recording is on.',
         );
 
         // Agreeing again opens a new window in the same meeting.
         await click('Agree to recording', step('consent'));
         expect(step('consent').getAttribute('data-consent')).toBe('granted');
         expect(recorderPanel()).toBeTruthy();
+        expect(fake.enableMicrophone).toHaveBeenCalledTimes(2);
 
         expect(
           fake.changeRecordingConsent.mock.calls.map(([input]) => input),

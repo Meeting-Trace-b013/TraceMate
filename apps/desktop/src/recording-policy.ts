@@ -73,27 +73,24 @@ export interface MuteCheckStatus {
 export type RecordingConsent = 'pending' | 'granted' | 'declined' | 'withdrawn';
 
 /**
- * The participant's own control. `active` means capture is requested,
- * `paused` holds a manual Pause and `stopped` is final for the session.
+ * The session's own control. `active` means capture is requested and
+ * `stopped` is final for the session. There is no manual Pause: recording
+ * pauses only automatically (FR-040, the maintainer's 2026-12-22 decision).
  */
-export type ManualControlState = 'active' | 'paused' | 'stopped';
-
-export const manualIntents = ['pause', 'resume', 'stop'] as const;
-export type ManualIntent = (typeof manualIntents)[number];
+export type ManualControlState = 'active' | 'stopped';
 
 /** One reason that recording may not run now. */
 export type RecordingBlocker =
   | { kind: 'consent'; consent: Exclude<RecordingConsent, 'granted'> }
   | { kind: 'manual-stop' }
-  | { kind: 'manual-pause' }
   | { kind: 'muted'; detectorId: string }
   | { kind: 'unknown'; detectorId: string }
   | { kind: 'meeting-app-check-missing' };
 
 /**
  * Whether recording may run. `idle` means it may not run at all (no consent
- * or Stop). `paused` means it may resume automatically once every blocker
- * clears, except a manual Pause, which only Resume clears.
+ * or Stop). `paused` means it resumes automatically once every blocker
+ * clears.
  */
 export interface RecordingDecision {
   state: 'recording' | 'paused' | 'idle';
@@ -134,6 +131,8 @@ export const overrideEndReasons = [
   'known_state',
   'muted',
   'new_unknown',
+  // Written only by desktops that still had a manual Pause. Kept so that
+  // older local journal rows stay readable.
   'manual_pause',
   'stop',
   'consent',

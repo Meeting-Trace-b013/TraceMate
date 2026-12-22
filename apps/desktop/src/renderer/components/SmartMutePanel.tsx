@@ -35,7 +35,8 @@ export function SmartMutePanel({
         <p className="smart-mute-mode">{mode.label} mode</p>
       </div>
       <p className="recorder-note">
-        {mode.text} Smart Mute never resumes a recording you paused yourself.
+        {mode.text} Smart Mute never restarts a recording you ended with Privacy
+        stop.
       </p>
       {summary && (
         <p className="smart-mute-summary" data-state={summary.state}>

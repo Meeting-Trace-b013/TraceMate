@@ -14,13 +14,13 @@ const authorizationLeaseMs = 2_500;
 const maxRecoveryAttempts = 2;
 const recoveryBackoffMs = 200;
 const unavailable =
-  'Recording authorization could not be verified. Reconnect and enable the microphone again.';
+  'Recording authorization could not be verified. TraceMate tries again when it reconnects.';
 const expired =
-  'The recording authorization check expired. Reconnect and enable the microphone again.';
+  'The recording authorization check expired. TraceMate tries again when it reconnects.';
 const unreachable =
-  'TraceMate could not reach the server to verify recording consent. Reconnect and enable the microphone again.';
+  'TraceMate could not reach the server to verify recording consent. TraceMate tries again when it reconnects.';
 const timedOut =
-  'The server took too long to verify recording consent. Reconnect and enable the microphone again.';
+  'The server took too long to verify recording consent. TraceMate tries again when it reconnects.';
 const consentRequired =
   'Recording requires current consent for this live meeting.';
 const signIn =

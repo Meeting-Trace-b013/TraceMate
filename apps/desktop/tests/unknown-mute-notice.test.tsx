@@ -61,13 +61,12 @@ function html(snapshot: RecordingPolicySnapshot | null) {
       policy={snapshot}
       sessionId="9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"
       onOverride={vi.fn(async () => ({ ok: true as const, value: null }))}
-      onStayPaused={vi.fn()}
     />,
   );
 }
 
 describe('unknown mute notice', () => {
-  it('Strict unknown: explains what is unknown and what will happen, with both choices', () => {
+  it('Strict unknown: explains what is unknown and what will happen, with the one choice', () => {
     const markup = html(policy());
     expect(markup).toContain('role="alert"');
     expect(markup).toContain('tabindex="-1"');
@@ -76,8 +75,15 @@ describe('unknown mute notice', () => {
       'Zoom desktop cannot be read. Zoom is not running.',
     );
     expect(markup).toContain('I’m unmuted, record anyway');
-    expect(markup).toContain('Stay paused');
+    // FR-040: no Stay paused. Recording is already paused, and a manual
+    // pause could only be lifted by a Resume that no longer exists.
+    expect(markup).not.toContain('Stay paused');
+    expect(markup.match(/<button/gu)).toHaveLength(1);
+    expect(markup).toContain(
+      'recording stays paused until the checks show you are unmuted',
+    );
     expect(markup).toContain('ends if a check reports mute');
+    expect(markup).toContain('if you use Privacy stop');
     // The exact control text stays out of the notice.
     expect(markup).not.toContain('Unmute my audio');
   });
@@ -172,7 +178,7 @@ describe('unknown mute notice', () => {
     expect(html(snapshot)).not.toContain('Recording continues while');
   });
 
-  it('never offers the override for a detected mute, consent, manual Pause or Stop', () => {
+  it('never offers the override for a detected mute, consent or Stop', () => {
     const base = policy();
     expect(
       noticeKind({
@@ -186,7 +192,7 @@ describe('unknown mute notice', () => {
         },
       }),
     ).toBe('none');
-    expect(noticeKind({ ...base, manual: 'paused' })).toBe('none');
+    expect(noticeKind({ ...base, manual: 'stopped' })).toBe('none');
     expect(
       noticeKind({
         ...base,

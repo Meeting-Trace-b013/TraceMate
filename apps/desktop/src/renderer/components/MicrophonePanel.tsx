@@ -65,8 +65,8 @@ export function LevelMeter({ reading }: { reading: LevelReading }) {
 
 /**
  * Microphone access, the device and its live input level. The caller owns
- * the picker and the recorder: `locked` keeps the device fixed while
- * recording.
+ * the picker and the recorder: `locked` keeps the device fixed while the
+ * recorder switches to a newly chosen one.
  */
 export function MicrophonePanel({
   picker,
@@ -126,7 +126,7 @@ export function MicrophonePanel({
           </Select>
           {locked && (
             <p id="microphone-locked" className="recorder-note">
-              Stop recording to change the microphone.
+              Switching to this microphone…
             </p>
           )}
         </div>

@@ -30,8 +30,8 @@ export type NoticeKind =
   | 'default-unknown';
 
 /**
- * Which notice the policy needs. A detected mute, a manual Pause, missing
- * consent and Stop never offer the override, so they show no notice here.
+ * Which notice the policy needs. A detected mute, missing consent and Stop
+ * never offer the override, so they show no notice here.
  */
 export function noticeKind(policy: RecordingPolicySnapshot | null): NoticeKind {
   if (!policy || policy.decision.state === 'idle') return 'none';
@@ -87,8 +87,6 @@ export interface UnknownMuteNoticeProps {
   policy: RecordingPolicySnapshot | null;
   sessionId: string | null;
   onOverride(action: OverrideAction): Promise<DesktopResult<unknown>>;
-  /** Hold the pause with the participant's own manual Pause. */
-  onStayPaused(): void;
 }
 
 /**
@@ -101,7 +99,6 @@ export function UnknownMuteNotice({
   policy,
   sessionId,
   onOverride,
-  onStayPaused,
 }: UnknownMuteNoticeProps) {
   const kind = noticeKind(policy);
   const [error, setError] = useState<string | null>(null);
@@ -192,8 +189,8 @@ export function UnknownMuteNotice({
           )}
         </ul>
         <p>
-          A detected mute, a new unknown check, or Pause ends this override and
-          pauses recording.
+          A detected mute or a new unknown check ends this override and pauses
+          recording. Privacy stop ends it too.
         </p>
         <div className="recorder-section-actions">
           <Button
@@ -233,10 +230,11 @@ export function UnknownMuteNotice({
         ))}
       </ul>
       <p>
-        Strict mode pauses when a mute check is unknown. If you are sure you are
+        Strict mode pauses when a mute check is unknown, and recording stays
+        paused until the checks show you are unmuted. If you are sure you are
         unmuted, you can record anyway. TraceMate saves that choice on this
         computer. It ends if a check reports mute, if a new check becomes
-        unknown, or if you pause or stop.
+        unknown, or if you use Privacy stop.
       </p>
       <div className="recorder-section-actions">
         <Button
@@ -246,7 +244,6 @@ export function UnknownMuteNotice({
         >
           I’m unmuted, record anyway
         </Button>
-        <Button onClick={onStayPaused}>Stay paused</Button>
       </div>
       {error && (
         <p className="recorder-problem" role="alert">

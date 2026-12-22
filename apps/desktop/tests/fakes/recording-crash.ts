@@ -1,5 +1,7 @@
 import { deferred } from './deferred';
 import { open } from 'node:fs/promises';
+import { createRecordingPolicyController } from '../../src/main/mute/policy-controller';
+import { createScriptedDetector } from '../../src/main/mute/scripted-detector';
 import { createRecorderService } from '../../src/main/recorder/recorder-service';
 import { createRecordingStore } from '../../src/main/recorder/recording-store';
 import { meetingId, participantId, userId } from './api';
@@ -37,7 +39,17 @@ async function runFixture() {
           }
         : undefined,
   });
+  // A detected mute pauses the session. There is no manual Pause (FR-040).
+  const detector = createScriptedDetector({
+    id: 'conference',
+    kind: 'desktop-meeting-app',
+  });
   const recorder = createRecorderService({
+    createPolicy: () =>
+      createRecordingPolicyController({
+        detectors: [detector],
+        mode: 'default',
+      }),
     store,
     authorization: {
       refresh: async () => ({ ok: true, value: crashIdentity }),
@@ -58,7 +70,7 @@ async function runFixture() {
   if (!start.ok) throw new Error('Could not start crash fixture.');
   recorder.append(crashSessionId, 1, new Int16Array(16_000).fill(1100));
   recorder.append(crashSessionId, 1, new Int16Array(801).fill(2300));
-  if (status === 'paused') recorder.applyIntent(crashSessionId, 'pause');
+  if (status === 'paused') detector.report('muted');
   // The parent forcibly terminates this process. No stop or close callback runs.
   process.on('message', () => undefined);
   process.send?.(await ready.promise);

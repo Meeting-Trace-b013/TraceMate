@@ -288,7 +288,7 @@ export function RecordingStep({
       : blocked && granted
         ? 'Recording is off on this computer.'
         : state === 'withdrawn'
-          ? 'Recording is off because you withdrew consent. If you agree again, start recording here.'
+          ? 'Recording is off because you withdrew consent. If you agree again, recording starts here by itself while group recording is on.'
           : 'Available after you agree to recording. TraceMate asks for your microphone only then.';
 
   return (

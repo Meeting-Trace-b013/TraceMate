@@ -399,12 +399,4 @@ describe('browser extension check under the recording policy', () => {
       decision: { state: 'paused', pauseReason: 'mute_detected' },
     });
   });
-
-  it('never resumes while the manual pause holds', async () => {
-    const { link, controller } = await policy('strict');
-    controller.applyIntent('pause');
-    link.report('unmuted');
-    await vi.advanceTimersByTimeAsync(1_000);
-    expect(controller.snapshot().decision.pauseReason).toBe('manual');
-  });
 });
