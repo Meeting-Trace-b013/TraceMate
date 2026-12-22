@@ -1,5 +1,15 @@
 # Documentation change history
 
+## 2026-12-22 · Zoom Desktop Smart Mute on Windows (FR-023)
+
+This entry records a development-only Windows Zoom Desktop check. It reads the MSAA name of Zoom's own toolbar mic button, because UI Automation exposed no names on the tested version. The changes are:
+
+- [ADR 002](decisions/002-mute-observations.md#zoom-desktop-accessibility-prototype-windows) marks the Windows Zoom Desktop cell **Implemented (development only)**. It adds the selectors, the binding, the timing and the live evidence from Zoom Workplace 7.2.5 on Windows 10, and updates its risks.
+- [Traceability](requirements/TRACEABILITY.md#zoom-desktop-smart-mute--macos-and-windows-development-prototypes) covers both prototypes.
+- The [test strategy](TEST_STRATEGY.md#zoom-desktop-on-windows-development-prototype) records the procedure and results, and its platform count now includes both Zoom Desktop cells.
+
+No requirement wording changes, so the baseline stays 0.20.0. The macOS checks for this change are Blocked because no Mac is available. Hosted CI is Deferred.
+
 ## 0.20.0 · 2026-12-22 · Status check against the code (DOC-01)
 
 Checked each item of the maintainer's December plan against the code on `dev` and fixed the documents that disagreed with it. [FR-039](requirements/SRS.md#fr-039) and [FR-040](requirements/SRS.md#fr-040) are rewritten to the maintainer's decision of 2026-12-22: the Host's panel lists every project member and the project Leader sees it too, and starting group recording needs no participant action. The Host keeps Stop group recording. Both are now **Partly implemented**, because ADR 040 delivered a Live status page for joined participants only and still requires Enable microphone. Records the maintainer's decision that only the Leader removes members and no one leaves a project on their own (FR-044). Marks FR-044 Implemented and FR-042 (FEAT-04) postponed. Merges the two drifting copies of the [ADR 034 matrix](requirements/TRACEABILITY.md#leader-orchestrated-recording-adr-034) into one and gives FR-039 and FR-040 their missing Delivery cell. Updates the [ADR 037 delivery status](decisions/037-account-recording-consent.md#delivery-plan), adds a [maintainer review](decisions/040-meeting-host-authorization.md#maintainer-review-of-2026-12-22) to ADR 040, adds ADR 040 to the [decision register](decisions/README.md) and corrects `AGENTS.md`. Documentation only; the requirement changes were approved by the maintainer on 2026-12-22.
