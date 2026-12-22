@@ -793,6 +793,7 @@ describe('projects, membership and roles', () => {
         ).toEqual(expected);
         for (const item of body.items) {
           expect(Object.keys(item).sort()).toEqual([
+            'canReview',
             'displayName',
             'joinedAt',
             'projectId',
@@ -1174,6 +1175,7 @@ describe('projects, membership and roles', () => {
         userId: guest.id,
         displayName: 'guest',
         roleKey: 'member',
+        canReview: false,
         joinedAt: expect.stringMatching(/Z$/u),
       });
 
@@ -1767,7 +1769,7 @@ describe('projects, membership and roles', () => {
              (select count(*)::int from drizzle.__drizzle_migrations) as migrations`,
         );
         expect(counts.rows).toEqual([
-          { users: 1, sessions: 1, projects: 0, members: 0, migrations: 21 },
+          { users: 1, sessions: 1, projects: 0, members: 0, migrations: 22 },
         ]);
       } finally {
         await client.end();

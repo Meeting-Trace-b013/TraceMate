@@ -40,6 +40,7 @@ const owner: ProjectMember = {
   userId: user.id,
   displayName: user.displayName,
   roleKey: 'leader',
+  canReview: false,
   joinedAt: first.createdAt,
 };
 const member: ProjectMember = {

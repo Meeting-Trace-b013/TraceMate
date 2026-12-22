@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { AuthSession, Meeting } from '@tracemate/contracts';
+import { and, eq } from 'drizzle-orm';
 import { Client } from 'pg';
 import {
   afterAll,
@@ -12,6 +13,18 @@ import {
 } from 'vitest';
 import { readApiConfig } from '../src/config/environment.js';
 import { applyMigrations } from '../src/db/migrations.js';
+import {
+  audioChunks,
+  consentNotices,
+  consentRecords,
+  extractedItems,
+  jobInputs,
+  jobInputSessions,
+  participants,
+  processingJobs,
+  projectMembers,
+  recordingSessions,
+} from '../src/db/schema.js';
 import type { EventOptions } from '../src/modules/events/http.js';
 import { buildServer } from '../src/server.js';
 import { currentAgreements } from './agreements.js';
@@ -639,6 +652,164 @@ describe('realtime event stream (ADR 038, FIX-07)', () => {
     expect(
       (await quiet(heard.device)).filter(topic('meeting-consent')),
     ).toEqual([]);
+  }, 30_000);
+
+  it('tells every member about a task change and only the reviewers about a review (FR-016, FR-015)', async () => {
+    await start();
+    const owner = await account('owner');
+    const coLeader = await account('co-leader');
+    const reviewer = await account('reviewer');
+    const member = await account('member');
+    const outsider = await account('outsider');
+    const projectId = await projectOf(owner);
+    await addAs(projectId, owner, coLeader, 'co_leader');
+    await addAs(projectId, owner, reviewer, 'member');
+    await addAs(projectId, owner, member, 'member');
+    const database = app.database!;
+    await database
+      .update(projectMembers)
+      .set({ canReview: true })
+      .where(
+        and(
+          eq(projectMembers.projectId, projectId),
+          eq(projectMembers.userId, reviewer.id),
+        ),
+      );
+    const heard = {
+      owner: await listening(owner.token),
+      reviewer: await listening(reviewer.token),
+      member: await listening(member.token),
+      outsider: await listening(outsider.token),
+    };
+
+    const created = await request<{ id: string }>(
+      'POST',
+      `${projectsPath}/${projectId}/tasks`,
+      coLeader.token,
+      { title: 'Book the lab', assigneeId: member.id },
+      randomUUID(),
+    );
+    expect(created.status).toBe(201);
+    await heard.member.next(topic('tasks', projectId), 'member task');
+    await heard.reviewer.next(topic('tasks', projectId), 'reviewer task');
+    expect(
+      (
+        await request(
+          'PATCH',
+          `/api/v1/tasks/${created.body.id}`,
+          member.token,
+          { expectedRevision: 1, status: 'in_progress' },
+          randomUUID(),
+        )
+      ).status,
+    ).toBe(200);
+    await heard.owner.next(topic('tasks', projectId), 'owner task');
+
+    // A suggestion to reject, seeded the way the worker leaves one.
+    const meeting = await request<Meeting>(
+      'POST',
+      `${projectsPath}/${projectId}/meetings`,
+      owner.token,
+      { title: 'Weekly', startsAt: '2026-12-20T17:00:00.000Z' },
+      randomUUID(),
+    );
+    const now = new Date();
+    const noticeVersion = `events-notice-${randomUUID()}`;
+    const participantId = randomUUID();
+    const consentId = randomUUID();
+    const sessionId = randomUUID();
+    const jobId = randomUUID();
+    const itemId = randomUUID();
+    const chunk = {
+      sessionId,
+      sequence: 0,
+      startOffsetMs: 0,
+      durationMs: 500,
+      byteLength: 16,
+      sha256: 'a'.repeat(64),
+    };
+    await database
+      .insert(consentNotices)
+      .values({ version: noticeVersion, text: 'Fixture notice' });
+    await database.insert(participants).values({
+      id: participantId,
+      meetingId: meeting.body.id,
+      projectId,
+      userId: member.id,
+      conferenceApp: 'other',
+      consentState: 'granted',
+      consentEventNumber: 1,
+    });
+    await database.insert(consentRecords).values({
+      id: consentId,
+      participantId,
+      eventNumber: 1,
+      decision: 'granted',
+      noticeVersion,
+    });
+    await database.insert(recordingSessions).values({
+      id: sessionId,
+      participantId,
+      consentId,
+      startedAt: now,
+      clockUncertaintyMs: 0,
+      muteMode: 'default',
+      status: 'finalized',
+      expectedChunkCount: 1,
+    });
+    await database
+      .insert(audioChunks)
+      .values({ ...chunk, storageKey: randomUUID() });
+    await database.transaction(async (tx) => {
+      await tx.insert(processingJobs).values({
+        id: jobId,
+        meetingId: meeting.body.id,
+        requestedBy: owner.id,
+        status: 'succeeded',
+      });
+      await tx.insert(jobInputSessions).values({
+        jobId,
+        sessionId,
+        participantId,
+        startedAt: now,
+        clockUncertaintyMs: 0,
+        expectedChunkCount: 1,
+        captureGaps: [],
+        clockSamples: [],
+      });
+      await tx.insert(jobInputs).values({ ...chunk, jobId });
+    });
+    const original = {
+      title: 'Rejected idea',
+      details: {},
+      evidenceSegmentIds: [],
+    };
+    await database.insert(extractedItems).values({
+      id: itemId,
+      jobId,
+      typeKey: 'question',
+      title: original.title,
+      details: {},
+      original,
+      warnings: ['missing_evidence'],
+    });
+    expect(
+      (
+        await request(
+          'POST',
+          `/api/v1/extracted-items/${itemId}/reviews`,
+          coLeader.token,
+          { action: 'reject', expectedRevision: 1 },
+          randomUUID(),
+        )
+      ).status,
+    ).toBe(201);
+    await heard.reviewer.next(topic('reviews', projectId), 'reviewer review');
+    await heard.owner.next(topic('reviews', projectId), 'owner review');
+    expect(
+      (await quiet(heard.member)).filter(topic('reviews', projectId)),
+    ).toEqual([]);
+    expect(await quiet(heard.outsider)).toEqual([]);
   }, 30_000);
 
   it('ends the stream when the session is signed out', async () => {

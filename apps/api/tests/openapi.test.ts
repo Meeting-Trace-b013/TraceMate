@@ -36,6 +36,12 @@ import {
   type ReviewWrite,
   type SignInRequest,
   type Task,
+  type TaskChange,
+  type TaskChangePage,
+  type TaskCreate,
+  type TaskPage,
+  type ReviewQueueItem,
+  type ReviewQueuePage,
   type TranscriptSegment,
   type TranscriptSegmentPage,
   type User,
@@ -137,6 +143,7 @@ const examples = {
     displayName: 'سارة أحمد',
     roleKey: 'member',
     joinedAt: now,
+    canReview: false,
   } satisfies ProjectMember,
   ProjectCreate: { name: 'Test project' } satisfies ProjectCreate,
   ProjectAiSettings: {
@@ -171,6 +178,7 @@ const examples = {
         displayName: 'Mona Adel',
         roleKey: 'member',
         joinedAt: now,
+        canReview: true,
       },
     ],
     nextCursor: 'opaque-cursor',
@@ -332,6 +340,50 @@ const examples = {
     overdue: false,
     revision: 1,
   } satisfies Task,
+  TaskPage: {
+    items: [],
+    nextCursor: null,
+  } satisfies TaskPage,
+  TaskCreate: { title: 'مراجعة the survey' } satisfies TaskCreate,
+  TaskChange: {
+    id,
+    taskId: id,
+    actorId: id,
+    actorName: 'سارة أحمد',
+    recordedAt: now,
+    note: 'Waiting for the lab booking.',
+    changes: { status: { from: 'todo', to: 'blocked' } },
+  } satisfies TaskChange,
+  TaskChangePage: { items: [], nextCursor: null } satisfies TaskChangePage,
+  ReviewQueueItem: {
+    item: {
+      id,
+      meetingId: id,
+      processingJobId: id,
+      typeKey: 'decision',
+      title: 'Use the shared template',
+      details: {},
+      evidenceSegmentIds: [id],
+      reviewStatus: 'pending',
+      revision: 1,
+      original: {
+        title: 'Use the shared template',
+        details: {},
+        evidenceSegmentIds: [id],
+      },
+      warnings: [],
+    },
+    meetingTitle: 'Weekly sync',
+    evidence: [
+      {
+        segmentId: id,
+        speakerName: 'Mona Adel',
+        startMs: 1200,
+        text: 'Agreed.',
+      },
+    ],
+  } satisfies ReviewQueueItem,
+  ReviewQueuePage: { items: [], nextCursor: null } satisfies ReviewQueuePage,
   APIError: {
     error: 'Conflict',
     message: 'Revision changed.',
@@ -577,6 +629,11 @@ describe('v1 design contracts', () => {
       'streamEvents',
       'listReviews',
       'reviewExtractedItem',
+      'listTasks',
+      'createManualTask',
+      'updateTask',
+      'listTaskHistory',
+      'listReviewQueue',
     ]);
     for (const [path, resource] of Object.entries(api.paths ?? {})) {
       for (const method of ['get', 'post', 'put', 'patch', 'delete'] as const) {
@@ -1066,5 +1123,34 @@ describe('v1 design contracts', () => {
     expect(
       validate('TaskUpdate', { expectedRevision: 1, status: 'blocked' }),
     ).toBe(true);
+  });
+
+  it('limits task priority to low, medium and high and names each history field (FR-016, FR-030)', () => {
+    expect(validate('TaskCreate', { title: 'A', priority: 'urgent' })).toBe(
+      false,
+    );
+    expect(
+      validate('TaskCreate', {
+        title: 'A',
+        description: null,
+        assigneeId: id,
+        dueAt: now,
+        priority: 'medium',
+      }),
+    ).toBe(true);
+    const change = examples.TaskChange as TaskChange;
+    expect(
+      validate('TaskChange', {
+        ...change,
+        changes: { colour: { from: 'red', to: 'blue' } },
+      }),
+    ).toBe(false);
+    expect(
+      validate('TaskChange', {
+        ...change,
+        changes: { status: { from: 'todo' } },
+      }),
+    ).toBe(false);
+    expect(validate('TaskChange', { ...change, changes: {} })).toBe(false);
   });
 });

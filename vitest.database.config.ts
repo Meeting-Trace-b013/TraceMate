@@ -17,6 +17,7 @@ export default defineConfig({
       'apps/api/tests/clock.integration.ts',
       'apps/api/tests/processing.integration.ts',
       'apps/api/tests/reviews.integration.ts',
+      'apps/api/tests/tasks.integration.ts',
       'apps/api/tests/results-schema.integration.ts',
       'apps/api/tests/results-read.integration.ts',
       'apps/api/tests/worker-api.integration.ts',

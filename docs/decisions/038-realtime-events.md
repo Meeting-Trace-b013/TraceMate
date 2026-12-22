@@ -76,6 +76,10 @@ A signal read is quiet. It shows no spinner and no error, keeps the list on scre
 
 [ADR 040](040-meeting-host-authorization.md) moved `attendance` and `meeting-consent` from Leaders and Co-Leaders to the current meeting Host. FEAT-07 (2026-12-22) adds the project Leader to that audience, because the Leader sees the [meeting panel](040-meeting-host-authorization.md#meeting-panel-as-delivered-feat-07-2026-12-22) too, and FEAT-08 adds the Co-Leader for the [same reason](040-meeting-host-authorization.md#co-leader-meeting-powers-feat-08-2026-12-22). Whether a member's TraceMate is running is read from stored app presence, not from this stream. A microphone readiness change sends `attendance`, and an account consent change also sends `meeting-consent` to the panel of each live meeting the person has not joined. The rows above keep the original audience as history.
 
+## Tasks and reviews (2026-12-23)
+
+The task board adds two topics, both with a `projectId`. `tasks` reaches every member of the project, as `tasks.read` does, after a task is created or changed and after an approval creates or links a task. `reviews` reaches only the project's reviewers, as `reviews.read` does: the Leader, every Co-Leader and each Member with a review grant. It is sent after every review write and whenever a processing job of the project changes, because a finished job can bring new suggestions. A Member without a grant hears no `reviews` signal.
+
 ## Not decided here
 
 - **Member removal.** The product has no way to remove a member or to leave a project ([ADR 014](014-project-authorization.md)). The workspace now handles the loss of access safely (E11), and `members` signals will carry a removal when one is built. Whether and how members are removed belongs to the maintainer. Since [ADR 039](039-project-leadership.md) the Leader removes members and the removal publishes `members` signals. No one leaves a project on their own (maintainer decision of 2026-12-22).

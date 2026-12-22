@@ -25,6 +25,7 @@ export const capabilityMatrix = {
   'meetings.create': everyRole,
   'members.remove': ['leader'],
   'tasks.read': everyRole,
+  'tasks.manage': projectManagers,
   'chat.use': everyRole,
   'meetings.join': everyRole,
   'recordings.writeOwn': everyRole,

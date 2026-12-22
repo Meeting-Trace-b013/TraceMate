@@ -123,6 +123,8 @@ export interface ProjectMember {
   displayName: string; // Read from the account at response time; not unique
   roleKey: ProjectRoleKey;
   joinedAt: UtcTimestamp;
+  /** A Member with an existing review grant may review AI suggestions (FR-015). */
+  canReview: boolean;
 }
 
 export interface ProjectCreate {
@@ -685,6 +687,11 @@ export interface ReviewResult {
   task: Task | null;
 }
 
+/** To do, In progress, Blocked, Completed and Cancelled (FR-030). */
+export type TaskStatus =
+  'todo' | 'in_progress' | 'blocked' | 'done' | 'cancelled';
+export type TaskPriority = 'low' | 'medium' | 'high';
+
 export interface Task {
   id: EntityId;
   projectId: EntityId;
@@ -695,10 +702,95 @@ export interface Task {
   description: string | null;
   assigneeId: EntityId | null;
   dueAt: UtcTimestamp | null;
-  status: 'todo' | 'in_progress' | 'blocked' | 'done' | 'cancelled';
-  priority: string | null;
+  status: TaskStatus;
+  priority: TaskPriority | null;
+  /** Past its deadline and neither Completed nor Cancelled, on the server's clock. */
   overdue: boolean;
   revision: number;
+}
+
+export interface TaskPage {
+  items: Task[];
+  nextCursor: string | null;
+}
+
+/** A manual task (FR-016). Only the Leader and Co-Leaders create one. */
+export interface TaskCreate {
+  title: string;
+  description?: string | null;
+  assigneeId?: EntityId | null;
+  dueAt?: UtcTimestamp | null;
+  priority?: TaskPriority | null;
+}
+
+/**
+ * A change to a task against its current revision (FR-016, FR-030). The
+ * Leader and Co-Leaders may change any field. A Member may change only the
+ * status of a task assigned to them, never to Cancelled, with a note.
+ */
+export interface TaskUpdate {
+  expectedRevision: number;
+  status?: TaskStatus;
+  title?: string;
+  description?: string | null;
+  assigneeId?: EntityId | null;
+  dueAt?: UtcTimestamp | null;
+  priority?: TaskPriority | null;
+  note?: string;
+}
+
+/** The fields one history entry records, each with its value before and after. */
+export type TaskChangeField =
+  | 'created'
+  | 'status'
+  | 'title'
+  | 'description'
+  | 'assigneeId'
+  | 'dueAt'
+  | 'priority';
+export type TaskChangeSet = Partial<
+  Record<TaskChangeField, { from: JsonValue; to: JsonValue }>
+>;
+
+/** One entry of a task's history: who, when, what and why (FR-030). */
+export interface TaskChange {
+  id: EntityId;
+  taskId: EntityId;
+  actorId: EntityId;
+  /** Read from the account at response time, so a removed member keeps a name. */
+  actorName: string;
+  recordedAt: UtcTimestamp;
+  note: string | null;
+  changes: TaskChangeSet;
+}
+
+export interface TaskChangePage {
+  items: TaskChange[];
+  nextCursor: string | null;
+}
+
+/** A transcript line shown as an item's evidence in the review queue. */
+export interface ReviewEvidenceLine {
+  segmentId: EntityId;
+  speakerName: string;
+  startMs: number;
+  text: string;
+}
+
+/**
+ * A pending AI suggestion in the project's review queue (FR-015), with its
+ * meeting and the evidence lines a reviewer reads before deciding.
+ */
+export interface ReviewQueueItem {
+  item: ExtractedItem;
+  meetingTitle: string;
+  /** The item's evidence lines a reviewer may read, in transcript order. */
+  evidence: ReviewEvidenceLine[];
+}
+
+export interface ReviewQueuePage {
+  items: ReviewQueueItem[];
+  nextCursor: string | null;
 }
 
 export interface APIError {

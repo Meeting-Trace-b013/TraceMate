@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import type { ApiDatabase } from '../../db/connection.js';
+import { noEvents, type EventPublisher } from '../events/publisher.js';
 import {
   authorizeProject,
   isUuid,
@@ -18,7 +19,11 @@ import {
 const path = '/api/v1/extracted-items/:itemId/reviews';
 type Params = { itemId: string };
 
-export function registerReviews(app: FastifyInstance, db: ApiDatabase | null) {
+export function registerReviews(
+  app: FastifyInstance,
+  db: ApiDatabase | null,
+  events: EventPublisher = noEvents,
+) {
   function scoped(capability: 'reviews.read' | 'reviews.write') {
     return async (
       request: FastifyRequest<{ Params: Params }>,
@@ -99,16 +104,19 @@ export function registerReviews(app: FastifyInstance, db: ApiDatabase | null) {
           'The review body is invalid.',
         );
       try {
-        return sendIdempotent(
-          reply,
-          await writeReview(
-            db,
-            request.projectAccess,
-            request.params.itemId.toLowerCase(),
-            key,
-            input,
-          ),
+        const result = await writeReview(
+          db,
+          request.projectAccess,
+          request.params.itemId.toLowerCase(),
+          key,
+          input,
         );
+        if (result.kind === 'success') {
+          const { projectId } = request.projectAccess;
+          events.project(projectId, 'reviews', { reviewers: true });
+          if (result.body.task) events.project(projectId, 'tasks');
+        }
+        return sendIdempotent(reply, result);
       } catch {
         // PostgreSQL errors can include private review text or task details.
         request.log.error('Could not persist the review transaction.');
