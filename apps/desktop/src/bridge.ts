@@ -20,6 +20,11 @@ import type {
   ProcessingJob,
   ProjectRoleKey,
   RecordingConsentStatus,
+  Task,
+  TaskChangePage,
+  TaskCreate,
+  TaskPage,
+  TaskUpdate,
   TranscriptSegmentPage,
   UtcTimestamp,
 } from '@tracemate/contracts';
@@ -76,6 +81,7 @@ export interface DesktopBridge
     RealtimeBridge,
     FinalizeBridge,
     ResultsBridge,
+    TasksBridge,
     BrowserExtensionBridge {
   checkBackend(): Promise<BackendHealth>;
   getMicrophoneAccess(): Promise<MicrophoneAccess>;
@@ -251,6 +257,50 @@ export interface ResultsBridge {
   listTranscriptSegments(
     input: TranscriptPageInput,
   ): Promise<DesktopResult<TranscriptSegmentPage>>;
+}
+
+export const listTasksChannel = 'tracemate:list-tasks';
+export const createTaskChannel = 'tracemate:create-task';
+export const updateTaskChannel = 'tracemate:update-task';
+export const listTaskHistoryChannel = 'tracemate:list-task-history';
+
+export interface TaskListInput {
+  /** Only tasks assigned to the signed-in member. */
+  mine: boolean;
+  /** Cancelled tasks are left out unless this is true. */
+  includeCancelled: boolean;
+  cursor: string | null;
+}
+
+/** A manual task, sent once with the same key on every retry (FR-016). */
+export type CreateTaskInput = TaskCreate & { requestId: string };
+
+/** A change against the task's current revision (FR-016, FR-030). */
+export type UpdateTaskInput = TaskUpdate & { requestId: string };
+
+/**
+ * The project's tasks (FR-016, FR-030). Every member reads them. The Leader
+ * and Co-Leaders create and change any task; a Member changes only the
+ * status of a task assigned to them, never to or from Cancelled. The server
+ * decides every request.
+ */
+export interface TasksBridge {
+  listTasks(
+    projectId: string,
+    input: TaskListInput,
+  ): Promise<DesktopResult<TaskPage>>;
+  createTask(
+    projectId: string,
+    input: CreateTaskInput,
+  ): Promise<DesktopResult<Task>>;
+  updateTask(
+    taskId: string,
+    input: UpdateTaskInput,
+  ): Promise<DesktopResult<Task>>;
+  listTaskHistory(
+    taskId: string,
+    cursor: string | null,
+  ): Promise<DesktopResult<TaskChangePage>>;
 }
 
 export const getBrowserExtensionChannel = 'tracemate:get-browser-extension';

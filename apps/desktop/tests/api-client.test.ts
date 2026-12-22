@@ -311,6 +311,7 @@ describe('response validation', () => {
             userId,
             displayName: 'سارة أحمد',
             roleKey: 'co_leader',
+            canReview: false,
             joinedAt: '2026-12-01T00:00:00.000Z',
           },
         ],
@@ -344,6 +345,20 @@ describe('response validation', () => {
   });
 
   it('rejects missing fields, unknown enums and wrong types', () => {
+    expect(
+      isProjectMemberPage({
+        items: [
+          {
+            projectId,
+            userId,
+            displayName: 'Mona Adel',
+            roleKey: 'member',
+            joinedAt: '2026-12-01T00:00:00Z',
+          },
+        ],
+        nextCursor: null,
+      }),
+    ).toBe(false);
     const withoutToken: Record<string, unknown> = { ...authSession() };
     delete withoutToken.accessToken;
     expect(isAuthSession(withoutToken)).toBe(false);
@@ -360,6 +375,7 @@ describe('response validation', () => {
             userId,
             displayName: 'Mona Adel',
             roleKey: 'admin',
+            canReview: false,
             joinedAt: '2026-12-01T00:00:00Z',
           },
         ],
@@ -373,6 +389,7 @@ describe('response validation', () => {
             projectId,
             userId,
             roleKey: 'member',
+            canReview: false,
             joinedAt: '2026-12-01T00:00:00Z',
           },
         ],

@@ -39,7 +39,14 @@ import {
   signInChannel,
   signOutChannel,
   type CreateProjectInput,
+  createTaskChannel,
+  type CreateTaskInput,
   type DesktopResult,
+  listTaskHistoryChannel,
+  listTasksChannel,
+  type TaskListInput,
+  updateTaskChannel,
+  type UpdateTaskInput,
   type RecordingConsentInput,
   type RegisterInput,
   type SignInInput,
@@ -276,6 +283,154 @@ export function readRecordingConsentInput(
     return { decision: 'withdrawn', requestId: withdrawal.requestId };
 }
 
+/** The API's task text limits, in characters (FR-016). */
+export const maxTaskTitleLength = 200;
+export const maxTaskDescriptionLength = 4000;
+export const maxTaskNoteLength = 1000;
+const taskStatuses = ['todo', 'in_progress', 'blocked', 'done', 'cancelled'];
+const taskPriorities = ['low', 'medium', 'high'];
+
+/**
+ * Task text as the API accepts it: trimmed, nonblank, within its limit, with
+ * no control character other than a line break or tab and no lone surrogate.
+ */
+function isTaskText(value: unknown, limit: number): value is string {
+  return (
+    typeof value === 'string' &&
+    value.length > 0 &&
+    value.trim() === value &&
+    [...value].length <= limit &&
+    !/(?![\t\n\r])[\p{Cc}\p{Surrogate}]/u.test(value)
+  );
+}
+
+function isTaskTitle(value: unknown): value is string {
+  return isTaskText(value, maxTaskTitleLength) && !/[\t\n\r]/u.test(value);
+}
+
+type TaskFields = Omit<CreateTaskInput, 'title' | 'requestId'>;
+
+/** Copies the optional fields that are present and valid, or fails. */
+function readTaskFields(input: Fields): TaskFields | undefined {
+  const fieldsOut: TaskFields = {};
+  if ('description' in input) {
+    const { description } = input;
+    if (
+      description !== null &&
+      !isTaskText(description, maxTaskDescriptionLength)
+    )
+      return;
+    fieldsOut.description = description;
+  }
+  if ('assigneeId' in input) {
+    const { assigneeId } = input;
+    if (assigneeId !== null && !isEntityId(assigneeId)) return;
+    fieldsOut.assigneeId = assigneeId;
+  }
+  if ('dueAt' in input) {
+    const { dueAt } = input;
+    if (dueAt !== null && !isCanonicalUtc(dueAt)) return;
+    fieldsOut.dueAt = dueAt;
+  }
+  if ('priority' in input) {
+    const { priority } = input;
+    if (
+      priority !== null &&
+      !(typeof priority === 'string' && taskPriorities.includes(priority))
+    )
+      return;
+    fieldsOut.priority = priority as TaskFields['priority'];
+  }
+  return fieldsOut;
+}
+
+function hasOnly(value: Fields, keys: readonly string[]): boolean {
+  return Object.keys(value).every((key) => keys.includes(key));
+}
+
+function isRecord(value: unknown): value is Fields {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+const optionalTaskKeys = ['description', 'assigneeId', 'dueAt', 'priority'];
+
+export function readCreateTaskInput(
+  value: unknown,
+): CreateTaskInput | undefined {
+  if (
+    !isRecord(value) ||
+    !hasOnly(value, ['title', 'requestId', ...optionalTaskKeys]) ||
+    !isTaskTitle(value.title) ||
+    typeof value.requestId !== 'string' ||
+    !requestId.test(value.requestId)
+  )
+    return;
+  const rest = readTaskFields(value);
+  return rest && { title: value.title, ...rest, requestId: value.requestId };
+}
+
+/** A change needs the revision and at least one field; a note alone is none. */
+export function readUpdateTaskInput(
+  value: unknown,
+): UpdateTaskInput | undefined {
+  if (
+    !isRecord(value) ||
+    !hasOnly(value, [
+      'expectedRevision',
+      'status',
+      'title',
+      'note',
+      'requestId',
+      ...optionalTaskKeys,
+    ]) ||
+    typeof value.expectedRevision !== 'number' ||
+    !Number.isSafeInteger(value.expectedRevision) ||
+    value.expectedRevision < 1 ||
+    typeof value.requestId !== 'string' ||
+    !requestId.test(value.requestId)
+  )
+    return;
+  const update: UpdateTaskInput = {
+    expectedRevision: value.expectedRevision,
+    requestId: value.requestId,
+  };
+  if ('status' in value) {
+    const { status } = value;
+    if (typeof status !== 'string' || !taskStatuses.includes(status)) return;
+    update.status = status as UpdateTaskInput['status'];
+  }
+  if ('title' in value) {
+    if (!isTaskTitle(value.title)) return;
+    update.title = value.title;
+  }
+  if ('note' in value) {
+    if (!isTaskText(value.note, maxTaskNoteLength)) return;
+    update.note = value.note;
+  }
+  const rest = readTaskFields(value);
+  if (!rest) return;
+  Object.assign(update, rest);
+  const changed = Object.keys(update).filter(
+    (key) => !['expectedRevision', 'requestId', 'note'].includes(key),
+  );
+  return changed.length ? update : undefined;
+}
+
+function readTaskListInput(value: unknown): TaskListInput | undefined {
+  const input = fields(value, ['mine', 'includeCancelled', 'cursor']);
+  if (
+    input &&
+    typeof input.mine === 'boolean' &&
+    typeof input.includeCancelled === 'boolean' &&
+    isCursor(input.cursor)
+  )
+    return {
+      mine: input.mine,
+      includeCancelled: input.includeCancelled,
+      cursor: input.cursor,
+    };
+}
+
 function invalidInput(): DesktopResult<never> {
   return {
     ok: false,
@@ -401,6 +556,33 @@ export function createAccountHandlers(
       isEntityId(meetingId) && isConferenceApp(conferenceApp)
         ? service.attendMeeting(meetingId, conferenceApp)
         : invalidInput(),
+    [listTasksChannel]: async (...args) => {
+      const [projectId, value] = args;
+      const input = readTaskListInput(value);
+      return args.length === 2 && isEntityId(projectId) && input
+        ? service.listTasks(projectId, input)
+        : invalidInput();
+    },
+    [createTaskChannel]: async (...args) => {
+      const [projectId, value] = args;
+      const input = readCreateTaskInput(value);
+      return args.length === 2 && isEntityId(projectId) && input
+        ? service.createTask(projectId, input)
+        : invalidInput();
+    },
+    [updateTaskChannel]: async (...args) => {
+      const [taskId, value] = args;
+      const input = readUpdateTaskInput(value);
+      return args.length === 2 && isEntityId(taskId) && input
+        ? service.updateTask(taskId, input)
+        : invalidInput();
+    },
+    [listTaskHistoryChannel]: async (...args) => {
+      const [taskId, cursor] = args;
+      return args.length === 2 && isEntityId(taskId) && isCursor(cursor)
+        ? service.listTaskHistory(taskId, cursor)
+        : invalidInput();
+    },
     [getRecordingConsentChannel]: () => service.getRecordingConsent(),
     [changeRecordingConsentChannel]: async (value) => {
       const input = readRecordingConsentInput(value);

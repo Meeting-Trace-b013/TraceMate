@@ -18,6 +18,7 @@ import { ResultsPage } from '../pages/ResultsPage';
 import { MembersPage } from '../pages/MembersPage';
 import { ProjectSettingsPage } from '../pages/ProjectSettingsPage';
 import { MeetingsPage } from '../pages/MeetingsPage';
+import { TasksPage } from '../pages/TasksPage';
 import { PrivacyPage } from '../pages/PrivacyPage';
 import { ProjectsPage } from '../pages/ProjectsPage';
 import { runProjectRequest } from '../projects/project-requests';
@@ -47,7 +48,7 @@ export type Screen =
       back?: { summary: ProjectSummary; meeting: Meeting };
     }
   | { name: 'meetings'; summary: ProjectSummary; created?: boolean }
-  | { name: 'members' | 'project-settings'; summary: ProjectSummary }
+  | { name: 'members' | 'project-settings' | 'tasks'; summary: ProjectSummary }
   | {
       name: 'join' | 'finalize' | 'results';
       summary: ProjectSummary;
@@ -113,9 +114,11 @@ export function Workspace({
   const projectDestination =
     screen.name === 'members'
       ? 'Members'
-      : screen.name === 'project-settings'
-        ? 'Settings'
-        : null;
+      : screen.name === 'tasks'
+        ? 'Tasks'
+        : screen.name === 'project-settings'
+          ? 'Settings'
+          : null;
   const meeting = 'meeting' in screen ? screen.meeting : null;
   const meetingLabel =
     'meeting' in screen ? meetingScreenLabels[screen.name] : null;
@@ -317,6 +320,13 @@ export function Workspace({
                   Meetings
                 </NavItem>
                 <NavItem
+                  icon="check"
+                  current={screen.name === 'tasks'}
+                  onSelect={() => navigate({ name: 'tasks', summary })}
+                >
+                  Tasks
+                </NavItem>
+                <NavItem
                   icon="members"
                   current={screen.name === 'members'}
                   onSelect={() => navigate({ name: 'members', summary })}
@@ -514,6 +524,14 @@ export function Workspace({
                   onSelect: () => navigate({ name: 'join', ...screen.back! }),
                 }
               }
+            />
+          )}
+          {screen.name === 'tasks' && (
+            <TasksPage
+              key={screen.summary.project.id}
+              controller={controller}
+              summary={screen.summary}
+              user={user}
             />
           )}
           {screen.name === 'members' && (

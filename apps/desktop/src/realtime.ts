@@ -19,6 +19,10 @@ export const realtimeTopics = [
   // The account's own recording consent changed (ADR 037). Sent only to that
   // account's devices, with no project or meeting.
   'consent',
+  // A task of the project was created or changed (FR-016, FR-030).
+  'tasks',
+  // The project's review queue changed. Sent only to its reviewers (FR-015).
+  'reviews',
 ] as const;
 
 export type RealtimeTopic = (typeof realtimeTopics)[number];

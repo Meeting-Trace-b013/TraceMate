@@ -28,6 +28,11 @@ import type {
   RecorderPresence,
   RecordingConsentState,
   RecordingConsentStatus,
+  Task,
+  TaskChange,
+  TaskChangePage,
+  TaskChangeSet,
+  TaskPage,
   TranscriptSegment,
   TranscriptSegmentPage,
 } from '@tracemate/contracts';
@@ -215,6 +220,7 @@ export function isProjectMember(value: unknown): value is ProjectMember {
     isText(value.userId) &&
     isString(value.displayName) &&
     isProjectRole(value.roleKey) &&
+    typeof value.canReview === 'boolean' &&
     isTimestamp(value.joinedAt)
   );
 }
@@ -686,4 +692,97 @@ export function isMeetingSummaryFor(
         isEvidence(step.evidenceSegmentIds),
     ) &&
     isText(value.languageTag);
+}
+
+const taskStatuses = [
+  'todo',
+  'in_progress',
+  'blocked',
+  'done',
+  'cancelled',
+] as const;
+const taskPriorities = ['low', 'medium', 'high'] as const;
+const taskChangeFields = [
+  'created',
+  'status',
+  'title',
+  'description',
+  'assigneeId',
+  'dueAt',
+  'priority',
+] as const;
+
+function isNullableEntityId(value: unknown): value is string | null {
+  return value === null || isEntityId(value);
+}
+
+function isRevision(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 1;
+}
+
+/** A task of one project (FR-016, FR-030), as the API returns it. */
+export function isTaskOf(projectId: string) {
+  return (value: unknown): value is Task =>
+    isObject(value) &&
+    isEntityId(value.id) &&
+    isEntityId(value.projectId) &&
+    sameId(value.projectId, projectId) &&
+    isNullableEntityId(value.sourceItemId) &&
+    isNullableEntityId(value.sourceMeetingId) &&
+    Array.isArray(value.evidenceSegmentIds) &&
+    value.evidenceSegmentIds.every(isEntityId) &&
+    isText(value.title) &&
+    (value.description === null || isString(value.description)) &&
+    isNullableEntityId(value.assigneeId) &&
+    isNullableTimestamp(value.dueAt) &&
+    isOneOf(taskStatuses, value.status) &&
+    (value.priority === null || isOneOf(taskPriorities, value.priority)) &&
+    typeof value.overdue === 'boolean' &&
+    isRevision(value.revision);
+}
+
+/** Any task, for a change whose project main does not know in advance. */
+export function isTask(value: unknown): value is Task {
+  return isObject(value) && isEntityId(value.projectId)
+    ? isTaskOf(value.projectId)(value)
+    : false;
+}
+
+export function isTaskPageOf(projectId: string) {
+  const isItem = isTaskOf(projectId);
+  return (value: unknown): value is TaskPage => isPage(value, isItem);
+}
+
+function isTaskChangeSet(value: unknown): value is TaskChangeSet {
+  if (!isObject(value)) return false;
+  const entries = Object.entries(value);
+  return (
+    entries.length > 0 &&
+    entries.every(
+      ([field, change]) =>
+        isOneOf(taskChangeFields, field) &&
+        isObject(change) &&
+        'from' in change &&
+        'to' in change,
+    )
+  );
+}
+
+/** One entry of a task's history (FR-030). */
+export function isTaskChangeOf(taskId: string) {
+  return (value: unknown): value is TaskChange =>
+    isObject(value) &&
+    isEntityId(value.id) &&
+    isEntityId(value.taskId) &&
+    sameId(value.taskId, taskId) &&
+    isEntityId(value.actorId) &&
+    isString(value.actorName) &&
+    isTimestamp(value.recordedAt) &&
+    (value.note === null || isString(value.note)) &&
+    isTaskChangeSet(value.changes);
+}
+
+export function isTaskChangePageOf(taskId: string) {
+  const isItem = isTaskChangeOf(taskId);
+  return (value: unknown): value is TaskChangePage => isPage(value, isItem);
 }
