@@ -179,6 +179,8 @@ const examples = {
     id,
     projectId: id,
     title: 'Demo',
+    hostUserId: id,
+    recordingStartedAt: null,
     status: 'scheduled',
     startsAt: now,
     startedAt: null,
@@ -478,12 +480,15 @@ describe('v1 design contracts', () => {
       'listMembers',
       'addProjectMemberByEmail',
       'changeMemberRole',
+      'removeProjectMember',
       'deleteProject',
       'setProjectAiSettings',
       'listMeetings',
       'createMeeting',
       'getMeeting',
       'transitionMeeting',
+      'transferMeetingHost',
+      'changeGroupRecording',
       'joinMeeting',
       'getOwnAttendance',
       'listParticipants',
@@ -621,12 +626,12 @@ describe('v1 design contracts', () => {
     ).toHaveProperty('requestBody.content.application/octet-stream');
   });
 
-  it('exposes meeting coverage to owners and leaders and identifies missing inputs', () => {
+  it('exposes meeting coverage to the Host and identifies missing inputs', () => {
     expect(
       api.paths?.['/meetings/{meetingId}/recording-coverage']?.get,
     ).toMatchObject({
       operationId: 'getMeetingRecordingCoverage',
-      'x-authorization': 'Project Leader or Co-Leader',
+      'x-authorization': 'Current Meeting Host',
       responses: {
         '200': {
           content: {

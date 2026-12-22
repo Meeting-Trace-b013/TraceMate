@@ -19,6 +19,7 @@ export interface RecorderControlsProps {
   participantId: string;
   /** A microphone is open and selected in the picker. */
   canStart: boolean;
+  groupManaged?: boolean;
   onStart: () => void;
   onStop: () => void;
   onPause: () => void;
@@ -80,6 +81,7 @@ export function RecorderControls({
   view,
   participantId,
   canStart,
+  groupManaged = false,
   onStart,
   onStop,
   onPause,
@@ -199,9 +201,15 @@ export function RecorderControls({
           aria-disabled={unavailable || undefined}
           onClick={onMain}
         >
-          {enabling ? 'Checking consent…' : mainLabels[action]}
+          {enabling
+            ? 'Checking consent…'
+            : groupManaged && action === 'stop'
+              ? 'Privacy stop'
+              : groupManaged && action === 'start'
+                ? 'Preparing microphone…'
+                : mainLabels[action]}
         </Button>
-        {second && (
+        {second && !groupManaged && (
           <Button
             variant={second === 'resume' ? 'primary' : 'secondary'}
             icon={second === 'resume' ? 'play' : 'pause'}

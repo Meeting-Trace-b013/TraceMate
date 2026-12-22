@@ -5,9 +5,7 @@ import {
   audioChunks,
   jobInputs,
   jobInputSessions,
-  meetings,
   processingJobs,
-  projectMembers,
 } from '../../db/schema.js';
 import {
   digestRequest,
@@ -16,7 +14,7 @@ import {
   type Failure,
 } from '../idempotency.js';
 import type { ProjectAccess } from '../projects/authorization.js';
-import { hasCapability, isProjectRole } from '../projects/capabilities.js';
+import { lockMeetingHost } from '../meetings/authorization.js';
 import { carriedStages, progressOfCompleted, type JobStatus } from './state.js';
 import {
   isUsable,
@@ -296,36 +294,14 @@ export function requestRerun(
         .from(processingJobs)
         .where(eq(processingJobs.id, jobId));
       if (!owner) return jobMissing;
-      const [meeting] = await tx
-        .select({ id: meetings.id })
-        .from(meetings)
-        .where(
-          and(
-            eq(meetings.id, owner.meetingId),
-            eq(meetings.projectId, access.projectId),
-          ),
-        )
-        .for('update');
-      const [member] = await tx
-        .select({ role: projectMembers.roleKey })
-        .from(projectMembers)
-        .where(
-          and(
-            eq(projectMembers.projectId, access.projectId),
-            eq(projectMembers.userId, access.userId),
-          ),
-        )
-        .for('share');
-      if (!meeting || !member) return jobMissing;
-      if (
-        !isProjectRole(member.role) ||
-        !hasCapability(member.role, 'processing.rerun')
-      )
-        return failure(
-          403,
-          'forbidden',
-          'Your project role does not allow this action.',
-        );
+      const meeting = await lockMeetingHost(
+        tx,
+        owner.meetingId,
+        access.projectId,
+        access.userId,
+      );
+      if ('kind' in meeting)
+        return meeting.status === 404 ? jobMissing : meeting;
     },
   );
 }

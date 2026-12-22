@@ -112,7 +112,7 @@ export function registerRecordingConsent(
       if (effects.accountChanged || effects.participantIds.length > 0)
         events.users([userId], 'consent');
       for (const participantId of effects.participantIds)
-        events.participant(participantId, 'attendance');
+        events.participant(participantId, 'meeting-consent');
     }
     return sendIdempotent(reply, result);
   });

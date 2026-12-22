@@ -29,6 +29,7 @@ import {
   createProject,
   getProject,
   isProjectMember,
+  removeMember,
   listMembers,
   listProjects,
   setAiSettings,
@@ -285,6 +286,24 @@ export function registerProjects(
         announceMembership(projectId, outcome.body.userId);
         if (input.roleKey === 'leader')
           events.users([actorId], 'projects', projectId);
+      }
+      return sendOutcome(reply, outcome);
+    },
+  );
+
+  app.delete(
+    `${projectsPath}/:projectId/members/:userId`,
+    { ...readOptions, preHandler: guard('members.remove') },
+    async (request, reply) => {
+      if (!database || !request.projectAccess) return invalidSession(reply);
+      const { userId } = request.params as { userId?: unknown };
+      if (!isUuid(userId)) return invalidInput(reply, 'User ID is invalid.');
+      const { projectId, userId: actorId } = request.projectAccess;
+      const target = userId.toLowerCase();
+      const outcome = await removeMember(database, projectId, actorId, target);
+      if (outcome.kind === 'success') {
+        announceMembership(projectId, target);
+        return reply.code(204).send();
       }
       return sendOutcome(reply, outcome);
     },

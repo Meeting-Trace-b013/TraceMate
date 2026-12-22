@@ -1,5 +1,4 @@
-import type { ProjectRoleKey } from '@tracemate/contracts';
-import { eq, inArray, and } from 'drizzle-orm';
+import { eq, inArray, and, isNull } from 'drizzle-orm';
 import type { FastifyBaseLogger } from 'fastify';
 import type { ApiDatabase } from '../../db/connection.js';
 import {
@@ -8,13 +7,13 @@ import {
   processingJobs,
   projectMembers,
 } from '../../db/schema.js';
-import { capabilityMatrix, isProjectRole } from '../projects/capabilities.js';
+import { isProjectRole } from '../projects/capabilities.js';
 import type { EventHub, EventSignal, EventTopic } from './hub.js';
 
 export interface ProjectAudience {
   meetingId?: string;
-  /** Only members holding one of these roles hear it. Everyone when absent. */
-  roles?: readonly ProjectRoleKey[];
+  /** Only the current active Host receives a meeting-sensitive signal. */
+  hostOnly?: boolean;
   /**
    * Accounts that hear it whatever their role now is. A member who was just
    * added or whose role just changed needs to hear about their own change.
@@ -52,10 +51,6 @@ export const noEvents: EventPublisher = {
   job() {},
 };
 
-/** Who may read attendance. It follows the `attendance.read` capability (ADR 014). */
-export const attendanceRoles: readonly ProjectRoleKey[] =
-  capabilityMatrix['attendance.read'];
-
 export function createEventPublisher(
   database: ApiDatabase,
   hub: EventHub,
@@ -70,6 +65,27 @@ export function createEventPublisher(
     for (const userId of audience.alsoUserIds ?? []) {
       if (connected.has(userId)) heard.add(userId);
     }
+    if (audience.hostOnly) {
+      if (!audience.meetingId || connected.size === 0) return [];
+      const [host] = await database
+        .select({ userId: meetings.hostUserId })
+        .from(meetings)
+        .innerJoin(
+          projectMembers,
+          and(
+            eq(meetings.projectId, projectMembers.projectId),
+            eq(meetings.hostUserId, projectMembers.userId),
+          ),
+        )
+        .where(
+          and(
+            eq(meetings.id, audience.meetingId),
+            eq(meetings.projectId, projectId),
+            isNull(projectMembers.removedAt),
+          ),
+        );
+      return host && connected.has(host.userId) ? [host.userId] : [];
+    }
     if (connected.size > 0) {
       const rows = await database
         .select({
@@ -80,12 +96,12 @@ export function createEventPublisher(
         .where(
           and(
             eq(projectMembers.projectId, projectId),
+            isNull(projectMembers.removedAt),
             inArray(projectMembers.userId, [...connected]),
           ),
         );
       for (const row of rows) {
         if (!isProjectRole(row.roleKey)) continue;
-        if (audience.roles && !audience.roles.includes(row.roleKey)) continue;
         heard.add(row.userId);
       }
     }
@@ -130,8 +146,10 @@ export function createEventPublisher(
           .from(participants)
           .where(eq(participants.id, participantId));
         if (!row) return;
-        const roles = topic === 'attendance' ? attendanceRoles : undefined;
-        const ids = await recipients(row.projectId, { roles });
+        const ids = await recipients(row.projectId, {
+          meetingId: row.meetingId,
+          hostOnly: topic === 'attendance' || topic === 'meeting-consent',
+        });
         hub.publish(ids, {
           topic,
           projectId: row.projectId,

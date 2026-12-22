@@ -1,7 +1,7 @@
 import { and, eq } from 'drizzle-orm';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { ApiDatabase } from '../../db/connection.js';
-import { participants, recordingSessions } from '../../db/schema.js';
+import { meetings, participants, recordingSessions } from '../../db/schema.js';
 import { participantMissing } from '../meetings/store.js';
 import {
   authorizeProject,
@@ -338,12 +338,14 @@ export function registerRecordings(
             session: recordingSessions,
             userId: participants.userId,
             projectId: participants.projectId,
+            hostUserId: meetings.hostUserId,
           })
           .from(recordingSessions)
           .innerJoin(
             participants,
             eq(participants.id, recordingSessions.participantId),
           )
+          .innerJoin(meetings, eq(meetings.id, participants.meetingId))
           .where(eq(recordingSessions.id, sessionId.toLowerCase()));
         if (!row)
           return sendError(
@@ -352,19 +354,24 @@ export function registerRecordings(
             recordingMissing.code,
             recordingMissing.message,
           );
-        // The owner reads their own session. A Leader or Co-Leader reads any
-        // session of the project. Outsiders get the same 404.
+        // The recording owner and the current Meeting Host can read status.
         await authorizeProject(
           database,
           request,
           reply,
           row.projectId,
-          row.userId === request.identity.user.id
-            ? 'recordings.writeOwn'
-            : 'recordings.readCoverage',
+          'recordings.writeOwn',
           recordingMissing,
         );
         if (reply.sent) return;
+        const userId = request.identity.user.id;
+        if (row.userId !== userId && row.hostUserId !== userId)
+          return sendError(
+            reply,
+            403,
+            'meeting_host_required',
+            'Only the Host may see another participant’s recording status.',
+          );
         return recordingStatus(database, row.session);
       },
     );

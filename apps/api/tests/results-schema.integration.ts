@@ -83,9 +83,9 @@ describe(
       );
       await db.query('COMMIT');
       await db.query(
-        `INSERT INTO meetings (id, project_id, title, starts_at, status, started_at, ended_at)
-       VALUES ($1, $2, 'Fixture meeting', now(), 'ended', now(), now())`,
-        [meetingId, projectId],
+        `INSERT INTO meetings (id, project_id, title, starts_at, status, started_at, ended_at, host_user_id)
+       VALUES ($1, $2, 'Fixture meeting', now(), 'ended', now(), now(), $3)`,
+        [meetingId, projectId, userId],
       );
       await db.query(
         `INSERT INTO participants (id, meeting_id, project_id, user_id, conference_app, consent_state, consent_event_number)

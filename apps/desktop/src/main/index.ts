@@ -618,11 +618,17 @@ async function launch(): Promise<void> {
       broadcast(realtimeSignalChannel, signal);
       // A consent change made on another device or in another meeting is
       // checked now, so the microphone turns off at once (ADR 037).
-      if (signal.kind === 'resync' || signal.topic === 'consent')
+      if (
+        signal.kind === 'resync' ||
+        signal.topic === 'consent' ||
+        signal.topic === 'meetings' ||
+        signal.topic === 'projects'
+      )
         void authorization.refresh(undefined, 'consent_signal');
       if (
         signal.kind === 'resync' ||
         signal.topic === 'attendance' ||
+        signal.topic === 'meeting-consent' ||
         signal.topic === 'meetings'
       ) {
         liveStatus.poke();

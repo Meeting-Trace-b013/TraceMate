@@ -124,6 +124,7 @@ describe('reviews over HTTP and PostgreSQL', { timeout: 30_000 }, () => {
     });
     await db().insert(meetings).values({
       id: meetingId,
+      hostUserId: owner.id,
       projectId,
       title: 'Fixture meeting',
       startsAt: now,

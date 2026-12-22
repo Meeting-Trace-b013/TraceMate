@@ -121,8 +121,12 @@ export async function seedMeeting(origin, { projectName } = {}) {
     token: member.accessToken,
     body: { status: 'in_progress' },
   });
-  const live = await request('PATCH', path, 200, {
+  await request('PATCH', path, 403, {
     token: leader.accessToken,
+    body: { status: 'in_progress' },
+  });
+  const live = await request('PATCH', path, 200, {
+    ...auth,
     body: { status: 'in_progress' },
   });
   assert.equal(live.status, 'in_progress');

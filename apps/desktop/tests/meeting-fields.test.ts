@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  canManageMeetings,
   defaultSchedule,
   laterMeeting,
   meetingWhen,
@@ -11,12 +10,6 @@ import {
 import { meeting } from './fakes/api';
 
 describe('meeting fields', () => {
-  it('allows meeting management for both leadership roles', () => {
-    expect(
-      (['leader', 'co_leader', 'member', null] as const).map(canManageMeetings),
-    ).toEqual([true, true, false, false]);
-  });
-
   it('validates titles the way the API does, with a desktop length limit', () => {
     expect(validateMeetingTitle('   ')).toBe('Enter a meeting title.');
     expect(validateMeetingTitle('a\u0007b')).toBe(

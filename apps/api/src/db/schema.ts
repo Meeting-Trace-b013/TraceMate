@@ -110,6 +110,7 @@ export const projectMembers = pgTable(
       .references(() => users.id, { onDelete: 'restrict' }),
     roleKey: text('role_key').notNull().default('member'),
     canReview: boolean('can_review').notNull().default(false),
+    removedAt: timestamp('removed_at', { withTimezone: true }),
     joinedAt: timestamp('joined_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -119,6 +120,10 @@ export const projectMembers = pgTable(
     check(
       'project_members_role_valid',
       sql`${table.roleKey} IN ('leader', 'co_leader', 'member')`,
+    ),
+    check(
+      'project_members_removed_role',
+      sql`${table.removedAt} IS NULL OR ${table.roleKey} = 'member'`,
     ),
     index('project_members_user_id_project_id_idx').on(
       table.userId,
@@ -163,6 +168,10 @@ export const meetings = pgTable(
     projectId: uuid('project_id')
       .notNull()
       .references(() => projects.id),
+    hostUserId: uuid('host_user_id').notNull(),
+    recordingStartedAt: timestamp('recording_started_at', {
+      withTimezone: true,
+    }),
     title: text().notNull(),
     status: text({ enum: ['scheduled', 'in_progress', 'ended'] })
       .notNull()
@@ -172,6 +181,12 @@ export const meetings = pgTable(
     endedAt: timestamp('ended_at', { withTimezone: true }),
   },
   (table) => [
+    foreignKey({
+      name: 'meetings_host_project_member_fk',
+      columns: [table.projectId, table.hostUserId],
+      foreignColumns: [projectMembers.projectId, projectMembers.userId],
+    }),
+    index('meetings_project_host_idx').on(table.projectId, table.hostUserId),
     unique('meetings_id_project_unique').on(table.id, table.projectId),
     index('meetings_project_id_id_idx').on(table.projectId, table.id),
     check('meetings_title_nonempty', sql`char_length(${table.title}) > 0`),
@@ -183,6 +198,27 @@ export const meetings = pgTable(
       OR (${table.status} = 'ended' AND ${table.startedAt} IS NOT NULL AND ${table.endedAt} IS NOT NULL
         AND ${table.endedAt} >= ${table.startedAt})
     `,
+    ),
+  ],
+);
+
+export const meetingRecordingWindows = pgTable(
+  'meeting_recording_windows',
+  {
+    meetingId: uuid('meeting_id')
+      .notNull()
+      .references(() => meetings.id),
+    startedAt: timestamp('started_at', { withTimezone: true }).notNull(),
+    stoppedAt: timestamp('stopped_at', { withTimezone: true }),
+  },
+  (table) => [
+    primaryKey({ columns: [table.meetingId, table.startedAt] }),
+    uniqueIndex('meeting_recording_windows_one_open_idx')
+      .on(table.meetingId)
+      .where(sql`${table.stoppedAt} IS NULL`),
+    check(
+      'meeting_recording_windows_order',
+      sql`${table.stoppedAt} >= ${table.startedAt}`,
     ),
   ],
 );

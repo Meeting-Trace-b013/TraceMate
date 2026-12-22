@@ -53,7 +53,7 @@ export function missingSequenceRanges(
  * session from being complete (a crashed laptop can finalize).
  *
  * The caller holds the meeting lock when it must freeze the result. The
- * coverage route reads inside a repeatable-read snapshot instead.
+ * coverage route holds a shared meeting lock while reading.
  */
 export async function readMeetingCoverage(
   tx: Transaction,

@@ -2,9 +2,9 @@ import type { Meeting } from '@tracemate/contracts';
 import { useCallback, useState } from 'react';
 import type { ProjectSummary } from '../../bridge';
 import type { AuthController } from '../auth/auth-controller';
-import { canSeeLiveStatus } from '../meetings/live-status-labels';
 import { roleLabels } from '../meetings/labels';
-import { canManageMeetings, orderMeetings } from '../meetings/meeting-fields';
+import { orderMeetings } from '../meetings/meeting-fields';
+import { isMeetingHost } from '../meetings/useMeetingHost';
 import { MeetingState } from '../meetings/MeetingState';
 import { ScheduleMeetingDialog } from '../meetings/ScheduleMeetingDialog';
 import { ProjectListFeedback } from '../projects/ProjectListFeedback';
@@ -31,14 +31,13 @@ export function MeetingsPage({
   /** Opens the meeting room for a meeting in any state. */
   onOpen: (meeting: Meeting) => void;
   onLiveStatus?: (meeting: Meeting) => void;
-  /** Leaders and Co-Leaders check recordings and start processing (Task 3.21). */
+  /** Hosts check recordings and start processing. */
   onFinalize?: (meeting: Meeting) => void;
   /** Every member reads an ended meeting's transcript and summary. */
   onResults?: (meeting: Meeting) => void;
 }) {
   const { project, role } = summary;
-  const manage = canManageMeetings(role);
-  const finalize = manage ? onFinalize : undefined;
+
   const read = useCallback(
     (cursor: string | null) =>
       runProjectRequest(controller, (bridge) =>
@@ -82,11 +81,9 @@ export function MeetingsPage({
             >
               Refresh
             </Button>
-            {manage && (
-              <Button variant="primary" icon="plus" onClick={openSchedule}>
-                New meeting
-              </Button>
-            )}
+            <Button variant="primary" icon="plus" onClick={openSchedule}>
+              New meeting
+            </Button>
           </>
         }
       />
@@ -113,96 +110,95 @@ export function MeetingsPage({
           {meetings?.length === 0 && !page?.nextCursor && (
             <EmptyState
               title="No meetings yet"
-              description={
-                manage
-                  ? 'Schedule the first meeting, then start it when the team is ready.'
-                  : 'Leaders and Co-Leaders schedule meetings. They appear here when they do.'
-              }
-              action={
-                manage && <Button onClick={openSchedule}>New meeting</Button>
-              }
+              description="Schedule the first meeting, then start it when the team is ready."
+              action={<Button onClick={openSchedule}>New meeting</Button>}
             />
           )}
           {!!meetings?.length && (
             <ul className="project-rows meeting-rows">
-              {meetings.map((meeting) => (
-                <li
-                  key={meeting.id}
-                  className="meeting-row"
-                  data-status={meeting.status}
-                >
-                  <button
-                    type="button"
-                    className="meeting-open"
-                    onClick={() => onOpen(meeting)}
+              {meetings.map((meeting) => {
+                const host = isMeetingHost(controller, meeting);
+                const finalize = host ? onFinalize : undefined;
+                return (
+                  <li
+                    key={meeting.id}
+                    className="meeting-row"
+                    data-status={meeting.status}
                   >
-                    <span className="meeting-open-text">
-                      <strong className="meeting-title">
-                        <bdi dir="auto">{meeting.title}</bdi>
-                      </strong>
-                      <MeetingState meeting={meeting} />
-                    </span>
-                    <Icon name="chevron-right" />
-                  </button>
-                  {meeting.status === 'ended' && (onResults || finalize) && (
-                    <div className="project-row-actions">
-                      {onResults && (
+                    <button
+                      type="button"
+                      className="meeting-open"
+                      onClick={() => onOpen(meeting)}
+                    >
+                      <span className="meeting-open-text">
+                        <strong className="meeting-title">
+                          <bdi dir="auto">{meeting.title}</bdi>
+                        </strong>
+                        <MeetingState meeting={meeting} />
+                        <span className="project-role">
+                          {host ? 'Host' : 'Participant'}
+                        </span>
+                      </span>
+                      <Icon name="chevron-right" />
+                    </button>
+                    {meeting.status === 'ended' && (onResults || finalize) && (
+                      <div className="project-row-actions">
+                        {onResults && (
+                          <Button
+                            onClick={() => onResults(meeting)}
+                            aria-label={`Results of ${meeting.title}`}
+                          >
+                            Results
+                          </Button>
+                        )}
+                        {finalize && (
+                          <Button
+                            onClick={() => finalize(meeting)}
+                            aria-label={`Finalize & process ${meeting.title}`}
+                          >
+                            Finalize & process
+                          </Button>
+                        )}
+                      </div>
+                    )}
+                    {meeting.status === 'in_progress' && (
+                      <div className="project-row-actions">
+                        {onLiveStatus && host && (
+                          <Button
+                            onClick={() => onLiveStatus(meeting)}
+                            aria-label={`Live status for ${meeting.title}`}
+                          >
+                            Live status
+                          </Button>
+                        )}
                         <Button
-                          onClick={() => onResults(meeting)}
-                          aria-label={`Results of ${meeting.title}`}
+                          variant="primary"
+                          onClick={() => onOpen(meeting)}
+                          aria-label={`Join ${meeting.title}`}
                         >
-                          Results
+                          Join
                         </Button>
-                      )}
-                      {finalize && (
-                        <Button
-                          onClick={() => finalize(meeting)}
-                          aria-label={`Finalize & process ${meeting.title}`}
-                        >
-                          Finalize & process
-                        </Button>
-                      )}
-                    </div>
-                  )}
-                  {meeting.status === 'in_progress' && (
-                    <div className="project-row-actions">
-                      {onLiveStatus && canSeeLiveStatus(role) && (
-                        <Button
-                          onClick={() => onLiveStatus(meeting)}
-                          aria-label={`Live status for ${meeting.title}`}
-                        >
-                          Live status
-                        </Button>
-                      )}
-                      <Button
-                        variant="primary"
-                        onClick={() => onOpen(meeting)}
-                        aria-label={`Join ${meeting.title}`}
-                      >
-                        Join
-                      </Button>
-                    </div>
-                  )}
-                </li>
-              ))}
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
             </ul>
           )}
         </ProjectListFeedback>
       </section>
-      {manage && (
-        <ScheduleMeetingDialog
-          key={openings}
-          open={scheduling}
-          projectId={project.id}
-          controller={controller}
-          onDismiss={() => setScheduling(false)}
-          onScheduled={(meeting) => {
-            upsert(meeting);
-            setScheduled(true);
-            setScheduling(false);
-          }}
-        />
-      )}
+      <ScheduleMeetingDialog
+        key={openings}
+        open={scheduling}
+        projectId={project.id}
+        controller={controller}
+        onDismiss={() => setScheduling(false)}
+        onScheduled={(meeting) => {
+          upsert(meeting);
+          setScheduled(true);
+          setScheduling(false);
+        }}
+      />
     </>
   );
 }

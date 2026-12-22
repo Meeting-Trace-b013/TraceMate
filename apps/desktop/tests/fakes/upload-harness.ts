@@ -366,6 +366,10 @@ export async function createHarness(): Promise<Harness> {
       ok: true,
       value: {
         meetingStatus: state.meetingStatus,
+        recordingStartedAt:
+          state.meetingStatus === 'in_progress'
+            ? '2026-01-01T00:00:00.000Z'
+            : null,
         participant: state.consent,
       } satisfies OwnAttendance,
     })),

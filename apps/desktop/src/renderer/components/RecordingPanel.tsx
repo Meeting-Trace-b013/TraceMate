@@ -193,6 +193,19 @@ export function RecordingPanel({
     picker: pickerStatus,
     selected: selected !== null,
   });
+  const start = recorder.start;
+  useEffect(() => {
+    if (
+      preview &&
+      selected !== null &&
+      phase === 'idle' &&
+      !hasStarted.current
+    ) {
+      hasStarted.current = true;
+      start(participant.id, selected);
+    }
+  }, [phase, preview, selected, start, participant.id]);
+
   const showPreview =
     preview &&
     phase !== 'paused' &&
@@ -226,19 +239,15 @@ export function RecordingPanel({
         <RecorderControls
           view={recorder.state}
           participantId={participant.id}
-          canStart={preview && selected !== null && phase === 'idle'}
+          canStart={false}
+          groupManaged
           microphone={microphone}
           onEnable={() => void enable()}
           policy={policy}
           clocks={
             <RecorderClocks snapshot={snapshot} ownSession={ownSession} />
           }
-          onStart={() => {
-            if (preview && selected !== null) {
-              hasStarted.current = true;
-              recorder.start(participant.id, selected);
-            }
-          }}
+          onStart={() => undefined}
           onStop={() => {
             setPreview(false);
             recorder.stop();

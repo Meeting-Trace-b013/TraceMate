@@ -7,11 +7,8 @@ import type {
 } from 'fastify';
 import type { ApiDatabase } from '../../db/connection.js';
 import { meetings, participants } from '../../db/schema.js';
-import {
-  attendanceRoles,
-  noEvents,
-  type EventPublisher,
-} from '../events/publisher.js';
+import { noEvents, type EventPublisher } from '../events/publisher.js';
+import { hostRequired, lockMeetingHost } from './authorization.js';
 import {
   authorizeProject,
   isUuid,
@@ -23,6 +20,7 @@ import type { Capability } from '../projects/capabilities.js';
 import { requireKey, sendIdempotent, sendOutcome } from '../projects/http.js';
 import { createMeetingCursors } from '../projects/inputs.js';
 import {
+  fields,
   readMeetingCreate,
   readMeetingTransition,
   readParticipantJoin,
@@ -30,7 +28,9 @@ import {
 } from './inputs.js';
 import { reportPresence, systemClock, type Clock } from './presence.js';
 import {
+  changeGroupRecording,
   createMeeting,
+  transferMeetingHost,
   getMeeting,
   getOwnAttendance,
   joinMeeting,
@@ -94,6 +94,7 @@ export function registerMeetings(
   function authorizeResource(
     resource: 'meeting' | 'participant',
     capability: Capability,
+    requireHost = false,
   ) {
     return async (request: FastifyRequest, reply: FastifyReply) => {
       if (!database || !request.identity) return unavailable(reply);
@@ -105,13 +106,18 @@ export function registerMeetings(
       const userId = request.identity.user.id;
 
       let projectId: string | undefined;
+      let hostUserId: string | undefined;
       try {
         if (resource === 'meeting') {
           const [row] = await database
-            .select({ projectId: meetings.projectId })
+            .select({
+              projectId: meetings.projectId,
+              hostUserId: meetings.hostUserId,
+            })
             .from(meetings)
             .where(eq(meetings.id, id));
           projectId = row?.projectId;
+          hostUserId = row?.hostUserId;
         } else {
           const [row] = await database
             .select({ projectId: participants.projectId })
@@ -127,7 +133,7 @@ export function registerMeetings(
       }
       if (!projectId)
         return sendError(reply, 404, missing.code, missing.message);
-      return authorizeProject(
+      await authorizeProject(
         database,
         request,
         reply,
@@ -135,6 +141,8 @@ export function registerMeetings(
         capability,
         missing,
       );
+      if (!reply.sent && requireHost && hostUserId !== userId)
+        return sendOutcome(reply, hostRequired());
     };
   }
 
@@ -215,7 +223,7 @@ export function registerMeetings(
 
   app.post(
     '/api/v1/projects/:projectId/meetings',
-    options(requireProjectCapability(database, 'meetings.manage'), true),
+    options(requireProjectCapability(database, 'meetings.create'), true),
     scoped(async (db, { projectId, userId }, request, reply) => {
       const key = requireKey(request, reply);
       if (!key) return reply;
@@ -223,6 +231,17 @@ export function registerMeetings(
       if (!input) return badInput(reply);
       const result = await createMeeting(db, projectId, userId, input, key);
       if (result.kind === 'success') events.project(projectId, 'meetings');
+      if (result.kind === 'replay') {
+        const current = await getMeeting(db, result.body.id, projectId);
+        if (!current)
+          return sendError(
+            reply,
+            404,
+            meetingMissing.code,
+            meetingMissing.message,
+          );
+        return sendIdempotent(reply, { ...result, body: current });
+      }
       return sendIdempotent(reply, result);
     }),
   );
@@ -245,7 +264,7 @@ export function registerMeetings(
 
   app.patch(
     '/api/v1/meetings/:meetingId',
-    options(authorizeResource('meeting', 'meetings.manage'), true),
+    options(authorizeResource('meeting', 'meetings.read', true), true),
     scoped(async (db, { projectId, userId }, request, reply) => {
       const input = readMeetingTransition(request.body);
       if (!input) return badInput(reply);
@@ -261,6 +280,47 @@ export function registerMeetings(
           meetingId: meetingId(request),
         });
       }
+      return sendOutcome(reply, outcome);
+    }),
+  );
+
+  app.put(
+    '/api/v1/meetings/:meetingId/host',
+    options(authorizeResource('meeting', 'meetings.read', true), true),
+    scoped(async (db, { projectId, userId }, request, reply) => {
+      const target = fields(request.body, ['userId'])?.userId;
+      if (!isUuid(target))
+        return badInput(reply, 'Choose a participant to host.');
+      const id = meetingId(request);
+      const outcome = await transferMeetingHost(
+        db,
+        id,
+        projectId,
+        userId,
+        target.toLowerCase(),
+      );
+      if (outcome.kind === 'success')
+        events.project(projectId, 'meetings', { meetingId: id });
+      return sendOutcome(reply, outcome);
+    }),
+  );
+
+  app.put(
+    '/api/v1/meetings/:meetingId/recording',
+    options(authorizeResource('meeting', 'meetings.read', true), true),
+    scoped(async (db, { projectId, userId }, request, reply) => {
+      const recording = fields(request.body, ['recording'])?.recording;
+      if (typeof recording !== 'boolean') return badInput(reply);
+      const id = meetingId(request);
+      const outcome = await changeGroupRecording(
+        db,
+        id,
+        projectId,
+        userId,
+        recording,
+      );
+      if (outcome.kind === 'success')
+        events.project(projectId, 'meetings', { meetingId: id });
       return sendOutcome(reply, outcome);
     }),
   );
@@ -304,7 +364,7 @@ export function registerMeetings(
       if (outcome.kind === 'success') {
         events.project(projectId, 'attendance', {
           meetingId: meetingId(request),
-          roles: attendanceRoles,
+          hostOnly: true,
         });
       }
       return sendOutcome(reply, outcome);
@@ -313,16 +373,33 @@ export function registerMeetings(
 
   app.get(
     '/api/v1/meetings/:meetingId/participants',
-    options(authorizeResource('meeting', 'attendance.read')),
-    scoped(async (db, { projectId }, request, reply) => {
+    options(authorizeResource('meeting', 'meetings.read', true)),
+    scoped(async (db, { projectId, userId }, request, reply) => {
       if (!cursors) return unavailable(reply);
       const id = meetingId(request);
       const { encode, decode } = cursors(['attendance', projectId, id]);
       const after = decode(cursor(request));
       if (after === undefined) return badInput(reply, 'Cursor is invalid.');
-      return reply.send(
-        await listParticipants(db, id, projectId, after, encode, clock()),
-      );
+      const outcome = await db.transaction(async (tx) => {
+        const meeting = await lockMeetingHost(
+          tx,
+          id,
+          projectId,
+          userId,
+          'share',
+        );
+        if ('kind' in meeting) return meeting;
+        const body = await listParticipants(
+          tx,
+          id,
+          projectId,
+          after,
+          encode,
+          clock(),
+        );
+        return { kind: 'success' as const, status: 200 as const, body };
+      });
+      return sendOutcome(reply, outcome);
     }),
   );
 
@@ -351,7 +428,7 @@ export function registerMeetings(
           announcedPresence.set(who, state);
           events.project(projectId, 'attendance', {
             meetingId: meetingId(request),
-            roles: attendanceRoles,
+            hostOnly: true,
           });
         }
       }

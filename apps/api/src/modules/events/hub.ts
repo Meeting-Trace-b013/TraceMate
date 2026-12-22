@@ -13,6 +13,7 @@ export const eventTopics = [
   'members',
   'meetings',
   'attendance',
+  'meeting-consent',
   'processing',
   // The account's own recording consent changed (ADR 037). Sent only to that
   // account's devices, with no project or meeting.
@@ -113,6 +114,12 @@ export function createEventHub(overrides: Partial<HubOptions> = {}): EventHub {
     /** First signal of its kind goes at once. Repeats inside the window merge into one more. */
     deliver(signal: EventSignal): void {
       if (this.closed) return;
+      // Meeting-sensitive signals have an audience checked at publication.
+      // Send immediately so a queued copy cannot outlive that Host assignment.
+      if (signal.topic === 'attendance' || signal.topic === 'meeting-consent') {
+        this.write(frame(this.nextId++, signal));
+        return;
+      }
       const key = keyOf(signal);
       const entry = this.pending.get(key);
       if (entry) {

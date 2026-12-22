@@ -79,7 +79,6 @@ const ended = meeting({
   endedAt: '2026-12-01T10:00:00.000Z',
 });
 const roles = ['leader', 'co_leader', 'member'] as const;
-const managers = new Set<ProjectRoleKey>(['leader', 'co_leader']);
 
 const laterGrant = '77777777-7777-4777-8777-77777777aaaa';
 const consentSignal: RealtimeSignal = {
@@ -202,6 +201,7 @@ function server({
         return ok({
           participant: state.attendance.get(meetingId) ?? null,
           meetingStatus: found.status,
+          recordingStartedAt: found.recordingStartedAt,
         });
       },
     ),
@@ -476,13 +476,12 @@ describe('meetings and the meeting room', () => {
     });
 
     it.each(roles)(
-      'offers scheduling only where the %s role allows it',
+      'offers Member scheduling and Host controls for the %s project role',
       async (role) => {
         const { fake } = server({ role });
         await start(fake);
-        const manage = managers.has(role);
-        expect(!!find('New meeting', main())).toBe(manage);
-        expect(!!find('Live status for Weekly sync')).toBe(manage);
+        expect(!!find('New meeting', main())).toBe(true);
+        expect(!!find('Live status for Weekly sync')).toBe(true);
         expect(!!find('Join Weekly sync')).toBe(true);
       },
     );
@@ -490,14 +489,10 @@ describe('meetings and the meeting room', () => {
     it.each(roles)('explains an empty project to the %s', async (role) => {
       await start(server({ role, meetings: [] }).fake);
       expect(text()).toContain('No meetings yet');
-      expect(text()).toContain(
-        managers.has(role)
-          ? 'Schedule the first meeting, then start it'
-          : 'Leaders and Co-Leaders schedule meetings.',
-      );
+      expect(text()).toContain('Schedule the first meeting, then start it');
       expect(
         buttons(main()).filter((item) => item.textContent === 'New meeting'),
-      ).toHaveLength(managers.has(role) ? 2 : 0);
+      ).toHaveLength(2);
     });
   });
 
@@ -505,7 +500,7 @@ describe('meetings and the meeting room', () => {
     const sidebarRole = () =>
       container.querySelector('.workspace-project-role')?.textContent;
 
-    it('hides Live status from a demoted leader on the next project page', async () => {
+    it('keeps Host controls after the Leader is demoted', async () => {
       const { fake, state } = server({ role: 'leader' });
       await start(fake);
       expect(find('Live status for Weekly sync')).toBeDefined();
@@ -517,9 +512,9 @@ describe('meetings and the meeting room', () => {
       await openMeeting('Weekly sync');
       expect(fake.getProjectSummary).toHaveBeenCalledWith(projectId);
       expect(sidebarRole()).toBe('Member');
-      expect(find('Live status for Weekly sync')).toBeUndefined();
+      expect(find('Live status for Weekly sync')).toBeDefined();
       await click('Graduation project', breadcrumbs());
-      expect(find('Live status for Weekly sync')).toBeUndefined();
+      expect(find('Live status for Weekly sync')).toBeDefined();
       expect(find('Join Weekly sync')).toBeDefined();
       expect(sidebarRole()).toBe('Member');
     });
@@ -533,6 +528,7 @@ describe('meetings and the meeting room', () => {
       const focused = document.activeElement;
 
       state.role = 'member';
+      state.meetings.set(live.id, { ...live, hostUserId: 'another-host' });
       await act(async () => {
         for (const listener of state.liveStatus)
           listener({
@@ -543,11 +539,9 @@ describe('meetings and the meeting room', () => {
           });
       });
       expect(text()).toContain(
-        'Live status is not available for your role in this project.',
+        'Only the current Meeting Host can see consent and live status.',
       );
       expect(sidebarRole()).toBe('Member');
-      // The view is gone, so main stops polling for it.
-      expect(fake.unwatchLiveStatus).toHaveBeenCalled();
       expect(main().querySelector('table')).toBeNull();
       // Reading the role again does not move focus or the page.
       expect(document.activeElement).toBe(focused);
@@ -555,10 +549,10 @@ describe('meetings and the meeting room', () => {
       expect(find('Live status for Weekly sync')).toBeUndefined();
     });
 
-    it('keeps Live status for a member promoted to leader', async () => {
+    it('keeps Live status for a Member Host promoted to Leader', async () => {
       const { fake, state } = server({ role: 'member' });
       await start(fake);
-      expect(find('Live status for Weekly sync')).toBeUndefined();
+      expect(find('Live status for Weekly sync')).toBeDefined();
       state.role = 'leader';
       await openMeeting('Weekly sync');
       expect(sidebarRole()).toBe('Leader');
@@ -651,7 +645,7 @@ describe('meetings and the meeting room', () => {
       'shows Start and End only to meeting managers (%s)',
       async (role) => {
         await start(server({ role }).fake);
-        const manage = managers.has(role);
+        const manage = true;
 
         await openMeeting('Sprint planning');
         expect(!!find('Start meeting', actions())).toBe(manage);
@@ -660,7 +654,7 @@ describe('meetings and the meeting room', () => {
         expect(text()).toContain(
           manage
             ? 'Start the meeting when the team is ready.'
-            : 'You can join after the Leader or Co-Leader starts this meeting.',
+            : 'You can join after the Host starts this meeting.',
         );
         // Nobody joins a meeting that has not started.
         expect(main().querySelector('.meeting-steps')).toBeNull();
@@ -830,7 +824,11 @@ describe('meetings and the meeting room', () => {
       await act(async () => {
         stale.resolve(ok(live));
         staleAttendance.resolve(
-          ok({ participant: null, meetingStatus: 'in_progress' }),
+          ok({
+            participant: null,
+            meetingStatus: 'in_progress',
+            recordingStartedAt: live.recordingStartedAt,
+          }),
         );
       });
       expect(main().querySelector('.tm-page-heading')?.textContent).toContain(

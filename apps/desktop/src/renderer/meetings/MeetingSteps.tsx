@@ -269,7 +269,7 @@ export function RecordingStep({
 
   // The mounted recorder reports a lost authorization in its own console
   // (FE-07), so the step notice is only for when the recorder is gone.
-  if (granted && live && !blocked) {
+  if (granted && live && !blocked && meeting.recordingStartedAt) {
     return (
       <MeetingStep index={3} progress="current" data-step="recording">
         {recorder}
@@ -283,11 +283,13 @@ export function RecordingStep({
     ? granted
       ? 'The meeting has ended, so your microphone is off. Audio already saved on this computer keeps uploading.'
       : 'Recording is off.'
-    : blocked && granted
-      ? 'Recording is off on this computer.'
-      : state === 'withdrawn'
-        ? 'Recording is off because you withdrew consent. If you agree again, start recording here.'
-        : 'Available after you agree to recording. TraceMate asks for your microphone only then.';
+    : granted && !meeting.recordingStartedAt
+      ? 'Waiting for the Host to start group recording.'
+      : blocked && granted
+        ? 'Recording is off on this computer.'
+        : state === 'withdrawn'
+          ? 'Recording is off because you withdrew consent. If you agree again, start recording here.'
+          : 'Available after you agree to recording. TraceMate asks for your microphone only then.';
 
   return (
     <MeetingStep

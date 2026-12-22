@@ -134,6 +134,7 @@ describe('recorder service', () => {
     const monotonicNow = () => Date.now() - clock;
     const grant = {
       meetingStatus: 'in_progress',
+      recordingStartedAt: '2026-01-01T00:00:00.000Z',
       participant: ownParticipant({ consentState: 'granted' }),
     };
     const fetch = vi.fn<typeof globalThis.fetch>(async () =>
@@ -661,6 +662,7 @@ describe('recorder service', () => {
       ok: true,
       value: {
         meetingStatus: 'in_progress',
+        recordingStartedAt: '2026-01-01T00:00:00.000Z',
         participant: ownParticipant({ consentState: 'granted' }),
       },
     } as const;

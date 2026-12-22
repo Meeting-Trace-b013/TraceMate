@@ -406,7 +406,7 @@ describe('realtime event stream (ADR 038, FIX-07)', () => {
     expect(await quiet(heardOutsider)).toEqual([]);
   }, 30_000);
 
-  it('tells only Leaders and Co-Leaders about attendance', async () => {
+  it('tells only the Meeting Host about attendance', async () => {
     await start();
     const owner = await account('owner');
     const leader = await account('leader');
@@ -448,7 +448,7 @@ describe('realtime event stream (ADR 038, FIX-07)', () => {
     );
     expect(joined.status).toBeLessThan(300);
 
-    await heard.owner.next(topic('attendance', projectId), 'owner');
+    expect((await quiet(heard.owner)).filter(topic('attendance'))).toEqual([]);
     await heard.leader.next(topic('attendance', projectId), 'leader');
     const reviewerHeard = (await quiet(heard.reviewer)).filter((frame) =>
       topic('attendance')(frame),
@@ -460,7 +460,7 @@ describe('realtime event stream (ADR 038, FIX-07)', () => {
     expect(memberHeard).toEqual([]);
   }, 30_000);
 
-  it('tells only the account itself about its consent, and owners and leaders about the meeting (ADR 037)', async () => {
+  it('tells the account about its consent and the Host about a meeting change (ADR 037)', async () => {
     await start();
     const owner = await account('owner');
     const leader = await account('leader');
@@ -519,14 +519,31 @@ describe('realtime event stream (ADR 038, FIX-07)', () => {
       // It names nothing: no project, no meeting, no decision.
       expect(signal.data).toEqual({ topic: 'consent' });
     }
-    await heard.leader.next(topic('attendance', projectId), 'leader');
-    await heard.owner.next(topic('attendance', projectId), 'owner');
+    await heard.leader.next(topic('meeting-consent', projectId), 'leader');
+    expect((await quiet(heard.owner)).filter(topic('meeting-consent'))).toEqual(
+      [],
+    );
     expect(
       (await quiet(heard.leader)).filter((frame) => topic('consent')(frame)),
     ).toEqual([]);
     expect(await quiet(heard.outsider)).toEqual([]);
 
-    // Given again: a new window in the same meeting, heard the same way.
+    // The owner must join before transfer. Subsequent notifications follow the Host.
+    const path = `/api/v1/meetings/${scheduled.body.id}`;
+    expect(
+      (
+        await request('PUT', path + '/participants/me', owner.token, {
+          conferenceApp: 'other',
+        })
+      ).status,
+    ).toBe(201);
+    expect(
+      (await request('PUT', path + '/host', leader.token, { userId: owner.id }))
+        .status,
+    ).toBe(200);
+    for (const stream of [heard.leader, heard.owner, heard.device]) {
+      await stream.next(topic('meetings', projectId), 'host transfer');
+    }
     const granted = await request(
       'POST',
       '/api/v1/users/me/recording-consent',
@@ -539,7 +556,10 @@ describe('realtime event stream (ADR 038, FIX-07)', () => {
     );
     expect(granted.status).toBe(201);
     await heard.otherDevice.next(topic('consent'), 'grant elsewhere');
-    await heard.leader.next(topic('attendance', projectId), 'grant');
+    await heard.owner.next(topic('meeting-consent', projectId), 'grant');
+    expect(
+      (await quiet(heard.leader)).filter(topic('meeting-consent')),
+    ).toEqual([]);
   }, 30_000);
 
   it('ends the stream when the session is signed out', async () => {

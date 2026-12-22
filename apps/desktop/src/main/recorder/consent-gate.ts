@@ -36,6 +36,7 @@ export type LossReason =
   | 'authentication_expired'
   | 'authentication_changed'
   | 'meeting_ended'
+  | 'group_recording_stopped'
   | 'meeting_not_live'
   | 'consent_withdrawn'
   | 'consent_declined'
@@ -80,6 +81,7 @@ interface Lease {
    * between two checks, so audio from that gap must not be kept.
    */
   consentId: string | null;
+  recordingStartedAt: string | null;
   check: Check | null;
   request: Promise<DesktopResult<RecordingIdentity>> | null;
   timer: ReturnType<typeof setTimeout> | null;
@@ -364,7 +366,8 @@ export function createRecordingAuthorization(
       report(target, 'reconnecting', reason);
       return refusal(message);
     }
-    const { participant, meetingStatus, meetingEndedAt } = result.value;
+    const { participant, meetingStatus, meetingEndedAt, recordingStartedAt } =
+      result.value;
     if (meetingStatus !== 'in_progress') {
       return lose(
         target,
@@ -399,6 +402,17 @@ export function createRecordingAuthorization(
       withdrawnHere(account.userId)
     )
       return lose(target, 'consent_withdrawn', consentRequired);
+    if (
+      !recordingStartedAt ||
+      (target.recordingStartedAt !== null &&
+        target.recordingStartedAt !== recordingStartedAt)
+    )
+      return lose(
+        target,
+        'group_recording_stopped',
+        'Group recording is off or its recording window changed.',
+      );
+    target.recordingStartedAt = recordingStartedAt;
     const verifiedAt = now();
     if (verifiedAt >= target.expiresAt)
       return lose(target, 'lease_expired', expired);
@@ -519,6 +533,7 @@ export function createRecordingAuthorization(
         identity: null,
         conferenceApp: null,
         consentId: null,
+        recordingStartedAt: null,
         check: null,
         request: null,
         timer: null,

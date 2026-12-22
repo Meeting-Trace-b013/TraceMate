@@ -14,6 +14,7 @@ export const realtimeTopics = [
   'members',
   'meetings',
   'attendance',
+  'meeting-consent',
   'processing',
   // The account's own recording consent changed (ADR 037). Sent only to that
   // account's devices, with no project or meeting.

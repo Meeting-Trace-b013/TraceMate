@@ -20,6 +20,7 @@ import type {
   AuthSession,
   Meeting,
   MeetingParticipant,
+  OwnParticipant,
   MeetingRecordingCoverage,
   RecordingSession,
   RecordingSessionCreate,
@@ -46,6 +47,7 @@ import {
   audioStorageIdentity,
   consentRecords,
   meetings,
+  meetingRecordingWindows,
   participants,
   recordingSessions,
   users,
@@ -291,6 +293,16 @@ describe.skipIf(!audioVolumeSupported)(
           })
         ).status,
       ).toBe(200);
+      expect(
+        (
+          await request(
+            'PUT',
+            '/meetings/' + result.body.id + '/recording',
+            token,
+            { recording: true },
+          )
+        ).status,
+      ).toBe(200);
       return { projectId: project.body.id, id: result.body.id };
     }
 
@@ -391,6 +403,10 @@ describe.skipIf(!audioVolumeSupported)(
         .update(meetings)
         .set({ startedAt })
         .where(eq(meetings.id, meeting.id));
+      await db()
+        .update(meetingRecordingWindows)
+        .set({ startedAt })
+        .where(eq(meetingRecordingWindows.meetingId, meeting.id));
       const [backdated] = await db()
         .insert(consentRecords)
         .values({
@@ -558,6 +574,89 @@ describe.skipIf(!audioVolumeSupported)(
         (await openSession(theirParticipant, owner.token, theirInput)).status,
       ).toBe(404);
       expect(await db().select().from(audioChunks)).toHaveLength(2);
+    });
+
+    it('requires both a Host-started window and the Host’s own account consent', async () => {
+      const owner = await account();
+      const project = await request<{ id: string }>(
+        'POST',
+        '/projects',
+        owner.token,
+        { name: 'Consent gates' },
+        keyed(),
+      );
+      const meeting = await request<Meeting>(
+        'POST',
+        `/projects/${project.body.id}/meetings`,
+        owner.token,
+        { title: 'Consent gates', startsAt: '2026-03-02T12:00:00Z' },
+        keyed(),
+      );
+      const path = `/meetings/${meeting.body.id}`;
+      expect(
+        (await request('PATCH', path, owner.token, { status: 'in_progress' }))
+          .status,
+      ).toBe(200);
+      const joined = await request<OwnParticipant>(
+        'PUT',
+        path + '/participants/me',
+        owner.token,
+        { conferenceApp: 'other' },
+      );
+      const participantId = joined.body.id;
+      const time = async () =>
+        (await request<{ serverTime: string }>('GET', '/time', owner.token))
+          .body.serverTime;
+      const before = recordingInput(joined.body.consentId!, await time());
+      expect(
+        await openSession(participantId, owner.token, before),
+      ).toMatchObject({
+        status: 403,
+        body: { code: 'group_recording_inactive' },
+      });
+      expect((await changeConsent(owner.token, withdrawal)).status).toBe(201);
+      expect(
+        (
+          await request('PUT', path + '/recording', owner.token, {
+            recording: true,
+          })
+        ).status,
+      ).toBe(200);
+      expect(
+        await openSession(
+          participantId,
+          owner.token,
+          recordingInput(joined.body.consentId!, await time()),
+        ),
+      ).toMatchObject({
+        status: 403,
+        body: { code: 'recording_consent_required' },
+      });
+      expect((await changeConsent(owner.token, regrant)).status).toBe(201);
+      const again = await request<OwnParticipant>(
+        'PUT',
+        path + '/participants/me',
+        owner.token,
+        { conferenceApp: 'other' },
+      );
+      expect(
+        (
+          await request('PUT', path + '/recording', owner.token, {
+            recording: false,
+          })
+        ).status,
+      ).toBe(200);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(
+        await openSession(
+          participantId,
+          owner.token,
+          recordingInput(again.body.consentId!, await time()),
+        ),
+      ).toMatchObject({
+        status: 403,
+        body: { code: 'group_recording_inactive' },
+      });
     });
 
     it('tells owners and leaders when a recording session is opened (FIX-07)', async () => {

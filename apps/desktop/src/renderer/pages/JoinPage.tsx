@@ -11,7 +11,10 @@ import { ParticipantRecorder } from '../components/RecordingPanel';
 import { UploadStatusPanel } from '../components/UploadStatusPanel';
 import { formatDateTime } from '../meetings/labels';
 import { LifecycleDialog } from '../meetings/LifecycleDialog';
-import { canManageMeetings } from '../meetings/meeting-fields';
+import { isMeetingHost } from '../meetings/useMeetingHost';
+import { TransferHostDialog } from '../meetings/TransferHostDialog';
+import { roleLabels } from '../meetings/labels';
+import { runProjectRequest } from '../projects/project-requests';
 import { MeetingState } from '../meetings/MeetingState';
 import { ConsentStep, JoinStep, RecordingStep } from '../meetings/MeetingSteps';
 import { meetingUnavailable, useMeetingRoom } from '../meetings/useMeetingRoom';
@@ -39,7 +42,7 @@ const transitionDone: Record<MeetingTransitionTarget, string> = {
  * The meeting room for every state. Joining, recording consent and local
  * recording are separate steps. Recording consent belongs to the account
  * (ADR 037): the room shows it and can change it, and any change made
- * elsewhere shows here at once. Leaders and Co-Leaders can start or end it.
+ * elsewhere shows here at once. The current Host can start or end it.
  */
 export function JoinPage({
   controller,
@@ -66,9 +69,25 @@ export function JoinPage({
   const room = useMeetingRoom(controller, listed);
   const consent = useRecordingConsent(controller);
   const { meeting, participant, load } = room;
-  const manage = canManageMeetings(role);
+  const manage = isMeetingHost(controller, meeting);
   const live = meeting.status === 'in_progress';
   const ready = load.status === 'ready';
+
+  const [transferOpen, setTransferOpen] = useState(false);
+  const [recordingBusy, setRecordingBusy] = useState(false);
+  async function toggleRecording() {
+    setMessage(null);
+    setRecordingBusy(true);
+    const result = await runProjectRequest(controller, (bridge) =>
+      bridge.setGroupRecording(meeting.id, !meeting.recordingStartedAt),
+    );
+    setRecordingBusy(false);
+    if (result.ok) room.updateMeeting(result.value);
+    else {
+      setMessage({ tone: 'warning', text: result.error.message });
+      void room.refresh({ quiet: true });
+    }
+  }
 
   const [app, setApp] = useState<ConferenceApp | null>(null);
   const [joinError, setJoinError] = useState<string | null>(null);
@@ -138,7 +157,7 @@ export function JoinPage({
         tone: 'warning',
         text:
           error.kind === 'forbidden'
-            ? 'Your project role no longer allows starting or ending meetings.'
+            ? 'Only the current Meeting Host can start or end this meeting.'
             : error.message,
       });
       moveFocus(titleId);
@@ -180,7 +199,15 @@ export function JoinPage({
         title={meeting.title}
         description={
           // A meeting that is gone has no current state to show.
-          load.status !== 'unavailable' && <MeetingState meeting={meeting} />
+          load.status !== 'unavailable' && (
+            <>
+              <MeetingState meeting={meeting} />
+              <span>
+                {role && `Project role: ${roleLabels[role]} · `}Meeting role:{' '}
+                {manage ? 'Host' : 'Participant'}
+              </span>
+            </>
+          )
         }
         actions={
           <>
@@ -201,7 +228,7 @@ export function JoinPage({
                 onClick={() => onLiveStatus(meeting)}
                 aria-label={`Live status for ${meeting.title}`}
               >
-                Live status
+                Consent & live status
               </Button>
             )}
             {ready && meeting.status === 'ended' && onResults && (
@@ -274,6 +301,37 @@ export function JoinPage({
           />
         )}
 
+        {ready && (live || (manage && meeting.status === 'ended')) && (
+          <section
+            className="meeting-note"
+            aria-labelledby="meeting-group-recording"
+          >
+            <h2 id="meeting-group-recording">Group recording</h2>
+            <p role="status">
+              {meeting.recordingStartedAt
+                ? 'Recording requested. Each microphone needs consent and local permission.'
+                : 'Group recording is off.'}
+            </p>
+            {manage && (
+              <div className="project-row-actions">
+                {live && (
+                  <Button
+                    loading={recordingBusy}
+                    onClick={() => void toggleRecording()}
+                  >
+                    {meeting.recordingStartedAt
+                      ? 'Stop group recording'
+                      : 'Start group recording'}
+                  </Button>
+                )}
+                <Button onClick={() => setTransferOpen(true)}>
+                  Transfer hosting
+                </Button>
+              </div>
+            )}
+          </section>
+        )}
+
         {ready && meeting.status === 'scheduled' && (
           <section
             className="meeting-note"
@@ -283,7 +341,7 @@ export function JoinPage({
             <p>
               {manage
                 ? 'Start the meeting when the team is ready. Members can then join. Recording depends on each participant’s consent and local controls.'
-                : 'You can join after the Leader or Co-Leader starts this meeting.'}
+                : 'You can join after the Host starts this meeting.'}
             </p>
           </section>
         )}
@@ -329,7 +387,13 @@ export function JoinPage({
               authorizationNotice={room.authorizationNotice}
               recorder={
                 participant &&
-                live && <ParticipantRecorder participant={participant} />
+                live &&
+                meeting.recordingStartedAt && (
+                  <ParticipantRecorder
+                    key={meeting.recordingStartedAt}
+                    participant={participant}
+                  />
+                )
               }
               upload={
                 // The recorder is gone once the meeting ends. Uploading and
@@ -355,8 +419,21 @@ export function JoinPage({
         )}
       </div>
 
+      {manage && ready && transferOpen && (
+        <TransferHostDialog
+          controller={controller}
+          meeting={meeting}
+          onDismiss={() => setTransferOpen(false)}
+          onTransferred={(updated) => {
+            room.updateMeeting(updated);
+            setTransferOpen(false);
+            setMessage({ tone: 'success', text: 'Hosting transferred.' });
+            moveFocus(titleId);
+          }}
+        />
+      )}
       <LifecycleDialog
-        target={confirming}
+        target={manage ? confirming : null}
         pending={room.transitioning !== null}
         error={dialogError}
         onConfirm={(target) => void confirmTransition(target)}

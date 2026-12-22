@@ -1,6 +1,6 @@
 import { STATUS_CODES } from 'node:http';
 import type { APIError, ProjectRoleKey } from '@tracemate/contracts';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, isNull } from 'drizzle-orm';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { ApiDatabase } from '../../db/connection.js';
 import { projectMembers } from '../../db/schema.js';
@@ -57,6 +57,7 @@ export async function findProjectMembership(
       and(
         eq(projectMembers.projectId, projectId),
         eq(projectMembers.userId, userId),
+        isNull(projectMembers.removedAt),
       ),
     );
   if (isProjectRole(membership?.role)) {

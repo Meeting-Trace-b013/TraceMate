@@ -9,6 +9,7 @@ import type {
   MeetingSummary,
   MeetingTransition,
   OwnAttendance,
+  MeetingParticipantPage,
   OwnParticipant,
   PolicySet,
   PolicyVersions,
@@ -359,6 +360,11 @@ export const listMeetingsChannel = 'tracemate:list-meetings';
 export const createMeetingChannel = 'tracemate:create-meeting';
 export const transitionMeetingChannel = 'tracemate:transition-meeting';
 export const getOwnAttendanceChannel = 'tracemate:get-own-attendance';
+export const removeProjectMemberChannel = 'tracemate:remove-project-member';
+export const transferMeetingHostChannel = 'tracemate:transfer-meeting-host';
+export const setGroupRecordingChannel = 'tracemate:set-group-recording';
+export const listMeetingParticipantsChannel =
+  'tracemate:list-meeting-participants';
 export const getMeetingChannel = 'tracemate:get-meeting';
 export const attendMeetingChannel = 'tracemate:attend-meeting';
 export const getRecordingConsentChannel = 'tracemate:get-recording-consent';
@@ -505,6 +511,10 @@ export interface AccountBridge {
     userId: string,
     roleKey: ProjectRoleKey,
   ): Promise<DesktopResult<ProjectMember>>;
+  removeProjectMember(
+    projectId: string,
+    userId: string,
+  ): Promise<DesktopResult<null>>;
   deleteProject(projectId: string): Promise<DesktopResult<null>>;
   updateProjectSettings(
     projectId: string,
@@ -528,6 +538,18 @@ export interface AccountBridge {
     meetingId: string,
     status: MeetingTransitionTarget,
   ): Promise<DesktopResult<Meeting>>;
+  transferMeetingHost(
+    meetingId: string,
+    userId: string,
+  ): Promise<DesktopResult<Meeting>>;
+  setGroupRecording(
+    meetingId: string,
+    recording: boolean,
+  ): Promise<DesktopResult<Meeting>>;
+  listMeetingParticipants(
+    meetingId: string,
+    cursor: string | null,
+  ): Promise<DesktopResult<MeetingParticipantPage>>;
   getMeeting(meetingId: string): Promise<DesktopResult<Meeting>>;
   getOwnAttendance(meetingId: string): Promise<DesktopResult<OwnAttendance>>;
   /**

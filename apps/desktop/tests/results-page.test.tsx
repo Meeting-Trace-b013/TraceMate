@@ -73,6 +73,7 @@ function fakeBridge(
         remembered: true,
       },
     })),
+    getMeeting: vi.fn(async () => ok(ended)),
     getMeetingResults: vi.fn(
       async (): Promise<DesktopResult<MeetingResults>> => results,
     ),
@@ -119,6 +120,9 @@ describe('meeting results screen', () => {
       onFinalize?: (meeting: Meeting) => void;
     } = {},
   ) {
+    fake.getMeeting.mockResolvedValue(
+      ok(role === 'member' ? { ...shown, hostUserId: 'another-host' } : shown),
+    );
     const controller = createAuthController(
       fake as unknown as ControlledBridge,
     );
@@ -479,7 +483,7 @@ describe('meeting results screen', () => {
       onFinalize: vi.fn(),
     });
     expect(text()).toContain(
-      'Results appear here after a Leader or Co-Leader processes the meeting.',
+      'Results appear here after the Host processes the meeting.',
     );
     expect(button('Finalize & process')).toBeUndefined();
   });

@@ -12,7 +12,7 @@ import type {
   FinalizeOverview,
   ProjectSummary,
 } from '../../bridge';
-import { canManageMeetings } from '../meetings/meeting-fields';
+import { useMeetingHost } from '../meetings/useMeetingHost';
 import type { AuthController } from '../auth/auth-controller';
 import { useProcessingJob } from '../hooks/useProcessingJob';
 import {
@@ -72,7 +72,6 @@ function isTransient(error: DesktopError): boolean {
 
 export function FinalizePage({
   controller,
-  summary,
   meeting,
   onResults,
 }: {
@@ -82,7 +81,7 @@ export function FinalizePage({
   /** Opens the meeting's results once its job has finished. */
   onResults?: (meeting: Meeting) => void;
 }) {
-  const allowed = canManageMeetings(summary.role);
+  const allowed = useMeetingHost(controller, meeting);
   return allowed ? (
     <FinalizeBody
       controller={controller}
@@ -97,8 +96,7 @@ export function FinalizePage({
         description={<bdi dir="auto">{meeting.title}</bdi>}
       />
       <p className="finalize-notice" data-tone="stopped" role="status">
-        Finalize & process is available to Leaders and Co-Leaders of this
-        project.
+        Only the current Meeting Host can finalize this meeting.
       </p>
     </>
   );
@@ -118,6 +116,10 @@ function FinalizeBody({
   meeting: Meeting;
   onResults?: (meeting: Meeting) => void;
 }) {
+  useEffect(() => {
+    if (document.activeElement === document.body)
+      document.getElementById('finalize-title')?.focus();
+  }, []);
   const [load, setLoad] = useState<Load>({ status: 'loading' });
   const [refreshing, setRefreshing] = useState(false);
   const generation = useRef(0);
@@ -151,7 +153,7 @@ function FinalizeBody({
   // Coverage changes as people finish, join or leave, and a job moves on
   // while processing. The page reads again as it happens (ADR 038).
   useRealtime(
-    ['meetings', 'attendance', 'processing'],
+    ['meetings', 'attendance', 'meeting-consent', 'processing'],
     { projectId: meeting.projectId, meetingId: meeting.id },
     () => void read(),
   );

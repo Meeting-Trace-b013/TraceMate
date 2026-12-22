@@ -4,7 +4,6 @@ import {
   type MeetingParticipant,
   type MuteMode,
   type PauseReason,
-  type ProjectRoleKey,
 } from '@tracemate/contracts';
 import type {
   LivePauseReason,
@@ -13,14 +12,6 @@ import type {
   RecorderStatusKey,
 } from '../../live-status';
 import { conferenceAppOptions } from './labels';
-
-/**
- * Leaders and Co-Leaders see who is recording (Features p. 3, ADR 014
- * `attendance.read`). Members never see the entry point.
- */
-export function canSeeLiveStatus(role: ProjectRoleKey | null): boolean {
-  return role === 'leader' || role === 'co_leader';
-}
 
 /** Product words for each recorder state (Features p. 3). */
 export const recorderStatusLabels: Record<RecorderStatusKey, string> = {

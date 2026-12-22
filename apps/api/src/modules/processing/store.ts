@@ -5,7 +5,7 @@ import type {
   ProcessingPartialInput,
   SequenceRange,
 } from '@tracemate/contracts';
-import { and, desc, eq, inArray, sql } from 'drizzle-orm';
+import { desc, eq, inArray, sql } from 'drizzle-orm';
 import type { ApiDatabase } from '../../db/connection.js';
 import {
   audioChunks,
@@ -13,7 +13,6 @@ import {
   jobInputSessions,
   meetings,
   processingJobs,
-  projectMembers,
   recordingSessions,
 } from '../../db/schema.js';
 import {
@@ -21,10 +20,11 @@ import {
   failure,
   runIdempotent,
   type Failure,
+  type Outcome,
   type Transaction,
 } from '../idempotency.js';
 import type { ProjectAccess } from '../projects/authorization.js';
-import { hasCapability, isProjectRole } from '../projects/capabilities.js';
+import { lockMeetingHost } from '../meetings/authorization.js';
 import { readMeetingCoverage } from '../recordings/coverage.js';
 import {
   planFinalize,
@@ -91,27 +91,28 @@ export async function getLatestJob(database: ApiDatabase, meetingId: string) {
 export function getCoverage(
   database: ApiDatabase,
   meetingId: string,
-  projectId: string,
-): Promise<MeetingRecordingCoverage | undefined> {
-  // One snapshot, so the meeting, the receipts and the job lookup agree.
-  return database.transaction(
-    async (tx) => {
-      const [meeting] = await tx
-        .select()
-        .from(meetings)
-        .where(
-          and(eq(meetings.id, meetingId), eq(meetings.projectId, projectId)),
-        );
-      if (!meeting) return undefined;
-      const [existing] = await tx
-        .select({ id: processingJobs.id })
-        .from(processingJobs)
-        .where(eq(processingJobs.meetingId, meetingId))
-        .limit(1);
-      return readMeetingCoverage(tx, meeting, Boolean(existing));
-    },
-    { isolationLevel: 'repeatable read', accessMode: 'read only' },
-  );
+  access: ProjectAccess,
+): Promise<Outcome<MeetingRecordingCoverage>> {
+  return database.transaction(async (tx) => {
+    const meeting = await lockMeetingHost(
+      tx,
+      meetingId,
+      access.projectId,
+      access.userId,
+      'share',
+    );
+    if ('kind' in meeting) return meeting;
+    const [existing] = await tx
+      .select({ id: processingJobs.id })
+      .from(processingJobs)
+      .where(eq(processingJobs.meetingId, meetingId))
+      .limit(1);
+    return {
+      kind: 'success',
+      status: 200,
+      body: await readMeetingCoverage(tx, meeting, Boolean(existing)),
+    };
+  });
 }
 
 /**
@@ -322,37 +323,13 @@ export function requestProcessing(
       // 503 when a lock cannot be taken in time.
       await tx.execute(sql`SET LOCAL lock_timeout = '3s'`);
       await tx.execute(sql`SET LOCAL synchronous_commit = on`);
-      const [row] = await tx
-        .select()
-        .from(meetings)
-        .where(
-          and(
-            eq(meetings.id, meetingId),
-            eq(meetings.projectId, access.projectId),
-          ),
-        )
-        .for('update');
-      const [member] = await tx
-        .select({ role: projectMembers.roleKey })
-        .from(projectMembers)
-        .where(
-          and(
-            eq(projectMembers.projectId, access.projectId),
-            eq(projectMembers.userId, access.userId),
-          ),
-        )
-        .for('share');
-      if (!row || !member)
-        return failure(404, 'meeting_not_found', 'Meeting not found.');
-      if (
-        !isProjectRole(member.role) ||
-        !hasCapability(member.role, 'processing.request')
-      )
-        return failure(
-          403,
-          'forbidden',
-          'Your project role does not allow this action.',
-        );
+      const row = await lockMeetingHost(
+        tx,
+        meetingId,
+        access.projectId,
+        access.userId,
+      );
+      if ('kind' in row) return row;
       meeting = row;
     },
   );

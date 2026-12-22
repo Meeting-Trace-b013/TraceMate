@@ -666,6 +666,7 @@ describe('meetings and joining', () => {
   const own = (state?: 'granted' | 'pending' | 'withdrawn') =>
     ok({
       meetingStatus: 'in_progress',
+      recordingStartedAt: '2026-01-01T00:00:00.000Z',
       participant: state ? ownParticipant({ consentState: state }) : null,
     });
   const joinPath = `PUT /api/v1/meetings/${meetingId}/participants/me`;
@@ -786,6 +787,7 @@ describe('meetings and joining', () => {
       ok: true,
       value: {
         meetingStatus: 'in_progress',
+        recordingStartedAt: '2026-01-01T00:00:00.000Z',
         participant: ownParticipant({ consentState: 'granted' }),
       },
     });
@@ -793,6 +795,7 @@ describe('meetings and joining', () => {
     const missing = await signedIn({
       [ownPath]: ok({
         meetingStatus: 'in_progress',
+        recordingStartedAt: '2026-01-01T00:00:00.000Z',
         participant: ownParticipant({
           consentState: 'granted',
           consentId: null,
@@ -830,12 +833,8 @@ describe('meetings and joining', () => {
     });
     expect(requests[0]?.body).not.toHaveProperty('requestId');
 
-    // A meeting from another project, or one that is not scheduled, is not
-    // what was asked for.
-    for (const body of [
-      { ...created, projectId: otherUserId },
-      { ...created, status: 'in_progress' },
-    ]) {
+    // A replay can return current meeting state. Cross-project data is invalid.
+    for (const body of [{ ...created, projectId: otherUserId }]) {
       const other = await signedIn({ [createPath]: ok(body, 201) });
       const result = await other.accounts.createMeeting(projectId, input);
       expect(!result.ok && result.error.kind).toBe('invalid-response');

@@ -150,6 +150,8 @@ export interface ProjectMemberPage {
 
 export interface Meeting {
   id: EntityId;
+  hostUserId: EntityId;
+  recordingStartedAt: UtcTimestamp | null;
   projectId: EntityId;
   title: string;
   status: 'scheduled' | 'in_progress' | 'ended';
@@ -161,6 +163,14 @@ export interface Meeting {
 export interface MeetingCreate {
   title: string;
   startsAt: UtcTimestamp;
+}
+
+export interface MeetingHostTransfer {
+  userId: string;
+}
+
+export interface MeetingRecordingCommand {
+  recording: boolean;
 }
 
 export interface MeetingTransition {
@@ -200,6 +210,7 @@ export interface MeetingParticipant {
 }
 
 export interface OwnAttendance {
+  recordingStartedAt: UtcTimestamp | null;
   meetingStatus: Meeting['status'];
   /**
    * The authoritative meeting end, null until the meeting has ended. A

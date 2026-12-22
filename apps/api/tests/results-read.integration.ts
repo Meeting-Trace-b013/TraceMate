@@ -114,6 +114,7 @@ describe('transcript read route', { timeout: 30_000 }, () => {
     });
     await db().insert(meetings).values({
       id: meetingId,
+      hostUserId: owner.id,
       projectId,
       title: 'Fixture meeting',
       startsAt: now,

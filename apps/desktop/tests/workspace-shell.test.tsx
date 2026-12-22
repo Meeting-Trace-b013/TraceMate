@@ -74,6 +74,7 @@ function bridge({
   const attendance = {
     participant: participant({ consentState: 'granted' }),
     meetingStatus: 'in_progress' as const,
+    recordingStartedAt: '2026-01-01T00:00:00.000Z',
   };
   return {
     getSession: vi.fn(async () => ({ status: 'signed-in' as const, session })),
@@ -207,8 +208,13 @@ describe('application shell', () => {
     expect(currentNav()).toEqual(['Projects']);
   });
 
-  it('offers Live status only where the role allows it and labels the page in the shell', async () => {
-    await start(bridge({ projects: [{ project: project(), role: 'member' }] }));
+  it('offers Live status only to the Host and labels the page in the shell', async () => {
+    await start(
+      bridge({
+        projects: [{ project: project(), role: 'member' }],
+        meetings: [meeting({ hostUserId: 'different-host' })],
+      }),
+    );
     await click('Graduation project');
     expect(sidebar().textContent).toContain('Member');
     expect(
@@ -230,7 +236,7 @@ describe('application shell', () => {
     expect(currentNav()).toEqual(['Weekly syncLive status']);
   });
 
-  it('offers Finalize & process on ended meetings to Leaders and Co-Leaders only', async () => {
+  it('offers Finalize & process on ended meetings only to the current Host', async () => {
     const endedMeeting = meeting({
       status: 'ended',
       endedAt: '2026-12-06T12:00:00.000Z',
@@ -243,7 +249,7 @@ describe('application shell', () => {
     await start(
       bridge({
         projects: [{ project: project(), role: 'member' }],
-        meetings: [endedMeeting],
+        meetings: [{ ...endedMeeting, hostUserId: 'different-host' }],
       }),
     );
     await click('Graduation project');
@@ -315,7 +321,7 @@ describe('application shell', () => {
     const fake = await start(
       bridge({
         projects: [{ project: project(), role: 'member' }],
-        meetings: [endedMeeting],
+        meetings: [{ ...endedMeeting, hostUserId: 'different-host' }],
       }),
     );
     await click('Graduation project');
@@ -333,7 +339,7 @@ describe('application shell', () => {
     expect(fake.getMeetingResults).toHaveBeenCalledWith(endedMeeting.id);
     // A member is told who processes the meeting, with no action.
     expect(container.textContent).toContain(
-      'Results appear here after a Leader or Co-Leader processes the meeting.',
+      'Results appear here after the Host processes the meeting.',
     );
 
     // The meeting room offers the same destination.

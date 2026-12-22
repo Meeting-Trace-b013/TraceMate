@@ -18,6 +18,7 @@ const granted = {
   ok: true,
   value: {
     meetingStatus: 'in_progress',
+    recordingStartedAt: '2026-01-01T00:00:00.000Z',
     participant: ownParticipant({ consentState: 'granted' }),
   },
 } as const;
@@ -111,6 +112,7 @@ describe('microphone authorization', () => {
           ok: true,
           value: {
             meetingStatus: 'in_progress',
+            recordingStartedAt: '2026-01-01T00:00:00.000Z',
             participant: ownParticipant({ consentState: 'withdrawn' }),
           },
         });
@@ -119,6 +121,7 @@ describe('microphone authorization', () => {
           ok: true,
           value: {
             meetingStatus: 'ended',
+            recordingStartedAt: null,
             participant: ownParticipant({ consentState: 'granted' }),
           },
         });
@@ -157,6 +160,7 @@ describe('microphone authorization', () => {
       ok: true,
       value: {
         meetingStatus: 'in_progress',
+        recordingStartedAt: '2026-01-01T00:00:00.000Z',
         participant: ownParticipant({ consentState: 'granted' }),
       },
     } as const;
@@ -381,6 +385,7 @@ describe('conferencing app for the mute checks (Task 2.15)', () => {
       ok: true,
       value: {
         meetingStatus: 'in_progress',
+        recordingStartedAt: '2026-01-01T00:00:00.000Z',
         participant: ownParticipant({
           consentState: 'granted',
           conferenceApp: 'google_meet',
@@ -413,6 +418,7 @@ describe('conferencing app for the mute checks (Task 2.15)', () => {
         ok: true,
         value: {
           meetingStatus: 'ended',
+          recordingStartedAt: null,
           meetingEndedAt: endedAt,
           participant: ownParticipant({ consentState: 'granted' }),
         },
@@ -474,6 +480,7 @@ describe('conferencing app for the mute checks (Task 2.15)', () => {
         ok: true,
         value: {
           meetingStatus: 'in_progress',
+          recordingStartedAt: '2026-01-01T00:00:00.000Z',
           participant: ownParticipant({ consentState: 'withdrawn' }),
         },
       });
@@ -555,6 +562,7 @@ describe('account recording consent (ADR 037, FEAT-03)', () => {
       ok: true,
       value: {
         meetingStatus: 'in_progress',
+        recordingStartedAt: '2026-01-01T00:00:00.000Z',
         participant: ownParticipant({
           consentState: 'granted',
           consentId: laterGrant,
@@ -580,6 +588,7 @@ describe('account recording consent (ADR 037, FEAT-03)', () => {
       ok: true,
       value: {
         meetingStatus: 'in_progress',
+        recordingStartedAt: '2026-01-01T00:00:00.000Z',
         participant: ownParticipant({
           consentState: 'granted',
           consentId: null,

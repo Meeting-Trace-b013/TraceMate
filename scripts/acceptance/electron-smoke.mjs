@@ -1,8 +1,9 @@
 /* global AbortSignal, console, fetch, WebSocket */
 import assert from 'node:assert/strict';
+import { Buffer } from 'node:buffer';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import process from 'node:process';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -125,6 +126,16 @@ async function smoke(origin, directory) {
     client = await debuggerFor(port);
     const read = (expression) => client.evaluate(expression);
     const wait = (label, expression) => until(label, () => read(expression));
+    async function capture(name) {
+      const { data } = await client.send('Page.captureScreenshot', {
+        format: 'png',
+      });
+      writeFileSync(
+        join(directory, `${name}.png`),
+        Buffer.from(data, 'base64'),
+        { mode: 0o600 },
+      );
+    }
     const button = (label) =>
       `[...document.querySelectorAll('button')].find(b => b.textContent.trim() === ${JSON.stringify(label)} && !b.disabled && b.getAttribute('aria-disabled') !== 'true')`;
     // Finds and clicks in one evaluation, so a control that re-renders
@@ -188,39 +199,44 @@ async function smoke(origin, directory) {
       'joined with account consent',
       `Boolean(document.querySelector('[data-consent="granted"]'))`,
     );
-    await click('Enable microphone');
-    // Use the named Chromium fake device. Checking real OS default mute is a separate physical case.
+    await capture('meeting-host');
+    await click('Transfer hosting');
+    await capture('transfer-host');
+    await client.send('Input.dispatchKeyEvent', {
+      type: 'keyDown',
+      key: 'Escape',
+      code: 'Escape',
+    });
+    await client.send('Input.dispatchKeyEvent', {
+      type: 'keyUp',
+      key: 'Escape',
+      code: 'Escape',
+    });
     await wait(
-      'synthetic microphone choice',
-      `Boolean([...document.querySelectorAll('#microphone-select option')].find(o => o.value && !['default','communications'].includes(o.value)))`,
+      'transfer dialog closed by Escape',
+      '!document.querySelector("dialog[open]")',
     );
-    await read(`(() => {
-      const select = document.querySelector('#microphone-select');
-      select.value = [...select.options].find(o => o.value && !['default','communications'].includes(o.value)).value;
-      select.dispatchEvent(new Event('change', { bubbles: true }));
-    })()`);
-    await click('Start recording');
+    await client.send('Emulation.setDeviceMetricsOverride', {
+      width: 360,
+      height: 408,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    await wait('compact meeting viewport', 'innerWidth === 360');
+    await capture('meeting-host-compact');
+    await client.send('Emulation.clearDeviceMetricsOverride');
+    await click('Start group recording');
+    await click('Enable microphone');
     await wait(
       'saved synthetic audio',
       'window.traceMate.getRecorderState().then(s => s.chunksSaved >= 1)',
     );
-    await click('Pause');
-    await wait(
-      'manual pause',
-      'window.traceMate.getRecorderState().then(s => s.pauseReason === "manual")',
-    );
-    await delay(1_200);
-    await click('Resume');
-    await wait(
-      'resumed capture',
-      'window.traceMate.getRecorderState().then(s => s.status === "recording" && s.captureGeneration > 1)',
-    );
-    await delay(1_200);
-    await click('Stop recording');
+    await click('Privacy stop');
     await wait(
       'completed recording',
-      'window.traceMate.getRecorderState().then(s => s.status === "idle" && s.chunksSaved >= 2)',
+      'window.traceMate.getRecorderState().then(s => s.status === "idle" && s.chunksSaved >= 1)',
     );
+    await click('Stop group recording');
     // Withdrawn from the meeting room, asked once. It is the account's
     // consent, so it reaches this meeting at once.
     await click('Withdraw recording consent');
@@ -236,14 +252,14 @@ async function smoke(origin, directory) {
       await read('Boolean(document.querySelector("#microphone-title"))'),
       false,
     );
-    // Given again: a new window in the same meeting. Until the leader's
-    // Start Recording lands, the person enables the microphone again.
+    // Regrant is still an account choice. A new group window is needed
+    // before a consented participant can enable their local microphone.
     await click('Agree to recording');
     await wait(
       'consent given again',
       `Boolean(document.querySelector('[data-consent="granted"]'))`,
     );
-    await click('Enable microphone');
+    await click('Start group recording');
     await wait(
       'microphone available again',
       'Boolean(document.querySelector("#microphone-title"))',
@@ -258,17 +274,9 @@ async function smoke(origin, directory) {
     meetingId: fixture.meeting.id,
     accountId: account.userId,
   });
-  const [session] = result.sessions;
   assert.ok(
-    session.gapsMs.some((ms) => ms >= 900),
-    'Expected a gap for manual pause.',
-  );
-  assert.deepEqual(
-    session.events.map(({ event, reason }) => [event, reason]),
-    [
-      ['pause', 'manual'],
-      ['resume', 'manual'],
-    ],
+    result.sessions.length > 0,
+    'Expected a saved session after local Privacy stop.',
   );
   console.log(
     JSON.stringify({ input: 'Chromium synthetic audio', result }, null, 2),

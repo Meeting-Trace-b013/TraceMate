@@ -169,6 +169,10 @@ await call('PATCH', meetingPath, 200, {
   body: { status: 'in_progress' },
 });
 
+await call('PUT', `${meetingPath}/recording`, 200, {
+  token: leader.token,
+  body: { recording: true },
+});
 const first = await record(meetingPath, leader);
 const second = await record(meetingPath, member, {
   openSession: !leaveMissing,
