@@ -132,9 +132,6 @@ export const projectMembers = pgTable(
     uniqueIndex('project_members_one_leader_idx')
       .on(table.projectId)
       .where(sql`${table.roleKey} = 'leader'`),
-    uniqueIndex('project_members_one_co_leader_idx')
-      .on(table.projectId)
-      .where(sql`${table.roleKey} = 'co_leader'`),
   ],
 );
 
