@@ -428,11 +428,30 @@ export const accountConsents = pgTable(
 );
 
 /**
+ * Each running, signed-in TraceMate of an account (FEAT-08). A device ID is a
+ * random value its app picks at launch, so a row identifies one run of the
+ * app, not a computer. Only "online or not" is derived, and nothing here is
+ * ever returned. Signing out removes that run's row only.
+ */
+export const appPresence = pgTable(
+  'app_presence',
+  {
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    deviceId: uuid('device_id').notNull(),
+    seenAt: timestamp('seen_at', { withTimezone: true }).notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.deviceId] })],
+);
+
+/**
  * The latest recorder presence report for each participant (Task 3.3, ADR 028).
  * One row, replaced by each newer report. `no_signal` is never stored: the API
  * derives it from `last_heartbeat_at` when it reads the row. Nothing here
  * affects recording sessions, manifests or upload coverage (ADR 005).
  */
+
 export const recorderPresence = pgTable(
   'recorder_presence',
   {

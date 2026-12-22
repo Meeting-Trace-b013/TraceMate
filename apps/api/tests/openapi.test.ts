@@ -436,10 +436,21 @@ describe('v1 design contracts', () => {
       consent: 'consented',
       microphone: 'unknown',
       recorderPresence: null,
+      online: false,
     };
     expect(
       validate('MeetingRosterPage', { items: [notJoined], nextCursor: null }),
     ).toBe(true);
+    // FEAT-08: online is a plain flag, never the report time.
+    expect(
+      validate('MeetingRosterEntry', { ...notJoined, online: undefined }),
+    ).toBe(false);
+    expect(
+      validate('MeetingRosterEntry', {
+        ...notJoined,
+        appSeenAt: '2026-12-22T17:00:00.000Z',
+      }),
+    ).toBe(false);
     expect(
       validate('MeetingRosterEntry', { ...notJoined, consent: 'granted' }),
     ).toBe(false);
@@ -455,6 +466,27 @@ describe('v1 design contracts', () => {
     expect(
       validate('MicrophoneReadinessReport', { microphone: 'unknown' }),
     ).toBe(false);
+  });
+
+  it('documents app presence as a bodiless, uncached report per device (FEAT-08)', () => {
+    const resource = api.paths?.['/users/me/presence/{deviceId}'];
+    for (const operation of [resource?.put, resource?.delete]) {
+      expect(operation).toMatchObject({
+        'x-tracemate-status': 'implemented',
+        responses: {
+          '204': {
+            headers: { 'Cache-Control': { schema: { enum: ['no-store'] } } },
+          },
+        },
+      });
+      expect(operation?.requestBody).toBeUndefined();
+    }
+    expect(resource?.put?.operationId).toBe('reportAppPresence');
+    expect(resource?.delete?.operationId).toBe('removeAppPresence');
+    expect(resource?.put?.description).toContain('45');
+    expect(
+      api.paths?.['/meetings/{meetingId}/host']?.put?.description,
+    ).toContain('host_active');
   });
 
   it('documents server time as an uncached authenticated reading in UTC', () => {
@@ -527,6 +559,8 @@ describe('v1 design contracts', () => {
       'listParticipants',
       'getMeetingRoster',
       'reportMicrophoneReadiness',
+      'reportAppPresence',
+      'removeAppPresence',
       'openRecordingSession',
       'uploadAudioChunk',
       'reportRecordingPresence',

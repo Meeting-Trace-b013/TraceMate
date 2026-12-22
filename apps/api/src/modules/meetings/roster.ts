@@ -7,6 +7,7 @@ import {
 } from '@tracemate/contracts';
 import { and, asc, eq, gt, isNull, lte, or } from 'drizzle-orm';
 import type { ApiDatabase } from '../../db/connection.js';
+import { readOnline } from './app-presence.js';
 import {
   meetings,
   participants,
@@ -110,8 +111,14 @@ export async function listRoster(
     .orderBy(asc(projectMembers.userId))
     .limit(pageSize + 1);
 
+  const page = rows.slice(0, pageSize);
+  const online = await readOnline(
+    tx,
+    page.map((row) => row.userId),
+    nowMs,
+  );
   const items: MeetingRosterEntry[] = [];
-  for (const row of rows.slice(0, pageSize)) {
+  for (const row of page) {
     if (!isProjectRole(row.roleKey)) continue;
     const attendance = row.participant;
     items.push({
@@ -127,9 +134,10 @@ export async function listRoster(
         : await accountConsentWord(tx, row.userId),
       microphone: deriveMicrophone(attendance, nowMs),
       recorderPresence: attendance ? derivePresence(row.presence, nowMs) : null,
+      online: online.has(row.userId),
     });
   }
-  const last = rows.slice(0, pageSize).at(-1);
+  const last = page.at(-1);
   return {
     items,
     nextCursor: rows.length > pageSize && last ? encodeNext(last.userId) : null,

@@ -21,6 +21,15 @@ export const recorderNoSignalAfterMs = 20_000;
 export const microphoneReportIntervalMs = 15_000;
 export const microphoneStaleAfterMs = 45_000;
 
+/**
+ * App presence (FEAT-08). A signed-in TraceMate tells the API it is running
+ * at least this often, and the API reads an account whose last report is
+ * older than the stale limit as offline. A meeting Host who is offline may
+ * be replaced by the project Leader or Co-Leader; an online one may not.
+ */
+export const appPresenceIntervalMs = 15_000;
+export const appStaleAfterMs = 45_000;
+
 export interface HealthResponseV1 {
   status: 'ok';
   version: string;

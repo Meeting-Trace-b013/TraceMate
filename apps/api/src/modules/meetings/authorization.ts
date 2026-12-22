@@ -54,18 +54,24 @@ export async function lockMeetingHost(
   return meeting;
 }
 
+/** The project roles that see the panel and may take over hosting (FEAT-08). */
+export function isProjectManager(roleKey: string): boolean {
+  return roleKey === 'leader' || roleKey === 'co_leader';
+}
+
 export const panelRequired = () =>
   failure(
     403,
     'meeting_panel_forbidden',
-    'Only the current Meeting Host and the project Leader can see this.',
+    'Only the current Meeting Host, the project Leader and the Co-Leader can see this.',
   );
 
 /**
- * The meeting panel's gate (FR-039, ADR 040 maintainer review): the current
- * Meeting Host or the project's current Leader, both active members. Takes
- * the meeting and the caller's membership FOR SHARE, so a Host transfer, a
- * leadership transfer or a removal waits for the read or is seen by it.
+ * The meeting panel's gate (FR-039, ADR 040 maintainer review, FEAT-08): the
+ * current Meeting Host, the project's Leader or its Co-Leader, all active
+ * members. Takes the meeting and the caller's membership FOR SHARE, so a
+ * Host transfer, a leadership transfer or a removal waits for the read or is
+ * seen by it.
  */
 export async function lockMeetingPanel(
   tx: Transaction,
@@ -85,7 +91,7 @@ export async function lockMeetingPanel(
     .for('share');
   if (!meeting || !member)
     return failure(404, 'meeting_not_found', 'Meeting not found.');
-  if (meeting.hostUserId !== userId && member.roleKey !== 'leader')
+  if (meeting.hostUserId !== userId && !isProjectManager(member.roleKey))
     return panelRequired();
   return meeting;
 }

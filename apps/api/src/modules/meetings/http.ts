@@ -31,6 +31,7 @@ import {
   readMicrophoneReport,
   readRecordingHeartbeat,
 } from './inputs.js';
+import { registerAppPresence } from './app-presence.js';
 import { reportPresence, systemClock, type Clock } from './presence.js';
 import { listRoster, reportMicrophone } from './roster.js';
 import {
@@ -97,6 +98,7 @@ export function registerMeetings(
   // those, and one signal per beat per participant would flood the stream.
   const announcedPresence = new Map<string, string>();
   const cursors = signingKey ? createMeetingCursors(signingKey) : undefined;
+  registerAppPresence(app, database, clock);
   function authorizeResource(
     resource: 'meeting' | 'participant',
     capability: Capability,
@@ -292,7 +294,9 @@ export function registerMeetings(
 
   app.put(
     '/api/v1/meetings/:meetingId/host',
-    options(authorizeResource('meeting', 'meetings.read', true), true),
+    // The store decides who may change the Host: the Host, or a Leader or
+    // Co-Leader taking over from a Host who is offline (FEAT-08).
+    options(authorizeResource('meeting', 'meetings.read'), true),
     scoped(async (db, { projectId, userId }, request, reply) => {
       const target = fields(request.body, ['userId'])?.userId;
       if (!isUuid(target))
@@ -304,9 +308,24 @@ export function registerMeetings(
         projectId,
         userId,
         target.toLowerCase(),
+        clock(),
       );
-      if (outcome.kind === 'success')
+      if (outcome.kind === 'success') {
+        if (outcome.takeover)
+          // The history of an emergency takeover: IDs and times only.
+          request.log.info(
+            {
+              event: 'meeting_host_takeover',
+              meetingId: id,
+              previousHostUserId: outcome.takeover.previousHostUserId,
+              newHostUserId: userId,
+              previousSeenAt:
+                outcome.takeover.previousSeenAt?.toISOString() ?? null,
+            },
+            'Meeting hosting taken over from an offline Host.',
+          );
         events.meetingHost(projectId, id, outcome.body.hostUserId);
+      }
       return sendOutcome(reply, outcome);
     }),
   );

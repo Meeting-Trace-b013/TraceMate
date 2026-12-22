@@ -134,6 +134,13 @@
       "when": 1797949332794,
       "tag": "0018_participant_microphone",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1797958213371,
+      "tag": "0019_app_presence",
+      "breakpoints": true
     }
   ]
 }
