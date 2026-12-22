@@ -300,7 +300,7 @@ export function registerMeetings(
         target.toLowerCase(),
       );
       if (outcome.kind === 'success')
-        events.project(projectId, 'meetings', { meetingId: id });
+        events.meetingHost(projectId, id, outcome.body.hostUserId);
       return sendOutcome(reply, outcome);
     }),
   );

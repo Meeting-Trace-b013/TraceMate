@@ -72,6 +72,13 @@ export interface EventHub {
     onClose?: (reason: CloseReason) => void,
   ): EventConnection;
   publish(userIds: Iterable<string>, signal: EventSignal): void;
+  /**
+   * Drops merged copies of this signal that are still waiting, except on the
+   * streams of the accounts kept. A copy is queued for an audience that was
+   * checked when it was published, so a change of that audience (a new Meeting
+   * Host, ADR 040) must not let a queued copy reach someone who left it.
+   */
+  discard(signal: EventSignal, keepUserIds: ReadonlySet<string>): void;
   connectedUserIds(): ReadonlySet<string>;
   /** The number of open streams. */
   readonly size: number;
@@ -114,12 +121,6 @@ export function createEventHub(overrides: Partial<HubOptions> = {}): EventHub {
     /** First signal of its kind goes at once. Repeats inside the window merge into one more. */
     deliver(signal: EventSignal): void {
       if (this.closed) return;
-      // Meeting-sensitive signals have an audience checked at publication.
-      // Send immediately so a queued copy cannot outlive that Host assignment.
-      if (signal.topic === 'attendance' || signal.topic === 'meeting-consent') {
-        this.write(frame(this.nextId++, signal));
-        return;
-      }
       const key = keyOf(signal);
       const entry = this.pending.get(key);
       if (entry) {
@@ -128,6 +129,12 @@ export function createEventHub(overrides: Partial<HubOptions> = {}): EventHub {
       }
       if (!this.write(frame(this.nextId++, signal))) return;
       this.arm(key);
+    }
+
+    /** Drops the merged copy still waiting for this signal, if there is one. */
+    discard(signal: EventSignal): void {
+      const entry = this.pending.get(keyOf(signal));
+      if (entry) entry.waiting = undefined;
     }
 
     private arm(key: string): void {
@@ -204,6 +211,12 @@ export function createEventHub(overrides: Partial<HubOptions> = {}): EventHub {
         const own = byUser.get(userId);
         if (!own) continue;
         for (const connection of [...own]) connection.deliver(signal);
+      }
+    },
+    discard(signal, keepUserIds) {
+      for (const [userId, own] of byUser) {
+        if (keepUserIds.has(userId)) continue;
+        for (const connection of own) connection.discard(signal);
       }
     },
     connectedUserIds() {

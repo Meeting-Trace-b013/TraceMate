@@ -40,6 +40,11 @@ export interface EventPublisher {
   ): void;
   /** The meeting and project are found from a participant row. */
   participant(participantId: string, topic: EventTopic): void;
+  /**
+   * Hosting moved to `hostUserId` (ADR 040). Merged Host-only copies still
+   * waiting for anyone else are dropped, then the project hears `meetings`.
+   */
+  meetingHost(projectId: string, meetingId: string, hostUserId: string): void;
   /** The meeting and project are found from a processing job row. */
   job(jobId: string): void;
 }
@@ -48,8 +53,12 @@ export const noEvents: EventPublisher = {
   project() {},
   users() {},
   participant() {},
+  meetingHost() {},
   job() {},
 };
+
+/** Topics whose audience is the current Meeting Host alone (ADR 040). */
+export const hostOnlyTopics = ['attendance', 'meeting-consent'] as const;
 
 export function createEventPublisher(
   database: ApiDatabase,
@@ -148,7 +157,7 @@ export function createEventPublisher(
         if (!row) return;
         const ids = await recipients(row.projectId, {
           meetingId: row.meetingId,
-          hostOnly: topic === 'attendance' || topic === 'meeting-consent',
+          hostOnly: (hostOnlyTopics as readonly EventTopic[]).includes(topic),
         });
         hub.publish(ids, {
           topic,
@@ -156,6 +165,13 @@ export function createEventPublisher(
           meetingId: row.meetingId,
         });
       });
+    },
+    meetingHost(projectId, meetingId, hostUserId) {
+      const keep = new Set([hostUserId]);
+      for (const topic of hostOnlyTopics) {
+        hub.discard({ topic, projectId, meetingId }, keep);
+      }
+      projectSignal(projectId, 'meetings', { meetingId });
     },
     job(jobId) {
       guarded(async () => {
