@@ -11,7 +11,7 @@ export function ProjectListFeedback({
   nextCursor,
   children,
 }: {
-  label: 'projects' | 'members' | 'meetings';
+  label: 'projects' | 'members' | 'meetings' | 'participants';
   loaded: boolean;
   pending: 'refresh' | 'more' | null;
   failure: { error: DesktopError; action: 'refresh' | 'more' } | null;

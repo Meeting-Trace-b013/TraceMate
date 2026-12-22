@@ -239,7 +239,7 @@ paths:
         the request arrived, and never closes a window before it opened. 201
         when something changed, 200 when nothing did. The same Idempotency-Key
         and body replay the original answer. The account's devices receive a
-        `consent` signal and Leaders and Co-Leaders an `attendance` signal for each
+        `consent` signal and the current Host a `meeting-consent` signal for each
         meeting changed. Send JSON up to 1024 bytes.
       x-tracemate-status: implemented
       x-authorization: Authenticated user
@@ -352,7 +352,7 @@ paths:
         `processing` or `consent`) and, when they apply, a `projectId` and a
         `meetingId`. It carries no other data: the client reads the new state
         from the normal routes, which apply the caller's role. `attendance`
-        reaches only Leaders and Co-Leaders of the project. `consent` reaches only
+        and meeting-consent signals reach only the current Meeting Host. `consent` reaches only
         the account whose recording consent changed, on every device, and names
         no project or meeting. A comment line (`:
         keepalive`) arrives every 15 seconds. The stream ends when the
@@ -655,6 +655,30 @@ paths:
           '$ref': '#/components/responses/Unavailable'
         default:
           '$ref': '#/components/responses/Unexpected'
+
+    delete:
+      operationId: removeProjectMember
+      tags: [Projects]
+      summary: Remove project member
+      description: Revoke access while retaining historical rows. A Leader, an active Host or a live attendee cannot be removed.
+      x-tracemate-status: implemented
+      x-authorization: Project Leader
+      responses:
+        '204':
+          description: Project access revoked.
+        '400':
+          '$ref': '#/components/responses/BadRequest'
+        '401':
+          '$ref': '#/components/responses/Unauthenticated'
+        '403':
+          '$ref': '#/components/responses/Forbidden'
+        '404':
+          '$ref': '#/components/responses/NotFound'
+        '409':
+          '$ref': '#/components/responses/Conflict'
+        '503':
+          '$ref': '#/components/responses/Unavailable'
+
   '/projects/{projectId}/meetings':
     parameters:
       - name: projectId
@@ -696,9 +720,9 @@ paths:
       tags:
         - Meetings
       summary: Create meeting
-      description: Schedule a meeting. An identical idempotency-key replay returns the original response.
+      description: Schedule a meeting. The creator becomes the Host. An identical idempotency-key replay returns the current meeting.
       x-tracemate-status: implemented
-      x-authorization: Project Leader or Co-Leader
+      x-authorization: Any current project member, who becomes the Host
       parameters:
         - '$ref': '#/components/parameters/IdempotencyKey'
       requestBody:
@@ -782,10 +806,9 @@ paths:
         target is a no-op. Record actual startedAt and endedAt on their first
         respective transitions. startsAt is the scheduled time. Ending the meeting
         and finalizing a recording session are separate operations. Skipping or
-        reversing a state returns 409. Members receive 403, including for repeat
-        commands. The Leader and Co-Leader have independent meeting authority.
+        reversing a state returns 409. An active project member who is not the Host receives 403, including for repeat commands.
       x-tracemate-status: implemented
-      x-authorization: Project Leader or Co-Leader
+      x-authorization: Current Meeting Host
       requestBody:
         required: true
         content:
@@ -817,6 +840,96 @@ paths:
           '$ref': '#/components/responses/Unavailable'
         default:
           '$ref': '#/components/responses/Unexpected'
+  '/meetings/{meetingId}/host':
+    parameters:
+      - name: meetingId
+        in: path
+        required: true
+        schema:
+          '$ref': '#/components/schemas/EntityId'
+    put:
+      operationId: transferMeetingHost
+      tags: [Meetings]
+      summary: Transfer meeting hosting
+      description: Transfer hosting to another active project member with attendance in this meeting.
+      x-tracemate-status: implemented
+      x-authorization: Current Meeting Host
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [userId]
+              properties:
+                userId:
+                  '$ref': '#/components/schemas/EntityId'
+      responses:
+        '200':
+          description: Current meeting.
+          content:
+            application/json:
+              schema:
+                '$ref': '#/components/schemas/Meeting'
+        '400':
+          '$ref': '#/components/responses/BadRequest'
+        '401':
+          '$ref': '#/components/responses/Unauthenticated'
+        '403':
+          '$ref': '#/components/responses/Forbidden'
+        '404':
+          '$ref': '#/components/responses/NotFound'
+        '409':
+          '$ref': '#/components/responses/Conflict'
+        '503':
+          '$ref': '#/components/responses/Unavailable'
+
+  '/meetings/{meetingId}/recording':
+    parameters:
+      - name: meetingId
+        in: path
+        required: true
+        schema:
+          '$ref': '#/components/schemas/EntityId'
+    put:
+      operationId: changeGroupRecording
+      tags: [Meetings]
+      summary: Start or stop group recording
+      description: Open or close the live meeting’s group recording window. Starting the window requests eligible participants to capture under their own account consent.
+      x-tracemate-status: implemented
+      x-authorization: Current Meeting Host
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [recording]
+              properties:
+                recording:
+                  type: boolean
+      responses:
+        '200':
+          description: Current meeting.
+          content:
+            application/json:
+              schema:
+                '$ref': '#/components/schemas/Meeting'
+        '400':
+          '$ref': '#/components/responses/BadRequest'
+        '401':
+          '$ref': '#/components/responses/Unauthenticated'
+        '403':
+          '$ref': '#/components/responses/Forbidden'
+        '404':
+          '$ref': '#/components/responses/NotFound'
+        '409':
+          '$ref': '#/components/responses/Conflict'
+        '503':
+          '$ref': '#/components/responses/Unavailable'
+
   '/meetings/{meetingId}/participants/me':
     parameters:
       - name: meetingId
@@ -923,7 +1036,7 @@ paths:
         no_signal after twenty seconds without a report, or null for a
         participant who has never reported.
       x-tracemate-status: implemented
-      x-authorization: Project Leader or Co-Leader
+      x-authorization: Current Meeting Host
       parameters:
         - '$ref': '#/components/parameters/MeetingCursor'
       responses:
@@ -1227,7 +1340,7 @@ paths:
         A participant whose current consent is withdrawn is excluded like a declined
         one and is not named (ADR 030, proposed). Capture gaps do not block.
       x-tracemate-status: implemented
-      x-authorization: Project Leader or Co-Leader
+      x-authorization: Current Meeting Host
       responses:
         '200':
           description: Current server-confirmed coverage for this meeting.
@@ -1287,7 +1400,7 @@ paths:
         meeting row is locked by a slow upload, the write gives up after about three seconds with
         503 processing_busy and a Retry-After header; retry with the same Idempotency-Key.
       x-tracemate-status: implemented
-      x-authorization: Project Leader or Co-Leader
+      x-authorization: Current Meeting Host
       parameters:
         - '$ref': '#/components/parameters/IdempotencyKey'
       requestBody:
@@ -1944,7 +2057,7 @@ paths:
         Retry-After header; retry with the same Idempotency-Key. The body is exactly
         {"mode": ...}.
       x-tracemate-status: implemented
-      x-authorization: Project Leader or Co-Leader
+      x-authorization: Current Meeting Host
       parameters:
         - '$ref': '#/components/parameters/IdempotencyKey'
       requestBody:
@@ -2694,6 +2807,8 @@ components:
       required:
         - id
         - projectId
+        - hostUserId
+        - recordingStartedAt
         - title
         - status
         - startsAt
@@ -2704,6 +2819,13 @@ components:
           '$ref': '#/components/schemas/EntityId'
         projectId:
           '$ref': '#/components/schemas/EntityId'
+        hostUserId:
+          '$ref': '#/components/schemas/EntityId'
+        recordingStartedAt:
+          description: Start of the current group recording window, or null.
+          oneOf:
+            - '$ref': '#/components/schemas/UtcTimestamp'
+            - type: 'null'
         title:
           type: string
           minLength: 1
@@ -2754,11 +2876,15 @@ components:
             - ended
     OwnAttendance:
       type: object
-      required: [meetingStatus, participant]
+      required: [meetingStatus, recordingStartedAt, participant]
       properties:
         meetingStatus:
           type: string
           enum: [scheduled, in_progress, ended]
+        recordingStartedAt:
+          oneOf:
+            - '$ref': '#/components/schemas/UtcTimestamp'
+            - type: 'null'
         meetingEndedAt:
           description: >-
             The authoritative meeting end, null until the meeting has ended.

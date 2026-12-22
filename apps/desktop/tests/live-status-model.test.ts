@@ -16,7 +16,6 @@ import {
   isRecorderPresence,
 } from '../src/main/api-validation';
 import {
-  canSeeLiveStatus,
   conferenceAppLabel,
   consentLabels,
   pauseReasonCopy,
@@ -346,15 +345,6 @@ describe('live status labels', () => {
       label: 'Other reason',
       summary: 'other reason',
     });
-  });
-
-  it.each([
-    ['leader', true],
-    ['co_leader', true],
-    ['member', false],
-    [null, false],
-  ] as const)('role %s may see live status: %s', (role, allowed) => {
-    expect(canSeeLiveStatus(role)).toBe(allowed);
   });
 
   it('names conference apps and a missing one', () => {

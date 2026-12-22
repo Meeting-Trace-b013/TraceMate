@@ -207,7 +207,7 @@ describe('recorder presence HTTP API (FR-019)', { timeout: 60_000 }, () => {
     const path = `/api/v1/meetings/${meeting.body.id}`;
     const transition = (token: string, status: string) =>
       request<Meeting>('PATCH', path, token, { status });
-    expect((await transition(leader.token, 'in_progress')).status).toBe(200);
+    expect((await transition(owner.token, 'in_progress')).status).toBe(200);
     /**
      * Joins in the given consent state. Joining with the account's consent
      * grants the attendance (ADR 037). Pending is a join after a withdrawal in
@@ -275,13 +275,13 @@ describe('recorder presence HTTP API (FR-019)', { timeout: 60_000 }, () => {
     expect(recorderNoSignalAfterMs).toBe(20_000);
   });
 
-  it('stores the latest report and shows it to the leader and the owner', async () => {
+  it('stores the latest report and shows it to the Host', async () => {
     const meeting = await liveMeeting();
     const a = await meeting.join(meeting.a, 'granted');
     await meeting.join(meeting.b, 'granted');
 
     // Nobody has reported yet.
-    for (const viewer of [meeting.leader, meeting.owner]) {
+    for (const viewer of [meeting.owner]) {
       const before = await listed(meeting.path, viewer.token);
       expect(before.get(meeting.a.id)?.recorderPresence).toBeNull();
       expect(before.get(meeting.b.id)?.recorderPresence).toBeNull();
@@ -303,7 +303,7 @@ describe('recorder presence HTTP API (FR-019)', { timeout: 60_000 }, () => {
       },
     });
 
-    for (const viewer of [meeting.leader, meeting.owner]) {
+    for (const viewer of [meeting.owner]) {
       const after = await listed(meeting.path, viewer.token);
       expect(after.get(meeting.a.id)?.recorderPresence).toEqual(stored.body);
       // Another participant's report is separate, so B is still empty.
@@ -358,7 +358,7 @@ describe('recorder presence HTTP API (FR-019)', { timeout: 60_000 }, () => {
         status: 200,
         body: { ...paused, lastHeartbeatAt: new Date(nowMs).toISOString() },
       });
-      const seen = await listed(meeting.path, meeting.leader.token);
+      const seen = await listed(meeting.path, meeting.owner.token);
       expect(seen.get(meeting.a.id)?.recorderPresence).toMatchObject({
         status: 'paused',
         pauseReason,
@@ -432,7 +432,7 @@ describe('recorder presence HTTP API (FR-019)', { timeout: 60_000 }, () => {
     expect(oversized.status).toBe(413);
     // Nothing was stored by any of the rejected reports.
     expect(
-      (await listed(meeting.path, meeting.leader.token)).get(meeting.a.id)
+      (await listed(meeting.path, meeting.owner.token)).get(meeting.a.id)
         ?.recorderPresence,
     ).toBeNull();
   });
@@ -506,7 +506,7 @@ describe('recorder presence HTTP API (FR-019)', { timeout: 60_000 }, () => {
     await report(meeting.path, meeting.a.token, paused);
     const sentAt = new Date(nowMs).toISOString();
     const leaderSees = async () =>
-      (await listed(meeting.path, meeting.leader.token)).get(meeting.a.id)
+      (await listed(meeting.path, meeting.owner.token)).get(meeting.a.id)
         ?.recorderPresence;
 
     // One missed report and several are still live.
@@ -590,7 +590,7 @@ describe('recorder presence HTTP API (FR-019)', { timeout: 60_000 }, () => {
     expect((await report(meeting.path, meeting.reviewer.token)).status).toBe(
       200,
     );
-    const seen = await listed(meeting.path, meeting.leader.token);
+    const seen = await listed(meeting.path, meeting.owner.token);
     expect(seen.get(meeting.reviewer.id)?.recorderPresence).toMatchObject({
       status: 'recording',
     });
@@ -599,7 +599,7 @@ describe('recorder presence HTTP API (FR-019)', { timeout: 60_000 }, () => {
 
     // After the meeting ends, a granted participant cannot report.
     expect(
-      (await meeting.transition(meeting.leader.token, 'ended')).status,
+      (await meeting.transition(meeting.owner.token, 'ended')).status,
     ).toBe(200);
     expect(await report(meeting.path, meeting.reviewer.token)).toMatchObject({
       status: 409,
@@ -630,7 +630,7 @@ describe('recorder presence HTTP API (FR-019)', { timeout: 60_000 }, () => {
     ).toMatchObject({ status: 404, body: { code: 'participant_not_found' } });
   });
 
-  it('lets the owner and leader read everyone and keeps other roles to their own', async () => {
+  it('lets the Host read everyone and others read themselves', async () => {
     const meeting = await liveMeeting();
     await meeting.join(meeting.a, 'granted');
     await meeting.join(meeting.b, 'granted');
@@ -645,7 +645,7 @@ describe('recorder presence HTTP API (FR-019)', { timeout: 60_000 }, () => {
         })
       ).status,
     ).toBe(200);
-    for (const viewer of [meeting.owner, meeting.leader]) {
+    for (const viewer of [meeting.owner]) {
       const seen = await listed(meeting.path, viewer.token);
       expect(seen.get(meeting.a.id)?.recorderPresence?.status).toBe(
         'recording',
@@ -660,10 +660,15 @@ describe('recorder presence HTTP API (FR-019)', { timeout: 60_000 }, () => {
       expect(seen.get(meeting.b.id)?.displayName).toBe('member-b');
     }
     // A member and a reviewer cannot list the others' presence.
-    for (const viewer of [meeting.a, meeting.b, meeting.reviewer]) {
+    for (const viewer of [
+      meeting.a,
+      meeting.b,
+      meeting.reviewer,
+      meeting.leader,
+    ]) {
       expect(
         await request('GET', `${meeting.path}/participants`, viewer.token),
-      ).toMatchObject({ status: 403, body: { code: 'forbidden' } });
+      ).toMatchObject({ status: 403, body: { code: 'meeting_host_required' } });
     }
     expect(
       (
@@ -715,7 +720,7 @@ describe('recorder presence HTTP API (FR-019)', { timeout: 60_000 }, () => {
     }
     // Silence for a long time removes nothing either.
     nowMs += 3_600_000;
-    await listed(meeting.path, meeting.leader.token);
+    await listed(meeting.path, meeting.owner.token);
     expect(await snapshot()).toEqual(before);
     expect(
       (await own(meeting.path, meeting.a.token)).body.participant,

@@ -340,13 +340,18 @@ describe(
       const meetingId = scheduled.body.id;
       expect(
         (
+          await request('PATCH', `/api/v1/meetings/${meetingId}`, owner.token, {
+            status: 'in_progress',
+          })
+        ).status,
+      ).toBe(200);
+      expect(
+        (
           await request(
-            'PATCH',
-            `/api/v1/meetings/${meetingId}`,
-            leader.token,
-            {
-              status: 'in_progress',
-            },
+            'PUT',
+            `/api/v1/meetings/${meetingId}/recording`,
+            owner.token,
+            { recording: true },
           )
         ).status,
       ).toBe(200);
@@ -443,7 +448,7 @@ describe(
       const created = await request<ProcessingJob>(
         'POST',
         `/api/v1/meetings/${t.meetingId}/processing-jobs`,
-        t.leader.token,
+        t.owner.token,
         undefined,
         randomUUID(),
       );
@@ -970,7 +975,7 @@ describe(
           },
         );
         expect(done.status).toBe(200);
-        expect(await publicJob(t.job.id, t.leader.token)).toMatchObject({
+        expect(await publicJob(t.job.id, t.owner.token)).toMatchObject({
           status: 'succeeded',
           progressPercent: 100,
           failure: null,
@@ -2277,7 +2282,7 @@ describe(
 
         const created = await rerun(
           t.job.id,
-          t.leader.token,
+          t.owner.token,
           'resume_from_checkpoint',
         );
         expect(created.status).toBe(202);
@@ -2339,7 +2344,7 @@ describe(
       it('starts over with from_start and runs every stage again', async () => {
         const t = await finalized();
         expect((await fakeWorker()).code).toBe(0);
-        const created = await rerun(t.job.id, t.leader.token, 'from_start');
+        const created = await rerun(t.job.id, t.owner.token, 'from_start');
         expect(created.status).toBe(202);
         expect(created.body).toMatchObject({
           rerunMode: 'from_start',
@@ -2352,7 +2357,7 @@ describe(
       it('reruns only the analysis stages with analysis_only', async () => {
         const t = await finalized();
         expect((await fakeWorker()).code).toBe(0);
-        const created = await rerun(t.job.id, t.leader.token, 'analysis_only');
+        const created = await rerun(t.job.id, t.owner.token, 'analysis_only');
         expect(created.status).toBe(202);
         expect(created.body).toMatchObject({
           rerunMode: 'analysis_only',
@@ -2372,7 +2377,7 @@ describe(
       it('refuses analysis_only without a complete transcript', async () => {
         const t = await finalized();
         await fakeWorker('--fail-at', 'transcribing');
-        const refused = await rerun(t.job.id, t.leader.token, 'analysis_only');
+        const refused = await rerun(t.job.id, t.owner.token, 'analysis_only');
         expect(refused.status).toBe(409);
         expect(refused.body.code).toBe('rerun_requires_transcript');
       });
@@ -2380,7 +2385,7 @@ describe(
       it('allows analysis_only after a failure that left the transcript complete', async () => {
         const t = await finalized();
         await fakeWorker('--fail-at', 'summarizing');
-        const created = await rerun(t.job.id, t.leader.token, 'analysis_only');
+        const created = await rerun(t.job.id, t.owner.token, 'analysis_only');
         expect(created.status).toBe(202);
         expect((await fakeWorker()).started).toEqual([
           'extracting',
@@ -2391,26 +2396,26 @@ describe(
 
       it('refuses resume from a succeeded job and any rerun of a running job', async () => {
         const t = await finalized();
-        const active = await rerun(t.job.id, t.leader.token, 'from_start');
+        const active = await rerun(t.job.id, t.owner.token, 'from_start');
         expect(active.status).toBe(409);
         expect(active.body.code).toBe('processing_active');
         await claimed();
         expect(
-          (await rerun(t.job.id, t.leader.token, 'from_start')).body.code,
+          (await rerun(t.job.id, t.owner.token, 'from_start')).body.code,
         ).toBe('processing_active');
         await db().execute(sql`
           UPDATE processing_jobs SET status = 'cancelled', current_stage = NULL,
             lease_owner = NULL, lease_until = NULL WHERE id = ${t.job.id}
         `);
         expect(
-          (await rerun(t.job.id, t.leader.token, 'from_start')).body.code,
+          (await rerun(t.job.id, t.owner.token, 'from_start')).body.code,
         ).toBe('rerun_not_available');
         // A fresh meeting for the succeeded case.
         const done = await finalized();
         expect((await fakeWorker()).code).toBe(0);
         const resume = await rerun(
           done.job.id,
-          done.leader.token,
+          done.owner.token,
           'resume_from_checkpoint',
         );
         expect(resume.status).toBe(409);
@@ -2420,15 +2425,15 @@ describe(
       it('replaces a job only once', async () => {
         const t = await finalized();
         await fakeWorker('--fail-at', 'preparing');
-        const first = await rerun(t.job.id, t.leader.token, 'from_start');
+        const first = await rerun(t.job.id, t.owner.token, 'from_start');
         expect(first.status).toBe(202);
         await fakeWorker('--fail-at', 'preparing');
-        const second = await rerun(t.job.id, t.leader.token, 'from_start');
+        const second = await rerun(t.job.id, t.owner.token, 'from_start');
         expect(second.status).toBe(409);
         expect(second.body.code).toBe('job_superseded');
         // The newest job can be rerun.
         expect(
-          (await rerun(first.body.id, t.leader.token, 'from_start')).status,
+          (await rerun(first.body.id, t.owner.token, 'from_start')).status,
         ).toBe(202);
       });
 
@@ -2436,9 +2441,9 @@ describe(
         const t = await finalized();
         await fakeWorker('--fail-at', 'preparing');
         const results = await Promise.all([
-          rerun(t.job.id, t.leader.token, 'from_start'),
           rerun(t.job.id, t.owner.token, 'from_start'),
-          rerun(t.job.id, t.leader.token, 'resume_from_checkpoint'),
+          rerun(t.job.id, t.owner.token, 'from_start'),
+          rerun(t.job.id, t.owner.token, 'resume_from_checkpoint'),
         ]);
         const statuses = results.map(({ status }) => status).sort();
         expect(statuses).toEqual([202, 409, 409]);
@@ -2462,20 +2467,20 @@ describe(
         const key = randomUUID();
         const first = await rerun(
           t.job.id,
-          t.leader.token,
+          t.owner.token,
           'resume_from_checkpoint',
           key,
         );
         const replay = await rerun(
           t.job.id,
-          t.leader.token,
+          t.owner.token,
           'resume_from_checkpoint',
           key,
         );
         expect(first.status).toBe(202);
         expect(replay.status).toBe(202);
         expect(replay.body.id).toBe(first.body.id);
-        const other = await rerun(t.job.id, t.leader.token, 'from_start', key);
+        const other = await rerun(t.job.id, t.owner.token, 'from_start', key);
         expect(other.status).toBe(409);
         expect(other.body.code).toBe('idempotency_key_conflict');
         const count = await db().execute<{ count: string }>(sql`
@@ -2499,10 +2504,10 @@ describe(
           401,
         );
         expect(
-          (await rerun(randomUUID(), t.leader.token, 'from_start')).status,
+          (await rerun(randomUUID(), t.owner.token, 'from_start')).status,
         ).toBe(404);
         expect(
-          (await rerun('not-a-uuid', t.leader.token, 'from_start')).status,
+          (await rerun('not-a-uuid', t.owner.token, 'from_start')).status,
         ).toBe(400);
         for (const body of [
           {},
@@ -2518,7 +2523,7 @@ describe(
                 'POST',
                 `/api/v1/processing-jobs/${t.job.id}/reruns`,
                 {
-                  token: t.leader.token,
+                  token: t.owner.token,
                   body,
                   key: randomUUID(),
                 },
@@ -2532,7 +2537,7 @@ describe(
               'POST',
               `/api/v1/processing-jobs/${t.job.id}/reruns`,
               {
-                token: t.leader.token,
+                token: t.owner.token,
                 body: { mode: 'from_start' },
               },
             )
@@ -2549,12 +2554,12 @@ describe(
         const t = await finalized();
         expect((await fakeWorker()).code).toBe(0);
         await legacyWithdraw(t.b.participantId);
-        const blocked = await rerun(t.job.id, t.leader.token, 'from_start');
+        const blocked = await rerun(t.job.id, t.owner.token, 'from_start');
         expect(blocked.status).toBe(409);
         expect(blocked.body.code).toBe('rerun_blocked_by_withdrawal');
         // The refusal never says who withdrew.
         expect(JSON.stringify(blocked.body)).not.toContain(t.b.participantId);
-        const analysis = await rerun(t.job.id, t.leader.token, 'analysis_only');
+        const analysis = await rerun(t.job.id, t.owner.token, 'analysis_only');
         expect(analysis.status).toBe(202);
       });
 
@@ -2564,7 +2569,7 @@ describe(
         const again = await request<{ code: string }>(
           'POST',
           `/api/v1/meetings/${t.meetingId}/processing-jobs`,
-          t.leader.token,
+          t.owner.token,
           undefined,
           randomUUID(),
         );
@@ -2611,7 +2616,7 @@ describe(
         // The leader can resume it from the checkpoint.
         const created = await rerun(
           t.job.id,
-          t.leader.token,
+          t.owner.token,
           'resume_from_checkpoint',
         );
         expect(created.status).toBe(202);
@@ -2645,7 +2650,7 @@ describe(
         const created = await request<ProcessingJob>(
           'POST',
           `/api/v1/meetings/${t.meetingId}/processing-jobs`,
-          t.leader.token,
+          t.owner.token,
           { omitParticipantIds: [participantId] },
           randomUUID(),
         );
@@ -2700,7 +2705,7 @@ describe(
           const response = await request<ProcessingJob>(
             'POST',
             `/api/v1/processing-jobs/${previousJobId}/reruns`,
-            t.leader.token,
+            t.owner.token,
             { mode },
             randomUUID(),
           );
@@ -2802,7 +2807,7 @@ describe(
         const created = await request<ProcessingJob>(
           'POST',
           `/api/v1/meetings/${t.meetingId}/processing-jobs`,
-          t.leader.token,
+          t.owner.token,
           { processAvailableParticipantIds: [participantId] },
           randomUUID(),
         );

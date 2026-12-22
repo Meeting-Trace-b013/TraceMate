@@ -220,7 +220,9 @@ export function describeFailure(response: ApiResponse): DesktopError {
       'forbidden',
       code === 'policy_acceptance_required'
         ? 'Accept the current Terms and Privacy Policy before you agree to recording.'
-        : 'Your project role does not allow this.',
+        : code === 'meeting_host_required'
+          ? 'Only the current Meeting Host can do this.'
+          : 'Your project role does not allow this.',
     );
   }
   if (status === 404) {
@@ -233,6 +235,7 @@ export function describeFailure(response: ApiResponse): DesktopError {
     return withCode(
       'conflict',
       (code && conflictMessages[code]) ??
+        error?.message ??
         'The request conflicts with the current state. Refresh and try again.',
     );
   }
@@ -496,13 +499,19 @@ export function createAccountService({
       },
       (value): value is OwnAttendance => {
         if (!value || typeof value !== 'object') return false;
-        const { meetingStatus, meetingEndedAt, participant } =
-          value as Partial<OwnAttendance>;
+        const {
+          meetingStatus,
+          meetingEndedAt,
+          recordingStartedAt,
+          participant,
+        } = value as Partial<OwnAttendance>;
         return (
           (meetingStatus === 'scheduled' ||
             meetingStatus === 'in_progress' ||
             meetingStatus === 'ended') &&
           isOptionalMeetingEnd(meetingEndedAt) &&
+          recordingStartedAt !== undefined &&
+          isOptionalMeetingEnd(recordingStartedAt) &&
           (participant === null ||
             (isOwnParticipant(participant) &&
               participant.meetingId === meetingId.toLowerCase()))
@@ -834,11 +843,8 @@ export function createAccountService({
           body: { title, startsAt },
           idempotencyKey: requestId,
         },
-        // A replayed key returns the original response, which was scheduled.
         (body): body is Meeting =>
-          isMeeting(body) &&
-          matchesId(body.projectId, projectId) &&
-          body.status === 'scheduled',
+          isMeeting(body) && matchesId(body.projectId, projectId),
       );
     },
 
@@ -895,6 +901,55 @@ export function createAccountService({
       return sent.ok
         ? { ok: true, value: { status: sent.value, withdrawalPending: false } }
         : sent;
+    },
+
+    removeProjectMember(projectId, userId) {
+      return projectRequest(
+        {
+          method: 'DELETE',
+          path: `${projectPath(projectId)}/members/${encodeURIComponent(userId)}`,
+        },
+        (body): body is null => body === null,
+      );
+    },
+
+    transferMeetingHost(meetingId, userId) {
+      return projectRequest(
+        {
+          method: 'PUT',
+          path: `${meetingPath(meetingId)}/host`,
+          body: { userId },
+        },
+        (body): body is Meeting =>
+          isMeeting(body) &&
+          matchesId(body.id, meetingId) &&
+          matchesId(body.hostUserId, userId),
+      );
+    },
+
+    setGroupRecording(meetingId, recording) {
+      return projectRequest(
+        {
+          method: 'PUT',
+          path: `${meetingPath(meetingId)}/recording`,
+          body: { recording },
+        },
+        (body): body is Meeting =>
+          isMeeting(body) &&
+          matchesId(body.id, meetingId) &&
+          Boolean(body.recordingStartedAt) === recording,
+      );
+    },
+
+    listMeetingParticipants(meetingId, cursor) {
+      const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : '';
+      return authed(
+        {
+          method: 'GET',
+          path: `${meetingPath(meetingId)}/participants${query}`,
+        },
+        isListedParticipantPage,
+      );
     },
 
     getMeeting(meetingId) {

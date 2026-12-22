@@ -95,6 +95,46 @@ describe('realtime hub (ADR 038)', () => {
     expect(signalsOf(a.writes)).toHaveLength(2);
   });
 
+  it('drops a waiting Host-only copy for a former Host but keeps the new Host’s (ADR 040)', () => {
+    const hub = createEventHub({ coalesceMs: 250 });
+    const meetingId = '55555555-5555-4555-8555-555555555555';
+    const formerHost = fakeSink();
+    const newHost = fakeSink();
+    hub.connect(alice, formerHost.sink);
+    hub.connect(bob, newHost.sink);
+    const attendance = {
+      topic: 'attendance',
+      projectId: project,
+      meetingId,
+    } as const;
+    const unrelated = {
+      topic: 'meetings',
+      projectId: project,
+      meetingId,
+    } as const;
+    for (let beat = 0; beat < 3; beat++) {
+      hub.publish([alice, bob], attendance);
+      hub.publish([alice], unrelated);
+    }
+    expect(signalsOf(formerHost.writes)).toHaveLength(2);
+    expect(signalsOf(newHost.writes)).toHaveLength(1);
+
+    hub.discard(attendance, new Set([bob]));
+    vi.advanceTimersByTime(250);
+
+    // The former Host hears no queued attendance copy; other topics still merge.
+    expect(signalsOf(formerHost.writes)).toEqual([
+      attendance,
+      unrelated,
+      unrelated,
+    ]);
+    expect(signalsOf(newHost.writes)).toEqual([attendance, attendance]);
+    // Discarding does not block the stream: once the window passes, a newly
+    // published signal (with a fresh audience check) goes at once.
+    hub.publish([alice], attendance);
+    expect(signalsOf(formerHost.writes)).toHaveLength(4);
+  });
+
   it('does not delay a signal that follows a quiet period', () => {
     const hub = createEventHub({ coalesceMs: 250 });
     const a = fakeSink();

@@ -132,6 +132,37 @@ export function Workspace({
     if (projectId) recheckRole();
   });
 
+  const [meetingConsentNotice, setMeetingConsentNotice] =
+    useState<Meeting | null>(null);
+  const consentSignalVersion = useRef(0);
+  useRealtime(['meetings', 'projects', 'meeting-consent'], {}, (signal) => {
+    if (signal.kind === 'resync' || signal.topic !== 'meeting-consent') {
+      if (
+        signal.kind === 'resync' ||
+        !signal.meetingId ||
+        signal.meetingId === meetingConsentNotice?.id
+      ) {
+        consentSignalVersion.current += 1;
+        setMeetingConsentNotice(null);
+      }
+      return;
+    }
+    const id = signal.meetingId;
+    if (!id) return;
+    const version = ++consentSignalVersion.current;
+    void runProjectRequest(controller, (bridge) => bridge.getMeeting(id)).then(
+      (result) => {
+        if (
+          version === consentSignalVersion.current &&
+          result.ok &&
+          result.value.hostUserId === user.id
+        ) {
+          setMeetingConsentNotice(result.value);
+        }
+      },
+    );
+  });
+
   // Each page starts at the top with focus on its title.
   useLayoutEffect(() => {
     const content = viewport.current;
@@ -415,6 +446,23 @@ export function Workspace({
             </nav>
           )}
 
+          {meetingConsentNotice && (
+            <section
+              className="meeting-note"
+              aria-label="Meeting consent update"
+            >
+              <p role="status" key={consentSignalVersion.current}>
+                Recording consent changed in{' '}
+                <bdi>{meetingConsentNotice.title}</bdi>.
+              </p>
+              <Button
+                variant="ghost"
+                onClick={() => setMeetingConsentNotice(null)}
+              >
+                Dismiss
+              </Button>
+            </section>
+          )}
           {screen.name === 'projects' && (
             <ProjectsPage
               controller={controller}
@@ -564,7 +612,7 @@ export function Workspace({
         description={
           blocked === 'sign-out'
             ? 'Signing out stops recording on this computer. Chunks already saved stay on this computer.'
-            : 'Leaving the meeting room stops recording on this computer. Use Stop recording first, then open another page.'
+            : 'Leaving the meeting room stops recording on this computer. Use Privacy stop first, then open another page.'
         }
         initialFocus={stayButton}
         onDismiss={() => setBlocked(null)}

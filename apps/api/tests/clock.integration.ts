@@ -183,6 +183,16 @@ describe('server time and clock alignment over HTTP and PostgreSQL', () => {
         })
       ).status,
     ).toBe(200);
+    expect(
+      (
+        await request(
+          'PUT',
+          '/meetings/' + meeting.body.id + '/recording',
+          token,
+          { recording: true },
+        )
+      ).status,
+    ).toBe(200);
     // Joining with the account's consent grants the attendance (ADR 037).
     const attendance = await request<OwnParticipant>(
       'PUT',

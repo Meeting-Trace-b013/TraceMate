@@ -6,12 +6,13 @@ import type {
   RecordingSessionCreate,
   RecordingStatus,
 } from '@tracemate/contracts';
-import { and, asc, desc, eq, gte, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, isNull, lte, or, sql } from 'drizzle-orm';
 import type { ApiDatabase } from '../../db/connection.js';
 import {
   audioChunks,
   consentRecords,
   meetings,
+  meetingRecordingWindows,
   participants,
   recordingSessions,
 } from '../../db/schema.js';
@@ -23,7 +24,7 @@ import {
   type Outcome,
   type Transaction,
 } from '../idempotency.js';
-import { meetingScope } from '../meetings/store.js';
+import { meetingScope, readActiveMember } from '../meetings/authorization.js';
 import { missingSequenceRanges } from './coverage.js';
 import { lateUploadWindowMs, type ChunkInput } from './inputs.js';
 import { lockAudioWrite, type AudioStorage } from './storage.js';
@@ -64,7 +65,8 @@ async function lockOwner(tx: Transaction, scope: OwnerScope) {
     .from(meetings)
     .where(meetingScope(attendance.meetingId, scope.projectId))
     .for('share');
-  if (!meeting) return;
+  if (!meeting || !(await readActiveMember(tx, scope.projectId, scope.userId)))
+    return;
   const [participant] = await tx
     .select()
     .from(participants)
@@ -72,6 +74,36 @@ async function lockOwner(tx: Transaction, scope: OwnerScope) {
     .for('update');
   if (!participant) return;
   return { meeting };
+}
+
+const groupRecordingRequired = () =>
+  failure(
+    403,
+    'group_recording_inactive',
+    'Capture must fall inside a Host-started recording window.',
+  );
+
+async function inGroupWindow(
+  tx: Transaction,
+  meetingId: string,
+  start: number,
+  end: number,
+) {
+  const [window] = await tx
+    .select({ startedAt: meetingRecordingWindows.startedAt })
+    .from(meetingRecordingWindows)
+    .where(
+      and(
+        eq(meetingRecordingWindows.meetingId, meetingId),
+        lte(meetingRecordingWindows.startedAt, new Date(start)),
+        or(
+          isNull(meetingRecordingWindows.stoppedAt),
+          gte(meetingRecordingWindows.stoppedAt, new Date(Math.ceil(end))),
+        ),
+      ),
+    )
+    .limit(1);
+  return Boolean(window);
 }
 
 async function serverTime(tx: Transaction) {
@@ -262,7 +294,11 @@ export function openRecordingSession(
       );
       if (!span) return noConsent();
       const start = Date.parse(input.startedAt);
-      if (!insideSpan(span, start, input.clockUncertaintyMs))
+      // Chunk-tail tolerance does not authorize opening a new session after consent closed.
+      if (
+        span.closesAt !== undefined &&
+        start - input.clockUncertaintyMs >= span.closesAt
+      )
         return noConsent();
       if (
         start - input.clockUncertaintyMs <
@@ -270,6 +306,8 @@ export function openRecordingSession(
         start > (await serverTime(tx))
       )
         return invalidTiming();
+      if (!(await inGroupWindow(tx, locked.meeting.id, start, start)))
+        return groupRecordingRequired();
       // The first session of a new consent window continues the participant's
       // earlier one, so both are one track with a consent gap between (ADR 037).
       const [previous] = await tx
@@ -388,6 +426,9 @@ export async function storeChunk(
         captureLowerBound(meeting, span.grant) ||
       start + exactDurationMs > Math.min(now, end ?? Infinity)
     )
+      return invalidTiming();
+
+    if (!(await inGroupWindow(tx, meeting.id, start, start + exactDurationMs)))
       return invalidTiming();
 
     const [existing] = await tx

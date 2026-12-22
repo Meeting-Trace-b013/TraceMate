@@ -184,13 +184,18 @@ describe(
       const meetingId = scheduled.body.id;
       expect(
         (
+          await request('PATCH', `/api/v1/meetings/${meetingId}`, owner.token, {
+            status: 'in_progress',
+          })
+        ).status,
+      ).toBe(200);
+      expect(
+        (
           await request(
-            'PATCH',
-            `/api/v1/meetings/${meetingId}`,
-            leader.token,
-            {
-              status: 'in_progress',
-            },
+            'PUT',
+            `/api/v1/meetings/${meetingId}/recording`,
+            owner.token,
+            { recording: true },
           )
         ).status,
       ).toBe(200);
@@ -479,14 +484,14 @@ describe(
         ).toBe(401);
       });
 
-      it('reads recording status for the owner and for a leader, not for a member', async () => {
+      it('reads recording status for the recording owner and the Meeting Host', async () => {
         const t = await team();
         const { participantId, consentId } = await join(t.meetingId, t.member);
         const sessionId = await seedSession(participantId, consentId!, 2);
         const path = `/api/v1/recording-sessions/${sessionId}`;
         expect((await request('GET', path, t.member.token)).status).toBe(200);
         expect((await request('GET', path, t.owner.token)).status).toBe(200);
-        expect((await request('GET', path, t.leader.token)).status).toBe(200);
+        expect((await request('GET', path, t.leader.token)).status).toBe(403);
         expect((await request('GET', path, t.reviewer.token)).status).toBe(403);
         expect((await request('GET', path, t.outsider.token)).status).toBe(404);
         // Another member never reads someone else's recording status (FIX-06).
@@ -504,7 +509,7 @@ describe(
         ).toBe(201);
         expect(await request('GET', path, other.token)).toMatchObject({
           status: 403,
-          body: { code: 'forbidden' },
+          body: { code: 'meeting_host_required' },
         });
       });
 
@@ -553,11 +558,11 @@ describe(
     });
 
     describe('recording coverage', () => {
-      it('is for the owner and leader only', async () => {
+      it('is for the current Host only', async () => {
         const t = await team();
         await recorded(t.meetingId, t.owner);
         expect((await coverage(t.meetingId, t.owner.token)).status).toBe(200);
-        expect((await coverage(t.meetingId, t.leader.token)).status).toBe(200);
+        expect((await coverage(t.meetingId, t.leader.token)).status).toBe(403);
         expect((await coverage(t.meetingId, t.reviewer.token)).status).toBe(
           403,
         );
@@ -700,7 +705,7 @@ describe(
     });
 
     describe('Finalize & process', () => {
-      it('allows only the owner and leader, and hides the meeting from outsiders', async () => {
+      it('allows only the Host and hides the meeting from outsiders', async () => {
         const t = await ready();
         expect((await finalize(t.meetingId, t.reviewer.token)).status).toBe(
           403,
@@ -713,7 +718,8 @@ describe(
         expect((await finalize('not-a-uuid', t.owner.token)).status).toBe(400);
         expect((await finalize(randomUUID(), t.owner.token)).status).toBe(404);
         expect(await db().select().from(processingJobs)).toHaveLength(0);
-        const leader = await finalize(t.meetingId, t.leader.token);
+        expect((await finalize(t.meetingId, t.leader.token)).status).toBe(403);
+        const leader = await finalize(t.meetingId, t.owner.token);
         expect(leader.status).toBe(202);
         expect(leader.headers.get('cache-control')).toBe('no-store');
       });
@@ -774,11 +780,11 @@ describe(
         const first = await finalize(t.meetingId, t.owner.token, key);
         const replay = await finalize(t.meetingId, t.owner.token, key);
         expect(replay).toMatchObject({ status: 202, body: first.body });
-        expect(
-          (await finalize(t.meetingId, t.leader.token)).body,
-        ).toMatchObject({
-          code: 'processing_already_requested',
-        });
+        expect((await finalize(t.meetingId, t.owner.token)).body).toMatchObject(
+          {
+            code: 'processing_already_requested',
+          },
+        );
         expect(await db().select().from(processingJobs)).toHaveLength(1);
         expect(
           (await finalize(t.meetingId, t.owner.token, key, { partial: true }))
@@ -796,8 +802,8 @@ describe(
         const results = await Promise.all([
           finalize(t.meetingId, t.owner.token, sameKey),
           finalize(t.meetingId, t.owner.token, sameKey),
-          finalize(t.meetingId, t.leader.token),
-          finalize(t.meetingId, t.leader.token),
+          finalize(t.meetingId, t.owner.token),
+          finalize(t.meetingId, t.owner.token),
         ]);
         const accepted = results.filter(({ status }) => status === 202);
         const refused = results.filter(({ status }) => status === 409);
@@ -1091,7 +1097,7 @@ describe(
         ]) {
           for (const [person, sees] of [
             [t.owner, omissions],
-            [t.leader, omissions],
+            [t.leader, []],
             [t.reviewer, []],
             [t.member, []],
           ] as const) {
@@ -1471,7 +1477,7 @@ describe(
         expect((await omit(t, ids, t.reviewer.token)).status).toBe(403);
         expect((await omit(t, ids, t.outsider.token)).status).toBe(404);
         expect(await db().select().from(processingJobs)).toHaveLength(0);
-        expect((await omit(t, ids, t.leader.token)).status).toBe(202);
+        expect((await omit(t, ids, t.owner.token)).status).toBe(202);
       });
 
       it('checks the meeting end and an earlier job before it judges the omissions', async () => {
@@ -1532,10 +1538,13 @@ describe(
             404,
             'meeting_not_found',
           ]);
-          expect(await send(t.member.token, body)).toEqual([403, 'forbidden']);
+          expect(await send(t.member.token, body)).toEqual([
+            403,
+            'meeting_host_required',
+          ]);
           expect(await send(t.reviewer.token, body)).toEqual([
             403,
-            'forbidden',
+            'meeting_host_required',
           ]);
           expect(await send(t.owner.token, body)).toEqual([
             400,
@@ -1772,7 +1781,7 @@ describe(
           async (blocked, release) => {
             const first = omit(t, [absent.participantId]);
             await blocked(1);
-            const second = omit(t, [absent.participantId], t.leader.token);
+            const second = omit(t, [absent.participantId], t.owner.token);
             await blocked(2);
             await release();
             expect((await first).status).toBe(202);
@@ -2001,7 +2010,7 @@ describe(
           ]) {
             for (const [person, sees] of [
               [t.owner, partialInputs],
-              [t.leader, partialInputs],
+              [t.leader, []],
               [t.reviewer, []],
               [t.member, []],
             ] as const) {

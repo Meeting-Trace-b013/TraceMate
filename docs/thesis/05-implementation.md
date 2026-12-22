@@ -85,3 +85,5 @@ The desktop part of FEAT-03 completes the change. The per-meeting card is gone: 
 ## Project leadership
 
 Migration 0016 upgrades the four-role design described above. It preserves historical ownership and review grants and keeps or establishes exactly one Leader. The desktop uses the same project event stream to reread its role after an appointment, demotion or transfer. [ADR 039](../decisions/039-project-leadership.md)
+
+ADR 040 adds independent meeting hosting in migration 0017. The desktop reflects Host assignment separately from the project role and follows transfer, recording and consent signals. The API verifies current membership and rechecks Host authority under a row lock for writes. The Leader’s removal action revokes active membership while preserving the same keys for historical attendance, recording and task records. [Implementation and permission matrix](../decisions/040-meeting-host-authorization.md)

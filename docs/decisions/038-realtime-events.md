@@ -1,5 +1,7 @@
 # ADR 038 · Realtime events
 
+> [ADR 040](040-meeting-host-authorization.md) supersedes this decision where it assigns meeting powers or meeting consent notifications by project role. ADR 037 continues to govern account consent and consent windows.
+
 **Status** Implemented for FIX-07 on 2026-12-16, on the maintainer's instruction that every change must appear the moment it happens. Automated checks pass, and the built Electron app showed the changes without a refresh ([evidence](../TEST_STRATEGY.md#realtime-updates-fix-07)). Not verified on physical devices. Team approval is not recorded. [ADR 037](037-account-recording-consent.md) records the consent redesign (proposed). It builds on [ADR 012](012-account-sessions.md) (the session and the auth hook), [ADR 014](014-project-authorization.md) (who may read what) and [ADR 029](029-leader-live-status.md) (the Live status poller). It amends the "REST and polling" draft in the [contract notes](../api/CONTRACT_NOTES.md#realtime-events-fix-07). [FR-019](../requirements/SRS.md#fr-019)and [NFR-002](../requirements/SRS.md#nfr-002) apply.
 
 ## Context

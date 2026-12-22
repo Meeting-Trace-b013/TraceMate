@@ -396,13 +396,18 @@ describe.skipIf(!audioVolumeSupported)(
       const meetingId = scheduled.body.id;
       expect(
         (
+          await request('PATCH', `/api/v1/meetings/${meetingId}`, owner.token, {
+            status: 'in_progress',
+          })
+        ).status,
+      ).toBe(200);
+      expect(
+        (
           await request(
-            'PATCH',
-            `/api/v1/meetings/${meetingId}`,
-            leader.token,
-            {
-              status: 'in_progress',
-            },
+            'PUT',
+            `/api/v1/meetings/${meetingId}/recording`,
+            owner.token,
+            { recording: true },
           )
         ).status,
       ).toBe(200);
@@ -477,7 +482,7 @@ describe.skipIf(!audioVolumeSupported)(
       const created = await request<ProcessingJob>(
         'POST',
         `/api/v1/meetings/${t.meetingId}/processing-jobs`,
-        t.leader.token,
+        t.owner.token,
         undefined,
         randomUUID(),
       );
@@ -580,7 +585,7 @@ describe.skipIf(!audioVolumeSupported)(
         const queued = await request<ProcessingJob>(
           'POST',
           `/api/v1/meetings/${second.meetingId}/processing-jobs`,
-          second.leader.token,
+          second.owner.token,
           undefined,
           randomUUID(),
         );

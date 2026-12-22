@@ -1,4 +1,4 @@
-import type { Meeting, ProjectRoleKey } from '@tracemate/contracts';
+import type { Meeting } from '@tracemate/contracts';
 import { formatDateTime } from './labels';
 
 /**
@@ -6,10 +6,6 @@ import { formatDateTime } from './labels';
  * trimmed, nonblank title without control characters.
  */
 export const maxMeetingTitleLength = 200;
-
-export function canManageMeetings(role: ProjectRoleKey | null): boolean {
-  return role === 'leader' || role === 'co_leader';
-}
 
 export function validateMeetingTitle(value: string): string | undefined {
   const title = value.trim();

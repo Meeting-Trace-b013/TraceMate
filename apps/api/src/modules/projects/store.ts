@@ -4,10 +4,11 @@ import type {
   ProjectMember,
   ProjectRoleKey,
 } from '@tracemate/contracts';
-import { and, asc, eq, gt } from 'drizzle-orm';
+import { and, asc, eq, gt, isNull, sql } from 'drizzle-orm';
 import type { ApiDatabase } from '../../db/connection.js';
 import {
   tasks,
+  participants,
   meetings,
   projectMembers,
   projects,
@@ -107,6 +108,7 @@ export async function isProjectMember(
       and(
         eq(projectMembers.projectId, projectId),
         eq(projectMembers.userId, userId),
+        isNull(projectMembers.removedAt),
       ),
     );
   return Boolean(membership);
@@ -124,6 +126,7 @@ export async function listProjects(
     .where(
       and(
         eq(projectMembers.userId, userId),
+        isNull(projectMembers.removedAt),
         after ? gt(projects.id, after) : undefined,
       ),
     )
@@ -161,6 +164,7 @@ export async function listMembers(
       and(
         eq(projectMembers.projectId, projectId),
         after ? gt(projectMembers.userId, after) : undefined,
+        isNull(projectMembers.removedAt),
       ),
     )
     .orderBy(asc(projectMembers.userId))
@@ -219,8 +223,13 @@ export function addMemberByEmail(
           userId: account.id,
           roleKey: 'member',
         })
-        .onConflictDoNothing({
+        .onConflictDoUpdate({
           target: [projectMembers.projectId, projectMembers.userId],
+          set: {
+            removedAt: null,
+            canReview: false,
+          },
+          setWhere: sql`${projectMembers.removedAt} IS NOT NULL`,
         })
         .returning();
       if (!created) return alreadyMember();
@@ -259,6 +268,7 @@ export async function lockProjectForCapability(
       and(
         eq(projectMembers.projectId, projectId),
         eq(projectMembers.userId, actorId),
+        isNull(projectMembers.removedAt),
       ),
     );
   if (!isProjectRole(actor?.role)) return projectNotFound();
@@ -285,6 +295,7 @@ export function changeMemberRole(
     const target = and(
       eq(projectMembers.projectId, projectId),
       eq(projectMembers.userId, userId),
+      isNull(projectMembers.removedAt),
     );
     const [current] = await tx
       .select({ member: projectMembers, displayName: users.displayName })
@@ -325,6 +336,7 @@ export function changeMemberRole(
           and(
             eq(projectMembers.projectId, projectId),
             eq(projectMembers.userId, actorId),
+            isNull(projectMembers.removedAt),
           ),
         );
     }
@@ -340,6 +352,85 @@ export function changeMemberRole(
       status: 200,
       body: toMember(updated, current.displayName),
     };
+  });
+}
+
+export function removeMember(
+  database: ApiDatabase,
+  projectId: string,
+  actorId: string,
+  userId: string,
+): Promise<Outcome<null>> {
+  return database.transaction(async (tx) => {
+    const denied = await lockProjectForCapability(
+      tx,
+      projectId,
+      actorId,
+      'members.remove',
+    );
+    if (denied) return denied;
+    const target = and(
+      eq(projectMembers.projectId, projectId),
+      eq(projectMembers.userId, userId),
+      isNull(projectMembers.removedAt),
+    );
+    const [member] = await tx.select().from(projectMembers).where(target);
+    if (!member)
+      return failure(404, 'member_not_found', 'Project member not found.');
+    if (member.roleKey === 'leader')
+      return failure(
+        409,
+        'leadership_transfer_required',
+        'Transfer leadership before removing the Leader.',
+      );
+
+    // Lock affected meetings in a stable order, matching the join/write lock order.
+    const affected = await tx
+      .select({
+        id: meetings.id,
+        hostUserId: meetings.hostUserId,
+        status: meetings.status,
+      })
+      .from(meetings)
+      .where(
+        and(
+          eq(meetings.projectId, projectId),
+          sql`${meetings.status} <> 'ended'`,
+        ),
+      )
+      .orderBy(asc(meetings.id))
+      .for('update');
+    if (affected.some((meeting) => meeting.hostUserId === userId))
+      return failure(
+        409,
+        'member_hosts_meeting',
+        'Transfer hosting or end the meeting before removing this member.',
+      );
+    const [liveAttendance] = await tx
+      .select({ id: participants.id })
+      .from(participants)
+      .innerJoin(meetings, eq(meetings.id, participants.meetingId))
+      .where(
+        and(
+          eq(participants.projectId, projectId),
+          eq(participants.userId, userId),
+          eq(meetings.status, 'in_progress'),
+        ),
+      )
+      .limit(1);
+    if (liveAttendance)
+      return failure(
+        409,
+        'member_in_live_meeting',
+        'End the live meeting before removing this participant.',
+      );
+
+    // Keep the membership key for historical attendance and task ownership.
+    await tx
+      .update(projectMembers)
+      .set({ roleKey: 'member', removedAt: sql`clock_timestamp()` })
+      .where(target);
+    return { kind: 'success', status: 200, body: null };
   });
 }
 

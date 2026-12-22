@@ -1,3 +1,4 @@
+import { readActiveMember } from './authorization.js';
 import {
   recorderNoSignalAfterMs,
   type RecorderPresence,
@@ -78,7 +79,7 @@ export function reportPresence(
       .from(meetings)
       .where(and(eq(meetings.id, meetingId), eq(meetings.projectId, projectId)))
       .for('share');
-    if (!meeting)
+    if (!meeting || !(await readActiveMember(tx, projectId, userId)))
       return failure(404, 'meeting_not_found', 'Meeting not found.');
     const [participant] = await tx
       .select({ id: participants.id, consentState: participants.consentState })

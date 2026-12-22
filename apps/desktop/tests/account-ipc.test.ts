@@ -46,6 +46,7 @@ const accountChannels = [
   bridgeModule.addProjectMemberChannel,
   bridgeModule.deleteProjectChannel,
   bridgeModule.updateProjectMemberRoleChannel,
+  bridgeModule.removeProjectMemberChannel,
   bridgeModule.updateProjectSettingsChannel,
   bridgeModule.listMeetingsChannel,
   bridgeModule.getMeetingChannel,
@@ -54,6 +55,9 @@ const accountChannels = [
   bridgeModule.changeRecordingConsentChannel,
   bridgeModule.createMeetingChannel,
   bridgeModule.transitionMeetingChannel,
+  bridgeModule.transferMeetingHostChannel,
+  bridgeModule.setGroupRecordingChannel,
+  bridgeModule.listMeetingParticipantsChannel,
   bridgeModule.attendMeetingChannel,
   bridgeModule.getFinalizeOverviewChannel,
   bridgeModule.getLatestProcessingJobChannel,
@@ -81,6 +85,7 @@ function fakeService(): AccountService &
     addProjectMember: vi.fn(async () => result),
     deleteProject: vi.fn(async () => result),
     updateProjectMemberRole: vi.fn(async () => result),
+    removeProjectMember: vi.fn(async () => result),
     updateProjectSettings: vi.fn(async () => result),
     listMeetings: vi.fn(async () => result),
     getMeeting: vi.fn(async () => result),
@@ -89,6 +94,9 @@ function fakeService(): AccountService &
     changeRecordingConsent: vi.fn(async () => result),
     createMeeting: vi.fn(async () => result),
     transitionMeeting: vi.fn(async () => result),
+    transferMeetingHost: vi.fn(async () => result),
+    setGroupRecording: vi.fn(async () => result),
+    listMeetingParticipants: vi.fn(async () => result),
     attendMeeting: vi.fn(async () => result),
     getFinalizeOverview: vi.fn(async () => result),
     getLatestProcessingJob: vi.fn(async () => result),
@@ -446,6 +454,68 @@ describe('account IPC handlers', () => {
     ).toBeDefined();
   });
 
+  it('validates membership removal, Host transfer, group recording and participant listing (ADR 040)', async () => {
+    const service = fakeService();
+    const handlers = createAccountHandlers(service);
+    const call = (channel: string, ...args: unknown[]) =>
+      (handlers[channel] as IpcHandler)(...args);
+    const invalidCalls = [
+      [bridgeModule.removeProjectMemberChannel, '../projects', userId],
+      [bridgeModule.removeProjectMemberChannel, projectId, 'not-a-uuid'],
+      [bridgeModule.removeProjectMemberChannel, projectId],
+      [bridgeModule.transferMeetingHostChannel, '../meetings', userId],
+      [bridgeModule.transferMeetingHostChannel, meetingId, { userId }],
+      [bridgeModule.transferMeetingHostChannel, meetingId, null],
+      [bridgeModule.setGroupRecordingChannel, meetingId, 'true'],
+      [bridgeModule.setGroupRecordingChannel, meetingId, 1],
+      [bridgeModule.setGroupRecordingChannel, 'not-a-uuid', true],
+      [bridgeModule.listMeetingParticipantsChannel, '../meetings', null],
+      [bridgeModule.listMeetingParticipantsChannel, meetingId, 42],
+      [bridgeModule.listMeetingParticipantsChannel, meetingId, 'c'.repeat(513)],
+      [bridgeModule.listMeetingParticipantsChannel, meetingId],
+    ] as const;
+    for (const [channel, ...args] of invalidCalls) {
+      expect(await call(channel, ...args)).toEqual(invalid);
+    }
+    expect(service.removeProjectMember).not.toHaveBeenCalled();
+    expect(service.transferMeetingHost).not.toHaveBeenCalled();
+    expect(service.setGroupRecording).not.toHaveBeenCalled();
+    expect(service.listMeetingParticipants).not.toHaveBeenCalled();
+
+    await call(bridgeModule.removeProjectMemberChannel, projectId, userId);
+    await call(bridgeModule.transferMeetingHostChannel, meetingId, userId);
+    await call(bridgeModule.setGroupRecordingChannel, meetingId, true);
+    await call(bridgeModule.setGroupRecordingChannel, meetingId, false);
+    await call(bridgeModule.listMeetingParticipantsChannel, meetingId, null);
+    await call(
+      bridgeModule.listMeetingParticipantsChannel,
+      meetingId,
+      'c'.repeat(512),
+    );
+    expect(service.removeProjectMember).toHaveBeenCalledWith(projectId, userId);
+    expect(service.transferMeetingHost).toHaveBeenCalledWith(meetingId, userId);
+    expect(service.setGroupRecording).toHaveBeenNthCalledWith(
+      1,
+      meetingId,
+      true,
+    );
+    expect(service.setGroupRecording).toHaveBeenNthCalledWith(
+      2,
+      meetingId,
+      false,
+    );
+    expect(service.listMeetingParticipants).toHaveBeenNthCalledWith(
+      1,
+      meetingId,
+      null,
+    );
+    expect(service.listMeetingParticipants).toHaveBeenNthCalledWith(
+      2,
+      meetingId,
+      'c'.repeat(512),
+    );
+  });
+
   it('validates a grant and a withdrawal from Settings (ADR 037)', () => {
     expect(readRecordingConsentInput(validGrant)).toEqual(validGrant);
     expect(readRecordingConsentInput(validWithdrawal)).toEqual(validWithdrawal);
@@ -741,11 +811,15 @@ describe('preload bridge', () => {
     await bridge.listProjectMembers(projectId, 'cursor');
     await bridge.addProjectMember(projectId, addMember);
     await bridge.updateProjectMemberRole(projectId, userId, 'leader');
+    await bridge.removeProjectMember(projectId, userId);
     await bridge.deleteProject(projectId);
     await bridge.updateProjectSettings(projectId, settings);
     await bridge.changeRecordingConsent(validWithdrawal as never);
     await bridge.createMeeting(projectId, validMeeting as never);
     await bridge.transitionMeeting(meetingId, 'ended');
+    await bridge.transferMeetingHost(meetingId, userId);
+    await bridge.setGroupRecording(meetingId, true);
+    await bridge.listMeetingParticipants(meetingId, null);
     await bridge.attendMeeting(meetingId, 'zoom');
     await bridge.getFinalizeOverview(meetingId);
     await bridge.getLatestProcessingJob(meetingId);
@@ -777,11 +851,15 @@ describe('preload bridge', () => {
         userId,
         'leader',
       ],
+      [bridgeModule.removeProjectMemberChannel, projectId, userId],
       [bridgeModule.deleteProjectChannel, projectId],
       [bridgeModule.updateProjectSettingsChannel, projectId, settings],
       [bridgeModule.changeRecordingConsentChannel, validWithdrawal],
       [bridgeModule.createMeetingChannel, projectId, validMeeting],
       [bridgeModule.transitionMeetingChannel, meetingId, 'ended'],
+      [bridgeModule.transferMeetingHostChannel, meetingId, userId],
+      [bridgeModule.setGroupRecordingChannel, meetingId, true],
+      [bridgeModule.listMeetingParticipantsChannel, meetingId, null],
       [bridgeModule.attendMeetingChannel, meetingId, 'zoom'],
       [bridgeModule.getFinalizeOverviewChannel, meetingId],
       [bridgeModule.getLatestProcessingJobChannel, meetingId],

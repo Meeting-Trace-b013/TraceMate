@@ -14,6 +14,10 @@ import {
   transitionMeetingChannel,
   type CreateMeetingInput,
   type MeetingTransitionTarget,
+  removeProjectMemberChannel,
+  transferMeetingHostChannel,
+  setGroupRecordingChannel,
+  listMeetingParticipantsChannel,
   getMeetingChannel,
   getOwnAttendanceChannel,
   getSessionChannel,
@@ -369,6 +373,23 @@ export function createAccountHandlers(
     [transitionMeetingChannel]: async (meetingId, status) =>
       isEntityId(meetingId) && isTransitionTarget(status)
         ? service.transitionMeeting(meetingId, status)
+        : invalidInput(),
+    [removeProjectMemberChannel]: async (projectId, userId) =>
+      isEntityId(projectId) && isEntityId(userId)
+        ? service.removeProjectMember(projectId, userId)
+        : invalidInput(),
+    [transferMeetingHostChannel]: async (meetingId, userId) =>
+      isEntityId(meetingId) && isEntityId(userId)
+        ? service.transferMeetingHost(meetingId, userId)
+        : invalidInput(),
+    [setGroupRecordingChannel]: async (meetingId, recording) =>
+      isEntityId(meetingId) && typeof recording === 'boolean'
+        ? service.setGroupRecording(meetingId, recording)
+        : invalidInput(),
+    [listMeetingParticipantsChannel]: async (meetingId, cursor) =>
+      isEntityId(meetingId) &&
+      (cursor === null || (typeof cursor === 'string' && cursor.length <= 512))
+        ? service.listMeetingParticipants(meetingId, cursor)
         : invalidInput(),
     [getMeetingChannel]: async (meetingId) =>
       isEntityId(meetingId) ? service.getMeeting(meetingId) : invalidInput(),

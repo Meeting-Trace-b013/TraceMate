@@ -18,7 +18,7 @@ import type {
   ProjectSummary,
   ResultPart,
 } from '../../bridge';
-import { canManageMeetings } from '../meetings/meeting-fields';
+import { useMeetingHost } from '../meetings/useMeetingHost';
 import type { AuthController } from '../auth/auth-controller';
 import { useProcessingJob } from '../hooks/useProcessingJob';
 import {
@@ -84,7 +84,6 @@ function failureTitle(error: DesktopError): string {
  */
 export function ResultsPage({
   controller,
-  summary,
   meeting,
   onFinalize,
 }: {
@@ -128,14 +127,16 @@ export function ResultsPage({
   // A rerun or a finished job changes what is shown (ADR 038). A reconnect is
   // not a reason to reload a transcript the reader is part way through.
   useRealtime(
-    ['processing'],
+    ['processing', 'meetings', 'projects'],
     { projectId: meeting.projectId, meetingId: meeting.id },
     (signal) => {
-      if (signal.kind === 'signal') void read();
+      if (signal.kind === 'resync' || signal.topic !== 'processing')
+        setLoad({ status: 'loading' });
+      void read();
     },
   );
 
-  const manage = canManageMeetings(summary.role);
+  const manage = useMeetingHost(controller, meeting);
 
   return (
     <>
@@ -207,10 +208,10 @@ function ResultsView({
         title="This meeting has not been processed"
         description={
           !ended
-            ? 'Results are available after the meeting ends and a Leader or Co-Leader processes it.'
+            ? 'Results are available after the meeting ends and the Host processes it.'
             : onFinalize
               ? 'Check the recordings and start processing to get a transcript and summary.'
-              : 'Results appear here after a Leader or Co-Leader processes the meeting.'
+              : 'Results appear here after the Host processes the meeting.'
         }
         action={
           ended &&
@@ -359,9 +360,9 @@ function initialTranscript(
 }
 
 function FinishedResults({
+  summary,
   controller,
   job,
-  summary,
   transcript: firstPage,
   onRetry,
 }: {

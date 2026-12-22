@@ -3,13 +3,15 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { ApiDatabase } from '../../db/connection.js';
 import { meetings, processingJobs } from '../../db/schema.js';
 import { noEvents, type EventPublisher } from '../events/publisher.js';
+import { hostRequired } from '../meetings/authorization.js';
+import { sendOutcome } from '../projects/http.js';
 import { meetingMissing } from '../meetings/store.js';
 import {
   authorizeProject,
   isUuid,
   sendError,
 } from '../projects/authorization.js';
-import { hasCapability, type Capability } from '../projects/capabilities.js';
+import { type Capability } from '../projects/capabilities.js';
 import { requireKey, sendIdempotent } from '../projects/http.js';
 import { decodeCursor } from '../projects/inputs.js';
 import { readFinalizeRequest } from './omissions.js';
@@ -34,21 +36,26 @@ function unavailable(reply: FastifyReply) {
 }
 
 /**
- * Who was left out of a job, and why, is for Leaders and Co-Leaders, who read
- * coverage (FIX-08). Other roles still see `inputCoverage`, so they know the
+ * Who was left out of a job, and why, is for the current Host, who reads
+ * coverage. Other project members still see `inputCoverage`, so they know the
  * results are partial, but the per-participant lists are empty. A request
  * without a resolved role gets the empty lists too.
  */
 export function withheldFromViewer<
   T extends { omissions: unknown[]; partialInputs?: unknown[] },
 >(request: FastifyRequest, body: T): T {
-  const role = request.projectAccess?.role;
-  if (role && hasCapability(role, 'recordings.readCoverage')) return body;
+  if (request.isMeetingHost) return body;
   return {
     ...body,
     omissions: [],
     ...(body.partialInputs ? { partialInputs: [] } : {}),
   };
+}
+
+declare module 'fastify' {
+  interface FastifyRequest {
+    isMeetingHost?: boolean;
+  }
 }
 
 export function registerProcessing(
@@ -64,6 +71,7 @@ export function registerProcessing(
     resource: 'jobId' | 'meetingId',
     capability: Capability,
     missing: { code: string; message: string },
+    hostOnly = false,
   ) {
     return async (request: FastifyRequest, reply: FastifyReply) => {
       reply.header('cache-control', 'no-store');
@@ -77,26 +85,34 @@ export function registerProcessing(
         );
       if (!database) return unavailable(reply);
       let projectId: string | undefined;
+      let hostUserId: string | undefined;
       try {
         const [row] =
           resource === 'meetingId'
             ? await database
-                .select({ projectId: meetings.projectId })
+                .select({
+                  projectId: meetings.projectId,
+                  hostUserId: meetings.hostUserId,
+                })
                 .from(meetings)
                 .where(eq(meetings.id, id.toLowerCase()))
             : await database
-                .select({ projectId: meetings.projectId })
+                .select({
+                  projectId: meetings.projectId,
+                  hostUserId: meetings.hostUserId,
+                })
                 .from(processingJobs)
                 .innerJoin(meetings, eq(meetings.id, processingJobs.meetingId))
                 .where(eq(processingJobs.id, id.toLowerCase()));
         projectId = row?.projectId;
+        hostUserId = row?.hostUserId;
       } catch {
         request.log.error('Could not resolve a processing resource.');
         return unavailable(reply);
       }
       if (!projectId)
         return sendError(reply, 404, missing.code, missing.message);
-      return authorizeProject(
+      await authorizeProject(
         database,
         request,
         reply,
@@ -104,6 +120,10 @@ export function registerProcessing(
         capability,
         missing,
       );
+      if (reply.sent) return;
+      request.isMeetingHost = hostUserId === request.projectAccess?.userId;
+      if (hostOnly && !request.isMeetingHost)
+        return sendOutcome(reply, hostRequired());
     };
   }
 
@@ -148,7 +168,7 @@ export function registerProcessing(
       {
         onRequest: [
           app.authenticate,
-          scoped('meetingId', 'recordings.readCoverage', meetingMissing),
+          scoped('meetingId', 'meetings.read', meetingMissing, true),
         ],
       },
       async (request, reply) => {
@@ -156,16 +176,9 @@ export function registerProcessing(
         const coverage = await getCoverage(
           database,
           request.params.meetingId.toLowerCase(),
-          request.projectAccess.projectId,
+          request.projectAccess,
         );
-        if (!coverage)
-          return sendError(
-            reply,
-            404,
-            meetingMissing.code,
-            meetingMissing.message,
-          );
-        return coverage;
+        return sendOutcome(reply, coverage);
       },
     );
 
@@ -177,7 +190,7 @@ export function registerProcessing(
         bodyLimit: 8192,
         onRequest: [
           app.authenticate,
-          scoped('meetingId', 'processing.request', meetingMissing),
+          scoped('meetingId', 'meetings.read', meetingMissing, true),
         ],
       },
       async (request, reply) => {
@@ -226,7 +239,7 @@ export function registerProcessing(
         bodyLimit: 1024,
         onRequest: [
           app.authenticate,
-          scoped('jobId', 'processing.rerun', jobMissing),
+          scoped('jobId', 'meetings.read', jobMissing, true),
         ],
       },
       async (request, reply) => {

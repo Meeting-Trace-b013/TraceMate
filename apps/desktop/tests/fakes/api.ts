@@ -57,6 +57,8 @@ export function meeting(overrides: Partial<Meeting> = {}): Meeting {
     id: meetingId,
     projectId,
     title: 'Weekly sync',
+    hostUserId: userId,
+    recordingStartedAt: '2026-12-06T11:02:00.000Z',
     status: 'in_progress',
     startsAt: '2026-12-06T11:00:00.000Z',
     startedAt: '2026-12-06T11:02:00.000Z',

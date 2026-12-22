@@ -21,29 +21,27 @@ describe('withheldFromViewer (FIX-08)', () => {
     omissions: [{ participantId: 'p1', sessionId: null, reason: 'no_audio' }],
     partialInputs: [{ participantId: 'p2' }],
   };
-  const asRole = (role?: string) =>
+  const viewer = (isMeetingHost = false) =>
     ({
-      projectAccess: role ? { projectId: 'x', userId: 'y', role } : undefined,
+      isMeetingHost,
     }) as unknown as FastifyRequest;
 
-  it('gives the lists to Leaders and Co-Leaders', () => {
-    for (const role of ['leader', 'co_leader'])
-      expect(withheldFromViewer(asRole(role), body)).toBe(body);
+  it('gives the lists to the current Host', () => {
+    expect(withheldFromViewer(viewer(true), body)).toBe(body);
   });
 
   it('keeps the coverage and empties the lists for anyone else', () => {
-    for (const role of ['member', undefined])
-      expect(withheldFromViewer(asRole(role), body)).toEqual({
-        inputCoverage: 'partial',
-        omissions: [],
-        partialInputs: [],
-      });
+    expect(withheldFromViewer(viewer(), body)).toEqual({
+      inputCoverage: 'partial',
+      omissions: [],
+      partialInputs: [],
+    });
   });
 
   it('does not add partial inputs to a summary, which has none', () => {
     const summary = { inputCoverage: 'partial' as const, omissions: [] };
-    expect(withheldFromViewer(asRole('member'), summary)).toEqual(summary);
-    expect(withheldFromViewer(asRole('member'), summary)).not.toHaveProperty(
+    expect(withheldFromViewer(viewer(), summary)).toEqual(summary);
+    expect(withheldFromViewer(viewer(), summary)).not.toHaveProperty(
       'partialInputs',
     );
   });
@@ -156,11 +154,8 @@ describe('readRecordingFinalize', () => {
 });
 
 describe('processing capabilities', () => {
-  it('lets only Leaders and Co-Leaders read coverage and request processing', () => {
+  it('lets every active project role read processing status', () => {
     for (const role of projectRoles) {
-      const manager = role === 'co_leader' || role === 'leader';
-      expect(hasCapability(role, 'recordings.readCoverage')).toBe(manager);
-      expect(hasCapability(role, 'processing.request')).toBe(manager);
       expect(hasCapability(role, 'processing.read')).toBe(true);
     }
   });

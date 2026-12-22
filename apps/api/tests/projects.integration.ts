@@ -553,6 +553,7 @@ describe('projects, membership and roles', () => {
           roleKey: 'leader',
           canReview: false,
           joinedAt: expect.any(Date),
+          removedAt: null,
         },
       ]);
 
@@ -1578,7 +1579,7 @@ describe('projects, membership and roles', () => {
           [first, fallback, owner, leader, reviewer],
         );
         await client.query(
-          "insert into meetings (id, project_id, title, starts_at) values ($1, $2, 'History', now())",
+          "insert into meetings (id, project_id, title, starts_at, started_at, status) values ($1, $2, 'History', now(), date_trunc('milliseconds', now()), 'in_progress')",
           [meeting, first],
         );
         await client.query(
@@ -1653,6 +1654,16 @@ describe('projects, membership and roles', () => {
         expect(
           (
             await client.query(
+              'select m.host_user_id, m.recording_started_at = w.started_at as same_start, w.stopped_at from meetings m join meeting_recording_windows w on w.meeting_id = m.id where m.id = $1',
+              [meeting],
+            )
+          ).rows,
+        ).toEqual([
+          { host_user_id: leader, same_start: true, stopped_at: null },
+        ]);
+        expect(
+          (
+            await client.query(
               'select id, project_id, source_meeting_id, assignee_id from tasks',
             )
           ).rows,
@@ -1724,7 +1735,7 @@ describe('projects, membership and roles', () => {
              (select count(*)::int from drizzle.__drizzle_migrations) as migrations`,
         );
         expect(counts.rows).toEqual([
-          { users: 1, sessions: 1, projects: 0, members: 0, migrations: 17 },
+          { users: 1, sessions: 1, projects: 0, members: 0, migrations: 18 },
         ]);
       } finally {
         await client.end();

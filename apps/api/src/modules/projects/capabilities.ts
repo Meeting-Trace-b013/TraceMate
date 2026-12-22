@@ -7,7 +7,7 @@ export const projectRoles = [
 ] as const satisfies readonly ProjectRoleKey[];
 
 const everyRole = projectRoles;
-const meetingManagers = ['leader', 'co_leader'] as const;
+const projectManagers = ['leader', 'co_leader'] as const;
 
 /**
  * Approved capability matrix (SRS "Actors and use cases", ADR 006 and ADR 014).
@@ -17,24 +17,23 @@ const meetingManagers = ['leader', 'co_leader'] as const;
 export const capabilityMatrix = {
   'project.read': everyRole,
   'members.read': everyRole,
-  'members.invite': meetingManagers,
+  'members.invite': projectManagers,
   'members.manageRoles': ['leader'],
   'settings.manage': ['leader'],
   'project.delete': ['leader'],
   'meetings.read': everyRole,
-  'meetings.manage': meetingManagers,
+  'meetings.create': everyRole,
+  'members.remove': ['leader'],
+  'tasks.read': everyRole,
+  'chat.use': everyRole,
   'meetings.join': everyRole,
-  'attendance.read': meetingManagers,
   'recordings.writeOwn': everyRole,
   'presence.reportOwn': everyRole,
-  'recordings.readCoverage': meetingManagers,
-  'processing.request': meetingManagers,
-  'processing.rerun': meetingManagers,
   'processing.read': everyRole,
   'transcripts.read': everyRole,
   'summaries.read': everyRole,
-  'reviews.read': meetingManagers,
-  'reviews.write': meetingManagers,
+  'reviews.read': projectManagers,
+  'reviews.write': projectManagers,
 } as const satisfies Record<string, readonly ProjectRoleKey[]>;
 
 export type Capability = keyof typeof capabilityMatrix;

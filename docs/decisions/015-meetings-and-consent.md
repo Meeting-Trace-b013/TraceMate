@@ -1,5 +1,7 @@
 # ADR 015 · Meeting lifecycle and participant consent
 
+> [ADR 040](040-meeting-host-authorization.md) supersedes this decision where it assigns meeting powers or meeting consent notifications by project role. ADR 037 continues to govern account consent and consent windows.
+
 ## Project leadership amendment
 
 [ADR 039](039-project-leadership.md) authorizes Leaders and Co-Leaders to schedule, start and end meetings and view attendance. Account recording consent remains governed by ADR 037.

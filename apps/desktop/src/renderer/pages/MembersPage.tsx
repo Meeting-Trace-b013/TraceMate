@@ -4,7 +4,7 @@ import type {
   ProjectRoleKey,
 } from '@tracemate/contracts';
 import { useCallback, useRef, useState, type FormEvent } from 'react';
-import type { DesktopError, ProjectSummary } from '../../bridge';
+import type { DesktopError, DesktopResult, ProjectSummary } from '../../bridge';
 import type { AuthController } from '../auth/auth-controller';
 import { roleLabels } from '../meetings/labels';
 import {
@@ -88,6 +88,7 @@ export function MembersPage({
   // every device that has this page open (ADR 038).
   useRealtime(['members'], { projectId }, reload);
   const [operation, setOperation] = useState<Operation | null>(null);
+  const [removing, setRemoving] = useState<ProjectMember | null>(null);
   const [success, setSuccess] = useState<string>();
   const addAttempt = useRef<{ body: string; key: string } | null>(null);
   const manage = summary.role === 'leader' && !!page;
@@ -191,13 +192,24 @@ export function MembersPage({
                       {roleLabels[member.roleKey]}
                     </span>
                     {manage && member.roleKey !== 'leader' && !own && (
-                      <Button
-                        disabled={!!pending}
-                        onClick={() => openOperation({ type: 'edit', member })}
-                        aria-label={`Change role for ${memberLabel(member, shared)}`}
-                      >
-                        Change role
-                      </Button>
+                      <div className="project-row-actions">
+                        <Button
+                          disabled={!!pending}
+                          onClick={() =>
+                            openOperation({ type: 'edit', member })
+                          }
+                          aria-label={`Change role for ${memberLabel(member, shared)}`}
+                        >
+                          Change role
+                        </Button>
+                        <Button
+                          disabled={!!pending}
+                          onClick={() => setRemoving(member)}
+                          aria-label={`Remove ${memberLabel(member, shared)}`}
+                        >
+                          Remove
+                        </Button>
+                      </div>
                     )}
                   </li>
                 );
@@ -206,6 +218,24 @@ export function MembersPage({
           )}
         </ProjectListFeedback>
       </section>
+      {manage && removing && (
+        <RemoveMemberDialog
+          key={removing.userId}
+          label={memberLabel(removing, shared)}
+          onDismiss={() => setRemoving(null)}
+          remove={() =>
+            runProjectRequest(controller, (bridge) =>
+              bridge.removeProjectMember(projectId, removing.userId),
+            )
+          }
+          onRemoved={() => {
+            setRemoving(null);
+            setSuccess('Member removed.');
+            reload();
+            document.getElementById('members-title')?.focus();
+          }}
+        />
+      )}
       {operation && (operation.type === 'add' ? invite : manage) && (
         <MemberDialog
           operation={operation}
@@ -432,6 +462,65 @@ function MemberDialog({
           </Button>
         </div>
       </form>
+    </Dialog>
+  );
+}
+
+function RemoveMemberDialog({
+  label,
+  remove,
+  onDismiss,
+  onRemoved,
+}: {
+  label: string;
+  remove: () => Promise<DesktopResult<null>>;
+  onDismiss: () => void;
+  onRemoved: () => void;
+}) {
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string>();
+
+  async function confirm() {
+    if (saving) return;
+    setSaving(true);
+    setError(undefined);
+    const result = await remove();
+    setSaving(false);
+    if (result.ok) onRemoved();
+    else setError(result.error.message);
+  }
+
+  return (
+    <Dialog
+      open
+      title="Remove project member"
+      description={
+        <>
+          <bdi>{label}</bdi> will lose access to this project. Their meeting and
+          recording history stays with the project.
+        </>
+      }
+      onDismiss={() => {
+        if (!saving) onDismiss();
+      }}
+    >
+      {error && (
+        <p role="alert" className="tm-field-error">
+          {error}
+        </p>
+      )}
+      <div className="project-form-actions">
+        <Button onClick={onDismiss} disabled={saving}>
+          Cancel
+        </Button>
+        <Button
+          variant="danger"
+          loading={saving}
+          onClick={() => void confirm()}
+        >
+          Remove member
+        </Button>
+      </div>
     </Dialog>
   );
 }

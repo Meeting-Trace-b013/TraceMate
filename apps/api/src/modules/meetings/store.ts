@@ -12,6 +12,7 @@ import type { ApiDatabase } from '../../db/connection.js';
 import {
   consentRecords,
   meetings,
+  meetingRecordingWindows,
   participants,
   recorderPresence,
   users,
@@ -26,6 +27,13 @@ import {
 import { lockProjectForCapability } from '../projects/store.js';
 import { pageSize } from '../projects/inputs.js';
 import { derivePresence, readPresence } from './presence.js';
+import {
+  lockMeetingHost,
+  meetingScope,
+  readActiveMember,
+} from './authorization.js';
+
+export { meetingScope } from './authorization.js';
 
 export const meetingMissing = {
   code: 'meeting_not_found',
@@ -39,6 +47,7 @@ export const participantMissing = {
 function toMeeting(row: typeof meetings.$inferSelect): Meeting {
   return {
     ...row,
+    recordingStartedAt: row.recordingStartedAt?.toISOString() ?? null,
     startsAt: row.startsAt.toISOString(),
     startedAt: row.startedAt?.toISOString() ?? null,
     endedAt: row.endedAt?.toISOString() ?? null,
@@ -99,10 +108,6 @@ async function currentGrantId(
   return grant?.id ?? null;
 }
 
-export function meetingScope(id: string, projectId: string) {
-  return and(eq(meetings.id, id), eq(meetings.projectId, projectId));
-}
-
 const missingMeeting = () =>
   failure(404, meetingMissing.code, meetingMissing.message);
 const notLive = () =>
@@ -130,6 +135,7 @@ export async function getOwnAttendance(
   const [row] = await database
     .select({
       meetingStatus: meetings.status,
+      recordingStartedAt: meetings.recordingStartedAt,
       meetingEndedAt: meetings.endedAt,
       participant: participants,
       displayName: users.displayName,
@@ -153,6 +159,7 @@ export async function getOwnAttendance(
   if (!row) return undefined;
   return {
     meetingStatus: row.meetingStatus,
+    recordingStartedAt: row.recordingStartedAt?.toISOString() ?? null,
     meetingEndedAt: row.meetingEndedAt?.toISOString() ?? null,
     participant:
       row.participant && row.displayName !== null
@@ -211,13 +218,6 @@ export function createMeeting(
       digest: digestRequest(input),
     },
     async (tx) => {
-      const denied = await lockProjectForCapability(
-        tx,
-        projectId,
-        actorId,
-        'meetings.manage',
-      );
-      if (denied) return denied;
       const startsAt = new Date(input.startsAt);
       const [existing] = await tx
         .select()
@@ -232,18 +232,35 @@ export function createMeeting(
         )
         .orderBy(asc(meetings.id))
         .limit(1);
-      if (existing)
-        return { kind: 'success', status: 200, body: toMeeting(existing) };
+      if (existing) {
+        if (existing.hostUserId === actorId)
+          return { kind: 'success', status: 200, body: toMeeting(existing) };
+        return failure(
+          409,
+          'meeting_already_exists',
+          'Another meeting already has this name and time.',
+        );
+      }
       const [row] = await tx
         .insert(meetings)
         .values({
           projectId,
           title: input.title,
+          hostUserId: actorId,
           startsAt,
         })
         .returning();
       if (!row) throw new Error('Meeting insert returned no row.');
       return { kind: 'success', status: 201, body: toMeeting(row) };
+    },
+    async (tx) => {
+      const denied = await lockProjectForCapability(
+        tx,
+        projectId,
+        actorId,
+        'meetings.create',
+      );
+      return denied;
     },
   );
 }
@@ -256,20 +273,9 @@ export function transitionMeeting(
   target: MeetingTransition['status'],
 ): Promise<Outcome<Meeting>> {
   return database.transaction(async (tx) => {
-    const denied = await lockProjectForCapability(
-      tx,
-      projectId,
-      userId,
-      'meetings.manage',
-    );
-    if (denied) return denied;
+    const current = await lockMeetingHost(tx, id, projectId, userId);
+    if ('kind' in current) return current;
     const predicate = meetingScope(id, projectId);
-    const [current] = await tx
-      .select()
-      .from(meetings)
-      .where(predicate)
-      .for('update');
-    if (!current) return missingMeeting();
     if (current.status === target)
       return { kind: 'success', status: 200, body: toMeeting(current) };
     const previous = target === 'in_progress' ? 'scheduled' : 'in_progress';
@@ -283,13 +289,27 @@ export function transitionMeeting(
     const times =
       target === 'in_progress'
         ? { startedAt: sql`clock_timestamp()` }
-        : { endedAt: sql`greatest(clock_timestamp(), ${meetings.startedAt})` };
+        : {
+            endedAt: sql`greatest(clock_timestamp(), ${meetings.startedAt}, ${meetings.recordingStartedAt})`,
+            recordingStartedAt: null,
+          };
     const [updated] = await tx
       .update(meetings)
       .set({ status: target, ...times })
       .where(predicate)
       .returning();
     if (!updated) throw new Error('Locked meeting was not updated.');
+    if (updated.endedAt) {
+      await tx
+        .update(meetingRecordingWindows)
+        .set({ stoppedAt: updated.endedAt })
+        .where(
+          and(
+            eq(meetingRecordingWindows.meetingId, id),
+            sql`${meetingRecordingWindows.stoppedAt} IS NULL`,
+          ),
+        );
+    }
     return { kind: 'success', status: 200, body: toMeeting(updated) };
   });
 }
@@ -323,7 +343,8 @@ export function joinMeeting(
       .from(meetings)
       .where(meetingScope(meetingId, projectId))
       .for('share');
-    if (!meeting) return missingMeeting();
+    if (!meeting || !(await readActiveMember(tx, projectId, userId)))
+      return missingMeeting();
 
     const scope = and(
       eq(participants.meetingId, meetingId),
@@ -376,7 +397,7 @@ export function joinMeeting(
 }
 
 export async function listParticipants(
-  database: ApiDatabase,
+  database: Pick<ApiDatabase, 'select'>,
   meetingId: string,
   projectId: string,
   after: string | null,
@@ -414,4 +435,98 @@ export async function listParticipants(
     items,
     nextCursor: rows.length > pageSize && last ? encodeNext(last.id) : null,
   };
+}
+
+/** Transfers to a current project member with attendance in this meeting. */
+export function transferMeetingHost(
+  database: ApiDatabase,
+  id: string,
+  projectId: string,
+  userId: string,
+  target: string,
+): Promise<Outcome<Meeting>> {
+  return database.transaction(async (tx) => {
+    // Order with a removal, role change, or creation before taking the meeting lock.
+    const denied = await lockProjectForCapability(
+      tx,
+      projectId,
+      userId,
+      'meetings.read',
+    );
+    if (denied) return denied;
+    const current = await lockMeetingHost(tx, id, projectId, userId);
+    if ('kind' in current) return current;
+    const member = await readActiveMember(tx, projectId, target);
+    const [attendance] = await tx
+      .select({ id: participants.id })
+      .from(participants)
+      .where(
+        and(eq(participants.meetingId, id), eq(participants.userId, target)),
+      );
+    if (target === userId || !member || !attendance)
+      return failure(
+        409,
+        'host_target_ineligible',
+        'Choose another current project member who joined this meeting.',
+      );
+    const [updated] = await tx
+      .update(meetings)
+      .set({ hostUserId: target })
+      .where(meetingScope(id, projectId))
+      .returning();
+    if (!updated) throw new Error('Locked meeting was not updated.');
+    return { kind: 'success', status: 200, body: toMeeting(updated) };
+  });
+}
+
+/** Start requests capture on eligible devices. Stop closes that capture window. */
+export function changeGroupRecording(
+  database: ApiDatabase,
+  id: string,
+  projectId: string,
+  userId: string,
+  recording: boolean,
+): Promise<Outcome<Meeting>> {
+  return database.transaction(async (tx) => {
+    const current = await lockMeetingHost(tx, id, projectId, userId);
+    if ('kind' in current) return current;
+    if (current.status !== 'in_progress') return notLive();
+    if (recording === Boolean(current.recordingStartedAt))
+      return { kind: 'success', status: 200, body: toMeeting(current) };
+    let startedAt: Date | null = null;
+    if (recording) {
+      const [window] = await tx
+        .insert(meetingRecordingWindows)
+        .values({
+          meetingId: id,
+          startedAt: sql`greatest(
+            date_trunc('milliseconds', clock_timestamp()),
+            (select date_trunc('milliseconds', max(greatest(${meetingRecordingWindows.startedAt}, ${meetingRecordingWindows.stoppedAt}))) + interval '1 millisecond'
+              from ${meetingRecordingWindows} where ${meetingRecordingWindows.meetingId} = ${id})
+          )`,
+        })
+        .returning({ startedAt: meetingRecordingWindows.startedAt });
+      if (!window) throw new Error('Recording window was not created.');
+      startedAt = window.startedAt;
+    } else {
+      await tx
+        .update(meetingRecordingWindows)
+        .set({
+          stoppedAt: sql`greatest(clock_timestamp(), ${meetingRecordingWindows.startedAt})`,
+        })
+        .where(
+          and(
+            eq(meetingRecordingWindows.meetingId, id),
+            sql`${meetingRecordingWindows.stoppedAt} IS NULL`,
+          ),
+        );
+    }
+    const [updated] = await tx
+      .update(meetings)
+      .set({ recordingStartedAt: startedAt })
+      .where(meetingScope(id, projectId))
+      .returning();
+    if (!updated) throw new Error('Locked meeting was not updated.');
+    return { kind: 'success', status: 200, body: toMeeting(updated) };
+  });
 }

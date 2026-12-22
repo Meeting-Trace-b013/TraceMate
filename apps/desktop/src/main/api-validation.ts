@@ -230,6 +230,8 @@ export function isMeeting(value: unknown): value is Meeting {
     isText(value.projectId) &&
     isText(value.title) &&
     isOneOf(meetingStatuses, value.status) &&
+    isText(value.hostUserId) &&
+    isNullableTimestamp(value.recordingStartedAt) &&
     isTimestamp(value.startsAt) &&
     isNullableTimestamp(value.startedAt) &&
     isNullableTimestamp(value.endedAt)

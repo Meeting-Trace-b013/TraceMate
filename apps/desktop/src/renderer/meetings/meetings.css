@@ -87,6 +87,22 @@ button.meeting-open > .tm-icon {
   font-variant-numeric: tabular-nums;
 }
 
+/* The meeting page header: state and time, then both roles. The role line
+   wraps as a whole below the state on narrow windows. */
+.meeting-header-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
+  min-inline-size: 0;
+}
+
+.meeting-header-roles {
+  min-inline-size: 0;
+  color: var(--text-secondary);
+  font: var(--weight-normal) var(--type-meta) var(--font-ui);
+}
+
 /* Meeting room */
 
 .meeting-room {

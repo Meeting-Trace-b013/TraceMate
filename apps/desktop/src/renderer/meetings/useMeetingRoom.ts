@@ -53,6 +53,7 @@ export function useMeetingRoom(controller: AuthController, listed: Meeting) {
   const reading = useRef(false);
   const readAgain = useRef<{ quiet: boolean } | null>(null);
   const consentRevision = useRef(0);
+  const meetingRevision = useRef(0);
   const writeLock = useRef(false);
   const transitionLock = useRef(false);
 
@@ -73,6 +74,7 @@ export function useMeetingRoom(controller: AuthController, listed: Meeting) {
       reading.current = true;
       if (ready.current && !quiet) setRefreshing(true);
       const revision = consentRevision.current;
+      const meetingBeforeRead = meetingRevision.current;
       const [read, attendance] = await Promise.all([
         run((bridge) => bridge.getMeeting(meetingId)),
         run((bridge) => bridge.getOwnAttendance(meetingId)),
@@ -95,12 +97,13 @@ export function useMeetingRoom(controller: AuthController, listed: Meeting) {
           setRefreshError(failed.error);
         }
       } else if (read.ok && attendance.ok) {
-        setMeeting((current) =>
-          withStatus(
-            laterMeeting(current, read.value),
-            attendance.value.meetingStatus,
-          ),
-        );
+        if (meetingBeforeRead === meetingRevision.current)
+          setMeeting((current) =>
+            withStatus(
+              laterMeeting(current, read.value),
+              attendance.value.meetingStatus,
+            ),
+          );
         // A join made while this read was in flight is newer.
         if (revision === consentRevision.current)
           setParticipant(attendance.value.participant);
@@ -129,7 +132,7 @@ export function useMeetingRoom(controller: AuthController, listed: Meeting) {
   // a change of the account's recording consent, made in Settings, in this
   // room or on another device (ADR 037).
   useRealtime(
-    ['meetings', 'consent'],
+    ['meetings', 'projects', 'consent'],
     { projectId: listed.projectId, meetingId },
     () => {
       void refresh({ quiet: true });
@@ -162,6 +165,7 @@ export function useMeetingRoom(controller: AuthController, listed: Meeting) {
       if (!active.current) return null;
       setTransitioning(null);
       if (result.ok) {
+        meetingRevision.current += 1;
         setMeeting((current) => laterMeeting(current, result.value));
       } else if (meetingUnavailable(result.error)) {
         void refresh({ quiet: true });
@@ -201,6 +205,11 @@ export function useMeetingRoom(controller: AuthController, listed: Meeting) {
   );
 
   return {
+    updateMeeting: (updated: Meeting) => {
+      meetingRevision.current += 1;
+      setMeeting(updated);
+      void refresh({ quiet: true });
+    },
     meeting,
     participant,
     load,

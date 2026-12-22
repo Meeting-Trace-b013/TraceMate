@@ -1,3 +1,4 @@
+import { useMeetingHost } from '../meetings/useMeetingHost';
 import type { Meeting } from '@tracemate/contracts';
 import { useEffect } from 'react';
 import type { ProjectSummary } from '../../bridge';
@@ -13,7 +14,6 @@ import { RecorderStatus } from '../components/RecorderStatus';
 import { useLiveStatus, useNow } from '../hooks/useLiveStatus';
 import {
   attendanceText,
-  canSeeLiveStatus,
   conferenceAppLabel,
   consentLabels,
   formatClockTime,
@@ -61,7 +61,7 @@ function stateMessage(
     case 'forbidden':
       return {
         tone: 'stopped',
-        text: 'Live status is not available for your role in this project. Leaders and Co-Leaders can see it.',
+        text: 'Only the current Meeting Host can see consent and live status.',
       };
     case 'not_found':
       return {
@@ -286,7 +286,6 @@ export function LiveStatusView({
 
 export function LiveStatusPage({
   controller,
-  summary,
   meeting,
   onAccessLost,
 }: {
@@ -296,7 +295,7 @@ export function LiveStatusPage({
   /** The server refused the view, so the caller's role is read again. */
   onAccessLost?: () => void;
 }) {
-  const allowed = canSeeLiveStatus(summary.role);
+  const allowed = useMeetingHost(controller, meeting);
   return (
     <>
       <PageHeader
@@ -313,8 +312,7 @@ export function LiveStatusPage({
           />
         ) : (
           <p className="live-status-state" data-tone="stopped" role="status">
-            Live status is not available for your role in this project. Leaders
-            and Co-Leaders can see it.
+            Only the current Meeting Host can see consent and live status.
           </p>
         )}
       </section>

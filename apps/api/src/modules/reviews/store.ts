@@ -159,6 +159,7 @@ async function checkTaskDetails(
         and(
           eq(projectMembers.projectId, projectId),
           eq(projectMembers.userId, owner),
+          isNull(projectMembers.removedAt),
         ),
       )
       .for('key share');
@@ -484,6 +485,7 @@ export function writeReview(
           and(
             eq(projectMembers.projectId, access.projectId),
             eq(projectMembers.userId, access.userId),
+            isNull(projectMembers.removedAt),
           ),
         )
         .for('share');

@@ -69,6 +69,7 @@ function fakeBridge(initial: FinalizeOverview = overview()) {
         remembered: true,
       },
     })),
+    getMeeting: vi.fn(async () => ok(ended)),
     getFinalizeOverview: vi.fn(
       async (): Promise<DesktopResult<FinalizeOverview>> => ok(initial),
     ),
@@ -135,6 +136,10 @@ describe('Finalize & process screen (Task 3.21)', () => {
     fake: ReturnType<typeof fakeBridge>,
     role: ProjectRoleKey | null = 'leader',
   ) {
+    if (role === 'member')
+      fake.getMeeting.mockResolvedValue(
+        ok({ ...ended, hostUserId: 'another-host' }),
+      );
     const controller = createAuthController(
       fake as unknown as ControlledBridge,
     );
@@ -469,7 +474,9 @@ describe('Finalize & process screen (Task 3.21)', () => {
   it('shows nothing to choose for a role that cannot finalize', async () => {
     const fake = fakeBridge();
     await show(fake, 'member');
-    expect(text()).toContain('available to Leaders and Co-Leaders');
+    expect(text()).toContain(
+      'Only the current Meeting Host can finalize this meeting',
+    );
     expect(fake.getFinalizeOverview).not.toHaveBeenCalled();
   });
 

@@ -121,6 +121,10 @@ Keep meeting status, recording status, job stage, job input coverage, review sta
 
 Migration 0016 stores the former Owner ID in `projects.legacy_owner_id` for history. `project_members.can_review` retains migrated Owners’ and Reviewers’ project review access. A partial unique index constrains each leadership role and deferred triggers require a Leader at commit. Membership keys survive transfer and migration. See [ADR 039](../decisions/039-project-leadership.md).
 
+## Meeting hosting and removal
+
+Migration 0017 stores one non-null `meetings.host_user_id` with a composite foreign key to that meeting’s project membership. Each meeting’s operational Host at rollout is the current project Leader. No historical creator is inferred. Removing a member sets `project_members.removed_at` so authorization, roster queries and realtime delivery exclude that member while foreign keys to attendance and task history stay valid. Group recording windows have a start and optional stop, with at most one open window per meeting. Existing live and ended meetings receive a window from their actual timestamps. Lifecycle, group recording, transfer and processing serialize through the meeting row. [ADR 040](../decisions/040-meeting-host-authorization.md)
+
 ## Indexes and lifecycle
 
 Start with the keys above. Add indexes for the actual demo queries, then inspect query plans with realistic fixture sizes.
