@@ -9,6 +9,8 @@ import type {
   MeetingParticipant,
   MeetingParticipantPage,
   MeetingRecordingCoverage,
+  MeetingRosterEntry,
+  MeetingRosterPage,
   MeetingSummary,
   OwnParticipant,
   PauseReason,
@@ -317,6 +319,43 @@ export function isListedParticipant(
     (value.recorderPresence === null ||
       isRecorderPresence(value.recorderPresence))
   );
+}
+
+/**
+ * One member of the meeting panel (FR-039). Attendance fields are all null
+ * for a member who has not joined, or all present for one who has.
+ */
+export function isMeetingRosterEntry(
+  value: unknown,
+): value is MeetingRosterEntry {
+  if (!isObject(value)) return false;
+  const joined = value.participantId !== null;
+  return (
+    isText(value.userId) &&
+    isText(value.displayName) &&
+    isProjectRole(value.projectRole) &&
+    typeof value.isHost === 'boolean' &&
+    (joined
+      ? isText(value.participantId) &&
+        isTimestamp(value.joinedAt) &&
+        (value.conferenceApp === null || isConferenceApp(value.conferenceApp))
+      : value.joinedAt === null &&
+        value.conferenceApp === null &&
+        value.recorderPresence === null) &&
+    isOneOf(['consented', 'no_consent', 'withdrawn'] as const, value.consent) &&
+    isOneOf(
+      ['ready', 'no_permission', 'no_device', 'unknown'] as const,
+      value.microphone,
+    ) &&
+    (value.recorderPresence === null ||
+      isRecorderPresence(value.recorderPresence))
+  );
+}
+
+export function isMeetingRosterPage(
+  value: unknown,
+): value is MeetingRosterPage {
+  return isPage(value, isMeetingRosterEntry);
 }
 
 export function isListedParticipantPage(

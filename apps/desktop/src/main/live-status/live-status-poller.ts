@@ -1,10 +1,11 @@
 /**
- * Leader live status poller (Task 3.8, FR-019, ADR 029). While an owner or
- * leader has the Live status view open, Electron main reads the meeting's
- * participant list every five seconds and pushes typed rows to the renderer.
+ * Meeting panel poller (FR-039, Task 3.8, ADR 029). While the Meeting Host or
+ * the project Leader has a live meeting room open, Electron main reads the
+ * meeting's roster of every project member every five seconds, and at once
+ * after a realtime signal, and pushes typed rows to the renderer.
  *
  * Rules this module keeps:
- * - The data is the existing participant list. The meeting read only tells
+ * - The data is the meeting roster. The meeting read only tells
  *   main when the meeting has ended, so polling can stop.
  * - One request in flight. A cycle starts five seconds after the previous one
  *   started, or right after it ends when it took longer. Each request has a
@@ -18,7 +19,7 @@
  */
 import {
   recorderHeartbeatIntervalMs,
-  type MeetingParticipant,
+  type MeetingRosterEntry,
 } from '@tracemate/contracts';
 import {
   sortLiveStatusRows,
@@ -28,7 +29,7 @@ import {
 } from '../../live-status';
 import type { UploadAccount } from '../account-service';
 import type { ApiResponse, ApiTransport } from '../api-client';
-import { isListedParticipantPage, isMeeting } from '../api-validation';
+import { isMeeting, isMeetingRosterPage } from '../api-validation';
 
 export const liveStatusRequestTimeoutMs = 3_000;
 /**
@@ -242,7 +243,7 @@ export function createLiveStatusPoller({
   async function readAll(
     target: Run,
     token: string,
-  ): Promise<Read<MeetingParticipant[]>> {
+  ): Promise<Read<MeetingRosterEntry[]>> {
     const meetingPath = `/api/v1/meetings/${encodeURIComponent(target.meetingId)}`;
     const meeting = classify(
       target,
@@ -253,7 +254,7 @@ export function createLiveStatusPoller({
     if (meeting.value.status === 'ended')
       return { ok: false, stop: 'ended', status: null };
 
-    const items: MeetingParticipant[] = [];
+    const items: MeetingRosterEntry[] = [];
     const seen = new Set<string>();
     let cursor: string | null = null;
     for (let page = 0; page < maxPages; page += 1) {
@@ -263,8 +264,8 @@ export function createLiveStatusPoller({
         : '';
       const read = classify(
         target,
-        await request(target, `${meetingPath}/participants${query}`, token),
-        isListedParticipantPage,
+        await request(target, `${meetingPath}/roster${query}`, token),
+        isMeetingRosterPage,
       );
       if (!read.ok) return read;
       items.push(...read.value.items);

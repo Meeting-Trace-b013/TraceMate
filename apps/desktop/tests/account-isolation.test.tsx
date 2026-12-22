@@ -121,7 +121,7 @@ describe('account-scoped desktop workspace', () => {
     expect(listMeetings).toHaveBeenCalledTimes(2);
   });
 
-  it('unmounts live status while sign-out is still in flight', async () => {
+  it('unmounts the meeting panel while sign-out is still in flight (FR-039)', async () => {
     const revocation = deferred<DesktopResult<null>>();
     const unsubscribe = vi.fn();
     const unwatchLiveStatus = vi.fn(async () => ok(null));
@@ -136,8 +136,22 @@ describe('account-scoped desktop workspace', () => {
         }),
       listMeetings: async () =>
         ok({ items: [privateMeeting], nextCursor: null }),
-      // Live status rechecks that this account is the current Host (ADR 040).
+      // The room reads the meeting, so it knows this account is the Host.
       getMeeting: async () => ok(privateMeeting),
+      getOwnAttendance: async () =>
+        ok({
+          participant: null,
+          meetingStatus: privateMeeting.status,
+          recordingStartedAt: privateMeeting.recordingStartedAt,
+        }),
+      // The rest of the meeting room, which this test does not use.
+      onMicrophoneAuthorizationLost: () => () => undefined,
+      onRecordingPolicyChanged: () => () => undefined,
+      getRecordingPolicy: async () => null,
+      getUploadStatus: async () => ({ ok: false }),
+      onUploadStatusChanged: () => () => undefined,
+      reportNetworkOnline: async () => undefined,
+      getInterruptedRecordings: async () => ok([]),
       watchLiveStatus: async () => ok(null),
       unwatchLiveStatus,
       onLiveStatusChanged: () => unsubscribe,
@@ -145,7 +159,8 @@ describe('account-scoped desktop workspace', () => {
 
     await act(() => root.render(<App />));
     await click(privateProject.name);
-    await click('Live status');
+    await click(privateMeeting.title);
+    expect(container.querySelector('.meeting-panel')).not.toBeNull();
     expect(container.textContent).toContain(privateMeeting.title);
     await click('Sign out');
 
