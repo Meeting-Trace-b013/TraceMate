@@ -236,6 +236,44 @@ export interface MeetingParticipantPage {
   nextCursor: string | null;
 }
 
+/**
+ * What a desktop in the meeting room reports about its microphone (FR-039):
+ * the OS permission and whether any input device exists. It never names a
+ * device and never opens the microphone.
+ */
+export type MicrophoneReadiness = 'ready' | 'no_permission' | 'no_device';
+
+export interface MicrophoneReadinessReport {
+  microphone: MicrophoneReadiness;
+}
+
+/** One word per member, as ADR 037 "States the leader sees" defines. */
+export type RosterConsent = 'consented' | 'no_consent' | 'withdrawn';
+
+/**
+ * One current project member in the meeting panel (FR-039). Only the current
+ * Meeting Host and the project Leader read it. A member who has not joined
+ * has null attendance fields, consent read from the account and an unknown
+ * microphone.
+ */
+export interface MeetingRosterEntry {
+  userId: EntityId;
+  displayName: string;
+  projectRole: ProjectRoleKey;
+  isHost: boolean;
+  participantId: EntityId | null;
+  joinedAt: UtcTimestamp | null;
+  conferenceApp: ConferenceApp | null;
+  consent: RosterConsent;
+  microphone: MicrophoneReadiness | 'unknown';
+  recorderPresence: RecorderPresence | null;
+}
+
+export interface MeetingRosterPage {
+  items: MeetingRosterEntry[];
+  nextCursor: string | null;
+}
+
 export type MuteMode = 'default' | 'strict';
 export type PauseReason =
   | 'mute_detected'

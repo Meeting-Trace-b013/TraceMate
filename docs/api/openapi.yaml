@@ -1058,6 +1058,106 @@ paths:
           '$ref': '#/components/responses/Unavailable'
         default:
           '$ref': '#/components/responses/Unexpected'
+  '/meetings/{meetingId}/roster':
+    parameters:
+      - name: meetingId
+        in: path
+        required: true
+        schema:
+          '$ref': '#/components/schemas/EntityId'
+    get:
+      operationId: getMeetingRoster
+      tags:
+        - Participation
+      summary: Read the meeting panel roster
+      description: >-
+        Every current project member with their attendance in this meeting,
+        by user ID in pages of 50 (FR-039). A member who has not joined has
+        null attendance fields, consent read from the account and an unknown
+        microphone. Consent is one word per member (consented, no_consent or
+        withdrawn, ADR 037) and never carries history. The microphone is the
+        member's own latest readiness report, unknown when none was received in
+        the last 45 seconds. Recorder presence is as on the participant list.
+        Only the current Meeting Host and the project's current Leader read it
+        (403 meeting_panel_forbidden for anyone else).
+      x-tracemate-status: implemented
+      x-authorization: Current Meeting Host or the project's current Leader
+      parameters:
+        - '$ref': '#/components/parameters/MeetingCursor'
+      responses:
+        '200':
+          description: Success.
+          content:
+            application/json:
+              schema:
+                '$ref': '#/components/schemas/MeetingRosterPage'
+        '400':
+          '$ref': '#/components/responses/BadRequest'
+        '401':
+          '$ref': '#/components/responses/Unauthenticated'
+        '403':
+          '$ref': '#/components/responses/Forbidden'
+        '404':
+          '$ref': '#/components/responses/NotFound'
+        '503':
+          '$ref': '#/components/responses/Unavailable'
+        default:
+          '$ref': '#/components/responses/Unexpected'
+  '/meetings/{meetingId}/participants/me/microphone':
+    parameters:
+      - name: meetingId
+        in: path
+        required: true
+        schema:
+          '$ref': '#/components/schemas/EntityId'
+    put:
+      operationId: reportMicrophoneReadiness
+      tags:
+        - Participation
+      summary: Report microphone readiness
+      description: >-
+        The meeting room reports its microphone readiness every 15 seconds and
+        at once when it changes (FR-039): ready, no_permission (the OS refuses
+        or has not yet allowed TraceMate the microphone) or no_device (no input
+        device). It never opens the microphone, never names a device and needs
+        no recording consent. The body has exactly one field, so a device name
+        returns 400. The caller must have joined the live meeting (404
+        participant_not_found, 409 meeting_not_live). The server stamps the
+        time it received the report, so a report that arrives after a newer
+        one changes nothing.
+      x-tracemate-status: implemented
+      x-authorization: Active project member acting on their own participation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              '$ref': '#/components/schemas/MicrophoneReadinessReport'
+      responses:
+        '200':
+          description: The stored readiness.
+          content:
+            application/json:
+              schema:
+                '$ref': '#/components/schemas/MicrophoneReadinessReport'
+        '400':
+          '$ref': '#/components/responses/BadRequest'
+        '401':
+          '$ref': '#/components/responses/Unauthenticated'
+        '403':
+          '$ref': '#/components/responses/Forbidden'
+        '404':
+          '$ref': '#/components/responses/NotFound'
+        '409':
+          '$ref': '#/components/responses/Conflict'
+        '413':
+          '$ref': '#/components/responses/TooLarge'
+        '415':
+          '$ref': '#/components/responses/UnsupportedMediaType'
+        '503':
+          '$ref': '#/components/responses/Unavailable'
+        default:
+          '$ref': '#/components/responses/Unexpected'
   '/participants/{participantId}/recording-sessions':
     parameters:
       - name: participantId
@@ -4184,6 +4284,87 @@ components:
           oneOf:
             - '$ref': '#/components/schemas/Cursor'
             - type: 'null'
+    MeetingRosterPage:
+      type: object
+      additionalProperties: false
+      required:
+        - items
+        - nextCursor
+      properties:
+        items:
+          type: array
+          items:
+            '$ref': '#/components/schemas/MeetingRosterEntry'
+        nextCursor:
+          oneOf:
+            - '$ref': '#/components/schemas/Cursor'
+            - type: 'null'
+    MeetingRosterEntry:
+      type: object
+      additionalProperties: false
+      required:
+        - userId
+        - displayName
+        - projectRole
+        - isHost
+        - participantId
+        - joinedAt
+        - conferenceApp
+        - consent
+        - microphone
+        - recorderPresence
+      properties:
+        userId:
+          '$ref': '#/components/schemas/EntityId'
+        displayName:
+          type: string
+          minLength: 1
+          maxLength: 100
+        projectRole:
+          '$ref': '#/components/schemas/ProjectRoleKey'
+        isHost:
+          type: boolean
+        participantId:
+          oneOf:
+            - '$ref': '#/components/schemas/EntityId'
+            - type: 'null'
+        joinedAt:
+          oneOf:
+            - '$ref': '#/components/schemas/UtcTimestamp'
+            - type: 'null'
+        conferenceApp:
+          oneOf:
+            - '$ref': '#/components/schemas/ConferenceApp'
+            - type: 'null'
+        consent:
+          type: string
+          enum:
+            - consented
+            - no_consent
+            - withdrawn
+        microphone:
+          type: string
+          enum:
+            - ready
+            - no_permission
+            - no_device
+            - unknown
+        recorderPresence:
+          oneOf:
+            - '$ref': '#/components/schemas/RecorderPresence'
+            - type: 'null'
+    MicrophoneReadinessReport:
+      type: object
+      additionalProperties: false
+      required:
+        - microphone
+      properties:
+        microphone:
+          type: string
+          enum:
+            - ready
+            - no_permission
+            - no_device
     MeetingParticipantPage:
       type: object
       additionalProperties: false

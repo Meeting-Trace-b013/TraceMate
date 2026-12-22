@@ -406,7 +406,7 @@ describe('realtime event stream (ADR 038, FIX-07)', () => {
     expect(await quiet(heardOutsider)).toEqual([]);
   }, 30_000);
 
-  it('tells only the Meeting Host about attendance', async () => {
+  it('tells only the Meeting Host and the project Leader about attendance (FR-039)', async () => {
     await start();
     const owner = await account('owner');
     const leader = await account('leader');
@@ -448,8 +448,9 @@ describe('realtime event stream (ADR 038, FIX-07)', () => {
     );
     expect(joined.status).toBeLessThan(300);
 
-    expect((await quiet(heard.owner)).filter(topic('attendance'))).toEqual([]);
-    await heard.leader.next(topic('attendance', projectId), 'leader');
+    // The project's creator is its Leader and reads the panel without hosting.
+    await heard.owner.next(topic('attendance', projectId), 'project Leader');
+    await heard.leader.next(topic('attendance', projectId), 'Host');
     const reviewerHeard = (await quiet(heard.reviewer)).filter((frame) =>
       topic('attendance')(frame),
     );
@@ -460,7 +461,7 @@ describe('realtime event stream (ADR 038, FIX-07)', () => {
     expect(memberHeard).toEqual([]);
   }, 30_000);
 
-  it('tells the account about its consent and the Host about a meeting change (ADR 037)', async () => {
+  it('tells the account about its consent and the panel readers about a meeting change (ADR 037, FR-039)', async () => {
     await start();
     const owner = await account('owner');
     const leader = await account('leader');
@@ -519,10 +520,8 @@ describe('realtime event stream (ADR 038, FIX-07)', () => {
       // It names nothing: no project, no meeting, no decision.
       expect(signal.data).toEqual({ topic: 'consent' });
     }
-    await heard.leader.next(topic('meeting-consent', projectId), 'leader');
-    expect((await quiet(heard.owner)).filter(topic('meeting-consent'))).toEqual(
-      [],
-    );
+    await heard.leader.next(topic('meeting-consent', projectId), 'Host');
+    await heard.owner.next(topic('meeting-consent', projectId), 'Leader');
     expect(
       (await quiet(heard.leader)).filter((frame) => topic('consent')(frame)),
     ).toEqual([]);
@@ -557,8 +556,38 @@ describe('realtime event stream (ADR 038, FIX-07)', () => {
     expect(granted.status).toBe(201);
     await heard.otherDevice.next(topic('consent'), 'grant elsewhere');
     await heard.owner.next(topic('meeting-consent', projectId), 'grant');
+    // The previous Host is a Co-Leader, not the Leader, so the panel is gone.
     expect(
       (await quiet(heard.leader)).filter(topic('meeting-consent')),
+    ).toEqual([]);
+
+    // A member who never joined still changes what the panel shows.
+    const absent = await account('absent');
+    await addAs(projectId, owner, absent, 'member');
+    await quiet(heard.owner);
+    heard.owner.frames.length = 0;
+    expect(
+      (
+        await request(
+          'POST',
+          '/api/v1/users/me/recording-consent',
+          absent.token,
+          { decision: 'withdrawn' },
+          randomUUID(),
+        )
+      ).status,
+    ).toBe(201);
+    const signal = await heard.owner.next(
+      topic('meeting-consent', projectId),
+      'absent member',
+    );
+    expect(signal.data).toEqual({
+      topic: 'meeting-consent',
+      projectId,
+      meetingId: scheduled.body.id,
+    });
+    expect(
+      (await quiet(heard.device)).filter(topic('meeting-consent')),
     ).toEqual([]);
   }, 30_000);
 
