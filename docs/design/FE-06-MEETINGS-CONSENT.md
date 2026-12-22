@@ -4,6 +4,8 @@
 
 **Amended by FEAT-03 (2026-12-17).** The per-meeting notice and its Accept and Decline choice described below are removed. Recording consent belongs to the account ([ADR 037](../decisions/037-account-recording-consent.md#feat-03-desktop-part-as-delivered-2026-12-17)): joining copies it into the meeting (an account without it can still join and is not recorded), the meeting room shows the account's state with Withdraw or Agree, and Settings → Privacy & recording holds the same panel. The rest of this record describes the FE-06 delivery.
 
+**Amended on 2026-12-22.** **New meeting** no longer schedules. Its dialog takes only a title and starts the meeting at once, with its creator as Host, so the date and time fields described under **Scheduling** are removed. A meeting scheduled earlier still starts from its room ([test strategy](../TEST_STRATEGY.md#start-a-meeting-at-once-fr-005-2026-12-22)).
+
 ## Desktop workflows
 
 - **Meeting list.** Rows show the title, a plain state and the time that matters for that state: **Starts** or **Was due** for scheduled meetings, **Started** for live ones and the end time for ended ones. Live meetings come first (latest start first), then scheduled (soonest first), then ended (most recent first). The API pages by ID, so the order applies to the loaded rows. Every row opens its meeting. Live rows keep **Join** and, for owners and leaders, **Live status**. Titles wrap in full inside an isolated `bdi`, so Arabic-first titles keep their start.

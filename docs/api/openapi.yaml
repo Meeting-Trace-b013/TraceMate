@@ -793,7 +793,7 @@ paths:
       tags:
         - Meetings
       summary: Create meeting
-      description: Schedule a meeting. The creator becomes the Host. An identical idempotency-key replay returns the current meeting.
+      description: Create a meeting. The creator becomes the Host. An identical idempotency-key replay returns the current meeting. The desktop sends the current time as startsAt and starts the meeting at once.
       x-tracemate-status: implemented
       x-authorization: Any current project member, who becomes the Host
       parameters:

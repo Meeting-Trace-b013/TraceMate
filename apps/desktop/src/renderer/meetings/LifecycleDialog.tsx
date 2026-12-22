@@ -15,7 +15,7 @@ const copy: Record<
   in_progress: {
     title: 'Start this meeting?',
     description:
-      'Members can join as soon as it is live, and each person chooses whether TraceMate records their microphone. A live meeting cannot go back to scheduled.',
+      'Members can join as soon as it is live. Recording starts only when you select Start recording, and only for members who agreed to recording. A live meeting cannot go back to scheduled.',
     confirm: 'Start meeting',
     busy: 'Starting…',
     cancel: 'Cancel',

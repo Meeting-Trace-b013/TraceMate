@@ -549,7 +549,7 @@ export interface AccountBridge {
     projectId: string,
     cursor: string | null,
   ): Promise<DesktopResult<MeetingPage>>;
-  /** Leaders and Co-Leaders schedule a meeting (FR-005). */
+  /** Any project member creates a meeting and becomes its Host (FR-005). */
   createMeeting(
     projectId: string,
     input: CreateMeetingInput,

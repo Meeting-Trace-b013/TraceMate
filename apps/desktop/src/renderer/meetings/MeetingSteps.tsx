@@ -175,9 +175,9 @@ const meetingConsentLabels: Record<MeetingParticipant['consentState'], string> =
 
 /**
  * Recording consent belongs to the account (ADR 037, FEAT-03). While the
- * meeting is live, the step shows it with its one action, so a member can
- * agree, or withdraw during a recording, without leaving the room. After the
- * meeting it says what this meeting recorded.
+ * meeting is live, the step shows the state in words and a link to Privacy &
+ * recording, where it is changed (FR-008). After the meeting it says what this
+ * meeting recorded.
  */
 export function ConsentStep({
   meeting,
@@ -284,12 +284,14 @@ export function RecordingStep({
       ? 'The meeting has ended, so your microphone is off. Audio already saved on this computer keeps uploading.'
       : 'Recording is off.'
     : granted && !meeting.recordingStartedAt
-      ? 'Waiting for the Host to start group recording.'
+      ? 'Waiting for the Host to start recording.'
       : blocked && granted
         ? 'Recording is off on this computer.'
         : state === 'withdrawn'
-          ? 'Recording is off because you withdrew consent. If you agree again in Privacy & recording, recording starts here by itself while group recording is on.'
-          : 'Available after you agree to recording. TraceMate asks for your microphone only then.';
+          ? 'Recording is off because you withdrew consent. If you agree again in Privacy & recording, recording starts here by itself while the Host has recording on.'
+          : !participant
+            ? 'Join the meeting first. If your account agreed to recording, it starts here by itself while the Host has recording on.'
+            : 'Recording is off because your account has not agreed to recording. If you agree in Privacy & recording, recording starts here by itself while the Host has recording on.';
 
   return (
     <MeetingStep

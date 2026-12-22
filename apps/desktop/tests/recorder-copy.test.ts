@@ -222,7 +222,7 @@ describe('recorder headline', () => {
   it('says what happens while recording starts by itself at each microphone stage', () => {
     expect(headline('ready', { stage: 'off', enabled: false })).toMatchObject({
       title: 'Starting recording…',
-      detail: expect.stringMatching(/^The Host started group recording\./u),
+      detail: expect.stringMatching(/^The Host started recording\./u),
     });
     expect(
       headline('ready', { stage: 'enabling', enabled: false }).detail,
