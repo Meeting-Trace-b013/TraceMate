@@ -14,7 +14,7 @@ The review schema binds each evidence link to an item and transcript segment fro
 
 ## Project leadership
 
-PostgreSQL enforces exactly one Leader and at most one Co-Leader per project. Role changes and project settings use a project lock to order concurrent management writes and recheck authority when a request acquires the lock. A transfer commits both membership changes together. [ADR 039](../decisions/039-project-leadership.md)
+PostgreSQL enforces exactly one Leader per project; since migration 0020 a project may have any number of Co-Leaders. Role changes and project settings use a project lock to order concurrent management writes and recheck authority when a request acquires the lock. A transfer commits both membership changes together. [ADR 039](../decisions/039-project-leadership.md)
 
 ## Meeting hosting
 

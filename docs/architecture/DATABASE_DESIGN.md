@@ -121,7 +121,7 @@ Keep meeting status, recording status, job stage, job input coverage, review sta
 
 ## Project leadership
 
-Migration 0016 stores the former Owner ID in `projects.legacy_owner_id` for history. `project_members.can_review` retains migrated Owners’ and Reviewers’ project review access. A partial unique index constrains each leadership role and deferred triggers require a Leader at commit. Membership keys survive transfer and migration. See [ADR 039](../decisions/039-project-leadership.md).
+Migration 0016 stores the former Owner ID in `projects.legacy_owner_id` for history. `project_members.can_review` retains migrated Owners’ and Reviewers’ project review access. A partial unique index constrains each leadership role and deferred triggers require a Leader at commit. Migration 0020 (FR-043, 2026-12-22) drops the Co-Leader index, so a project may have any number of Co-Leaders; the Leader index stays. Membership keys survive transfer and migration. See [ADR 039](../decisions/039-project-leadership.md).
 
 ## Meeting hosting and removal
 
