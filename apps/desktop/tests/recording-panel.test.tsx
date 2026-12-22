@@ -194,7 +194,7 @@ describe('recording panel (FE-07)', () => {
     await act(async () => enable.resolve({ ok: true, value: null }));
   }
 
-  it('enables the microphone, then starts, with focus on one button', async () => {
+  it('enables the microphone, then starts capture on its own, with focus on one button (ADR 040)', async () => {
     render();
     const first = main();
     expect(first.dataset.action).toBe('enable-microphone');
@@ -218,9 +218,14 @@ describe('recording panel (FE-07)', () => {
     expect(document.activeElement).toBe(first);
     expect(first.dataset.action).toBe('start-recording');
     expect(state()).toContain('Ready to record');
-
-    act(() => first.click());
+    // The group window is open, so capture starts without a manual Start.
+    expect(mocks.start).toHaveBeenCalledTimes(1);
     expect(mocks.start).toHaveBeenCalledWith(participantId, 'usb');
+    expect(first.textContent).toBe('Preparing microphone…');
+
+    // There is no manual Start: the button cannot open a second capture.
+    act(() => first.click());
+    expect(mocks.start).toHaveBeenCalledTimes(1);
   });
 
   it('keeps Enable available and says why when the consent check fails', async () => {
@@ -307,7 +312,7 @@ describe('recording panel (FE-07)', () => {
     expect(state()).not.toContain('could not reach the server');
   });
 
-  it('keeps Stop in the sticky console and reports the phase to the shell guard', async () => {
+  it('keeps Privacy stop in the sticky console and reports the phase to the shell guard', async () => {
     render();
     await enableMicrophone();
     mocks.view = capture('recording', { status: 'recording', chunksSaved: 1 });
@@ -319,7 +324,7 @@ describe('recording panel (FE-07)', () => {
     expect(panel.dataset.recorderPhase).toBe('recording');
     const sticky = panel.querySelector('.recorder-sticky')!;
     expect(sticky.contains(main())).toBe(true);
-    expect(main().textContent).toBe('Stop recording');
+    expect(main().textContent).toBe('Privacy stop');
     // The workspace's navigation guard still hears the recorder phase.
     expect(phases.at(-1)).toBe('recording');
     // The device is locked while recording.
@@ -357,7 +362,7 @@ describe('recording panel (FE-07)', () => {
     expect(container.querySelector('.recorder-clocks')?.textContent).toContain(
       formatRecordedTime(3_000),
     );
-    expect(main().textContent).toBe('Stop recording');
+    expect(main().textContent).toBe('Privacy stop');
   });
 
   it('says the microphone is off while paused', async () => {

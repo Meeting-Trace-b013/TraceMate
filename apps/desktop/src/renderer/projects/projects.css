@@ -108,7 +108,8 @@ button.project-open:focus-visible {
   grid-template-columns: auto minmax(0, 1fr) 4rem 7rem;
 }
 
-.project-member-row > .tm-button {
+.project-member-row > .tm-button,
+.project-member-row > .project-row-actions {
   justify-self: end;
 }
 
@@ -162,7 +163,8 @@ button.project-open:focus-visible {
     grid-template-columns: auto minmax(0, 1fr) auto;
   }
 
-  .project-member-row > .tm-button {
+  .project-member-row > .tm-button,
+  .project-member-row > .project-row-actions {
     grid-column: 2 / -1;
   }
 

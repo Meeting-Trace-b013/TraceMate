@@ -23,7 +23,16 @@ import {
 } from '../src/renderer/pages/LiveStatusPage';
 import { RecorderStatus } from '../src/renderer/components/RecorderStatus';
 import { MeetingsPage } from '../src/renderer/pages/MeetingsPage';
-import { meeting, meetingId, participant, project } from './fakes/api';
+import type { RealtimeSignal } from '../src/realtime';
+import {
+  meeting,
+  meetingId,
+  otherUserId,
+  participant,
+  project,
+  projectId,
+  user,
+} from './fakes/api';
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean | undefined;
@@ -309,7 +318,10 @@ describe('live status view', () => {
   it.each([
     ['loading', /Loading participants/u],
     ['ended', /meeting has ended\. Live status has stopped updating/u],
-    ['forbidden', /not available for your role/u],
+    [
+      'forbidden',
+      /Only the current Meeting Host can see consent and live status/u,
+    ],
     ['not_found', /no longer available to you/u],
     ['signed_out', /session has ended/u],
   ] as const)('says %s plainly', (state, message) => {
@@ -364,9 +376,15 @@ describe('live status entry point and page', () => {
   let root: Root;
   type Listener = (value: LiveStatusSnapshot) => void;
   let listeners: Listener[];
+  let realtime: ((signal: RealtimeSignal) => void)[];
   const bridge = {
     listMeetings: vi.fn(),
     getSession: vi.fn(),
+    getMeeting: vi.fn(),
+    onRealtimeSignal: vi.fn((listener: (signal: RealtimeSignal) => void) => {
+      realtime.push(listener);
+      return () => realtime.splice(realtime.indexOf(listener), 1);
+    }),
     watchLiveStatus: vi.fn(async () => ({ ok: true, value: null })),
     unwatchLiveStatus: vi.fn(async () => ({ ok: true, value: null })),
     onLiveStatusChanged: vi.fn((listener: Listener) => {
@@ -374,11 +392,18 @@ describe('live status entry point and page', () => {
       return () => listeners.splice(listeners.indexOf(listener), 1);
     }),
   };
+  // Signed in as `user`. The fixture meeting names that account as its Host.
   const controller = {
+    getState: vi.fn(() => ({
+      status: 'signed-in',
+      session: { user, expiresAt: '2026-12-11T12:00:00.000Z' },
+      generation: 1,
+    })),
     run: vi.fn((request: (b: typeof bridge) => Promise<unknown>) =>
       request(bridge),
     ),
   } as unknown as AuthController & { run: ReturnType<typeof vi.fn> };
+  const hostedByOther = () => meeting({ hostUserId: otherUserId });
   const summary = (role: ProjectRoleKey | null): ProjectSummary => ({
     project: project(),
     role,
@@ -387,6 +412,8 @@ describe('live status entry point and page', () => {
   beforeEach(() => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
     listeners = [];
+    realtime = [];
+    bridge.getMeeting.mockResolvedValue({ ok: true, value: meeting() });
     bridge.listMeetings.mockResolvedValue({
       ok: true,
       value: {
@@ -410,7 +437,17 @@ describe('live status entry point and page', () => {
     vi.clearAllMocks();
   });
 
-  async function renderMeetings(role: ProjectRoleKey | null) {
+  async function renderMeetings(role: ProjectRoleKey | null, live = meeting()) {
+    bridge.listMeetings.mockResolvedValue({
+      ok: true,
+      value: {
+        items: [
+          live,
+          meeting({ id: 'ended-1', status: 'ended', title: 'Old' }),
+        ],
+        nextCursor: null,
+      },
+    });
     const onLiveStatus = vi.fn();
     await act(async () => {
       root.render(
@@ -430,8 +467,10 @@ describe('live status entry point and page', () => {
       (button) => button.textContent === 'Live status',
     );
 
-  it.each(['leader', 'co_leader'] as const)(
-    'offers Live status to the %s on a live meeting only',
+  // ADR 040: the current Meeting Host sees live status whatever their project
+  // role, and nobody else does, Leaders included.
+  it.each(['leader', 'co_leader', 'member'] as const)(
+    'offers Live status to the current Host (%s) on a live meeting only',
     async (role) => {
       const onLiveStatus = await renderMeetings(role);
       expect(liveButtons()).toHaveLength(1);
@@ -440,10 +479,10 @@ describe('live status entry point and page', () => {
     },
   );
 
-  it.each(['member', null] as const)(
-    'never shows Live status to %s',
+  it.each(['leader', 'co_leader', 'member', null] as const)(
+    'never shows Live status to a %s who is not the Host',
     async (role) => {
-      await renderMeetings(role);
+      await renderMeetings(role, hostedByOther());
       expect(container.textContent).toContain('Join');
       expect(liveButtons()).toHaveLength(0);
     },
@@ -475,18 +514,46 @@ describe('live status entry point and page', () => {
     root = createRoot(container);
   });
 
-  it('shows the role message to a member who reaches the page, without polling', async () => {
+  it('shows the Host message to a non-Host who reaches the page, without polling', async () => {
+    // The page rechecks the meeting, so a stale list row cannot open the view.
+    bridge.getMeeting.mockResolvedValue({ ok: true, value: hostedByOther() });
     await act(async () => {
       root.render(
         <LiveStatusPage
           controller={controller}
-          summary={summary('member')}
+          summary={summary('leader')}
           meeting={meeting()}
         />,
       );
     });
-    expect(container.textContent).toMatch(/not available for your role/u);
+    expect(bridge.getMeeting).toHaveBeenCalledWith(meetingId);
+    expect(container.textContent).toMatch(
+      /Only the current Meeting Host can see consent and live status/u,
+    );
     expect(bridge.watchLiveStatus).not.toHaveBeenCalled();
+  });
+
+  it('stops watching when hosting moves to someone else (ADR 040)', async () => {
+    await act(async () => {
+      root.render(
+        <LiveStatusPage
+          controller={controller}
+          summary={summary('leader')}
+          meeting={meeting()}
+        />,
+      );
+    });
+    expect(bridge.watchLiveStatus).toHaveBeenCalledWith(meetingId);
+    bridge.getMeeting.mockResolvedValue({ ok: true, value: hostedByOther() });
+    await act(async () => {
+      for (const listener of [...realtime]) {
+        listener({ kind: 'signal', topic: 'meetings', projectId, meetingId });
+      }
+    });
+    expect(bridge.unwatchLiveStatus).toHaveBeenCalledTimes(1);
+    expect(listeners).toHaveLength(0);
+    expect(container.querySelector('table')).toBeNull();
+    expect(container.textContent).toMatch(/Only the current Meeting Host/u);
   });
 
   it('returns the app to sign-in when main reports the session ended', async () => {

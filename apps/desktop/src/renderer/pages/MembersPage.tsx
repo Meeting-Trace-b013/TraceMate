@@ -494,20 +494,22 @@ function RemoveMemberDialog({
     <Dialog
       open
       title="Remove project member"
+      description={
+        <>
+          <bdi>{label}</bdi> will lose access to this project. Their meeting and
+          recording history stays with the project.
+        </>
+      }
       onDismiss={() => {
         if (!saving) onDismiss();
       }}
     >
-      <p>
-        <bdi>{label}</bdi> will lose access to this project. Their meeting and
-        recording history stays with the project.
-      </p>
       {error && (
         <p role="alert" className="tm-field-error">
           {error}
         </p>
       )}
-      <div className="tm-dialog-actions">
+      <div className="project-form-actions">
         <Button onClick={onDismiss} disabled={saving}>
           Cancel
         </Button>

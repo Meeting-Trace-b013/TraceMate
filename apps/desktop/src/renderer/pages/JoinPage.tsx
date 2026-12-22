@@ -200,13 +200,13 @@ export function JoinPage({
         description={
           // A meeting that is gone has no current state to show.
           load.status !== 'unavailable' && (
-            <>
+            <span className="meeting-header-meta">
               <MeetingState meeting={meeting} />
-              <span>
+              <span className="meeting-header-roles">
                 {role && `Project role: ${roleLabels[role]} · `}Meeting role:{' '}
                 {manage ? 'Host' : 'Participant'}
               </span>
-            </>
+            </span>
           )
         }
         actions={

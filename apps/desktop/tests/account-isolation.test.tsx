@@ -136,6 +136,8 @@ describe('account-scoped desktop workspace', () => {
         }),
       listMeetings: async () =>
         ok({ items: [privateMeeting], nextCursor: null }),
+      // Live status rechecks that this account is the current Host (ADR 040).
+      getMeeting: async () => ok(privateMeeting),
       watchLiveStatus: async () => ok(null),
       unwatchLiveStatus,
       onLiveStatusChanged: () => unsubscribe,

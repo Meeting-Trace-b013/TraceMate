@@ -83,7 +83,8 @@ describe('meeting results model', () => {
   });
 
   it('warns without counts when the lists are withheld (FIX-08)', () => {
-    // Members and reviewers get a partial job without the lists.
+    // Everyone but the current Meeting Host gets a partial job without the
+    // lists (ADR 040), so the warning names who can see them.
     expect(
       coverageWarning({
         inputCoverage: 'partial',
@@ -92,7 +93,7 @@ describe('meeting results model', () => {
       }),
     ).toEqual({
       title: 'Some audio is missing',
-      text: 'Part of the meeting audio was not processed, so some of what was said is not in this transcript or summary. A Leader or Co-Leader can see whose audio is missing.',
+      text: 'Part of the meeting audio was not processed, so some of what was said is not in this transcript or summary. The Host can see whose audio is missing.',
     });
   });
 

@@ -93,7 +93,7 @@ export function TransferHostDialog({
             <p>No other participants have joined this meeting.</p>
           ) : null}
         </ProjectListFeedback>
-        <div className="tm-dialog-actions">
+        <div className="meeting-dialog-actions">
           <Button onClick={onDismiss} disabled={saving}>
             Cancel
           </Button>
