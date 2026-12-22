@@ -53,12 +53,8 @@
           "name": "account_consents_user_id_users_id_fk",
           "tableFrom": "account_consents",
           "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -66,12 +62,8 @@
           "name": "account_consents_notice_version_consent_notices_version_fk",
           "tableFrom": "account_consents",
           "tableTo": "consent_notices",
-          "columnsFrom": [
-            "notice_version"
-          ],
-          "columnsTo": [
-            "version"
-          ],
+          "columnsFrom": ["notice_version"],
+          "columnsTo": ["version"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -81,10 +73,7 @@
         "account_consents_user_event_unique": {
           "name": "account_consents_user_event_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "user_id",
-            "event_number"
-          ]
+          "columns": ["user_id", "event_number"]
         }
       },
       "policies": {},
@@ -160,12 +149,8 @@
           "name": "audio_chunks_session_id_recording_sessions_id_fk",
           "tableFrom": "audio_chunks",
           "tableTo": "recording_sessions",
-          "columnsFrom": [
-            "session_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["session_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -173,19 +158,14 @@
       "compositePrimaryKeys": {
         "audio_chunks_session_id_sequence_pk": {
           "name": "audio_chunks_session_id_sequence_pk",
-          "columns": [
-            "session_id",
-            "sequence"
-          ]
+          "columns": ["session_id", "sequence"]
         }
       },
       "uniqueConstraints": {
         "audio_chunks_storage_key_unique": {
           "name": "audio_chunks_storage_key_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "storage_key"
-          ]
+          "columns": ["storage_key"]
         }
       },
       "policies": {},
@@ -297,12 +277,8 @@
           "name": "auth_sessions_user_id_users_id_fk",
           "tableFrom": "auth_sessions",
           "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -394,12 +370,8 @@
           "name": "consent_records_participant_id_participants_id_fk",
           "tableFrom": "consent_records",
           "tableTo": "participants",
-          "columnsFrom": [
-            "participant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["participant_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -407,12 +379,8 @@
           "name": "consent_records_notice_version_consent_notices_version_fk",
           "tableFrom": "consent_records",
           "tableTo": "consent_notices",
-          "columnsFrom": [
-            "notice_version"
-          ],
-          "columnsTo": [
-            "version"
-          ],
+          "columnsFrom": ["notice_version"],
+          "columnsTo": ["version"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -422,18 +390,12 @@
         "consent_records_id_participant_unique": {
           "name": "consent_records_id_participant_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "id",
-            "participant_id"
-          ]
+          "columns": ["id", "participant_id"]
         },
         "consent_records_participant_event_unique": {
           "name": "consent_records_participant_event_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "participant_id",
-            "event_number"
-          ]
+          "columns": ["participant_id", "event_number"]
         }
       },
       "policies": {},
@@ -582,12 +544,8 @@
           "name": "extracted_items_job_id_processing_jobs_id_fk",
           "tableFrom": "extracted_items",
           "tableTo": "processing_jobs",
-          "columnsFrom": [
-            "job_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["job_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -595,12 +553,8 @@
           "name": "extracted_items_duplicate_of_task_id_tasks_id_fk",
           "tableFrom": "extracted_items",
           "tableTo": "tasks",
-          "columnsFrom": [
-            "duplicate_of_task_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["duplicate_of_task_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -610,18 +564,12 @@
         "extracted_items_job_id_id_key": {
           "name": "extracted_items_job_id_id_key",
           "nullsNotDistinct": false,
-          "columns": [
-            "job_id",
-            "id"
-          ]
+          "columns": ["job_id", "id"]
         },
         "extracted_items_job_position_key": {
           "name": "extracted_items_job_position_key",
           "nullsNotDistinct": false,
-          "columns": [
-            "job_id",
-            "position"
-          ]
+          "columns": ["job_id", "position"]
         }
       },
       "policies": {},
@@ -713,12 +661,8 @@
           "name": "idempotency_keys_actor_id_users_id_fk",
           "tableFrom": "idempotency_keys",
           "tableTo": "users",
-          "columnsFrom": [
-            "actor_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["actor_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -726,12 +670,7 @@
       "compositePrimaryKeys": {
         "idempotency_keys_actor_id_operation_resource_key_pk": {
           "name": "idempotency_keys_actor_id_operation_resource_key_pk",
-          "columns": [
-            "actor_id",
-            "operation",
-            "resource",
-            "key"
-          ]
+          "columns": ["actor_id", "operation", "resource", "key"]
         }
       },
       "uniqueConstraints": {},
@@ -790,14 +729,8 @@
           "name": "item_evidence_job_item_fk",
           "tableFrom": "item_evidence",
           "tableTo": "extracted_items",
-          "columnsFrom": [
-            "job_id",
-            "item_id"
-          ],
-          "columnsTo": [
-            "job_id",
-            "id"
-          ],
+          "columnsFrom": ["job_id", "item_id"],
+          "columnsTo": ["job_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -805,14 +738,8 @@
           "name": "item_evidence_job_segment_fk",
           "tableFrom": "item_evidence",
           "tableTo": "transcript_segments",
-          "columnsFrom": [
-            "job_id",
-            "segment_id"
-          ],
-          "columnsTo": [
-            "job_id",
-            "id"
-          ],
+          "columnsFrom": ["job_id", "segment_id"],
+          "columnsTo": ["job_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -820,10 +747,7 @@
       "compositePrimaryKeys": {
         "item_evidence_item_id_segment_id_pk": {
           "name": "item_evidence_item_id_segment_id_pk",
-          "columns": [
-            "item_id",
-            "segment_id"
-          ]
+          "columns": ["item_id", "segment_id"]
         }
       },
       "uniqueConstraints": {},
@@ -920,12 +844,8 @@
           "name": "job_input_sessions_job_id_processing_jobs_id_fk",
           "tableFrom": "job_input_sessions",
           "tableTo": "processing_jobs",
-          "columnsFrom": [
-            "job_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["job_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -933,12 +853,8 @@
           "name": "job_input_sessions_session_id_recording_sessions_id_fk",
           "tableFrom": "job_input_sessions",
           "tableTo": "recording_sessions",
-          "columnsFrom": [
-            "session_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["session_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -946,12 +862,8 @@
           "name": "job_input_sessions_participant_id_participants_id_fk",
           "tableFrom": "job_input_sessions",
           "tableTo": "participants",
-          "columnsFrom": [
-            "participant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["participant_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -959,10 +871,7 @@
       "compositePrimaryKeys": {
         "job_input_sessions_job_id_session_id_pk": {
           "name": "job_input_sessions_job_id_session_id_pk",
-          "columns": [
-            "job_id",
-            "session_id"
-          ]
+          "columns": ["job_id", "session_id"]
         }
       },
       "uniqueConstraints": {},
@@ -1039,12 +948,8 @@
           "name": "job_inputs_job_id_processing_jobs_id_fk",
           "tableFrom": "job_inputs",
           "tableTo": "processing_jobs",
-          "columnsFrom": [
-            "job_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["job_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -1052,14 +957,8 @@
           "name": "job_inputs_audio_chunk_fk",
           "tableFrom": "job_inputs",
           "tableTo": "audio_chunks",
-          "columnsFrom": [
-            "session_id",
-            "sequence"
-          ],
-          "columnsTo": [
-            "session_id",
-            "sequence"
-          ],
+          "columnsFrom": ["session_id", "sequence"],
+          "columnsTo": ["session_id", "sequence"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -1067,14 +966,8 @@
           "name": "job_inputs_job_session_fk",
           "tableFrom": "job_inputs",
           "tableTo": "job_input_sessions",
-          "columnsFrom": [
-            "job_id",
-            "session_id"
-          ],
-          "columnsTo": [
-            "job_id",
-            "session_id"
-          ],
+          "columnsFrom": ["job_id", "session_id"],
+          "columnsTo": ["job_id", "session_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -1082,11 +975,7 @@
       "compositePrimaryKeys": {
         "job_inputs_job_id_session_id_sequence_pk": {
           "name": "job_inputs_job_id_session_id_sequence_pk",
-          "columns": [
-            "job_id",
-            "session_id",
-            "sequence"
-          ]
+          "columns": ["job_id", "session_id", "sequence"]
         }
       },
       "uniqueConstraints": {},
@@ -1140,12 +1029,8 @@
           "name": "meeting_recording_windows_meeting_id_meetings_id_fk",
           "tableFrom": "meeting_recording_windows",
           "tableTo": "meetings",
-          "columnsFrom": [
-            "meeting_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["meeting_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -1153,10 +1038,7 @@
       "compositePrimaryKeys": {
         "meeting_recording_windows_meeting_id_started_at_pk": {
           "name": "meeting_recording_windows_meeting_id_started_at_pk",
-          "columns": [
-            "meeting_id",
-            "started_at"
-          ]
+          "columns": ["meeting_id", "started_at"]
         }
       },
       "uniqueConstraints": {},
@@ -1223,12 +1105,8 @@
           "name": "meeting_summaries_job_id_processing_jobs_id_fk",
           "tableFrom": "meeting_summaries",
           "tableTo": "processing_jobs",
-          "columnsFrom": [
-            "job_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["job_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -1236,12 +1114,8 @@
           "name": "meeting_summaries_source_job_id_processing_jobs_id_fk",
           "tableFrom": "meeting_summaries",
           "tableTo": "processing_jobs",
-          "columnsFrom": [
-            "source_job_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["source_job_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -1371,12 +1245,8 @@
           "name": "meetings_project_id_projects_id_fk",
           "tableFrom": "meetings",
           "tableTo": "projects",
-          "columnsFrom": [
-            "project_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["project_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -1384,14 +1254,8 @@
           "name": "meetings_host_project_member_fk",
           "tableFrom": "meetings",
           "tableTo": "project_members",
-          "columnsFrom": [
-            "project_id",
-            "host_user_id"
-          ],
-          "columnsTo": [
-            "project_id",
-            "user_id"
-          ],
+          "columnsFrom": ["project_id", "host_user_id"],
+          "columnsTo": ["project_id", "user_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -1401,10 +1265,7 @@
         "meetings_id_project_unique": {
           "name": "meetings_id_project_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "id",
-            "project_id"
-          ]
+          "columns": ["id", "project_id"]
         }
       },
       "policies": {},
@@ -1538,14 +1399,8 @@
           "name": "participants_meeting_project_fk",
           "tableFrom": "participants",
           "tableTo": "meetings",
-          "columnsFrom": [
-            "meeting_id",
-            "project_id"
-          ],
-          "columnsTo": [
-            "id",
-            "project_id"
-          ],
+          "columnsFrom": ["meeting_id", "project_id"],
+          "columnsTo": ["id", "project_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -1553,14 +1408,8 @@
           "name": "participants_project_member_fk",
           "tableFrom": "participants",
           "tableTo": "project_members",
-          "columnsFrom": [
-            "project_id",
-            "user_id"
-          ],
-          "columnsTo": [
-            "project_id",
-            "user_id"
-          ],
+          "columnsFrom": ["project_id", "user_id"],
+          "columnsTo": ["project_id", "user_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -1570,10 +1419,7 @@
         "participants_meeting_user_unique": {
           "name": "participants_meeting_user_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "meeting_id",
-            "user_id"
-          ]
+          "columns": ["meeting_id", "user_id"]
         }
       },
       "policies": {},
@@ -1636,12 +1482,8 @@
           "name": "policy_acceptances_user_id_users_id_fk",
           "tableFrom": "policy_acceptances",
           "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -1649,14 +1491,8 @@
           "name": "policy_acceptances_document_fk",
           "tableFrom": "policy_acceptances",
           "tableTo": "policy_documents",
-          "columnsFrom": [
-            "kind",
-            "version"
-          ],
-          "columnsTo": [
-            "kind",
-            "version"
-          ],
+          "columnsFrom": ["kind", "version"],
+          "columnsTo": ["kind", "version"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -1666,11 +1502,7 @@
         "policy_acceptances_user_document_unique": {
           "name": "policy_acceptances_user_document_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "user_id",
-            "kind",
-            "version"
-          ]
+          "columns": ["user_id", "kind", "version"]
         }
       },
       "policies": {},
@@ -1705,10 +1537,7 @@
       "compositePrimaryKeys": {
         "policy_documents_kind_version_pk": {
           "name": "policy_documents_kind_version_pk",
-          "columns": [
-            "kind",
-            "version"
-          ]
+          "columns": ["kind", "version"]
         }
       },
       "uniqueConstraints": {},
@@ -1985,12 +1814,8 @@
           "name": "processing_jobs_meeting_id_meetings_id_fk",
           "tableFrom": "processing_jobs",
           "tableTo": "meetings",
-          "columnsFrom": [
-            "meeting_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["meeting_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -1998,12 +1823,8 @@
           "name": "processing_jobs_requested_by_users_id_fk",
           "tableFrom": "processing_jobs",
           "tableTo": "users",
-          "columnsFrom": [
-            "requested_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["requested_by"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -2011,12 +1832,8 @@
           "name": "processing_jobs_previous_job_id_processing_jobs_id_fk",
           "tableFrom": "processing_jobs",
           "tableTo": "processing_jobs",
-          "columnsFrom": [
-            "previous_job_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["previous_job_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -2188,12 +2005,8 @@
           "name": "project_members_project_id_projects_id_fk",
           "tableFrom": "project_members",
           "tableTo": "projects",
-          "columnsFrom": [
-            "project_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["project_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -2201,12 +2014,8 @@
           "name": "project_members_user_id_users_id_fk",
           "tableFrom": "project_members",
           "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "restrict",
           "onUpdate": "no action"
         }
@@ -2214,10 +2023,7 @@
       "compositePrimaryKeys": {
         "project_members_project_id_user_id_pk": {
           "name": "project_members_project_id_user_id_pk",
-          "columns": [
-            "project_id",
-            "user_id"
-          ]
+          "columns": ["project_id", "user_id"]
         }
       },
       "uniqueConstraints": {},
@@ -2370,12 +2176,8 @@
           "name": "recorder_presence_participant_id_participants_id_fk",
           "tableFrom": "recorder_presence",
           "tableTo": "participants",
-          "columnsFrom": [
-            "participant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["participant_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -2520,14 +2322,8 @@
           "name": "recording_sessions_consent_participant_fk",
           "tableFrom": "recording_sessions",
           "tableTo": "consent_records",
-          "columnsFrom": [
-            "consent_id",
-            "participant_id"
-          ],
-          "columnsTo": [
-            "id",
-            "participant_id"
-          ],
+          "columnsFrom": ["consent_id", "participant_id"],
+          "columnsTo": ["id", "participant_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -2535,14 +2331,8 @@
           "name": "recording_sessions_continues_fk",
           "tableFrom": "recording_sessions",
           "tableTo": "recording_sessions",
-          "columnsFrom": [
-            "continues_session_id",
-            "participant_id"
-          ],
-          "columnsTo": [
-            "id",
-            "participant_id"
-          ],
+          "columnsFrom": ["continues_session_id", "participant_id"],
+          "columnsTo": ["id", "participant_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -2552,10 +2342,7 @@
         "recording_sessions_id_participant_unique": {
           "name": "recording_sessions_id_participant_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "id",
-            "participant_id"
-          ]
+          "columns": ["id", "participant_id"]
         }
       },
       "policies": {},
@@ -2644,12 +2431,8 @@
           "name": "reviews_item_id_extracted_items_id_fk",
           "tableFrom": "reviews",
           "tableTo": "extracted_items",
-          "columnsFrom": [
-            "item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -2657,12 +2440,8 @@
           "name": "reviews_reviewer_id_users_id_fk",
           "tableFrom": "reviews",
           "tableTo": "users",
-          "columnsFrom": [
-            "reviewer_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["reviewer_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -2672,10 +2451,7 @@
         "reviews_item_revision_key": {
           "name": "reviews_item_revision_key",
           "nullsNotDistinct": false,
-          "columns": [
-            "item_id",
-            "resulting_revision"
-          ]
+          "columns": ["item_id", "resulting_revision"]
         }
       },
       "policies": {},
@@ -2732,12 +2508,8 @@
           "name": "summary_entries_job_id_meeting_summaries_job_id_fk",
           "tableFrom": "summary_entries",
           "tableTo": "meeting_summaries",
-          "columnsFrom": [
-            "job_id"
-          ],
-          "columnsTo": [
-            "job_id"
-          ],
+          "columnsFrom": ["job_id"],
+          "columnsTo": ["job_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -2745,11 +2517,7 @@
       "compositePrimaryKeys": {
         "summary_entries_job_id_kind_position_pk": {
           "name": "summary_entries_job_id_kind_position_pk",
-          "columns": [
-            "job_id",
-            "kind",
-            "position"
-          ]
+          "columns": ["job_id", "kind", "position"]
         }
       },
       "uniqueConstraints": {},
@@ -2827,16 +2595,8 @@
           "name": "summary_evidence_entry_fk",
           "tableFrom": "summary_evidence",
           "tableTo": "summary_entries",
-          "columnsFrom": [
-            "job_id",
-            "kind",
-            "position"
-          ],
-          "columnsTo": [
-            "job_id",
-            "kind",
-            "position"
-          ],
+          "columnsFrom": ["job_id", "kind", "position"],
+          "columnsTo": ["job_id", "kind", "position"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -2844,14 +2604,8 @@
           "name": "summary_evidence_job_segment_fk",
           "tableFrom": "summary_evidence",
           "tableTo": "transcript_segments",
-          "columnsFrom": [
-            "job_id",
-            "segment_id"
-          ],
-          "columnsTo": [
-            "job_id",
-            "id"
-          ],
+          "columnsFrom": ["job_id", "segment_id"],
+          "columnsTo": ["job_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -2859,12 +2613,7 @@
       "compositePrimaryKeys": {
         "summary_evidence_job_id_kind_position_segment_id_pk": {
           "name": "summary_evidence_job_id_kind_position_segment_id_pk",
-          "columns": [
-            "job_id",
-            "kind",
-            "position",
-            "segment_id"
-          ]
+          "columns": ["job_id", "kind", "position", "segment_id"]
         }
       },
       "uniqueConstraints": {},
@@ -2943,12 +2692,8 @@
           "name": "task_assignment_notifications_task_id_tasks_id_fk",
           "tableFrom": "task_assignment_notifications",
           "tableTo": "tasks",
-          "columnsFrom": [
-            "task_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["task_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -2956,12 +2701,8 @@
           "name": "task_assignment_notifications_recipient_id_users_id_fk",
           "tableFrom": "task_assignment_notifications",
           "tableTo": "users",
-          "columnsFrom": [
-            "recipient_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["recipient_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -2971,9 +2712,7 @@
         "task_assignment_notifications_task_id_unique": {
           "name": "task_assignment_notifications_task_id_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "task_id"
-          ]
+          "columns": ["task_id"]
         }
       },
       "policies": {},
@@ -3010,12 +2749,8 @@
           "name": "task_source_items_task_id_tasks_id_fk",
           "tableFrom": "task_source_items",
           "tableTo": "tasks",
-          "columnsFrom": [
-            "task_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["task_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -3023,12 +2758,8 @@
           "name": "task_source_items_item_id_extracted_items_id_fk",
           "tableFrom": "task_source_items",
           "tableTo": "extracted_items",
-          "columnsFrom": [
-            "item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -3036,19 +2767,14 @@
       "compositePrimaryKeys": {
         "task_source_items_task_id_item_id_pk": {
           "name": "task_source_items_task_id_item_id_pk",
-          "columns": [
-            "task_id",
-            "item_id"
-          ]
+          "columns": ["task_id", "item_id"]
         }
       },
       "uniqueConstraints": {
         "task_source_items_item_id_unique": {
           "name": "task_source_items_item_id_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "item_id"
-          ]
+          "columns": ["item_id"]
         }
       },
       "policies": {},
@@ -3163,12 +2889,8 @@
           "name": "tasks_project_id_projects_id_fk",
           "tableFrom": "tasks",
           "tableTo": "projects",
-          "columnsFrom": [
-            "project_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["project_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -3176,12 +2898,8 @@
           "name": "tasks_source_item_id_extracted_items_id_fk",
           "tableFrom": "tasks",
           "tableTo": "extracted_items",
-          "columnsFrom": [
-            "source_item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["source_item_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -3189,12 +2907,8 @@
           "name": "tasks_source_meeting_id_meetings_id_fk",
           "tableFrom": "tasks",
           "tableTo": "meetings",
-          "columnsFrom": [
-            "source_meeting_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["source_meeting_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -3202,14 +2916,8 @@
           "name": "tasks_project_assignee_fk",
           "tableFrom": "tasks",
           "tableTo": "project_members",
-          "columnsFrom": [
-            "project_id",
-            "assignee_id"
-          ],
-          "columnsTo": [
-            "project_id",
-            "user_id"
-          ],
+          "columnsFrom": ["project_id", "assignee_id"],
+          "columnsTo": ["project_id", "user_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -3219,9 +2927,7 @@
         "tasks_source_item_id_unique": {
           "name": "tasks_source_item_id_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "source_item_id"
-          ]
+          "columns": ["source_item_id"]
         }
       },
       "policies": {},
@@ -3402,12 +3108,8 @@
           "name": "transcript_segments_source_segment_id_transcript_segments_id_fk",
           "tableFrom": "transcript_segments",
           "tableTo": "transcript_segments",
-          "columnsFrom": [
-            "source_segment_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["source_segment_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -3415,14 +3117,8 @@
           "name": "transcript_segments_job_session_fk",
           "tableFrom": "transcript_segments",
           "tableTo": "job_input_sessions",
-          "columnsFrom": [
-            "job_id",
-            "session_id"
-          ],
-          "columnsTo": [
-            "job_id",
-            "session_id"
-          ],
+          "columnsFrom": ["job_id", "session_id"],
+          "columnsTo": ["job_id", "session_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -3432,18 +3128,12 @@
         "transcript_segments_job_id_id_key": {
           "name": "transcript_segments_job_id_id_key",
           "nullsNotDistinct": false,
-          "columns": [
-            "job_id",
-            "id"
-          ]
+          "columns": ["job_id", "id"]
         },
         "transcript_segments_job_line_key": {
           "name": "transcript_segments_job_line_key",
           "nullsNotDistinct": false,
-          "columns": [
-            "job_id",
-            "line_number"
-          ]
+          "columns": ["job_id", "line_number"]
         }
       },
       "policies": {},
@@ -3520,9 +3210,7 @@
         "users_email_unique": {
           "name": "users_email_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "email"
-          ]
+          "columns": ["email"]
         }
       },
       "policies": {},
