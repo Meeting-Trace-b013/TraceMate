@@ -56,3 +56,13 @@ Host Start opens a time-bounded group permission to record. The participant stil
 The `meetings` signal invalidates the meeting list and open meeting surfaces when hosting, lifecycle or group recording changes. `attendance` and `meeting-consent` use the current Host audience. They keep the ADR 038 merge window, and a Host transfer drops merged copies still queued for anyone but the new Host. The account’s own `consent` event still goes to that account’s devices. Meeting notifications are live, payload-free invalidations; durable notification history remains a separate feature.
 
 [Permission verification and remaining platform checks](../requirements/TRACEABILITY.md#project-and-meeting-authorization-adr-040).
+
+## Maintainer review of 2026-12-22
+
+A review of the code against the maintainer's plan (DOC-01) found that this ADR delivers part of the side panel and Start Recording steps of [ADR 037](037-account-recording-consent.md#delivery-plan), not all of them. The maintainer decided:
+
+- **Host Stop stays.** Stop group recording remains, replacing the earlier rule that no one stops recording for everyone.
+- **Start Recording needs no participant action.** Starting group recording must start every joined device that has account consent and a ready microphone, including late joiners and reconnects. Today each participant must press Enable microphone first. [FR-040](../requirements/SRS.md#fr-040) is rewritten and stays partly implemented.
+- **The Host's panel lists every member.** It shows members who have not joined and microphone readiness, beside the meeting room. Today's Live status page lists only joined participants. [FR-039](../requirements/SRS.md#fr-039) is rewritten and stays partly implemented.
+
+The membership section above says the Leader must transfer leadership to leave, but no route lets anyone leave a project. Removal by the Leader is the only way out. Leaving is [FR-045](../requirements/SRS.md#fr-045), planned in FEAT-05.
