@@ -63,6 +63,7 @@ A review of the code against the maintainer's plan (DOC-01) found that this ADR 
 
 - **Host Stop stays.** Stop group recording remains, replacing the earlier rule that no one stops recording for everyone.
 - **Start Recording needs no participant action.** Starting group recording must start every joined device that has account consent and a ready microphone, including late joiners and reconnects. Today each participant must press Enable microphone first. [FR-040](../requirements/SRS.md#fr-040) is rewritten and stays partly implemented.
+- **The Leader sees the panel too.** The project Leader sees the panel in every live meeting, hosting or not. This changes "View consent panel" and "View participants’ live status" in the meeting permissions above from Host only to Host and Leader. The Leader gains no other Host permission.
 - **The Host's panel lists every member.** It shows members who have not joined and microphone readiness, beside the meeting room. Today's Live status page lists only joined participants. [FR-039](../requirements/SRS.md#fr-039) is rewritten and stays partly implemented.
 
 The membership section above says the Leader must transfer leadership to leave, but no route lets anyone leave a project. Removal by the Leader is the only way out. Leaving is [FR-045](../requirements/SRS.md#fr-045), planned in FEAT-05.
