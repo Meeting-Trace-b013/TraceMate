@@ -348,7 +348,8 @@ export function isMeetingRosterEntry(
       value.microphone,
     ) &&
     (value.recorderPresence === null ||
-      isRecorderPresence(value.recorderPresence))
+      isRecorderPresence(value.recorderPresence)) &&
+    typeof value.online === 'boolean'
   );
 }
 

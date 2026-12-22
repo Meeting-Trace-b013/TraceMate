@@ -72,9 +72,9 @@ A signal read is quiet. It shows no spinner and no error, keeps the list on scre
 - The token stays in main. The renderer cannot start, stop or read the stream. Main parses each frame, drops any topic it does not know and any ID that is not a UUID, and copies no other field.
 - Logs carry outcome classes and status codes only.
 
-## Amended by ADR 040 and FEAT-07
+## Amended by ADR 040, FEAT-07 and FEAT-08
 
-[ADR 040](040-meeting-host-authorization.md) moved `attendance` and `meeting-consent` from Leaders and Co-Leaders to the current meeting Host. FEAT-07 (2026-12-22) adds the project Leader to that audience, because the Leader sees the [meeting panel](040-meeting-host-authorization.md#meeting-panel-as-delivered-feat-07-2026-12-22) too. A microphone readiness change sends `attendance`, and an account consent change also sends `meeting-consent` to the panel of each live meeting the person has not joined. The rows above keep the original audience as history.
+[ADR 040](040-meeting-host-authorization.md) moved `attendance` and `meeting-consent` from Leaders and Co-Leaders to the current meeting Host. FEAT-07 (2026-12-22) adds the project Leader to that audience, because the Leader sees the [meeting panel](040-meeting-host-authorization.md#meeting-panel-as-delivered-feat-07-2026-12-22) too, and FEAT-08 adds the Co-Leader for the [same reason](040-meeting-host-authorization.md#co-leader-meeting-powers-feat-08-2026-12-22). Whether a member's TraceMate is running is read from stored app presence, not from this stream. A microphone readiness change sends `attendance`, and an account consent change also sends `meeting-consent` to the panel of each live meeting the person has not joined. The rows above keep the original audience as history.
 
 ## Not decided here
 

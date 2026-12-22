@@ -267,6 +267,8 @@ export interface MeetingRosterEntry {
   consent: RosterConsent;
   microphone: MicrophoneReadiness | 'unknown';
   recorderPresence: RecorderPresence | null;
+  /** Whether this member's TraceMate is running and signed in (FEAT-08). */
+  online: boolean;
 }
 
 export interface MeetingRosterPage {

@@ -102,7 +102,7 @@ export function createEventPublisher(
           isNull(projectMembers.removedAt),
           or(
             eq(projectMembers.userId, meetings.hostUserId),
-            eq(projectMembers.roleKey, 'leader'),
+            inArray(projectMembers.roleKey, ['leader', 'co_leader']),
           ),
         ),
       );

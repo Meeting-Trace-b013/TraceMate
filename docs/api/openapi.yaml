@@ -192,6 +192,79 @@ paths:
           '$ref': '#/components/responses/Unavailable'
         default:
           '$ref': '#/components/responses/Unexpected'
+  '/users/me/presence/{deviceId}':
+    parameters:
+      - name: deviceId
+        in: path
+        required: true
+        description: >-
+          A random ID the app picks at each launch and never stores, so it
+          names one run of TraceMate, not a computer.
+        schema:
+          '$ref': '#/components/schemas/EntityId'
+    put:
+      operationId: reportAppPresence
+      tags:
+        - Participation
+      summary: Report that this TraceMate is running
+      description: >-
+        A signed-in TraceMate reports every 15 seconds that it is running
+        (FEAT-08). The server stamps its own receipt time per device and
+        returns nothing; it also drops this account's reports older than 45
+        seconds. A member is online while any of their devices reported in the
+        last 45 seconds, which the meeting panel shows and an emergency Host
+        takeover checks. The request has no body. It touches no microphone and
+        needs no consent.
+      x-tracemate-status: implemented
+      x-authorization: Authenticated user, for their own account
+      responses:
+        '204':
+          description: Report stored.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                enum:
+                  - no-store
+        '400':
+          '$ref': '#/components/responses/BadRequest'
+        '401':
+          '$ref': '#/components/responses/Unauthenticated'
+        '413':
+          '$ref': '#/components/responses/BodyTooLarge'
+        '503':
+          '$ref': '#/components/responses/Unavailable'
+        default:
+          '$ref': '#/components/responses/Unexpected'
+    delete:
+      operationId: removeAppPresence
+      tags:
+        - Participation
+      summary: Report that this TraceMate stopped
+      description: >-
+        Signing out, switching account or quitting removes this device's
+        report at once (FEAT-08), so a Host who left can be taken over without
+        waiting 45 seconds. Reports of the account's other devices stay. A
+        device with no report returns 204 too.
+      x-tracemate-status: implemented
+      x-authorization: Authenticated user, for their own account
+      responses:
+        '204':
+          description: Report removed.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                enum:
+                  - no-store
+        '400':
+          '$ref': '#/components/responses/BadRequest'
+        '401':
+          '$ref': '#/components/responses/Unauthenticated'
+        '503':
+          '$ref': '#/components/responses/Unavailable'
+        default:
+          '$ref': '#/components/responses/Unexpected'
   '/users/me/recording-consent':
     get:
       operationId: getRecordingConsent
@@ -850,10 +923,24 @@ paths:
     put:
       operationId: transferMeetingHost
       tags: [Meetings]
-      summary: Transfer meeting hosting
-      description: Transfer hosting to another active project member with attendance in this meeting.
+      summary: Transfer or take over meeting hosting
+      description: >-
+        The current Meeting Host transfers hosting to another active project
+        member with attendance in this meeting (409 host_target_ineligible
+        otherwise). The project's Leader or Co-Leader may instead take hosting
+        for themselves, naming their own user ID, only in an emergency
+        (FEAT-08): the meeting is live (409 meeting_not_live), they joined it
+        (409 host_target_ineligible) and no TraceMate of the current Host has
+        reported app presence in the last 45 seconds (409 host_active). An
+        active Host is never overridden, and any other caller gets 403
+        meeting_host_required. Either way only the Host changes: the group
+        recording window, recording sessions, attendance and consent stay as
+        they were. A takeover is written to the API log as
+        meeting_host_takeover with IDs and times only.
       x-tracemate-status: implemented
-      x-authorization: Current Meeting Host
+      x-authorization: >-
+        Current Meeting Host, or the project's Leader or Co-Leader taking
+        hosting from a Host whose TraceMate is not running
       requestBody:
         required: true
         content:
@@ -1078,10 +1165,12 @@ paths:
         withdrawn, ADR 037) and never carries history. The microphone is the
         member's own latest readiness report, unknown when none was received in
         the last 45 seconds. Recorder presence is as on the participant list.
-        Only the current Meeting Host and the project's current Leader read it
-        (403 meeting_panel_forbidden for anyone else).
+        Online says whether any TraceMate of the member reported app presence
+        in the last 45 seconds (FEAT-08); the report time is never returned.
+        Only the current Meeting Host and the project's current Leader and
+        Co-Leader read it (403 meeting_panel_forbidden for anyone else).
       x-tracemate-status: implemented
-      x-authorization: Current Meeting Host or the project's current Leader
+      x-authorization: Current Meeting Host or the project's current Leader or Co-Leader
       parameters:
         - '$ref': '#/components/parameters/MeetingCursor'
       responses:
@@ -4313,6 +4402,7 @@ components:
         - consent
         - microphone
         - recorderPresence
+        - online
       properties:
         userId:
           '$ref': '#/components/schemas/EntityId'
@@ -4353,6 +4443,9 @@ components:
           oneOf:
             - '$ref': '#/components/schemas/RecorderPresence'
             - type: 'null'
+        online:
+          type: boolean
+          description: Whether a TraceMate of this member is running and signed in (FEAT-08).
     MicrophoneReadinessReport:
       type: object
       additionalProperties: false

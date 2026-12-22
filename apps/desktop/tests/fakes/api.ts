@@ -104,6 +104,7 @@ export function rosterEntry(
     consent: 'consented',
     microphone: joined ? 'ready' : 'unknown',
     recorderPresence: null,
+    online: true,
     ...overrides,
   };
 }

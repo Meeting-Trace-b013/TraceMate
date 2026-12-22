@@ -60,7 +60,7 @@ function stateMessage(
     case 'forbidden':
       return {
         tone: 'stopped',
-        text: 'Only the current Meeting Host and the project Leader can see the member list.',
+        text: 'Only the current Meeting Host, the project Leader and the Co-Leader can see the member list.',
       };
     case 'not_found':
       return {
@@ -73,6 +73,26 @@ function stateMessage(
         text: 'Your session has ended. Sign in again.',
       };
   }
+}
+
+export const appClosedNote =
+  'Their TraceMate is closed, signed out, or has not reached the server for over 45 seconds.';
+
+/** The current Host as the panel last read them (FEAT-08). */
+export interface PanelHost {
+  displayName: string;
+  /** Whether their TraceMate is running and signed in. */
+  online: boolean;
+}
+
+/**
+ * The current Host from a current read only: null while loading, stale or
+ * stopped, so nothing is offered on old rows.
+ */
+export function panelHost(snapshot: LiveStatusSnapshot): PanelHost | null {
+  if (snapshot.state !== 'live') return null;
+  const host = snapshot.rows.find((row) => row.isHost);
+  return host ? { displayName: host.displayName, online: host.online } : null;
 }
 
 function countsText(row: LiveStatusRow): string | null {
@@ -216,6 +236,10 @@ export function MeetingPanelView({
                 <dd>{microphoneNotes.unknown}</dd>
               </div>
               <div>
+                <dt>TraceMate closed</dt>
+                <dd>{appClosedNote}</dd>
+              </div>
+              <div>
                 <dt>Not recorded</dt>
                 <dd>
                   Their account does not agree to recording, or they withdrew
@@ -248,6 +272,12 @@ function MemberRow({ row, nowMs }: { row: LiveStatusRow; nowMs: number }) {
         {row.joined
           ? `Joined · ${conferenceAppLabel(row.conferenceApp)}`
           : 'Not joined'}
+        {!row.online && (
+          <>
+            {' · '}
+            <span className="meeting-panel-offline">TraceMate closed</span>
+          </>
+        )}
       </p>
       <dl className="meeting-panel-facts">
         <div>
@@ -299,20 +329,36 @@ function MemberRow({ row, nowMs }: { row: LiveStatusRow; nowMs: number }) {
 
 /**
  * The meeting panel beside the live meeting room (FR-039), for the current
- * Meeting Host and the project Leader. Main reads the roster while it is
- * mounted and stops when it unmounts.
+ * Meeting Host, the project Leader and the Co-Leader (FEAT-08). Main reads
+ * the roster while it is mounted and stops when it unmounts.
  */
 export function MeetingPanel({
   controller,
   meetingId,
   onAccessLost,
+  onHost,
 }: {
   controller: AuthController;
   meetingId: string;
   /** The server refused the list, so the caller's role is read again. */
   onAccessLost?: () => void;
+  /** The current Host from a current read, or null when not known. */
+  onHost?: (host: PanelHost | null) => void;
 }) {
   const { snapshot, failed } = useLiveStatus(meetingId);
+  const host = panelHost(snapshot);
+  const hostName = host?.displayName ?? null;
+  const hostIsOnline = host?.online ?? null;
+
+  useEffect(() => {
+    onHost?.(
+      hostName === null || hostIsOnline === null
+        ? null
+        : { displayName: hostName, online: hostIsOnline },
+    );
+  }, [hostName, hostIsOnline, onHost]);
+  // Unmounting leaves nothing known behind.
+  useEffect(() => () => onHost?.(null), [onHost]);
   const nowMs = useNow();
   const signedOut = snapshot.state === 'signed_out';
   const refused =

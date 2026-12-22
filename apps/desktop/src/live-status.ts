@@ -64,6 +64,8 @@ export interface LiveStatusRow {
   consent: RosterConsent;
   microphone: MeetingRosterEntry['microphone'];
   conferenceApp: ConferenceApp | null;
+  /** Whether this member's TraceMate is running and signed in (FEAT-08). */
+  online: boolean;
   recorder: RecorderStatusKey;
   pauseReason: LivePauseReason | null;
   muteMode: MuteMode | null;
@@ -118,6 +120,7 @@ export function toLiveStatusRow(entry: MeetingRosterEntry): LiveStatusRow {
     consent: entry.consent,
     microphone: entry.microphone,
     conferenceApp: entry.conferenceApp,
+    online: entry.online,
   };
   if (!presence)
     return {

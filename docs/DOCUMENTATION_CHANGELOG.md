@@ -1,5 +1,9 @@
 # Documentation change history
 
+## 0.22.0 · 2026-12-22 · Co-Leader panel and emergency Host takeover (FEAT-08)
+
+The maintainer gave the Co-Leader four powers that a Member lacks on 2026-12-22. This change delivers two. The Co-Leader sees the meeting panel ([FR-039](requirements/SRS.md#fr-039)), and the new [FR-045](requirements/SRS.md#fr-045) lets a joined Leader or Co-Leader take over hosting, only from a Host whose TraceMate is closed, signed out on every device or silent for 45 seconds. Only the Host changes: the group recording window, recording sessions, consent and history stay. Reviewing AI suggestions and managing every task come with the task board. The SRS actors table, the FR-039 row and the approved deviations name the Co-Leader. [ADR 040](decisions/040-meeting-host-authorization.md#co-leader-meeting-powers-feat-08-2026-12-22) records the maintainer's condition, app presence per launch (migration 0019), the takeover rules and errors, and the permission rows; [ADR 039](decisions/039-project-leadership.md) and [ADR 038](decisions/038-realtime-events.md) note the change. Updated: [contract notes](api/CONTRACT_NOTES.md#app-presence-and-host-takeover-feat-08), [database design](architecture/DATABASE_DESIGN.md), [test strategy](TEST_STRATEGY.md#co-leader-panel-and-host-takeover-feat-08), [design system](design/DESIGN_SYSTEM.md), the [decision register](decisions/README.md) and the thesis ([chapter 5](thesis/05-implementation.md), [chapter 6](thesis/06-evaluation.md)). Evidence: automated API and desktop suites, the recording suites in a Linux container and one Electron run on Windows; not verified on two laptops. Migration 0019 awaits the maintainer's approval in the PR.
+
 ## 2026-12-22 · Zoom Desktop Smart Mute on Windows (FR-023)
 
 This entry records a development-only Windows Zoom Desktop check. It reads the MSAA name of Zoom's own toolbar mic button, because UI Automation exposed no names on the tested version. The changes are:

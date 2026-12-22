@@ -143,7 +143,7 @@ describe('live status poller', () => {
     await settle();
     const text = JSON.stringify(snapshots);
     expect(text).not.toContain(token);
-    expect(text).not.toMatch(/nextCursor|recorderPresence|joinedAt/u);
+    expect(text).not.toMatch(/nextCursor|recorderPresence|joinedAt|seenAt/u);
     for (const snapshot of snapshots)
       for (const row of snapshot.rows)
         expect(Object.keys(row).sort()).toEqual(
@@ -158,6 +158,8 @@ describe('live status poller', () => {
             'lastHeartbeatAt',
             'microphone',
             'muteMode',
+            // Whether the member's TraceMate runs, never when it reported (FEAT-08).
+            'online',
             'participantId',
             'pauseReason',
             'projectRole',

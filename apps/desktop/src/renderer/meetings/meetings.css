@@ -157,6 +157,20 @@ button.meeting-open > .tm-icon {
   font: var(--weight-normal) var(--type-body) var(--font-ui);
 }
 
+/* The Host is gone (FEAT-08): the same inset note as other warnings, so
+   the offer to take over reads as a notice, not as a new step. */
+.meeting-takeover {
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border-inline-start: 2px solid var(--status-warning);
+  border-radius: var(--radius-control);
+  background: var(--surface-inset);
+}
+
+.meeting-takeover p {
+  color: var(--text-primary);
+}
+
 /* Participation steps: a numbered rail with one heading per step. */
 
 .meeting-steps {

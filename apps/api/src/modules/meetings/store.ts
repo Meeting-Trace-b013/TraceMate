@@ -14,6 +14,7 @@ import {
   meetings,
   meetingRecordingWindows,
   participants,
+  projectMembers,
   recorderPresence,
   users,
 } from '../../db/schema.js';
@@ -27,7 +28,11 @@ import {
 import { lockProjectForCapability } from '../projects/store.js';
 import { pageSize } from '../projects/inputs.js';
 import { derivePresence, readPresence } from './presence.js';
+import { readLastSeen, readOnline } from './app-presence.js';
 import {
+  activeMemberScope,
+  hostRequired,
+  isProjectManager,
   lockMeetingHost,
   meetingScope,
   readActiveMember,
@@ -437,14 +442,29 @@ export async function listParticipants(
   };
 }
 
-/** Transfers to a current project member with attendance in this meeting. */
+/** An emergency takeover that committed, for the API's history log. */
+export interface HostTakeover {
+  previousHostUserId: string;
+  previousSeenAt: Date | null;
+}
+
+/**
+ * Changes the meeting Host (ADR 040). The current Host hands hosting to
+ * another member who joined. A project Leader or Co-Leader who joined may
+ * instead take hosting for themselves, but only while the meeting is live
+ * and the current Host's TraceMate is not online (FEAT-08): an online Host is
+ * never overridden. Either way only the Host field changes: the group
+ * recording window, recording sessions, attendance and consent stay as they
+ * were, so capture continues and no session is duplicated.
+ */
 export function transferMeetingHost(
   database: ApiDatabase,
   id: string,
   projectId: string,
   userId: string,
   target: string,
-): Promise<Outcome<Meeting>> {
+  nowMs: number,
+): Promise<Outcome<Meeting> & { takeover?: HostTakeover }> {
   return database.transaction(async (tx) => {
     // Order with a removal, role change, or creation before taking the meeting lock.
     const denied = await lockProjectForCapability(
@@ -454,28 +474,76 @@ export function transferMeetingHost(
       'meetings.read',
     );
     if (denied) return denied;
-    const current = await lockMeetingHost(tx, id, projectId, userId);
-    if ('kind' in current) return current;
-    const member = await readActiveMember(tx, projectId, target);
-    const [attendance] = await tx
-      .select({ id: participants.id })
-      .from(participants)
-      .where(
-        and(eq(participants.meetingId, id), eq(participants.userId, target)),
-      );
-    if (target === userId || !member || !attendance)
-      return failure(
-        409,
-        'host_target_ineligible',
-        'Choose another current project member who joined this meeting.',
-      );
+    const [current] = await tx
+      .select()
+      .from(meetings)
+      .where(meetingScope(id, projectId))
+      .for('update');
+    // The caller's membership is held, as lockMeetingHost holds it, so a
+    // removal or role change waits for this decision.
+    const [caller] = await tx
+      .select({ roleKey: projectMembers.roleKey })
+      .from(projectMembers)
+      .where(activeMemberScope(projectId, userId))
+      .for('share');
+    if (!current || !caller) return missingMeeting();
+    let takeover: HostTakeover | undefined;
+    if (current.hostUserId !== userId) {
+      if (target !== userId || !isProjectManager(caller.roleKey))
+        return hostRequired();
+      if (current.status !== 'in_progress') return notLive();
+      const [joined] = await tx
+        .select({ id: participants.id })
+        .from(participants)
+        .where(
+          and(eq(participants.meetingId, id), eq(participants.userId, userId)),
+        );
+      if (!joined)
+        return failure(
+          409,
+          'host_target_ineligible',
+          'Join the meeting before you take over hosting.',
+        );
+      // Any running TraceMate of the Host, on any device, keeps them Host.
+      // A takeover racing this one waits on the meeting lock and then finds
+      // the winner as the Host, judged the same way.
+      if ((await readOnline(tx, [current.hostUserId], nowMs)).size > 0)
+        return failure(
+          409,
+          'host_active',
+          'The Host is still connected. Ask them to transfer hosting.',
+        );
+      takeover = {
+        previousHostUserId: current.hostUserId,
+        previousSeenAt: await readLastSeen(tx, current.hostUserId),
+      };
+    } else {
+      const member = await readActiveMember(tx, projectId, target);
+      const [attendance] = await tx
+        .select({ id: participants.id })
+        .from(participants)
+        .where(
+          and(eq(participants.meetingId, id), eq(participants.userId, target)),
+        );
+      if (target === userId || !member || !attendance)
+        return failure(
+          409,
+          'host_target_ineligible',
+          'Choose another current project member who joined this meeting.',
+        );
+    }
     const [updated] = await tx
       .update(meetings)
       .set({ hostUserId: target })
       .where(meetingScope(id, projectId))
       .returning();
     if (!updated) throw new Error('Locked meeting was not updated.');
-    return { kind: 'success', status: 200, body: toMeeting(updated) };
+    return {
+      kind: 'success',
+      status: 200,
+      body: toMeeting(updated),
+      ...(takeover && { takeover }),
+    };
   });
 }
 

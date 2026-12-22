@@ -17,6 +17,8 @@ This decision supersedes ADR 039’s project-role rules for meeting creation, li
 | Create meetings             | Yes    | Yes       | Yes    | `meetings.create`                                                   |
 | Join meetings               | Yes    | Yes       | Yes    | `meetings.join`, lifecycle and own attendance                       |
 | Become Host                 | Yes    | Yes       | Yes    | Creation or transfer to eligible attendance                         |
+| See the meeting panel       | Yes    | Yes       | No     | Every live meeting, hosting or not (FEAT-07, FEAT-08)               |
+| Take over from a gone Host  | Yes    | Yes       | No     | Only after joining, while no TraceMate of the Host runs (FEAT-08)   |
 | View dashboard              | Yes    | Yes       | Yes    | `project.read`, scoped resources                                    |
 | View tasks                  | Yes    | Yes       | Yes    | `tasks.read` contract, scoped task resources                        |
 | View meeting results        | Yes    | Yes       | Yes    | Membership, job ownership scope and publication checks              |
@@ -32,11 +34,12 @@ Task listing and project/meeting chatbot endpoints are future work. They must us
 | Initiate recording request           | Yes  | No          | Starting the group window is the recording request                        |
 | Manage own recording consent         | Yes  | Yes         | ADR 037 account endpoint                                                  |
 | Start and stop group recording       | Yes  | No          | Current Host under the meeting row lock                                   |
-| View consent panel                   | Yes  | No          | Host and project Leader: the member roster (FEAT-07)                      |
-| Receive meeting consent notification | Yes  | No          | Host and project Leader: `meeting-consent` invalidation (FEAT-07)         |
-| View participants’ live status       | Yes  | No          | Host and project Leader: the member roster (FEAT-07)                      |
+| View consent panel                   | Yes  | No          | Host, project Leader and Co-Leader: the member roster (FEAT-07, FEAT-08)  |
+| Receive meeting consent notification | Yes  | No          | Host, Leader and Co-Leader: `meeting-consent` invalidation                |
+| View participants’ live status       | Yes  | No          | Host, project Leader and Co-Leader: the member roster (FEAT-07, FEAT-08)  |
 | View own recording status            | Yes  | Yes         | Participant ownership or current Host                                     |
 | Transfer hosting                     | Yes  | No          | Atomic update to eligible joined project member                           |
+| Take over hosting                    | No   | No          | A joined Leader or Co-Leader, only from a Host whose TraceMate is gone    |
 | Finalize or rerun processing         | Yes  | No          | Current Host under the meeting row lock, including key replay             |
 | View authorized results              | Yes  | Yes         | Membership and job publication checks; per-person omissions are Host-only |
 | Use authorized meeting chatbot       | Yes  | Yes         | Planned membership, meeting scope and evidence checks                     |
@@ -80,3 +83,15 @@ FEAT-07 delivers the panel the review above describes ([FR-039](../requirements/
 - **Desktop.** The meeting room shows the panel beside the room for the whole live meeting, for the Host and the Leader, and the shell widens while it shows. In a narrow window it wraps below the room. The separate Live status page and its buttons are retired. A refused read closes the panel and reads the caller's role again.
 
 The migration is additive and needs the maintainer's approval in the PR. Verification is in the [FR-039 row](../requirements/TRACEABILITY.md#account-recording-consent-adr-037).
+
+## Co-Leader meeting powers (FEAT-08, 2026-12-22)
+
+The maintainer noted that a Co-Leader could do almost nothing a Member could not, and on 2026-12-22 gave the role four powers: the meeting panel, an emergency Host takeover, reviewing AI suggestions and managing every task. FEAT-08 delivers the first two. Reviewing and task management come with the task board ([FR-015](../requirements/SRS.md#fr-015), [FR-016](../requirements/SRS.md#fr-016)). The maintainer's condition, in their words: "emergency hosting takeover must only be permitted when the current Host leaves or is confirmed disconnected. The Leader or Co-Leader must not be able to override an active Host. Hosting takeover must preserve recording continuity, existing participant consent, and meeting history without creating duplicate recording sessions."
+
+- **The panel.** The Co-Leader reads the roster and hears its signals exactly as the Leader does ([FR-039](../requirements/SRS.md#fr-039)), and gains no other Host permission.
+- **App presence.** A signed-in TraceMate reports every 15 s that it is running, under a random device ID it picks at each launch (`PUT /users/me/presence/{deviceId}`). Signing out, switching account or quitting removes that device's report (`DELETE`). Migration 0019 keeps one row per account and device with the server's receipt time; the time is never returned. An account is online while any of its devices reported in the last 45 s. A stored report rather than the realtime stream decides this, because a laptop that loses power can leave a half-open stream that looks connected for minutes. One row per device rather than one per account means signing out on one computer never makes a Host who still runs TraceMate on another look gone. The roster shows the result as `online`, and the panel says "TraceMate closed".
+- **Takeover.** `PUT /meetings/{id}/host` naming the caller's own user ID is a takeover when the caller is not the Host ([FR-045](../requirements/SRS.md#fr-045)). Under the project lock and the meeting row lock, it requires a live meeting (`409 meeting_not_live`), a current Leader or Co-Leader (`403 meeting_host_required`), the caller's attendance (`409 host_target_ineligible`), and no device of the Host reporting in the last 45 s (`409 host_active`). It changes only `meetings.host_user_id`. The group recording window, recording sessions, attendance and consent are untouched, so every device keeps recording into its open session and no session is created. A second takeover racing it waits on the meeting lock and then finds the winner, whose TraceMate is running, as an active Host.
+- **History.** The API logs `meeting_host_takeover` with the meeting ID, the previous and new Host IDs and the previous Host's last report time (null after a sign-out), and no name or email. The `meetings` signal tells every desktop, and a returning former Host is a participant.
+- **Desktop.** The meeting room of a Leader or Co-Leader who is not the Host shows "The Host is disconnected" with **Take over hosting** when the panel's last current read marks the Host offline. A confirmation says that recording continues and nobody's consent changes. Someone who has not joined is asked to join first. If the Host comes back first, the room says so and the offer goes.
+
+Migration 0019 is additive and needs the maintainer's approval in the PR. Verification is in the [FR-045 row](../requirements/TRACEABILITY.md#project-leadership-adr-039).

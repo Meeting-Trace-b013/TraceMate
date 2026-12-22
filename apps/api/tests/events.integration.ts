@@ -556,9 +556,11 @@ describe('realtime event stream (ADR 038, FIX-07)', () => {
     expect(granted.status).toBe(201);
     await heard.otherDevice.next(topic('consent'), 'grant elsewhere');
     await heard.owner.next(topic('meeting-consent', projectId), 'grant');
-    // The previous Host is a Co-Leader, not the Leader, so the panel is gone.
+    // The previous Host is the Co-Leader, who keeps the panel (FEAT-08). A
+    // Member who does not host never hears it.
+    await heard.leader.next(topic('meeting-consent', projectId), 'Co-Leader');
     expect(
-      (await quiet(heard.leader)).filter(topic('meeting-consent')),
+      (await quiet(heard.device)).filter(topic('meeting-consent')),
     ).toEqual([]);
 
     // A member who never joined still changes what the panel shows.

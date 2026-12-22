@@ -127,6 +127,8 @@ Migration 0017 stores one non-null `meetings.host_user_id` with a composite fore
 
 Migration 0018 adds `participants.microphone_state` and `participants.microphone_reported_at` for the meeting panel (FEAT-07, [FR-039](../requirements/SRS.md#fr-039)). Both are nullable, and the `participants_microphone_valid` check keeps them set together with a known word. The migration only adds columns and a check, so existing rows read as never reported. The roster reads them with the active project members, their attendance and recorder presence in one query per page.
 
+Migration 0019 adds `app_presence` for FEAT-08 ([FR-045](../requirements/SRS.md#fr-045)): one row per account and app launch, keyed by `(user_id, device_id)`, with `seen_at`, the server's receipt time of the last report. `user_id` references `users` with `ON DELETE CASCADE`. A report upserts its row and deletes the account's rows older than 45 s, so the table holds at most the account's running launches plus any that stopped within the last 45 s. Signing out deletes the launch's row. The roster and the Host takeover read whether any row of an account is within 45 s. The migration only creates a table, so existing data is untouched.
+
 ## Indexes and lifecycle
 
 Start with the keys above. Add indexes for the actual demo queries, then inspect query plans with realistic fixture sizes.

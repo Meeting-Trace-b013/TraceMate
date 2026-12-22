@@ -98,6 +98,7 @@ import {
   type LiveStatusLogEvent,
 } from './live-status/live-status-poller';
 import { createUploadManager } from './upload/upload-manager';
+import { createAppPresence } from './app-presence';
 import {
   createConsentOutbox,
   type ConsentOutboxLogEvent,
@@ -622,6 +623,13 @@ async function launch(): Promise<void> {
     log: logLiveStatus,
   });
 
+  // "This TraceMate is running" for the meeting panel and an emergency Host
+  // takeover (FEAT-08). It follows the sign-in, as the realtime stream does.
+  const appPresence = createAppPresence({
+    transport: apiTransport,
+    account: () => signedInAccounts.getUploadAccount(),
+  });
+
   // The realtime stream (ADR 038). A signal reaches the renderer, and also
   // asks the live status panel to read now instead of at its next tick.
   const realtime = createRealtimeClient({
@@ -753,10 +761,13 @@ async function launch(): Promise<void> {
           releaseMicrophone();
           await recorder.stop('signed-out');
           recorder.forgetLastSession();
+          // The previous account leaves before its session is replaced.
+          await appPresence.leave();
           try {
             const result = await signedInAccounts.signIn(input);
             // For whoever is signed in now. Nobody means nothing to connect.
             realtime.restart();
+            appPresence.start();
             return result;
           } finally {
             uploads.accountChanged();
@@ -769,10 +780,12 @@ async function launch(): Promise<void> {
           uploads.suspend();
           presence.stop();
           clockSync.deactivate();
+          await appPresence.leave();
           try {
             const result = await signedInAccounts.register(input);
             // For whoever is signed in now. Nobody means nothing to connect.
             realtime.restart();
+            appPresence.start();
             return result;
           } finally {
             uploads.accountChanged();
@@ -850,6 +863,8 @@ async function launch(): Promise<void> {
           );
           await recorder.stop('signed-out');
           recorder.forgetLastSession();
+          // Removed while the session can still say so (FEAT-08).
+          await appPresence.leave();
           try {
             return await signedInAccounts.signOut();
           } finally {
@@ -971,8 +986,11 @@ async function launch(): Promise<void> {
     presence.dispose();
     clockSync.dispose();
     authorization.clear();
+    // Quitting is leaving: the report goes while the session still stands.
+    const leaving = appPresence.leave();
     void recorder
       .stop('app-quit')
+      .then(() => leaving)
       .then(() => {
         uploads.dispose();
         return store.close();
@@ -985,6 +1003,7 @@ async function launch(): Promise<void> {
   });
 
   realtime.start();
+  appPresence.start();
   // A closed, crashed or navigated window also ends the live status view.
   await openWindow(recorder, () => {
     liveStatus.unwatch();

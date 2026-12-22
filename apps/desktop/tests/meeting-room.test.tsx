@@ -15,7 +15,7 @@ import type {
   DesktopResult,
   SessionSummary,
 } from '../src/bridge';
-import type { LiveStatusSnapshot } from '../src/live-status';
+import { toLiveStatusRow, type LiveStatusSnapshot } from '../src/live-status';
 import type { RealtimeSignal } from '../src/realtime';
 import type { RecorderStatus } from '../src/recorder';
 import { App } from '../src/renderer/pages/App';
@@ -26,6 +26,7 @@ import {
   policySet,
   project,
   projectId,
+  rosterEntry,
   user,
   answeredAgreements,
 } from './fakes/api';
@@ -116,6 +117,8 @@ function server({
     authorizationLost: new Set<(message: string) => void>(),
     liveStatus: new Set<(snapshot: LiveStatusSnapshot) => void>(),
     realtime: new Set<(signal: RealtimeSignal) => void>(),
+    /** The server sees the Host's TraceMate running (FEAT-08). */
+    hostActive: false,
   };
   /** Sets the account's consent as Settings or another device would. */
   const setConsent = (next: 'consented' | 'withdrawn') => {
@@ -171,6 +174,21 @@ function server({
       const found = find(meetingId);
       return found ? ok(found) : missing();
     }),
+    transferMeetingHost: vi.fn<AccountBridge['transferMeetingHost']>(
+      async (meetingId, userId) => {
+        const current = find(meetingId);
+        if (!current) return missing();
+        if (state.hostActive)
+          return fail(
+            'conflict',
+            'The Host is still connected. Ask them to transfer hosting.',
+            'host_active',
+          );
+        const updated = { ...current, hostUserId: userId };
+        state.meetings.set(meetingId, updated);
+        return ok(updated);
+      },
+    ),
     getPolicies: vi.fn(async () => ok(policySet)),
     getRecordingConsent: vi.fn<AccountBridge['getRecordingConsent']>(async () =>
       ok(view()),
@@ -509,7 +527,8 @@ describe('meetings and the meeting room', () => {
       ['the Host who is a Leader', 'leader', live, true],
       ['the Host who is a Member', 'member', live, true],
       ['a Leader who is not the Host', 'leader', otherHost, true],
-      ['a Co-Leader who is not the Host', 'co_leader', otherHost, false],
+      // FEAT-08: the Co-Leader sees it as the Leader does.
+      ['a Co-Leader who is not the Host', 'co_leader', otherHost, true],
       ['a Member who is not the Host', 'member', otherHost, false],
     ] as const)(
       'shows the panel beside the live room to %s: %s',
@@ -614,6 +633,173 @@ describe('meetings and the meeting room', () => {
       // With the new role, the panel goes away.
       expect(panel()).toBeNull();
       expect(fake.unwatchLiveStatus).toHaveBeenCalled();
+    });
+  });
+
+  describe('emergency Host takeover (FEAT-08)', () => {
+    const otherHost = { ...live, hostUserId: 'another-host' };
+    const note = () =>
+      main().querySelector<HTMLElement>('section.meeting-takeover');
+    const joined = [ownParticipant({ meetingId: live.id })];
+
+    /** The panel's read with the Host's TraceMate running or not. */
+    async function panelReads(
+      state: ReturnType<typeof server>['state'],
+      hostOnline: boolean,
+      readState: LiveStatusSnapshot['state'] = 'live',
+    ) {
+      const rows = [
+        toLiveStatusRow(
+          rosterEntry({
+            userId: 'another-host',
+            displayName: 'Hana Host',
+            isHost: true,
+            online: hostOnline,
+          }),
+        ),
+        toLiveStatusRow(rosterEntry({ displayName: user.displayName })),
+      ];
+      await act(async () => {
+        for (const listener of state.liveStatus)
+          listener({
+            meetingId: live.id,
+            state: readState,
+            rows,
+            lastUpdatedAt: Date.now(),
+          });
+      });
+    }
+
+    it.each(['leader', 'co_leader'] as const)(
+      'lets a %s who joined take over from a Host whose TraceMate is closed',
+      async (role) => {
+        const { fake, state } = server({
+          role,
+          meetings: [otherHost, scheduled, ended],
+          attendance: joined,
+        });
+        await start(fake);
+        await openMeeting('Weekly sync');
+        await panelReads(state, true);
+        expect(note()).toBeNull();
+        expect(find('Take over hosting')).toBeUndefined();
+
+        await panelReads(state, false);
+        expect(note()?.querySelector('h2')?.textContent).toBe(
+          'The Host is disconnected',
+        );
+        expect(note()?.textContent).toContain(
+          'Hana Host’s TraceMate is closed',
+        );
+        expect(note()?.querySelector('bdi')?.textContent).toBe('Hana Host');
+        await click('Take over hosting', note()!);
+        expect(dialog()?.textContent).toContain(
+          'Recording continues as it is, nobody’s consent changes',
+        );
+        expect(fake.transferMeetingHost).not.toHaveBeenCalled();
+        await click('Take over hosting', dialog()!);
+        expect(fake.transferMeetingHost).toHaveBeenCalledTimes(1);
+        expect(fake.transferMeetingHost).toHaveBeenCalledWith(live.id, user.id);
+        expect(dialog()).toBeNull();
+        expect(text()).toContain('You are now the Meeting Host.');
+        expect(text()).toContain('Meeting role: Host');
+        expect(note()).toBeNull();
+        // The new Host keeps the panel and gains the Host controls.
+        expect(panel()).not.toBeNull();
+        expect(
+          find('Stop group recording') ?? find('Start group recording'),
+        ).toBeTruthy();
+        expect(document.activeElement?.id).toBe('join-title');
+      },
+    );
+
+    it('cancels without asking the server', async () => {
+      const { fake, state } = server({
+        role: 'co_leader',
+        meetings: [otherHost, scheduled, ended],
+        attendance: joined,
+      });
+      await start(fake);
+      await openMeeting('Weekly sync');
+      await panelReads(state, false);
+      await click('Take over hosting', note()!);
+      await click('Cancel', dialog()!);
+      expect(dialog()).toBeNull();
+      expect(fake.transferMeetingHost).not.toHaveBeenCalled();
+    });
+
+    it('asks someone who has not joined to join first', async () => {
+      const { fake, state } = server({
+        role: 'co_leader',
+        meetings: [otherHost, scheduled, ended],
+      });
+      await start(fake);
+      await openMeeting('Weekly sync');
+      await panelReads(state, false);
+      expect(note()?.textContent).toContain(
+        'Join the meeting below, then you can take over hosting.',
+      );
+      expect(find('Take over hosting', note()!)).toBeUndefined();
+    });
+
+    it('offers nothing on old rows, to the Host, or to a Member', async () => {
+      const coLeader = server({
+        role: 'co_leader',
+        meetings: [otherHost, scheduled, ended],
+        attendance: joined,
+      });
+      await start(coLeader.fake);
+      await openMeeting('Weekly sync');
+      await panelReads(coLeader.state, false, 'stale');
+      expect(note()).toBeNull();
+      await act(() => root.unmount());
+      root = createRoot(container);
+
+      // The Host is this account: there is nobody to take over from.
+      const hosting = server({ role: 'leader', attendance: joined });
+      await start(hosting.fake);
+      await openMeeting('Weekly sync');
+      await panelReads(hosting.state, false);
+      expect(note()).toBeNull();
+      await act(() => root.unmount());
+      root = createRoot(container);
+
+      // A Member sees no panel, so no takeover either.
+      const member = server({
+        role: 'member',
+        meetings: [otherHost, scheduled, ended],
+        attendance: joined,
+      });
+      await start(member.fake);
+      await openMeeting('Weekly sync');
+      expect(panel()).toBeNull();
+      expect(note()).toBeNull();
+    });
+
+    it('explains a Host who came back before the takeover reached the server', async () => {
+      const { fake, state } = server({
+        role: 'leader',
+        meetings: [otherHost, scheduled, ended],
+        attendance: joined,
+      });
+      await start(fake);
+      await openMeeting('Weekly sync');
+      await panelReads(state, false);
+      await click('Take over hosting', note()!);
+      state.hostActive = true;
+      const reads = fake.getMeeting.mock.calls.length;
+      await click('Take over hosting', dialog()!);
+      expect(dialog()).toBeNull();
+      expect(main().querySelector('[role="alert"]')?.textContent).toBe(
+        'Hana Host is connected again, so they are still the Host. Ask them to transfer hosting.',
+      );
+      expect(fake.getMeeting.mock.calls.length).toBeGreaterThan(reads);
+      expect(text()).toContain('Meeting role: Participant');
+      // The next read shows them back: the offer goes and does not return.
+      await panelReads(state, true);
+      expect(note()).toBeNull();
+      await panelReads(state, false);
+      expect(dialog()).toBeNull();
     });
   });
 

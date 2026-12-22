@@ -209,7 +209,7 @@ describe.skipIf(!audioVolumeSupported)(
       return {
         status: response.status,
         headers: response.headers,
-        body: (await response.json()) as T,
+        body: (response.status === 204 ? null : await response.json()) as T,
       };
     }
 
@@ -728,6 +728,116 @@ describe.skipIf(!audioVolumeSupported)(
       });
       expect(next.status).toBe(201);
       expect(await db().select().from(audioChunks)).toHaveLength(2);
+    });
+
+    it('keeps capture, consent and the recording window through an emergency Host takeover (FEAT-08)', async () => {
+      const { owner, meeting, participantId, session } = await setReady();
+      expect((await upload(session.id, 0, owner.token)).status).toBe(201);
+      const coLeader = await account();
+      expect(
+        (
+          await request(
+            'POST',
+            `/projects/${meeting.projectId}/members`,
+            owner.token,
+            { email: coLeader.email, roleKey: 'member' },
+            keyed(),
+          )
+        ).status,
+      ).toBe(201);
+      expect(
+        (
+          await request(
+            'PUT',
+            `/projects/${meeting.projectId}/members/${coLeader.userId}`,
+            owner.token,
+            { roleKey: 'co_leader' },
+          )
+        ).status,
+      ).toBe(200);
+      await attend(meeting.id, coLeader.token);
+      const device = randomUUID();
+      const snapshot = async () => ({
+        windows: await db()
+          .select()
+          .from(meetingRecordingWindows)
+          .where(eq(meetingRecordingWindows.meetingId, meeting.id)),
+        sessions: await db().select().from(recordingSessions),
+        consent: await db()
+          .select()
+          .from(consentRecords)
+          .orderBy(consentRecords.id),
+        participants: await db()
+          .select()
+          .from(participants)
+          .orderBy(participants.id),
+      });
+      // The Host's TraceMate is running: no takeover.
+      expect(
+        (await request('PUT', `/users/me/presence/${device}`, owner.token))
+          .status,
+      ).toBe(204);
+      expect(
+        await request('PUT', `/meetings/${meeting.id}/host`, coLeader.token, {
+          userId: coLeader.userId,
+        }),
+      ).toMatchObject({ status: 409, body: { code: 'host_active' } });
+      // The Host signs out. Their desktop still holds an upload token, as a
+      // device does while a sign-out finishes its last upload.
+      expect(
+        (await request('DELETE', `/users/me/presence/${device}`, owner.token))
+          .status,
+      ).toBe(204);
+      const before = await snapshot();
+      const taken = await request<Meeting>(
+        'PUT',
+        `/meetings/${meeting.id}/host`,
+        coLeader.token,
+        { userId: coLeader.userId },
+      );
+      expect(taken).toMatchObject({
+        status: 200,
+        body: { hostUserId: coLeader.userId, status: 'in_progress' },
+      });
+      // Only the Host changed: the same window, sessions, consent and attendance.
+      expect(await snapshot()).toEqual(before);
+      expect(
+        before.windows.filter((row) => row.stoppedAt === null),
+      ).toHaveLength(1);
+      const next = await upload(session.id, 1, owner.token, alternateFlac, {
+        'x-chunk-start-ms': '100',
+      });
+      expect(next.status).toBe(201);
+      expect(await db().select().from(audioChunks)).toHaveLength(2);
+      expect(
+        await db()
+          .select({ id: recordingSessions.id })
+          .from(recordingSessions)
+          .where(eq(recordingSessions.participantId, participantId)),
+      ).toEqual([{ id: session.id }]);
+      // The new Host holds the Host's controls; the previous Host does not.
+      expect(
+        (
+          await request(
+            'PUT',
+            `/meetings/${meeting.id}/recording`,
+            owner.token,
+            {
+              recording: false,
+            },
+          )
+        ).status,
+      ).toBe(403);
+      expect(
+        (
+          await request(
+            'PUT',
+            `/meetings/${meeting.id}/recording`,
+            coLeader.token,
+            { recording: false },
+          )
+        ).status,
+      ).toBe(200);
     });
 
     it.each([
