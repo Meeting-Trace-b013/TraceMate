@@ -54,7 +54,7 @@ Project settings use the existing fields: speech language (`arabic`, `english`, 
 
 - **Confirmed by the team leader on 2026-12-06.** Every project member can read the project and its membership list. The list returns IDs, roles and join times only.
 - **Open.** Ownership transfer, multiple owners and owner departure. Task 2.3 keeps one fixed owner.
-- **Open.** Member removal or leaving a project. No endpoint exists in the draft contract, so none was added. Historical references and an active flag need a decision first.
+- **Closed.** Member removal or leaving a project. No endpoint exists in the draft contract, so none was added. Historical references and an active flag need a decision first. [ADR 039](039-project-leadership.md) and [ADR 040](040-meeting-host-authorization.md) later built Leader-only removal, and the maintainer decided on 2026-12-22 that no one leaves a project on their own.
 - **Open.** A permission to create projects beyond holding an account. Self-review and other grants from ADR 006 remain open for the review task.
 - **Open.** The retention window for idempotency records. Task 2.3 keeps them without expiry.
 - **Open.** Project listing order. Pages of 50 are ordered by project ID. Clients sort by creation time.
@@ -97,4 +97,4 @@ FIX-07 adds no capability. The realtime stream ([ADR 038](038-realtime-events.md
 
 FIX-08 adds no capability. Within the `processing.read` and `summaries.read` answers, who was left out of a job and whose audio has gaps (`omissions`, `partialInputs`) is filled in only for a role that holds `recordings.readCoverage`, so owners and leaders. Reviewers and members get empty lists and the unchanged `inputCoverage` ([ADR 030](030-processing-jobs.md#who-can-see-the-omissions)).
 
-ADR 037 (proposed) adds no capability by itself. The roster capability that [ADR 034](034-leader-orchestrated-recording.md#planned-contract-and-storage-changes) planned will also expose each current member's derived consent (Consented, No consent or Withdrawn) to owners and leaders only, and consent-change notifications go to owners and leaders of every project the person belongs to. [ADR 037](037-account-recording-consent.md#needs-the-maintainers-decision) asks the maintainer to confirm both.
+ADR 037 (proposed) adds no capability by itself. The roster capability that [ADR 034](034-leader-orchestrated-recording.md#planned-contract-and-storage-changes) planned will also expose each current member's derived consent (Consented, No consent or Withdrawn) to owners and leaders only, and consent-change notifications go to owners and leaders of every project the person belongs to. [ADR 037](037-account-recording-consent.md#decided-by-the-maintainer-on-2026-12-16) asks the maintainer to confirm both.

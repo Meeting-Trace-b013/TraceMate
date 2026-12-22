@@ -47,7 +47,7 @@ Migration 0017 adds a non-null Host user ID and a composite foreign key to the s
 
 The creator is stored as Host in the creation transaction. A scheduled meeting has no joined participants to transfer to until it goes live. Hosts can also hand off an ended meeting to a current member who attended so that person can finalize or rerun processing. Transfer and Host-only writes serialize on the meeting row and recheck current authority. The commit changes one Host field. The project role, recording window, participant records, consent and recording ownership stay as they were. Leadership transfer changes project roles only. Disconnects leave hosting and the group window in place.
 
-Member removal revokes access and frees the Co-Leader slot while retaining the membership key referenced by attendance and tasks. The Leader must first transfer leadership to leave. Removal rejects a Host of a scheduled or live meeting and any attendee of a live meeting. An ended meeting retains the Host assignment as history. If that Host is removed, a transfer before removal is the way to keep management available to another current member. Reinvitation restores a Member role, with no automatic review grant. Existing active review grants retain their behavior.
+Member removal revokes access and frees the Co-Leader slot while retaining the membership key referenced by attendance and tasks. The Leader must first transfer leadership before being removed. No one can leave a project on their own. Removal rejects a Host of a scheduled or live meeting and any attendee of a live meeting. An ended meeting retains the Host assignment as history. If that Host is removed, a transfer before removal is the way to keep management available to another current member. Reinvitation restores a Member role, with no automatic review grant. Existing active review grants retain their behavior.
 
 ## Consent and realtime
 
@@ -56,3 +56,15 @@ Host Start opens a time-bounded group permission to record. The participant stil
 The `meetings` signal invalidates the meeting list and open meeting surfaces when hosting, lifecycle or group recording changes. `attendance` and `meeting-consent` use the current Host audience. They keep the ADR 038 merge window, and a Host transfer drops merged copies still queued for anyone but the new Host. The account’s own `consent` event still goes to that account’s devices. Meeting notifications are live, payload-free invalidations; durable notification history remains a separate feature.
 
 [Permission verification and remaining platform checks](../requirements/TRACEABILITY.md#project-and-meeting-authorization-adr-040).
+
+## Maintainer review of 2026-12-22
+
+A review of the code against the maintainer's plan (DOC-01) found that this ADR delivers part of the side panel and Start Recording steps of [ADR 037](037-account-recording-consent.md#delivery-plan), not all of them. The maintainer decided:
+
+- **Every member may still create and host a meeting.** The maintainer kept this ADR's rule over the earlier "only the leader starts a meeting" decision ([FIX-05](../requirements/TRACEABILITY.md#fix-05--leader-only-meeting-start)), for now.
+- **Host Stop stays.** Stop group recording remains, replacing the earlier rule that no one stops recording for everyone.
+- **Start Recording needs no participant action.** Starting group recording must start every joined device that has account consent and a ready microphone, including late joiners and reconnects. Today each participant must press Enable microphone first. [FR-040](../requirements/SRS.md#fr-040) is rewritten and stays partly implemented.
+- **The Leader sees the panel too.** The project Leader sees the panel in every live meeting, hosting or not. This changes "View consent panel" and "View participants’ live status" in the meeting permissions above from Host only to Host and Leader. The Leader gains no other Host permission.
+- **The Host's panel lists every member.** It shows members who have not joined and microphone readiness, beside the meeting room. Today's Live status page lists only joined participants. [FR-039](../requirements/SRS.md#fr-039) is rewritten and stays partly implemented.
+
+- **No one leaves a project.** Only the Leader removes members, and no one can leave a project on their own. The code already works this way. [FR-044](../requirements/SRS.md#fr-044) says so, and the leave-project part of FEAT-05 is dropped.

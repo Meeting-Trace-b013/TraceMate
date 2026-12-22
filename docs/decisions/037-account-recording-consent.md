@@ -177,7 +177,7 @@ Each change lands in its own PR and needs approval there, under the same rule as
 - **Meeting record (FEAT-02 and FEAT-03).** `consent_records.source`, `recording_sessions.continues_session_id` (same participant and meeting), the window check on chunk admission and seal, the changed expected set, the changed audio read check and the replacement of the migration 0011 rule.
 - **Realtime (FEAT-02 and FEAT-03).** A `consent` signal to the account's own devices. No data in it.
 - **Notifications (FEAT-04).** A `notifications` table and its read routes. No audio, transcript or decision text.
-- **Roster (side panel step).** The owner and leader read of each current member's derived consent, as ADR 034 planned.
+- **Roster (side panel step).** The meeting Host's read of each current member's derived consent, as ADR 034 planned. The Host replaced the owner and leader in [ADR 040](040-meeting-host-authorization.md).
 - **Desktop.** A sign-up and sign-in acceptance screen, Settings → Privacy & Recording, the removal of the meeting consent card and Withdraw button, and the link from a meeting to Settings.
 
 ## Delivery plan
@@ -191,7 +191,9 @@ Each change lands in its own PR and needs approval there, under the same rule as
 | Side panel      | The leader's roster of every member's attendance, consent and recording state, updated instantly. Replaces ADR 034 steps 4 and 5.                                               | API, contracts, desktop            |
 | Start Recording | The separate leader button that starts every consented device. No leader pause or stop. Replaces ADR 034 step 8's automatic start after acceptance.                             | API, contracts, desktop            |
 
-The old manual Start, Pause, Resume and Stop controls stay until the Start Recording step, as ADR 034 says for step 8. [ADR 034 step 6](034-leader-orchestrated-recording.md#delivery-plan) (the request card) is cancelled.
+[ADR 040](040-meeting-host-authorization.md) (PR #106) has already removed the manual Start, Pause and Resume controls from the meeting room and made the participant's Stop the privacy stop. [ADR 034 step 6](034-leader-orchestrated-recording.md#delivery-plan) (the request card) is cancelled.
+
+**Delivery status, checked against the code on `dev` on 2026-12-22 (DOC-01).** ADR 037, FEAT-01 and FEAT-02+03 are delivered. FEAT-04 is not started and the maintainer postponed it on 2026-12-22: the code has no consent notification table or route. Only task-assignment notifications exist. The side panel and Start Recording steps are only partly delivered, by [ADR 040](040-meeting-host-authorization.md) for the meeting Host. The Host's Live status page lists only participants who have joined and shows no microphone readiness. Start group recording opens the group window, but each participant still presses Enable microphone before capture. On 2026-12-22 the maintainer kept both steps as this plan describes them, carried out by the Host instead of the project leader, and kept the Host's Stop group recording that ADR 040 added. The [FR-039 and FR-040 rows](../requirements/TRACEABILITY.md#account-recording-consent-adr-037) list what is missing.
 
 ## Proposed details (confirm in the implementing PR)
 
@@ -249,7 +251,7 @@ The maintainer split FEAT-02 and FEAT-03 in two PRs. This first one changes only
 - **The recording gate.** The lease pins the grant it was verified under. A different grant at a later check means consent was withdrawn and given again between two checks, so recording stops and the audio of that second is not kept. Each local recording session stores the grant it began under (`recording_sessions.consent_id`, schema v8), and the upload queue opens the API session with the first one.
 - **The upload queue** no longer reads consent before sending. It still checks that the server shows the participant in the meeting. The per-meeting holds, the comparison of a new grant with the session's grant and the block it caused are removed. Schema v8 turns each account's earliest held decision into its withdrawal, without the hold's laptop time, which could close the windows of meetings recorded later with consent, clears the holds and releases sessions and unsealed manifests an older build blocked as `consent_not_current`. A session the server quarantined stays blocked.
 - **Approved by the maintainer on 2026-12-17** in the FEAT-03 PR: the retired routes, the Settings and meeting-room wording, the schema v8 data changes and the macOS acknowledgment.
-- **The person presses Start again.** After agreeing again during a live meeting, the person enables the microphone again in the meeting room. The leader's Start Recording step ([delivery plan](#delivery-plan)) will start it automatically.
+- **The person presses Start again.** After agreeing again during a live meeting, the person enables the microphone again in the meeting room. The Start Recording step ([delivery plan](#delivery-plan)) will start it automatically, with no action by the person.
 
 ## Decided by the maintainer on 2026-12-16
 
