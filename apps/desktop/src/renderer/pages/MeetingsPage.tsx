@@ -6,7 +6,7 @@ import { roleLabels } from '../meetings/labels';
 import { orderMeetings } from '../meetings/meeting-fields';
 import { isMeetingHost } from '../meetings/useMeetingHost';
 import { MeetingState } from '../meetings/MeetingState';
-import { ScheduleMeetingDialog } from '../meetings/ScheduleMeetingDialog';
+import { StartMeetingDialog } from '../meetings/StartMeetingDialog';
 import { ProjectListFeedback } from '../projects/ProjectListFeedback';
 import { runProjectRequest } from '../projects/project-requests';
 import { useProjectList } from '../projects/useProjectList';
@@ -47,17 +47,15 @@ export function MeetingsPage({
     read,
     identify,
   );
-  // A meeting that is scheduled, started or ended shows at once (ADR 038).
+  // A meeting that is created, started or ended shows at once (ADR 038).
   useRealtime(['meetings'], { projectId: project.id }, reload);
-  const [scheduling, setScheduling] = useState(false);
+  const [starting, setStarting] = useState(false);
   const [openings, setOpenings] = useState(0);
-  const [scheduled, setScheduled] = useState(false);
   const meetings = page && orderMeetings(page.items);
 
-  function openSchedule() {
+  function openStart() {
     setOpenings((count) => count + 1);
-    setScheduled(false);
-    setScheduling(true);
+    setStarting(true);
   }
 
   return (
@@ -79,7 +77,7 @@ export function MeetingsPage({
             >
               Refresh
             </Button>
-            <Button variant="primary" icon="plus" onClick={openSchedule}>
+            <Button variant="primary" icon="plus" onClick={openStart}>
               New meeting
             </Button>
           </>
@@ -87,11 +85,8 @@ export function MeetingsPage({
       />
       <section className="project-section" aria-labelledby="meeting-list-title">
         <div role="status" className="meeting-live-region">
-          {created && !scheduled && (
+          {created && (
             <StatusIndicator tone="success">Project created.</StatusIndicator>
-          )}
-          {scheduled && (
-            <StatusIndicator tone="success">Meeting scheduled.</StatusIndicator>
           )}
         </div>
         <h2 id="meeting-list-title" className="project-section-title">
@@ -108,8 +103,8 @@ export function MeetingsPage({
           {meetings?.length === 0 && !page?.nextCursor && (
             <EmptyState
               title="No meetings yet"
-              description="Schedule the first meeting, then start it when the team is ready."
-              action={<Button onClick={openSchedule}>New meeting</Button>}
+              description="Start the first meeting when the team is ready."
+              action={<Button onClick={openStart}>New meeting</Button>}
             />
           )}
           {!!meetings?.length && (
@@ -177,16 +172,16 @@ export function MeetingsPage({
           )}
         </ProjectListFeedback>
       </section>
-      <ScheduleMeetingDialog
+      <StartMeetingDialog
         key={openings}
-        open={scheduling}
+        open={starting}
         projectId={project.id}
         controller={controller}
-        onDismiss={() => setScheduling(false)}
-        onScheduled={(meeting) => {
+        onDismiss={() => setStarting(false)}
+        onStarted={(meeting) => {
           upsert(meeting);
-          setScheduled(true);
-          setScheduling(false);
+          setStarting(false);
+          onOpen(meeting);
         }}
       />
     </>

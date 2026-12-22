@@ -414,12 +414,6 @@ button.meeting-open > .tm-icon {
   margin-block-start: var(--space-4);
 }
 
-.meeting-schedule-when {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
-  gap: var(--space-4);
-}
-
 @media (max-width: 37.5rem) {
   .meeting-row {
     grid-template-columns: minmax(0, 1fr);

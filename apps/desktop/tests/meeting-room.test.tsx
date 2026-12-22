@@ -231,6 +231,7 @@ function server({
           status: 'scheduled',
           startsAt: input.startsAt,
           startedAt: null,
+          recordingStartedAt: null,
         });
         state.meetings.set(created.id, created);
         return ok(created);
@@ -532,7 +533,9 @@ describe('meetings and the meeting room', () => {
     it.each(roles)('explains an empty project to the %s', async (role) => {
       await start(server({ role, meetings: [] }).fake);
       expect(text()).toContain('No meetings yet');
-      expect(text()).toContain('Schedule the first meeting, then start it');
+      expect(text()).toContain(
+        'Start the first meeting when the team is ready.',
+      );
       expect(
         buttons(main()).filter((item) => item.textContent === 'New meeting'),
       ).toHaveLength(2);
@@ -824,18 +827,36 @@ describe('meetings and the meeting room', () => {
     });
   });
 
-  describe('scheduling', () => {
-    it('validates, sends one request per submission, reuses its key on retry and adds the row', async () => {
-      const { fake } = server({ meetings: [] });
+  describe('starting a meeting', () => {
+    const newTitle = 'مراجعة Design review';
+
+    it('asks only for a title, creates and starts the meeting once, and opens its live room', async () => {
+      const { fake, state } = server({ meetings: [] });
       const waiting = deferred<DesktopResult<Meeting>>();
       const create = fake.createMeeting.getMockImplementation()!;
+      // The server stamps the start on its own clock, moments after create.
+      const transition = fake.transitionMeeting.getMockImplementation()!;
+      fake.transitionMeeting.mockImplementation(async (meetingId, status) => {
+        const result = await transition(meetingId, status);
+        if (!result.ok) return result;
+        const started = {
+          ...result.value,
+          startedAt: new Date().toISOString(),
+        };
+        state.meetings.set(meetingId, started);
+        return ok(started);
+      });
       fake.createMeeting
         .mockResolvedValueOnce(fail('network', 'Check the connection.'))
         .mockImplementationOnce(() => waiting.promise);
       await start(fake);
       await click('New meeting', main().querySelector('header')!);
-      expect(dialog()?.textContent).toContain('Schedule meeting');
+      expect(dialog()?.textContent).toContain('Start a meeting');
       expect(document.activeElement?.getAttribute('name')).toBe('title');
+      // No date or time: it starts now.
+      expect(
+        [...dialog()!.querySelectorAll('input')].map((input) => input.name),
+      ).toEqual(['title']);
       const form = dialog()!.querySelector('form')!;
 
       await submit(form);
@@ -843,45 +864,102 @@ describe('meetings and the meeting room', () => {
       await enter('dialog[open] input[name="title"]', 'x'.repeat(201));
       await submit(form);
       expect(dialog()?.textContent).toContain('Use 200 characters or fewer.');
-      await enter('dialog[open] input[name="title"]', '  Design review  ');
-      await enter('dialog[open] input[name="date"]', '');
-      await submit(form);
-      expect(dialog()?.textContent).toContain('Choose a date.');
-      expect(document.activeElement?.getAttribute('name')).toBe('date');
       expect(fake.createMeeting).not.toHaveBeenCalled();
 
-      await enter('dialog[open] input[name="date"]', '2090-03-04');
-      await enter('dialog[open] input[name="time"]', '09:30');
+      const before = Date.now();
+      await enter('dialog[open] input[name="title"]', `  ${newTitle}  `);
       await submit(form);
       expect(dialog()?.textContent).toContain('Check the connection.');
+      expect(fake.transitionMeeting).not.toHaveBeenCalled();
 
-      // A retry while the first is pending sends nothing more.
+      // A retry resends the same create; presses while it is pending send
+      // nothing more.
       await submit(form);
       await submit(form);
       expect(fake.createMeeting).toHaveBeenCalledTimes(2);
       const [first, second] = fake.createMeeting.mock.calls;
       expect(second).toEqual(first);
       expect(first?.[0]).toBe(projectId);
-      expect(first?.[1]).toMatchObject({
-        title: 'Design review',
-        startsAt: new Date('2090-03-04T09:30').toISOString(),
-      });
-      expect(button('Scheduling…', dialog()!).disabled).toBe(false);
+      expect(first?.[1].title).toBe(newTitle);
+      const startsAt = Date.parse(first![1].startsAt);
+      expect(startsAt).toBeGreaterThanOrEqual(before - 1000);
+      expect(startsAt).toBeLessThanOrEqual(Date.now() + 1000);
+      expect(button('Starting…', dialog()!).disabled).toBe(false);
       expect(button('Cancel', dialog()!).disabled).toBe(true);
 
       await act(async () =>
         waiting.resolve(await create(projectId, first![1])),
       );
-      expect(dialog()).toBeNull();
-      expect(main().querySelector('[role="status"]')?.textContent).toBe(
-        'Meeting scheduled.',
+      expect(fake.transitionMeeting).toHaveBeenCalledTimes(1);
+      const createdId = fake.transitionMeeting.mock.calls[0]![0];
+      expect(fake.transitionMeeting).toHaveBeenCalledWith(
+        createdId,
+        'in_progress',
       );
-      expect(
-        [...main().querySelectorAll('.meeting-title')].map(
-          (item) => item.textContent,
-        ),
-      ).toEqual(['Design review']);
+      expect(dialog()).toBeNull();
+      expect(heading()).toBe(newTitle);
+      expect(state.meetings.get(createdId)?.status).toBe('in_progress');
+      expect(text()).toContain('Meeting role: Host');
+      // It was never scheduled, so the room shows only when it started.
+      const facts = main().querySelector('.meeting-facts')?.textContent;
+      expect(facts).toContain('Started');
+      expect(facts).not.toContain('Scheduled');
+      // Group recording stays a separate Host press (ADR 040).
+      expect(state.meetings.get(createdId)?.recordingStartedAt).toBeNull();
+      expect(find('Start group recording')).toBeTruthy();
     });
+
+    it('retries only the start when the meeting was created but did not start', async () => {
+      const { fake, state } = server({ meetings: [] });
+      fake.transitionMeeting.mockResolvedValueOnce(
+        fail('network', 'Check the connection.'),
+      );
+      await start(fake);
+      await click('New meeting', main().querySelector('header')!);
+      await enter('dialog[open] input[name="title"]', 'Standup');
+      const form = dialog()!.querySelector('form')!;
+      await submit(form);
+      expect(dialog()?.textContent).toContain(
+        'The meeting was created but has not started. Check the connection.',
+      );
+      // The title belongs to the meeting that now exists.
+      expect(
+        dialog()!.querySelector<HTMLInputElement>('input[name="title"]')
+          ?.readOnly,
+      ).toBe(true);
+
+      await click('Try again', dialog()!);
+      expect(fake.createMeeting).toHaveBeenCalledTimes(1);
+      expect(fake.transitionMeeting).toHaveBeenCalledTimes(2);
+      expect(dialog()).toBeNull();
+      expect(heading()).toBe('Standup');
+      expect([...state.meetings.values()].map((item) => item.status)).toEqual([
+        'in_progress',
+      ]);
+    });
+
+    it.each([
+      ['conflict', 'invalid_meeting_transition'],
+      ['forbidden', undefined],
+    ] as const)(
+      'opens the room when the server refuses the start (%s)',
+      async (kind, code) => {
+        const { fake } = server({ meetings: [] });
+        fake.transitionMeeting.mockResolvedValueOnce(
+          fail(kind, 'Refused.', code),
+        );
+        await start(fake);
+        await click('New meeting', main().querySelector('header')!);
+        await enter('dialog[open] input[name="title"]', 'Standup');
+        await submit(dialog()!.querySelector('form')!);
+        expect(fake.createMeeting).toHaveBeenCalledTimes(1);
+        expect(dialog()).toBeNull();
+        expect(heading()).toBe('Standup');
+        // The room shows the meeting as the server has it: still waiting,
+        // with Start meeting for its Host.
+        expect(find('Start meeting', actions())).toBeTruthy();
+      },
+    );
 
     it('uses a new key for a changed meeting and explains a lost role', async () => {
       const { fake } = server({ meetings: [] });
@@ -898,8 +976,9 @@ describe('meetings and the meeting room', () => {
       const [first, second] = fake.createMeeting.mock.calls;
       expect(first?.[1].requestId).not.toBe(second?.[1].requestId);
       expect(dialog()?.textContent).toContain(
-        'Your project role no longer allows scheduling meetings.',
+        'Your project role no longer allows starting meetings.',
       );
+      expect(fake.transitionMeeting).not.toHaveBeenCalled();
     });
   });
 
@@ -951,6 +1030,9 @@ describe('meetings and the meeting room', () => {
 
       await click('Start meeting', actions());
       expect(dialog()?.textContent).toContain('Start this meeting?');
+      expect(dialog()?.textContent).toContain(
+        'Recording starts only when you start group recording',
+      );
       expect(dialog()?.textContent).toContain('cannot go back to scheduled');
       expect(document.activeElement).toBe(button('Start meeting', dialog()!));
       expect(fake.transitionMeeting).not.toHaveBeenCalled();
@@ -977,6 +1059,10 @@ describe('meetings and the meeting room', () => {
       expect(document.activeElement?.id).toBe('join-title');
       expect(find('End meeting', actions())).toBeTruthy();
       expect(joinForm()).toBeTruthy();
+      // A meeting planned for another time keeps both times.
+      expect(main().querySelector('.meeting-facts')?.textContent).toContain(
+        'Scheduled',
+      );
       expect(main().querySelector('.tm-page-heading')?.textContent).toContain(
         'Live',
       );
@@ -1121,7 +1207,7 @@ describe('meetings and the meeting room', () => {
         expect(step('consent').textContent).toContain('Consented');
         expect(recorderPanel()).toBeNull();
         expect(step('recording').textContent).toContain(
-          'Available after you agree to recording.',
+          'Join the meeting first.',
         );
 
         await submit(joinForm());
@@ -1234,7 +1320,7 @@ describe('meetings and the meeting room', () => {
       expect(step('consent').getAttribute('aria-current')).toBe('step');
       expect(recorderPanel()).toBeNull();
       expect(step('recording').textContent).toContain(
-        'Available after you agree to recording.',
+        'your account has not agreed to recording. If you agree in Privacy & recording',
       );
       expect(find('Agree to recording', main())).toBeUndefined();
       expect(step('consent').textContent).toContain(

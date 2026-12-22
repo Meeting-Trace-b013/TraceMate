@@ -1,9 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  defaultSchedule,
   laterMeeting,
   meetingWhen,
-  scheduledStart,
   validateMeetingTitle,
   withStatus,
 } from '../src/renderer/meetings/meeting-fields';
@@ -24,29 +22,6 @@ describe('meeting fields', () => {
     expect(validateMeetingTitle('x'.repeat(201))).toBe(
       'Use 200 characters or fewer.',
     );
-  });
-
-  it('suggests the next half hour on this computer’s clock', () => {
-    expect(defaultSchedule(new Date(2026, 11, 13, 9, 10, 42))).toEqual({
-      date: '2026-12-13',
-      time: '09:30',
-    });
-    expect(defaultSchedule(new Date(2026, 11, 31, 23, 45))).toEqual({
-      date: '2027-01-01',
-      time: '00:00',
-    });
-  });
-
-  it('converts local fields to the canonical UTC timestamp', () => {
-    expect(scheduledStart('2090-03-04', '09:30')).toEqual({
-      startsAt: new Date(2090, 2, 4, 9, 30).toISOString(),
-    });
-    expect(scheduledStart('', '09:30').error?.field).toBe('date');
-    expect(scheduledStart('2090-03-04', '').error?.field).toBe('time');
-    expect(scheduledStart('2090-3-4', '09:30').error?.field).toBe('date');
-    expect(scheduledStart('2090-03-04', '9am').error?.field).toBe('time');
-    expect(scheduledStart('2090-02-30', '09:30').error?.field).toBe('date');
-    expect(scheduledStart('2090-03-04', '24:00').error?.field).toBe('time');
   });
 
   it('only moves a meeting forward and keeps timestamps a later read omits', () => {

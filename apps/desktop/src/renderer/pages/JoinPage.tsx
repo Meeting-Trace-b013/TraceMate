@@ -545,9 +545,16 @@ export function JoinPage({
   );
 }
 
+/** A meeting started within a minute of its planned time was never scheduled. */
+const startedAsPlanned = (meeting: Meeting) =>
+  meeting.startedAt !== null &&
+  Math.abs(Date.parse(meeting.startedAt) - Date.parse(meeting.startsAt)) <
+    60_000;
+
 function MeetingFacts({ meeting }: { meeting: Meeting }) {
   const facts: [string, string | null][] = [
-    ['Scheduled', meeting.startsAt],
+    // New meeting starts at once (FR-005), so its planned time adds nothing.
+    ['Scheduled', startedAsPlanned(meeting) ? null : meeting.startsAt],
     ['Started', meeting.startedAt],
     ['Ended', meeting.endedAt],
   ];
