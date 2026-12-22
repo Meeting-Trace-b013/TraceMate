@@ -46,6 +46,7 @@ import {
   isProjectMemberPage,
   isProjectPage,
   isRecordingConsentStatus,
+  isSummaryLanguage,
   isTask,
   isTaskChangePageOf,
   isTaskOf,
@@ -1096,6 +1097,29 @@ export function createAccountService({
           transcript: toResultPart(transcript),
         },
       };
+    },
+
+    async setSummaryLanguage({ meetingId, jobId, language }) {
+      const account = await activeSession();
+      if (!account) return fail('signed-out', signedOutMessage);
+      const saved = await projectRequest(
+        {
+          method: 'PUT',
+          path: '/api/v1/users/me/summary-language',
+          body: { language },
+        },
+        isSummaryLanguage(language),
+        account,
+      );
+      if (!saved.ok) return saved;
+      return projectRequest(
+        {
+          method: 'GET',
+          path: `${jobPath(jobId)}/summary?language=${language}`,
+        },
+        isMeetingSummaryFor(jobId, meetingId),
+        account,
+      );
     },
 
     listTasks(projectId, { mine, includeCancelled, cursor }) {

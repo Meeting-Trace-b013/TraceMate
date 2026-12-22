@@ -2,6 +2,7 @@ import type {
   Meeting,
   MeetingSummary,
   ProcessingJob,
+  SummaryLanguageTag,
   TranscriptSegment,
   TranscriptSegmentPage,
 } from '@tracemate/contracts';
@@ -530,8 +531,9 @@ function FinishedResults({
       ) : (
         <div className="results-body">
           <SummaryPanel
+            controller={controller}
+            job={job}
             part={summary}
-            jobStatus={job.status}
             segments={transcript.segments}
             notice={evidenceNotice}
             onEvidence={showEvidence}
@@ -594,20 +596,51 @@ const partText = ({ title, text }: { title: string; text: string }) => ({
 });
 
 function SummaryPanel({
-  part,
-  jobStatus,
+  controller,
+  job,
+  part: firstPart,
   segments,
   notice,
   onEvidence,
   onRetry,
 }: {
+  controller: AuthController;
+  job: ProcessingJob;
   part: ResultPart<MeetingSummary>;
-  jobStatus: ProcessingJob['status'];
   segments: readonly TranscriptSegment[];
   notice: string | null;
   onEvidence: (segmentId: string, origin: HTMLElement) => void;
   onRetry: () => Promise<void>;
 }) {
+  const [part, setPart] = useState(firstPart);
+  const [saving, setSaving] = useState<SummaryLanguageTag | null>(null);
+  const [languageError, setLanguageError] = useState<string | null>(null);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  const changeLanguage = async (language: SummaryLanguageTag) => {
+    if (saving) return;
+    setSaving(language);
+    setLanguageError(null);
+    const result = await runProjectRequest(controller, (bridge) =>
+      bridge.setSummaryLanguage({
+        meetingId: job.meetingId,
+        jobId: job.id,
+        language,
+      }),
+    );
+    if (!mounted.current) return;
+    setSaving(null);
+    // A failed change keeps the summary already on screen.
+    if (result.ok) setPart({ status: 'ready', value: result.value });
+    else setLanguageError(result.error.message);
+  };
+
   const summary = part.status === 'ready' ? part.value : null;
   const empty =
     summary &&
@@ -624,11 +657,37 @@ function SummaryPanel({
           </p>
         )}
       </div>
+      {summary && summary.availableLanguages.length > 1 && (
+        <div
+          className="results-language"
+          role="group"
+          aria-label="Summary language"
+        >
+          {summary.availableLanguages.map((language) => (
+            <Button
+              key={language}
+              aria-pressed={summary.languageTag === language}
+              loading={saving === language}
+              onClick={() => {
+                if (summary.languageTag !== language)
+                  void changeLanguage(language);
+              }}
+            >
+              {languageName(language)}
+            </Button>
+          ))}
+        </div>
+      )}
+      {languageError && (
+        <p className="finalize-error" role="alert">
+          {languageError}
+        </p>
+      )}
       {part.status !== 'ready' ? (
         <PartState
           part={part}
           name="summary"
-          jobStatus={jobStatus}
+          jobStatus={job.status}
           onRetry={onRetry}
         />
       ) : empty ? (

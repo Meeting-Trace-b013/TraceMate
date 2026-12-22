@@ -57,6 +57,7 @@ export function summaryFixture(
       },
     ],
     languageTag: 'en',
+    availableLanguages: ['ar', 'en'],
     ...overrides,
   };
 }

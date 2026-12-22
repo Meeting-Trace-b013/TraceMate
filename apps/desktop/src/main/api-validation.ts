@@ -28,6 +28,8 @@ import type {
   RecorderPresence,
   RecordingConsentState,
   RecordingConsentStatus,
+  SummaryLanguagePreference,
+  SummaryLanguageTag,
   Task,
   TaskChange,
   TaskChangePage,
@@ -60,6 +62,11 @@ export const projectRoles = [
 ] as const satisfies readonly ProjectRoleKey[];
 
 const speechLanguages = ['arabic', 'english', 'mixed', 'auto'] as const;
+export const summaryLanguageTags = [
+  'ar',
+  'en',
+] as const satisfies readonly SummaryLanguageTag[];
+
 const summaryLanguages = ['meeting_language', 'arabic', 'english'] as const;
 
 const meetingStatuses = ['scheduled', 'in_progress', 'ended'] as const;
@@ -657,6 +664,14 @@ function isEvidence(value: unknown): value is [string, ...string[]] {
   );
 }
 
+/** The saved summary language, which must be the one just asked for. */
+export function isSummaryLanguage(
+  language: SummaryLanguageTag,
+): (value: unknown) => value is SummaryLanguagePreference {
+  return (value): value is SummaryLanguagePreference =>
+    isObject(value) && value.language === language;
+}
+
 /**
  * The proposed meeting summary (FR-017, FR-028). A topic or next step without
  * evidence is refused, so nothing unsupported is shown as supported.
@@ -691,7 +706,9 @@ export function isMeetingSummaryFor(
         isText(step.text) &&
         isEvidence(step.evidenceSegmentIds),
     ) &&
-    isText(value.languageTag);
+    isOneOf(summaryLanguageTags, value.languageTag) &&
+    Array.isArray(value.availableLanguages) &&
+    value.availableLanguages.every((tag) => isOneOf(summaryLanguageTags, tag));
 }
 
 const taskStatuses = [

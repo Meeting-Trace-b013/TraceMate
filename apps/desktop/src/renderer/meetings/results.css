@@ -41,6 +41,12 @@
 
 /* Summary */
 
+.results-language {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
 .results-summary {
   display: grid;
   gap: var(--space-3);

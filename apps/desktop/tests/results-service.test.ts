@@ -142,6 +142,29 @@ describe('reading meeting results', () => {
     });
   });
 
+  it('saves the summary language, then reads the summary in it (ADR 041)', async () => {
+    const arabic = summaryFixture({ languageTag: 'ar', summary: 'ملخص' });
+    const savePath = 'PUT /api/v1/users/me/summary-language';
+    const { accounts, requests } = await signedIn({
+      [savePath]: ok({ language: 'ar' }),
+      [`${summaryPath}?language=ar`]: ok(arabic),
+    });
+    const input = { meetingId, jobId, language: 'ar' } as const;
+    expect(await accounts.setSummaryLanguage(input)).toEqual({
+      ok: true,
+      value: arabic,
+    });
+    expect(requests.map(({ method, body }) => [method, body])).toEqual([
+      ['PUT', { language: 'ar' }],
+      ['GET', undefined],
+    ]);
+
+    // Nothing is read when the choice was not saved.
+    const failed = await signedIn({ [savePath]: apiError(500, 'unexpected') });
+    expect((await failed.accounts.setSummaryLanguage(input)).ok).toBe(false);
+    expect(failed.requests).toHaveLength(1);
+  });
+
   it('ends the screen when the session ends during a results read', async () => {
     const { accounts } = await signedIn({
       [latestPath]: ok(processingJob({ status: 'succeeded' })),

@@ -28,6 +28,8 @@ import {
   requestProcessingChannel,
   type RequestProcessingInput,
   getMeetingResultsChannel,
+  setSummaryLanguageChannel,
+  type SummaryLanguageInput,
   listTranscriptSegmentsChannel,
   type TranscriptPageInput,
   listMeetingsChannel,
@@ -56,6 +58,7 @@ import {
   isConferenceApp,
   isProjectAiSettings,
   isProjectRole,
+  summaryLanguageTags,
 } from './api-validation';
 
 type Fields = Record<string, unknown>;
@@ -604,11 +607,29 @@ export function createAccountHandlers(
       isEntityId(meetingId)
         ? service.getMeetingResults(meetingId)
         : invalidInput(),
+    [setSummaryLanguageChannel]: async (value) => {
+      const input = readSummaryLanguageInput(value);
+      return input ? service.setSummaryLanguage(input) : invalidInput();
+    },
     [listTranscriptSegmentsChannel]: async (value) => {
       const input = readTranscriptPageInput(value);
       return input ? service.listTranscriptSegments(input) : invalidInput();
     },
   };
+}
+
+/** The summary language to save and the meeting and job to read again in it. */
+export function readSummaryLanguageInput(
+  value: unknown,
+): SummaryLanguageInput | undefined {
+  const input = fields(value, ['meetingId', 'jobId', 'language']);
+  const language = summaryLanguageTags.find((tag) => tag === input?.language);
+  return input &&
+    language &&
+    isEntityId(input.meetingId) &&
+    isEntityId(input.jobId)
+    ? { meetingId: input.meetingId, jobId: input.jobId, language }
+    : undefined;
 }
 
 /**

@@ -3,6 +3,7 @@
 import type {
   Meeting,
   ProcessingJob,
+  MeetingSummary,
   ProjectRoleKey,
   TranscriptSegmentPage,
 } from '@tracemate/contracts';
@@ -13,6 +14,7 @@ import type {
   DesktopError,
   DesktopResult,
   MeetingResults,
+  SummaryLanguageInput,
   TranscriptPageInput,
 } from '../src/bridge';
 import {
@@ -76,6 +78,12 @@ function fakeBridge(
     getMeeting: vi.fn(async () => ok(ended)),
     getMeetingResults: vi.fn(
       async (): Promise<DesktopResult<MeetingResults>> => results,
+    ),
+    setSummaryLanguage: vi.fn(
+      async (
+        input: SummaryLanguageInput,
+      ): Promise<DesktopResult<MeetingSummary>> =>
+        ok(summaryFixture({ languageTag: input.language, summary: 'ملخص' })),
     ),
     listTranscriptSegments: vi.fn(
       async (
@@ -170,6 +178,67 @@ describe('meeting results screen', () => {
       'Show in transcript: Omar (synthetic) at 4 seconds, for “Demo plan”',
     );
     expect(text()).toContain('3 segments shown');
+  });
+
+  it('switches the summary language and leaves the transcript as it is (ADR 041)', async () => {
+    const fake = fakeBridge();
+    await show(fake);
+    const group = container.querySelector('[aria-label="Summary language"]');
+    expect(group?.querySelectorAll('button')).toHaveLength(2);
+    expect(button('English')?.getAttribute('aria-pressed')).toBe('true');
+    expect(button('Arabic')?.getAttribute('aria-pressed')).toBe('false');
+
+    // The language on screen is not saved again.
+    await act(async () => button('English')!.click());
+    expect(fake.setSummaryLanguage).not.toHaveBeenCalled();
+
+    await act(async () => button('Arabic')!.click());
+    expect(fake.setSummaryLanguage).toHaveBeenCalledWith({
+      meetingId: succeeded.meetingId,
+      jobId: succeeded.id,
+      language: 'ar',
+    });
+    expect(text()).toContain('AI-generated · Arabic');
+    expect(container.querySelector('.results-overview')?.textContent).toBe(
+      'ملخص',
+    );
+    expect(
+      container.querySelector('.results-summary')?.getAttribute('lang'),
+    ).toBe('ar');
+    expect(button('Arabic')?.getAttribute('aria-pressed')).toBe('true');
+    expect(fake.getMeetingResults).toHaveBeenCalledTimes(1);
+    expect(segments()).toHaveLength(3);
+  });
+
+  it('keeps the summary on screen when the language cannot be saved', async () => {
+    const fake = fakeBridge();
+    fake.setSummaryLanguage.mockResolvedValue(
+      fail('network', 'TraceMate cannot reach the server.'),
+    );
+    await show(fake);
+    await act(async () => button('Arabic')!.click());
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe(
+      'TraceMate cannot reach the server.',
+    );
+    expect(text()).toContain('Synthetic overview');
+    expect(button('English')?.getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('offers no switch when the meeting has a summary in one language', async () => {
+    await show(
+      fakeBridge(
+        ok(
+          ready({
+            summary: {
+              status: 'ready',
+              value: summaryFixture({ availableLanguages: ['en'] }),
+            },
+          }),
+        ),
+      ),
+    );
+    expect(container.querySelector('.results-language')).toBeNull();
+    expect(text()).toContain('AI-generated · English');
   });
 
   it('lets Arabic, English and mixed lines choose their own direction', async () => {
