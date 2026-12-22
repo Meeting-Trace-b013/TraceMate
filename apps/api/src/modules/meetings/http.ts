@@ -8,7 +8,11 @@ import type {
 import type { ApiDatabase } from '../../db/connection.js';
 import { meetings, participants } from '../../db/schema.js';
 import { noEvents, type EventPublisher } from '../events/publisher.js';
-import { hostRequired, lockMeetingHost } from './authorization.js';
+import {
+  hostRequired,
+  lockMeetingHost,
+  lockMeetingPanel,
+} from './authorization.js';
 import {
   authorizeProject,
   isUuid,
@@ -24,9 +28,11 @@ import {
   readMeetingCreate,
   readMeetingTransition,
   readParticipantJoin,
+  readMicrophoneReport,
   readRecordingHeartbeat,
 } from './inputs.js';
 import { reportPresence, systemClock, type Clock } from './presence.js';
+import { listRoster, reportMicrophone } from './roster.js';
 import {
   changeGroupRecording,
   createMeeting,
@@ -364,7 +370,7 @@ export function registerMeetings(
       if (outcome.kind === 'success') {
         events.project(projectId, 'attendance', {
           meetingId: meetingId(request),
-          hostOnly: true,
+          panel: true,
         });
       }
       return sendOutcome(reply, outcome);
@@ -428,11 +434,68 @@ export function registerMeetings(
           announcedPresence.set(who, state);
           events.project(projectId, 'attendance', {
             meetingId: meetingId(request),
-            hostOnly: true,
+            panel: true,
           });
         }
       }
       return sendOutcome(reply, outcome);
+    }),
+  );
+
+  // The meeting panel (FR-039): every current project member with their
+  // attendance, consent, microphone and recorder state. Host and Leader only.
+  app.get(
+    '/api/v1/meetings/:meetingId/roster',
+    options(authorizeResource('meeting', 'meetings.read')),
+    scoped(async (db, { projectId, userId }, request, reply) => {
+      if (!cursors) return unavailable(reply);
+      const id = meetingId(request);
+      const { encode, decode } = cursors(['roster', projectId, id]);
+      const after = decode(cursor(request));
+      if (after === undefined) return badInput(reply, 'Cursor is invalid.');
+      const outcome = await db.transaction(async (tx) => {
+        const meeting = await lockMeetingPanel(tx, id, projectId, userId);
+        if ('kind' in meeting) return meeting;
+        const body = await listRoster(
+          tx,
+          meeting,
+          projectId,
+          after,
+          encode,
+          clock(),
+        );
+        return { kind: 'success' as const, status: 200 as const, body };
+      });
+      return sendOutcome(reply, outcome);
+    }),
+  );
+
+  app.put(
+    '/api/v1/meetings/:meetingId/participants/me/microphone',
+    options(authorizeResource('meeting', 'presence.reportOwn'), true, [
+      stampReceipt,
+    ]),
+    scoped(async (db, { projectId, userId }, request, reply) => {
+      const microphone = readMicrophoneReport(request.body);
+      if (!microphone) return badInput(reply);
+      const id = meetingId(request);
+      const outcome = await reportMicrophone(
+        db,
+        id,
+        projectId,
+        userId,
+        microphone,
+        receivedAt.get(request) ?? clock(),
+      );
+      if (outcome.kind === 'failure') return sendOutcome(reply, outcome);
+      // Only a change the panel would show is announced. The repeat report
+      // that keeps a state fresh is not.
+      if (outcome.body.changed)
+        events.project(projectId, 'attendance', {
+          meetingId: id,
+          panel: true,
+        });
+      return reply.code(200).send({ microphone: outcome.body.microphone });
     }),
   );
 }

@@ -208,7 +208,13 @@ describe('application shell', () => {
     expect(currentNav()).toEqual(['Projects']);
   });
 
-  it('offers Live status only to the Host and labels the page in the shell', async () => {
+  it('shows the member panel in the live room to the Host and widens the shell (FR-039)', async () => {
+    const width = () =>
+      query<HTMLElement>('.workspace-content')?.getAttribute('data-width');
+    const liveStatus = () =>
+      [...container.querySelectorAll('button')].some((item) =>
+        item.textContent?.includes('Live status'),
+      );
     await start(
       bridge({
         projects: [{ project: project(), role: 'member' }],
@@ -217,23 +223,24 @@ describe('application shell', () => {
     );
     await click('Graduation project');
     expect(sidebar().textContent).toContain('Member');
-    expect(
-      [...container.querySelectorAll('button')].some(
-        (item) => item.textContent === 'Live status',
-      ),
-    ).toBe(false);
+    expect(liveStatus()).toBe(false);
+    await click('Weekly sync');
+    expect(query('.meeting-panel')).toBeNull();
+    expect(width()).toBe('reading');
     await act(() => root.unmount());
 
     root = createRoot(container);
     await start(bridge({ projects: [{ project: project(), role: 'leader' }] }));
     await click('Graduation project');
-    await act(async () =>
-      [...container.querySelectorAll('button')]
-        .find((item) => item.textContent === 'Live status')!
-        .click(),
-    );
-    expect(heading()).toBe('Live status');
-    expect(currentNav()).toEqual(['Weekly syncLive status']);
+    // FR-039 retired the separate Live status page.
+    expect(liveStatus()).toBe(false);
+    await click('Weekly sync');
+    expect(heading()).toBe('Weekly sync');
+    expect(query('.meeting-panel')).not.toBeNull();
+    expect(width()).toBe('wide');
+    // Leaving the room returns the shell to its reading width.
+    await click('Graduation project');
+    expect(width()).toBe('reading');
   });
 
   it('offers Finalize & process on ended meetings only to the current Host', async () => {

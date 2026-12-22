@@ -12,6 +12,15 @@ export const serverTimePath = '/api/v1/time';
 export const recorderHeartbeatIntervalMs = 5_000;
 export const recorderNoSignalAfterMs = 20_000;
 
+/**
+ * Microphone readiness timing (FR-039). The meeting room reports its
+ * microphone readiness at least this often, and the API reads a report older
+ * than the stale limit as unknown, so a closed or crashed room stops showing
+ * Ready on its own. Keep both values here, as for recorder presence.
+ */
+export const microphoneReportIntervalMs = 15_000;
+export const microphoneStaleAfterMs = 45_000;
+
 export interface HealthResponseV1 {
   status: 'ok';
   version: string;

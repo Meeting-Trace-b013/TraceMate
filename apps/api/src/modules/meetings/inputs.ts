@@ -1,6 +1,7 @@
 import type {
   MeetingCreate,
   MeetingTransition,
+  MicrophoneReadiness,
   MuteMode,
   ParticipantJoin,
   PauseReason,
@@ -117,4 +118,21 @@ export function readRecordingHeartbeat(
       : undefined;
   if ((status === 'idle' || status === 'recording') && pauseReason === null)
     return { status, pauseReason, ...counts };
+}
+
+const microphoneReadiness = new Set<MicrophoneReadiness>([
+  'ready',
+  'no_permission',
+  'no_device',
+]);
+
+/** Exactly `{ microphone }` with a known value (FR-039). Nothing else. */
+export function readMicrophoneReport(
+  value: unknown,
+): MicrophoneReadiness | undefined {
+  const microphone = fields(value, ['microphone'])?.microphone;
+  return typeof microphone === 'string' &&
+    microphoneReadiness.has(microphone as MicrophoneReadiness)
+    ? (microphone as MicrophoneReadiness)
+    : undefined;
 }

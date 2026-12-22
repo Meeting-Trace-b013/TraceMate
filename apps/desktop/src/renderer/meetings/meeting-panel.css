@@ -1,0 +1,185 @@
+/* The member panel beside the live meeting room (FR-039), for the current
+   Host and the project Leader. The room keeps the main task: the panel sits
+   beside it while both fit and wraps below it in a narrow window. Logical
+   properties keep it right-to-left safe. Every state is a word; colour only
+   repeats it. */
+
+.meeting-layout {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-5) var(--space-6);
+  min-inline-size: 0;
+}
+
+.meeting-layout > .meeting-room {
+  flex: 999 1 30rem;
+}
+
+.meeting-panel {
+  flex: 1 1 20rem;
+  max-inline-size: 100%;
+  padding: var(--space-4);
+  border: var(--border-width) solid var(--border-subtle);
+  border-radius: var(--radius-surface);
+  background: var(--surface-panel);
+  gap: var(--space-3);
+}
+
+.meeting-panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-3);
+}
+
+.meeting-panel-head h2 {
+  margin: 0;
+  color: var(--text-primary);
+  font: var(--weight-semibold) var(--type-section) var(--font-ui);
+}
+
+.meeting-panel .live-status-count {
+  padding: var(--space-2) var(--space-3);
+}
+
+.meeting-panel .live-status-count dd {
+  font-size: 1.25rem;
+  line-height: 1.5rem;
+}
+
+.meeting-panel-counts [data-recorder='microphone'] {
+  --live-status-tone: var(--border-control);
+}
+
+.meeting-panel-list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-block-start: var(--border-width) solid var(--border-subtle);
+}
+
+.meeting-panel-member {
+  position: relative;
+  display: grid;
+  gap: 0.125rem;
+  min-inline-size: 0;
+  padding-block: var(--space-3);
+  padding-inline: var(--space-3) 0;
+  border-block-end: var(--border-width) solid var(--border-subtle);
+  font: var(--weight-normal) var(--type-body) var(--font-ui);
+}
+
+/* The row bar: solid while connected, broken for No signal, none for someone
+   who has not joined or is not recorded. */
+.meeting-panel-member::before {
+  position: absolute;
+  inset-block: var(--space-3);
+  inset-inline-start: 0;
+  inline-size: 3px;
+  border-radius: 2px;
+  background: var(--live-status-tone, transparent);
+  content: '';
+}
+
+.meeting-panel-member[data-tone='connected']::before {
+  background: var(--border-control);
+}
+
+.meeting-panel-member[data-tone='stale']::before {
+  background: repeating-linear-gradient(
+    to bottom,
+    var(--status-warning) 0 0.25rem,
+    transparent 0.25rem 0.4375rem
+  );
+}
+
+.meeting-panel-member:is(
+    [data-tone='waiting'],
+    [data-tone='unavailable'],
+    [data-tone='absent']
+  )::before {
+  background: transparent;
+}
+
+.meeting-panel-member[data-tone='absent'] .meeting-panel-name,
+.meeting-panel-member[data-tone='unavailable'] .meeting-panel-name {
+  color: var(--text-secondary);
+}
+
+.meeting-panel-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  margin: 0;
+  color: var(--text-primary);
+  font-weight: var(--weight-semibold);
+  overflow-wrap: anywhere;
+}
+
+.meeting-panel-member > .live-status-sub {
+  margin: 0;
+}
+
+.meeting-panel-facts {
+  display: grid;
+  /* One label width for every row, so values line up whether a member
+     shows one fact or three; a longer label still gets its own width. */
+  grid-template-columns: minmax(5.5rem, max-content) minmax(0, 1fr);
+  gap: 0.125rem var(--space-3);
+  margin: var(--space-1) 0 0;
+}
+
+.meeting-panel-facts div {
+  display: contents;
+}
+
+.meeting-panel-facts dt {
+  color: var(--text-muted);
+  font: var(--weight-medium) var(--type-meta) var(--font-ui);
+  line-height: inherit;
+}
+
+.meeting-panel-facts dd {
+  min-inline-size: 0;
+  margin: 0;
+  color: var(--text-primary);
+}
+
+.meeting-panel-facts
+  dd:is(
+    [data-consent='no_consent'],
+    [data-consent='withdrawn'],
+    [data-microphone='no_permission'],
+    [data-microphone='no_device']
+  ) {
+  font-weight: var(--weight-semibold);
+}
+
+.meeting-panel-facts dd[data-microphone='unknown'] {
+  color: var(--text-secondary);
+}
+
+.meeting-panel-key summary {
+  inline-size: fit-content;
+  border-radius: var(--radius-control);
+  color: var(--text-secondary);
+  font: var(--weight-medium) var(--type-meta) var(--font-ui);
+  cursor: pointer;
+}
+
+.meeting-panel-key summary:focus-visible {
+  outline: var(--focus-width) solid var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+.meeting-panel-key[open] summary {
+  margin-block-end: var(--space-2);
+}
+
+.meeting-panel .live-status-legend {
+  grid-template-columns: minmax(0, 1fr);
+}

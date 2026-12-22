@@ -1,4 +1,4 @@
-import { eq, inArray, and, isNull } from 'drizzle-orm';
+import { eq, inArray, and, isNull, notExists, or } from 'drizzle-orm';
 import type { FastifyBaseLogger } from 'fastify';
 import type { ApiDatabase } from '../../db/connection.js';
 import {
@@ -12,8 +12,11 @@ import type { EventHub, EventSignal, EventTopic } from './hub.js';
 
 export interface ProjectAudience {
   meetingId?: string;
-  /** Only the current active Host receives a meeting-sensitive signal. */
-  hostOnly?: boolean;
+  /**
+   * Only the meeting panel's readers receive a meeting-sensitive signal: the
+   * current active Host and the project's active Leader (FR-039).
+   */
+  panel?: boolean;
   /**
    * Accounts that hear it whatever their role now is. A member who was just
    * added or whose role just changed needs to hear about their own change.
@@ -45,6 +48,13 @@ export interface EventPublisher {
    * waiting for anyone else are dropped, then the project hears `meetings`.
    */
   meetingHost(projectId: string, meetingId: string, hostUserId: string): void;
+  /**
+   * An account's recording consent changed. The panel of every live meeting
+   * in the person's projects that they have not joined hears
+   * `meeting-consent` (FR-039). A joined meeting hears it from its own
+   * meeting record, through `participant`, so it is not sent twice.
+   */
+  accountConsent(userId: string): void;
   /** The meeting and project are found from a processing job row. */
   job(jobId: string): void;
 }
@@ -54,17 +64,51 @@ export const noEvents: EventPublisher = {
   users() {},
   participant() {},
   meetingHost() {},
+  accountConsent() {},
   job() {},
 };
 
-/** Topics whose audience is the current Meeting Host alone (ADR 040). */
-export const hostOnlyTopics = ['attendance', 'meeting-consent'] as const;
+/**
+ * Topics whose audience is the meeting panel's readers: the current Meeting
+ * Host and the project Leader (ADR 040, FR-039).
+ */
+export const panelTopics = ['attendance', 'meeting-consent'] as const;
 
 export function createEventPublisher(
   database: ApiDatabase,
   hub: EventHub,
   log: Pick<FastifyBaseLogger, 'warn'>,
 ): EventPublisher {
+  /** The active Host and the active Leader of one meeting's project. */
+  async function panelReaders(
+    projectId: string,
+    meetingId: string,
+  ): Promise<string[]> {
+    const rows = await database
+      .select({
+        userId: projectMembers.userId,
+        roleKey: projectMembers.roleKey,
+        hostUserId: meetings.hostUserId,
+      })
+      .from(meetings)
+      .innerJoin(
+        projectMembers,
+        eq(meetings.projectId, projectMembers.projectId),
+      )
+      .where(
+        and(
+          eq(meetings.id, meetingId),
+          eq(meetings.projectId, projectId),
+          isNull(projectMembers.removedAt),
+          or(
+            eq(projectMembers.userId, meetings.hostUserId),
+            eq(projectMembers.roleKey, 'leader'),
+          ),
+        ),
+      );
+    return [...new Set(rows.map((row) => row.userId))];
+  }
+
   async function recipients(
     projectId: string,
     audience: ProjectAudience,
@@ -74,26 +118,11 @@ export function createEventPublisher(
     for (const userId of audience.alsoUserIds ?? []) {
       if (connected.has(userId)) heard.add(userId);
     }
-    if (audience.hostOnly) {
+    if (audience.panel) {
       if (!audience.meetingId || connected.size === 0) return [];
-      const [host] = await database
-        .select({ userId: meetings.hostUserId })
-        .from(meetings)
-        .innerJoin(
-          projectMembers,
-          and(
-            eq(meetings.projectId, projectMembers.projectId),
-            eq(meetings.hostUserId, projectMembers.userId),
-          ),
-        )
-        .where(
-          and(
-            eq(meetings.id, audience.meetingId),
-            eq(meetings.projectId, projectId),
-            isNull(projectMembers.removedAt),
-          ),
-        );
-      return host && connected.has(host.userId) ? [host.userId] : [];
+      for (const userId of await panelReaders(projectId, audience.meetingId))
+        if (connected.has(userId)) heard.add(userId);
+      return [...heard];
     }
     if (connected.size > 0) {
       const rows = await database
@@ -157,7 +186,7 @@ export function createEventPublisher(
         if (!row) return;
         const ids = await recipients(row.projectId, {
           meetingId: row.meetingId,
-          hostOnly: (hostOnlyTopics as readonly EventTopic[]).includes(topic),
+          panel: (panelTopics as readonly EventTopic[]).includes(topic),
         });
         hub.publish(ids, {
           topic,
@@ -167,11 +196,51 @@ export function createEventPublisher(
       });
     },
     meetingHost(projectId, meetingId, hostUserId) {
-      const keep = new Set([hostUserId]);
-      for (const topic of hostOnlyTopics) {
-        hub.discard({ topic, projectId, meetingId }, keep);
-      }
+      guarded(async () => {
+        // The Leader keeps the panel, so only the previous Host's merged
+        // copies are dropped.
+        const keep = new Set([
+          hostUserId,
+          ...(await panelReaders(projectId, meetingId)),
+        ]);
+        for (const topic of panelTopics) {
+          hub.discard({ topic, projectId, meetingId }, keep);
+        }
+      });
       projectSignal(projectId, 'meetings', { meetingId });
+    },
+    accountConsent(userId) {
+      guarded(async () => {
+        const live = await database
+          .select({ projectId: meetings.projectId, meetingId: meetings.id })
+          .from(meetings)
+          .innerJoin(
+            projectMembers,
+            eq(meetings.projectId, projectMembers.projectId),
+          )
+          .where(
+            and(
+              eq(projectMembers.userId, userId),
+              isNull(projectMembers.removedAt),
+              eq(meetings.status, 'in_progress'),
+              notExists(
+                database
+                  .select({ id: participants.id })
+                  .from(participants)
+                  .where(
+                    and(
+                      eq(participants.meetingId, meetings.id),
+                      eq(participants.userId, userId),
+                    ),
+                  ),
+              ),
+            ),
+          );
+        for (const { projectId, meetingId } of live) {
+          const ids = await recipients(projectId, { meetingId, panel: true });
+          hub.publish(ids, { topic: 'meeting-consent', projectId, meetingId });
+        }
+      });
     },
     job(jobId) {
       guarded(async () => {

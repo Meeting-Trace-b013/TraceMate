@@ -116,9 +116,25 @@ Production acceptance requires the [Task 3.15 persistence handoff and policy con
 | Meeting scheduled or ended        | `409 meeting_not_live`                             |
 | Stored                            | `200` with the stored `RecorderPresence`           |
 
-The server stamps each report with its own receive time. A report received earlier than the stored one changes nothing and the answer is the stored presence. A repeat is harmless. Any read derives `no_signal` when the stored report is more than 20 seconds old (exactly 20 seconds is still live), with a null pause reason and the last known counts, mute mode and `lastHeartbeatAt`. A participant who has never reported has `recorderPresence: null`. The Leader and Co-Leader read it on `GET /meetings/{meetingId}/participants`. Each participant reads their own on `GET /meetings/{meetingId}/participants/me`, and a Member cannot list the others. Presence never changes consent, recording sessions or upload coverage. The timing constants are `recorderHeartbeatIntervalMs` and `recorderNoSignalAfterMs` in `@tracemate/contracts`. [ADR 028](../decisions/028-recorder-presence.md)
+The server stamps each report with its own receive time. A report received earlier than the stored one changes nothing and the answer is the stored presence. A repeat is harmless. Any read derives `no_signal` when the stored report is more than 20 seconds old (exactly 20 seconds is still live), with a null pause reason and the last known counts, mute mode and `lastHeartbeatAt`. A participant who has never reported has `recorderPresence: null`. The Leader and Co-Leader read it on `GET /meetings/{meetingId}/participants`, and since FEAT-07 the Host and the project Leader also read it in the [meeting panel](#meeting-panel-feat-07). Each participant reads their own on `GET /meetings/{meetingId}/participants/me`, and a Member cannot list the others. Presence never changes consent, recording sessions or upload coverage. The timing constants are `recorderHeartbeatIntervalMs` and `recorderNoSignalAfterMs` in `@tracemate/contracts`. [ADR 028](../decisions/028-recorder-presence.md)
 
 **Display name (Task 3.8, proposed for team approval).** Every `MeetingParticipant` carries a required `displayName`, read from the account at response time. The participant list gives the Leader and Co-Leader every participant's name for the live status panel. The own-attendance and join routes return only the caller's own name. The project member list returns each member's display name since FIX-01, never the email. The desktop polls the participant list every 5 seconds while a Leader or Co-Leader has the panel open, reads every page, and passes the server's status through without deriving No signal itself. [ADR 029](../decisions/029-leader-live-status.md)
+
+## Meeting panel (FEAT-07)
+
+`GET /api/v1/meetings/{meetingId}/roster` and `PUT /api/v1/meetings/{meetingId}/participants/me/microphone` implement [FR-039](../requirements/SRS.md#fr-039). The roster is the panel beside the live meeting room, for the current Host and the project Leader ([ADR 040](../decisions/040-meeting-host-authorization.md#meeting-panel-as-delivered-feat-07-2026-12-22)).
+
+Each `MeetingRosterEntry` is one active project member, joined or not: `userId`, `displayName`, `projectRole`, `isHost`, `participantId`, `joinedAt` and `conferenceApp` (all three `null` when not joined), `consent`, `microphone` and `recorderPresence` (`null` when not joined or never reported). `consent` is the account's consent in the panel's words: `consented` with current consent and policies, `withdrawn` after a withdrawal, otherwise `no_consent`. `microphone` is `ready`, `no_permission`, `no_device` or `unknown`. Entries are in user ID order, 50 to a page, with an opaque `cursor` bound to the project and meeting. The roster never carries an email.
+
+| Roster condition                          | Response                         |
+| ----------------------------------------- | -------------------------------- |
+| Invalid session                           | `401`                            |
+| Malformed meeting ID or cursor            | `400 invalid_input`              |
+| Not an active project member              | `404 meeting_not_found`          |
+| A Co-Leader or Member who is not the Host | `403 meeting_panel_forbidden`    |
+| The Host or the project Leader            | `200` with a `MeetingRosterPage` |
+
+The microphone report takes exactly `{ "microphone": "ready" | "no_permission" | "no_device" }` from the caller's own desktop. It answers `404 participant_not_found` before the caller joins and `409 meeting_not_live` once the meeting is not live. The server stamps its own receive time, so a late report never overwrites a newer one. A report older than `microphoneStaleAfterMs` (45 s) reads `unknown`, and the desktop reports every `microphoneReportIntervalMs` (15 s) and when a device is plugged in or out. Only a changed word sends the `attendance` signal. The desktop derives the word from the OS microphone permission and whether an input device exists. It never opens the microphone for it and sends no device name.
 
 ## Meeting recording coverage
 

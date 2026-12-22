@@ -928,6 +928,7 @@ describe('preload bridge', () => {
       bridgeModule.networkOnlineChannel,
       bridgeModule.watchLiveStatusChannel,
       bridgeModule.unwatchLiveStatusChannel,
+      bridgeModule.reportMicrophoneReadinessChannel,
     ]);
     expect([...used].every((channel) => handled.has(channel))).toBe(true);
     expect(used.size).toBe(handled.size);

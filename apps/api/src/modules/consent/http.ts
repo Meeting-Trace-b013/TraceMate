@@ -111,6 +111,9 @@ export function registerRecordingConsent(
       // may read attendance see the changed meeting record.
       if (effects.accountChanged || effects.participantIds.length > 0)
         events.users([userId], 'consent');
+      // A member who has not joined shows their account's consent in the
+      // panel of every live meeting in their projects (FR-039).
+      if (effects.accountChanged) events.accountConsent(userId);
       for (const participantId of effects.participantIds)
         events.participant(participantId, 'meeting-consent');
     }

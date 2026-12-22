@@ -1,5 +1,9 @@
 # ADR 029 · Leader live status panel and participant display names
 
+## Replaced by the meeting panel (FEAT-07)
+
+On 2026-12-22 the separate Live status page was retired. Its rows, labels and five-second read now drive the [meeting panel](040-meeting-host-authorization.md#meeting-panel-as-delivered-feat-07-2026-12-22) beside the live meeting room, for the meeting Host and the project Leader, and it lists every project member instead of the participants who joined ([FR-039](../requirements/SRS.md#fr-039)). The sections below record the page as it was built.
+
 ## Project leadership amendment
 
 [ADR 039](039-project-leadership.md) grants this view to Leaders and Co-Leaders. Each participant retains their own status and local controls.
@@ -57,7 +61,7 @@ The participant list returned only user IDs, and the project member list returns
 - **Renderer data.** Rows hold the participant ID, display name, consent state, conference app, status, pause reason, mute mode, three counts, a stale-counts flag and the server's last report time. No user ID, token, cursor or raw response reaches the renderer.
 - **Logs.** `[live-status]` lines carry an outcome class and an HTTP status only, once per outcome class during an outage.
 
-**Renderer.** [LiveStatusPage.tsx](../../apps/desktop/src/renderer/pages/LiveStatusPage.tsx) and [RecorderStatus.tsx](../../apps/desktop/src/renderer/components/RecorderStatus.tsx). The state line is the only live region, so the table does not flood a screen reader every five seconds. The table sits in a labelled, focusable region that scrolls sideways in narrow windows. The screen widens the app shell to 78 rem, so all seven columns fit at 1280 × 720. [FE-07](#fe-07-presentation) reduced them to five. "Time since last report" is display text only: a live status never reads older than 20 seconds, and No signal never reads newer, whatever the laptop clock says.
+**Renderer.** [LiveStatusPage.tsx](https://github.com/Meeting-Trace-b013/TraceMate/blob/0cc82f6687f168040b45a1694fa2f020346c5aa1/apps/desktop/src/renderer/pages/LiveStatusPage.tsx) and [RecorderStatus.tsx](../../apps/desktop/src/renderer/components/RecorderStatus.tsx). The state line is the only live region, so the table does not flood a screen reader every five seconds. The table sits in a labelled, focusable region that scrolls sideways in narrow windows. The screen widens the app shell to 78 rem, so all seven columns fit at 1280 × 720. [FE-07](#fe-07-presentation) reduced them to five. "Time since last report" is display text only: a live status never reads older than 20 seconds, and No signal never reads newer, whatever the laptop clock says.
 
 ## FE-07 presentation
 
@@ -126,4 +130,4 @@ The recording panel's upload section ([UploadStatusPanel.tsx](../../apps/desktop
 
 The panel will list every **current project member**, not only those who joined. Each member gets attendance (Not joined, Joined) and consent (Pending, Accepted, Declined, Withdrawn) in a column separate from recorder status, with counts per consent state. Declined and Withdrawn are distinct. The participant's recording mode is shown, and the leader cannot change it. Members who have not joined need display names for owners and leaders only. That widens the display-name rule above, and the roster capability needs approval in [ADR 034](034-leader-orchestrated-recording.md#planned-contract-and-storage-changes) delivery steps 4 and 5.
 
-[OpenAPI](../api/openapi.yaml), [contract notes](../api/CONTRACT_NOTES.md#recorder-presence), [poller tests](../../apps/desktop/tests/live-status-poller.test.ts), [panel tests](../../apps/desktop/tests/live-status-panel.test.tsx), [model tests](../../apps/desktop/tests/live-status-model.test.ts), [IPC tests](../../apps/desktop/tests/live-status-ipc.test.ts) and [upload panel tests](../../apps/desktop/tests/upload-status-panel.test.tsx)
+[OpenAPI](../api/openapi.yaml), [contract notes](../api/CONTRACT_NOTES.md#recorder-presence), [poller tests](../../apps/desktop/tests/live-status-poller.test.ts), [panel tests](https://github.com/Meeting-Trace-b013/TraceMate/blob/0cc82f6687f168040b45a1694fa2f020346c5aa1/apps/desktop/tests/live-status-panel.test.tsx), [model tests](../../apps/desktop/tests/live-status-model.test.ts), [IPC tests](../../apps/desktop/tests/live-status-ipc.test.ts) and [upload panel tests](../../apps/desktop/tests/upload-status-panel.test.tsx)

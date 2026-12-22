@@ -1,5 +1,6 @@
 import type {
   MeetingParticipant,
+  MeetingRosterEntry,
   PauseReason,
   RecorderPresence,
 } from '@tracemate/contracts';
@@ -13,6 +14,8 @@ import {
   isListedParticipant,
   isListedParticipantPage,
   isMeetingParticipant,
+  isMeetingRosterEntry,
+  isMeetingRosterPage,
   isRecorderPresence,
 } from '../src/main/api-validation';
 import {
@@ -24,10 +27,12 @@ import {
   reportAgeLabel,
   attendanceText,
   liveRowTone,
+  microphoneLabels,
+  microphoneNotes,
   pausedReasonsText,
   waitingUploadsNote,
 } from '../src/renderer/meetings/live-status-labels';
-import { participant } from './fakes/api';
+import { participant, rosterEntry } from './fakes/api';
 
 const heartbeat = '2026-12-11T10:00:00.000Z';
 const presence = (over: Partial<RecorderPresence> = {}): RecorderPresence =>
@@ -61,9 +66,10 @@ describe('live status row mapping', () => {
       true,
     ],
   ] as const)('maps %s', (_name, value, recorder, countsStale) => {
-    const row = toLiveStatusRow(participant({ recorderPresence: value }));
+    const row = toLiveStatusRow(rosterEntry({ recorderPresence: value }));
     expect(row).toMatchObject({
       displayName: 'Mona Adel',
+      joined: true,
       recorder,
       pauseReason: null,
       muteMode: value.muteMode,
@@ -77,7 +83,7 @@ describe('live status row mapping', () => {
     'keeps the pause reason %s in the row model',
     (reason) => {
       const row = toLiveStatusRow(
-        participant({
+        rosterEntry({
           recorderPresence: presence({ status: 'paused', pauseReason: reason }),
         }),
       );
@@ -90,7 +96,7 @@ describe('live status row mapping', () => {
     'drops a stale pause reason from a %s row (Task 3.9)',
     (status) => {
       const row = toLiveStatusRow(
-        participant({
+        rosterEntry({
           recorderPresence: presence({ status, pauseReason: 'manual' }),
         }),
       );
@@ -100,7 +106,7 @@ describe('live status row mapping', () => {
 
   it('turns a reason this version does not know into "other", never the code (Task 3.9)', () => {
     const row = toLiveStatusRow(
-      participant({
+      rosterEntry({
         recorderPresence: presence({
           status: 'paused',
           pauseReason: 'coffee_break' as PauseReason,
@@ -110,11 +116,16 @@ describe('live status row mapping', () => {
     expect(row.pauseReason).toBe('other');
   });
 
-  it('maps a participant who never reported to Not reported yet, not No signal', () => {
-    expect(toLiveStatusRow(participant({ recorderPresence: null }))).toEqual({
-      participantId: participant().id,
+  it('maps a joined member who never reported to Not reported yet, not No signal', () => {
+    expect(toLiveStatusRow(rosterEntry({ isHost: true }))).toEqual({
+      userId: rosterEntry().userId,
+      participantId: rosterEntry().participantId,
       displayName: 'Mona Adel',
-      consentState: 'pending',
+      projectRole: 'member',
+      isHost: true,
+      joined: true,
+      consent: 'consented',
+      microphone: 'ready',
       conferenceApp: 'zoom',
       recorder: 'not_reported',
       pauseReason: null,
@@ -125,33 +136,56 @@ describe('live status row mapping', () => {
     });
   });
 
-  it.each(['pending', 'granted', 'declined', 'withdrawn'] as const)(
-    'carries the consent state %s',
-    (consentState) => {
-      const row = toLiveStatusRow(participant({ consentState }));
-      expect(row.consentState).toBe(consentState);
-      expect(consentLabels[consentState]).toMatch(/^[A-Z]/u);
+  it('maps a member who has not joined (FR-039)', () => {
+    const row = toLiveStatusRow(
+      rosterEntry({ participantId: null, consent: 'withdrawn' }),
+    );
+    expect(row).toMatchObject({
+      participantId: null,
+      joined: false,
+      consent: 'withdrawn',
+      microphone: 'unknown',
+      conferenceApp: null,
+      recorder: 'not_reported',
+    });
+    expect(liveRowTone(row)).toBe('absent');
+  });
+
+  it.each(['consented', 'no_consent', 'withdrawn'] as const)(
+    'carries the account consent %s',
+    (consent) => {
+      const row = toLiveStatusRow(rosterEntry({ consent }));
+      expect(row.consent).toBe(consent);
+      expect(consentLabels[consent]).toMatch(/^[A-Z]/u);
     },
   );
 
-  it('carries no user ID or raw presence to the renderer', () => {
-    const row = toLiveStatusRow(participant({ recorderPresence: presence() }));
-    expect(Object.keys(row)).not.toContain('userId');
+  it('carries no raw presence to the renderer', () => {
+    const row = toLiveStatusRow(rosterEntry({ recorderPresence: presence() }));
     expect(Object.keys(row)).not.toContain('recorderPresence');
+    expect(Object.keys(row)).not.toContain('joinedAt');
   });
 
-  it('sorts by name and keeps equal names in a stable order', () => {
+  it('lists joined members first, then by name, in a stable order', () => {
     const rows = [
       toLiveStatusRow(
-        participant({ id: 'b', displayName: 'Same', userId: 'x' }),
+        rosterEntry({ userId: 'b', displayName: 'Same', participantId: 'pb' }),
       ),
-      toLiveStatusRow(participant({ id: 'c', displayName: 'Ahmed' })),
-      toLiveStatusRow(participant({ id: 'a', displayName: 'Same' })),
+      toLiveStatusRow(
+        rosterEntry({ userId: 'd', displayName: 'Aya', participantId: null }),
+      ),
+      toLiveStatusRow(
+        rosterEntry({ userId: 'c', displayName: 'Ahmed', participantId: 'pc' }),
+      ),
+      toLiveStatusRow(
+        rosterEntry({ userId: 'a', displayName: 'Same', participantId: 'pa' }),
+      ),
     ];
-    expect(sortLiveStatusRows(rows).map((row) => row.participantId)).toEqual([
+    expect(sortLiveStatusRows(rows).map((row) => row.userId)).toEqual([
       'c',
       'a',
       'b',
+      'd',
     ]);
   });
 });
@@ -165,10 +199,16 @@ describe('live status summary', () => {
     presence({ status: 'no_signal', chunksWaiting: 4 }),
     null,
     null,
-  ].map((value) => toLiveStatusRow(participant({ recorderPresence: value })));
+  ].map((value) => toLiveStatusRow(rosterEntry({ recorderPresence: value })));
 
   it('counts each state and sums waiting uploads across reporting laptops', () => {
     expect(summarizeLiveStatus(rows)).toEqual({
+      members: 7,
+      joined: 7,
+      consented: 7,
+      withdrawn: 0,
+      noConsent: 0,
+      microphoneReady: 7,
       recording: 2,
       paused: 1,
       idle: 1,
@@ -185,10 +225,33 @@ describe('live status summary', () => {
     );
   });
 
+  it('counts consent for every member and recorder state only for joined ones (FR-039)', () => {
+    const summary = summarizeLiveStatus([
+      toLiveStatusRow(rosterEntry({ recorderPresence: presence() })),
+      toLiveStatusRow(rosterEntry({ microphone: 'no_device' })),
+      toLiveStatusRow(
+        rosterEntry({ participantId: null, consent: 'no_consent' }),
+      ),
+      toLiveStatusRow(
+        rosterEntry({ participantId: null, consent: 'withdrawn' }),
+      ),
+    ]);
+    expect(summary).toMatchObject({
+      members: 4,
+      joined: 2,
+      consented: 2,
+      noConsent: 1,
+      withdrawn: 1,
+      microphoneReady: 1,
+      recording: 1,
+      notReported: 1,
+    });
+  });
+
   it('orders the paused breakdown and leaves out empty reasons (Task 3.9)', () => {
     const paused = (pauseReason: string) =>
       toLiveStatusRow(
-        participant({
+        rosterEntry({
           recorderPresence: presence({
             status: 'paused',
             pauseReason: pauseReason as PauseReason,
@@ -217,48 +280,55 @@ describe('live status summary', () => {
     expect(
       pausedReasonsText(
         summarizeLiveStatus([
-          toLiveStatusRow(participant({ recorderPresence: presence() })),
+          toLiveStatusRow(rosterEntry({ recorderPresence: presence() })),
         ]),
       ),
     ).toBeNull();
   });
 
-  it('marks each row by consent first, then by the server status (FE-07)', () => {
+  it('marks each row by attendance, then consent, then the server status (FR-039)', () => {
     const row = (
-      consentState: 'pending' | 'granted' | 'declined' | 'withdrawn',
+      consent: MeetingRosterEntry['consent'],
       value: RecorderPresence | null,
     ) =>
       liveRowTone(
-        toLiveStatusRow(participant({ consentState, recorderPresence: value })),
+        toLiveStatusRow(rosterEntry({ consent, recorderPresence: value })),
       );
-    expect(row('granted', presence())).toBe('recording');
+    expect(row('consented', presence())).toBe('recording');
     expect(
-      row('granted', presence({ status: 'paused', pauseReason: 'manual' })),
+      row('consented', presence({ status: 'paused', pauseReason: 'manual' })),
     ).toBe('paused');
-    expect(row('granted', presence({ status: 'idle' }))).toBe('connected');
-    expect(row('granted', presence({ status: 'no_signal' }))).toBe('stale');
-    expect(row('granted', null)).toBe('waiting');
-    // Joining copies the account's consent (ADR 037): a pending row is an
-    // account that does not agree, so it is never recorded.
-    expect(row('pending', null)).toBe('unavailable');
-    // A laptop that last reported Recording before its participant withdrew
-    // is still not someone TraceMate may record.
+    expect(row('consented', presence({ status: 'idle' }))).toBe('connected');
+    expect(row('consented', presence({ status: 'no_signal' }))).toBe('stale');
+    expect(row('consented', null)).toBe('waiting');
+    expect(row('no_consent', null)).toBe('unavailable');
+    // A laptop that last reported Recording before its member withdrew is
+    // still not someone TraceMate may record.
     expect(row('withdrawn', presence())).toBe('unavailable');
-    expect(row('declined', null)).toBe('unavailable');
+    expect(
+      liveRowTone(toLiveStatusRow(rosterEntry({ participantId: null }))),
+    ).toBe('absent');
   });
 
-  it('states attendance and consent, naming only states that occur (FE-07)', () => {
+  it('states attendance and consent for every member, naming only states that occur (FR-039)', () => {
     const rows = (
-      ['granted', 'granted', 'pending', 'declined', 'withdrawn'] as const
-    ).map((consentState) =>
-      toLiveStatusRow(participant({ consentState, recorderPresence: null })),
+      [
+        ['consented', true],
+        ['consented', false],
+        ['no_consent', true],
+        ['no_consent', false],
+        ['withdrawn', false],
+      ] as const
+    ).map(([consent, joined]) =>
+      toLiveStatusRow(
+        rosterEntry({ consent, ...(joined ? {} : { participantId: null }) }),
+      ),
     );
-    // Pending and declined share their words, and are counted together.
     expect(attendanceText(rows)).toBe(
-      '5 joined. Recording consent: 2 consented, 2 no consent, 1 withdrawn.',
+      '2 of 5 joined. Recording consent: 2 consented, 2 no consent, 1 withdrawn.',
     );
     expect(attendanceText([])).toBe(
-      '0 joined. Recording consent: 0 consented.',
+      '0 of 0 joined. Recording consent: 0 consented.',
     );
   });
 
@@ -269,6 +339,12 @@ describe('live status summary', () => {
 
   it('is all zeros for an empty meeting', () => {
     expect(summarizeLiveStatus([])).toEqual({
+      members: 0,
+      joined: 0,
+      consented: 0,
+      withdrawn: 0,
+      noConsent: 0,
+      microphoneReady: 0,
       recording: 0,
       paused: 0,
       idle: 0,
@@ -278,6 +354,20 @@ describe('live status summary', () => {
       reportingLaptops: 0,
       waitingUploads: 0,
     });
+  });
+});
+
+describe('microphone readiness labels (FR-039)', () => {
+  it('words each readiness and says what to do about it', () => {
+    expect(microphoneLabels).toEqual({
+      ready: 'Ready',
+      no_permission: 'No permission',
+      no_device: 'No microphone',
+      unknown: 'Unknown',
+    });
+    for (const note of Object.values(microphoneNotes))
+      expect(note.length).toBeGreaterThan(10);
+    expect(microphoneNotes.unknown).toMatch(/45 s/u);
   });
 });
 
@@ -446,5 +536,51 @@ describe('participant list validation for the panel', () => {
     expect(isMeetingParticipant(older)).toBe(true);
     expect(isListedParticipant(older)).toBe(false);
     expect(isRecorderPresence(presence({ status: 'no_signal' }))).toBe(true);
+  });
+});
+
+describe('roster validation for the panel (FR-039)', () => {
+  it('accepts a joined member and one who has not joined', () => {
+    expect(isMeetingRosterEntry(rosterEntry())).toBe(true);
+    expect(
+      isMeetingRosterEntry(rosterEntry({ recorderPresence: presence() })),
+    ).toBe(true);
+    expect(isMeetingRosterEntry(rosterEntry({ participantId: null }))).toBe(
+      true,
+    );
+    expect(
+      isMeetingRosterPage({
+        items: [rosterEntry(), rosterEntry({ participantId: null })],
+        nextCursor: null,
+      }),
+    ).toBe(true);
+  });
+
+  it.each([
+    ['an unknown consent', { consent: 'granted' }],
+    ['an unknown microphone', { microphone: 'loud' }],
+    ['an unknown role', { projectRole: 'owner' }],
+    ['no Host flag', { isHost: undefined }],
+    ['an empty name', { displayName: '' }],
+    ['a joined member without a join time', { joinedAt: null }],
+    [
+      'a member who has not joined with a join time',
+      { participantId: null, joinedAt: '2026-12-06T11:05:00.000Z' },
+    ],
+    [
+      'a member who has not joined with a recorder',
+      { participantId: null, recorderPresence: presence() },
+    ],
+    [
+      'a malformed recorder',
+      { recorderPresence: presence({ chunksSaved: -1 }) },
+    ],
+  ] as const)('rejects %s', (_name, over) => {
+    expect(
+      isMeetingRosterEntry({
+        ...rosterEntry(over as Partial<MeetingRosterEntry>),
+        ...over,
+      }),
+    ).toBe(false);
   });
 });

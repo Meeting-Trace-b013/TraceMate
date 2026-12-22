@@ -2,6 +2,7 @@ import type {
   AuthSession,
   Meeting,
   MeetingParticipant,
+  MeetingRosterEntry,
   OwnParticipant,
   MeetingRecordingCoverage,
   ProcessingJob,
@@ -78,6 +79,30 @@ export function participant(
     joinedAt: '2026-12-06T11:05:00.000Z',
     consentState: 'pending',
     conferenceApp: 'zoom',
+    recorderPresence: null,
+    ...overrides,
+  };
+}
+
+/**
+ * One member of the meeting panel's roster (FR-039): joined, consented, with
+ * a ready microphone and no recorder report, unless overridden. An override
+ * of `participantId: null` is a member who has not joined.
+ */
+export function rosterEntry(
+  overrides: Partial<MeetingRosterEntry> = {},
+): MeetingRosterEntry {
+  const joined = overrides.participantId !== null;
+  return {
+    userId,
+    displayName: 'Mona Adel',
+    projectRole: 'member',
+    isHost: false,
+    participantId: joined ? participantId : null,
+    joinedAt: joined ? '2026-12-06T11:05:00.000Z' : null,
+    conferenceApp: joined ? 'zoom' : null,
+    consent: 'consented',
+    microphone: joined ? 'ready' : 'unknown',
     recorderPresence: null,
     ...overrides,
   };

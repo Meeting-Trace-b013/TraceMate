@@ -14,7 +14,6 @@ import { useBackendConnection } from '../hooks/useBackendConnection';
 import { roleLabels } from '../meetings/labels';
 import { FinalizePage } from '../pages/FinalizePage';
 import { JoinPage } from '../pages/JoinPage';
-import { LiveStatusPage } from '../pages/LiveStatusPage';
 import { ResultsPage } from '../pages/ResultsPage';
 import { MembersPage } from '../pages/MembersPage';
 import { ProjectSettingsPage } from '../pages/ProjectSettingsPage';
@@ -44,7 +43,7 @@ export type Screen =
   | { name: 'meetings'; summary: ProjectSummary; created?: boolean }
   | { name: 'members' | 'project-settings'; summary: ProjectSummary }
   | {
-      name: 'join' | 'live-status' | 'finalize' | 'results';
+      name: 'join' | 'finalize' | 'results';
       summary: ProjectSummary;
       meeting: Meeting;
     };
@@ -52,12 +51,8 @@ export type Screen =
 const projectsScreen: Screen = { name: 'projects' };
 
 /** What a meeting screen is called in the navigation and breadcrumbs. */
-const meetingScreenLabels: Record<
-  'join' | 'live-status' | 'finalize' | 'results',
-  string
-> = {
+const meetingScreenLabels: Record<'join' | 'finalize' | 'results', string> = {
   join: 'Meeting room',
-  'live-status': 'Live status',
   finalize: 'Finalize & process',
   results: 'Results',
 };
@@ -95,6 +90,8 @@ export function Workspace({
 }) {
   const [screen, setScreen] = useState<Screen>(projectsScreen);
   const [navOpen, setNavOpen] = useState(false);
+  // The meeting room widens while it shows the member panel (FR-039).
+  const [panelShown, setPanelShown] = useState(false);
   const [blocked, setBlocked] = useState<'navigate' | 'sign-out' | null>(null);
   const [recorderPhase, setRecorderPhase] = useState<RecorderStatus>('idle');
   const { connection, retry } = useBackendConnection({ monitor: true });
@@ -388,7 +385,7 @@ export function Workspace({
         <div
           className="workspace-content"
           data-width={
-            screen.name === 'live-status' ||
+            (screen.name === 'join' && panelShown) ||
             screen.name === 'finalize' ||
             screen.name === 'results'
               ? 'wide'
@@ -486,13 +483,6 @@ export function Workspace({
                   meeting: next,
                 })
               }
-              onLiveStatus={(next) =>
-                navigate({
-                  name: 'live-status',
-                  summary: screen.summary,
-                  meeting: next,
-                })
-              }
               onFinalize={(next) =>
                 navigate({
                   name: 'finalize',
@@ -534,13 +524,8 @@ export function Workspace({
                 controller={controller}
                 meeting={screen.meeting}
                 role={screen.summary.role}
-                onLiveStatus={(next) =>
-                  navigate({
-                    name: 'live-status',
-                    summary: screen.summary,
-                    meeting: next,
-                  })
-                }
+                onPanelChange={setPanelShown}
+                onAccessLost={recheckRole}
                 onFinalize={(next) =>
                   navigate({
                     name: 'finalize',
@@ -559,15 +544,6 @@ export function Workspace({
                 onPrivacy={() => navigate({ name: 'privacy' })}
               />
             </RecordingActivityContext>
-          )}
-          {screen.name === 'live-status' && (
-            <LiveStatusPage
-              key={screen.meeting.id}
-              controller={controller}
-              summary={screen.summary}
-              meeting={screen.meeting}
-              onAccessLost={recheckRole}
-            />
           )}
           {screen.name === 'finalize' && (
             <FinalizePage

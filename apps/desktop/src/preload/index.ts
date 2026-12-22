@@ -19,6 +19,7 @@ import {
   getMeetingChannel,
   getOwnAttendanceChannel,
   enableMicrophoneChannel,
+  reportMicrophoneReadinessChannel,
   disableMicrophoneChannel,
   microphoneAuthorizationLostChannel,
   getSessionChannel,
@@ -177,6 +178,12 @@ const bridge: DesktopBridge = {
       ipcRenderer.removeListener(recordingPolicyChangedChannel, forward);
     };
   },
+  reportMicrophoneReadiness: (meetingId, deviceAvailable) =>
+    ipcRenderer.invoke(
+      reportMicrophoneReadinessChannel,
+      meetingId,
+      deviceAvailable,
+    ),
   enableMicrophone: (scope) =>
     ipcRenderer.invoke(
       enableMicrophoneChannel,

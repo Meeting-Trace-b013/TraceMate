@@ -15,7 +15,9 @@ import { isMeetingHost } from '../meetings/useMeetingHost';
 import { TransferHostDialog } from '../meetings/TransferHostDialog';
 import { roleLabels } from '../meetings/labels';
 import { runProjectRequest } from '../projects/project-requests';
+import { MeetingPanel } from '../meetings/MeetingPanel';
 import { MeetingState } from '../meetings/MeetingState';
+import { useMicrophoneReadiness } from '../meetings/useMicrophoneReadiness';
 import { ConsentStep, JoinStep, RecordingStep } from '../meetings/MeetingSteps';
 import { meetingUnavailable, useMeetingRoom } from '../meetings/useMeetingRoom';
 import { useRecordingConsent } from '../consent/useRecordingConsent';
@@ -43,12 +45,15 @@ const transitionDone: Record<MeetingTransitionTarget, string> = {
  * recording are separate steps. Recording consent belongs to the account
  * (ADR 037): the room shows it and can change it, and any change made
  * elsewhere shows here at once. The current Host can start or end it.
+ * While it is live, the Host and the project Leader see every member beside
+ * the room (FR-039).
  */
 export function JoinPage({
   controller,
   meeting: listed,
   role = null,
-  onLiveStatus,
+  onPanelChange,
+  onAccessLost,
   onFinalize,
   onResults,
   onBack,
@@ -57,7 +62,10 @@ export function JoinPage({
   controller: AuthController;
   meeting: Meeting;
   role?: ProjectRoleKey | null;
-  onLiveStatus?: (meeting: Meeting) => void;
+  /** The member panel appeared or went away, so the shell can widen. */
+  onPanelChange?: (shown: boolean) => void;
+  /** The server refused the member panel, so the role is read again. */
+  onAccessLost?: () => void;
   /** Opens Finalize & process for an ended meeting (Task 3.21). */
   onFinalize?: (meeting: Meeting) => void;
   /** Opens the transcript and summary of an ended meeting. */
@@ -72,6 +80,15 @@ export function JoinPage({
   const manage = isMeetingHost(controller, meeting);
   const live = meeting.status === 'in_progress';
   const ready = load.status === 'ready';
+  const showPanel = ready && live && (manage || role === 'leader');
+
+  useEffect(() => {
+    onPanelChange?.(showPanel);
+  }, [showPanel, onPanelChange]);
+  useEffect(() => () => onPanelChange?.(false), [onPanelChange]);
+
+  // Only someone who joined a live meeting has a microphone that matters.
+  useMicrophoneReadiness(live && participant ? meeting.id : null);
 
   const [transferOpen, setTransferOpen] = useState(false);
   const [recordingBusy, setRecordingBusy] = useState(false);
@@ -223,14 +240,6 @@ export function JoinPage({
             >
               Refresh
             </Button>
-            {manage && live && ready && onLiveStatus && (
-              <Button
-                onClick={() => onLiveStatus(meeting)}
-                aria-label={`Live status for ${meeting.title}`}
-              >
-                Consent & live status
-              </Button>
-            )}
             {ready && meeting.status === 'ended' && onResults && (
               <Button
                 onClick={() => onResults(meeting)}
@@ -253,168 +262,180 @@ export function JoinPage({
         }
       />
 
-      <div className="meeting-room">
-        {load.status !== 'unavailable' && <MeetingFacts meeting={meeting} />}
+      <div className="meeting-layout" data-panel={showPanel || undefined}>
+        <div className="meeting-room">
+          {load.status !== 'unavailable' && <MeetingFacts meeting={meeting} />}
 
-        <div className="meeting-live-region" role="status">
-          {message?.tone === 'success' && (
-            <StatusIndicator tone="success">{message.text}</StatusIndicator>
+          <div className="meeting-live-region" role="status">
+            {message?.tone === 'success' && (
+              <StatusIndicator tone="success">{message.text}</StatusIndicator>
+            )}
+          </div>
+          {message?.tone === 'warning' && (
+            <p className="meeting-step-alert" role="alert">
+              <Icon name="alert" />
+              <span>{message.text}</span>
+            </p>
+          )}
+          {room.refreshError && (
+            <ErrorState
+              title="Could not refresh this meeting"
+              description={room.refreshError.message}
+              action={
+                <Button onClick={() => void room.refresh()}>Try again</Button>
+              }
+            />
+          )}
+
+          {load.status === 'loading' && (
+            <LoadingState title="Loading meeting…" />
+          )}
+          {load.status === 'error' && (
+            <ErrorState
+              title="Could not load this meeting"
+              description={load.error.message}
+              action={
+                <Button onClick={() => void room.refresh()}>Try again</Button>
+              }
+            />
+          )}
+          {load.status === 'unavailable' && (
+            <ErrorState
+              title="This meeting is unavailable"
+              description={
+                load.error.kind === 'forbidden'
+                  ? 'Your project role no longer allows access to it.'
+                  : 'It may have been removed, or you are no longer a member of this project.'
+              }
+              action={
+                onBack && <Button onClick={onBack}>Back to meetings</Button>
+              }
+            />
+          )}
+
+          {ready && (live || (manage && meeting.status === 'ended')) && (
+            <section
+              className="meeting-note"
+              aria-labelledby="meeting-group-recording"
+            >
+              <h2 id="meeting-group-recording">Group recording</h2>
+              <p role="status">
+                {meeting.recordingStartedAt
+                  ? 'Recording requested. Each microphone needs consent and local permission.'
+                  : 'Group recording is off.'}
+              </p>
+              {manage && (
+                <div className="project-row-actions">
+                  {live && (
+                    <Button
+                      loading={recordingBusy}
+                      onClick={() => void toggleRecording()}
+                    >
+                      {meeting.recordingStartedAt
+                        ? 'Stop group recording'
+                        : 'Start group recording'}
+                    </Button>
+                  )}
+                  <Button onClick={() => setTransferOpen(true)}>
+                    Transfer hosting
+                  </Button>
+                </div>
+              )}
+            </section>
+          )}
+
+          {ready && meeting.status === 'scheduled' && (
+            <section
+              className="meeting-note"
+              aria-labelledby="meeting-not-started"
+            >
+              <h2 id="meeting-not-started">Not started yet</h2>
+              <p>
+                {manage
+                  ? 'Start the meeting when the team is ready. Members can then join. Recording depends on each participant’s consent and local controls.'
+                  : 'You can join after the Host starts this meeting.'}
+              </p>
+            </section>
+          )}
+
+          {ready && meeting.status === 'ended' && !participant && (
+            <section className="meeting-note" aria-labelledby="meeting-ended">
+              <h2 id="meeting-ended">This meeting has ended</h2>
+              <p>You did not join it, so nothing was recorded for you.</p>
+            </section>
+          )}
+
+          {ready && (live || (meeting.status === 'ended' && participant)) && (
+            <ol className="meeting-steps" aria-label="Your participation">
+              <JoinStep
+                meeting={meeting}
+                participant={participant}
+                app={app}
+                busy={room.writing === 'attend'}
+                error={joinError}
+                onAppChange={(next) => {
+                  setApp(next);
+                  setJoinError(null);
+                }}
+                onJoin={() => void join()}
+              />
+              <ConsentStep
+                meeting={meeting}
+                participant={participant}
+                controller={controller}
+                consent={consent}
+                onChanged={() => void room.refresh({ quiet: true })}
+                onOpenSettings={onPrivacy}
+              />
+              <RecordingStep
+                meeting={meeting}
+                participant={participant}
+                // A withdrawal hides the recorder before the server confirms,
+                // and while it waits on this computer for the server.
+                blocked={
+                  consent.writing === 'withdrawn' ||
+                  (consent.load.status === 'ready' && !consent.consented)
+                }
+                authorizationNotice={room.authorizationNotice}
+                recorder={
+                  participant &&
+                  live &&
+                  meeting.recordingStartedAt && (
+                    <ParticipantRecorder
+                      key={meeting.recordingStartedAt}
+                      participant={participant}
+                    />
+                  )
+                }
+                upload={
+                  // The recorder is gone once the meeting ends. Uploading and
+                  // closing the recording are not.
+                  participant &&
+                  meeting.status === 'ended' && (
+                    <UploadStatusPanel
+                      meetingId={participant.meetingId}
+                      participantId={participant.id}
+                    />
+                  )
+                }
+              />
+            </ol>
+          )}
+
+          {participant && (
+            <InterruptedRecordings
+              key={participant.id}
+              meetingId={participant.meetingId}
+              participantId={participant.id}
+            />
           )}
         </div>
-        {message?.tone === 'warning' && (
-          <p className="meeting-step-alert" role="alert">
-            <Icon name="alert" />
-            <span>{message.text}</span>
-          </p>
-        )}
-        {room.refreshError && (
-          <ErrorState
-            title="Could not refresh this meeting"
-            description={room.refreshError.message}
-            action={
-              <Button onClick={() => void room.refresh()}>Try again</Button>
-            }
-          />
-        )}
-
-        {load.status === 'loading' && <LoadingState title="Loading meeting…" />}
-        {load.status === 'error' && (
-          <ErrorState
-            title="Could not load this meeting"
-            description={load.error.message}
-            action={
-              <Button onClick={() => void room.refresh()}>Try again</Button>
-            }
-          />
-        )}
-        {load.status === 'unavailable' && (
-          <ErrorState
-            title="This meeting is unavailable"
-            description={
-              load.error.kind === 'forbidden'
-                ? 'Your project role no longer allows access to it.'
-                : 'It may have been removed, or you are no longer a member of this project.'
-            }
-            action={
-              onBack && <Button onClick={onBack}>Back to meetings</Button>
-            }
-          />
-        )}
-
-        {ready && (live || (manage && meeting.status === 'ended')) && (
-          <section
-            className="meeting-note"
-            aria-labelledby="meeting-group-recording"
-          >
-            <h2 id="meeting-group-recording">Group recording</h2>
-            <p role="status">
-              {meeting.recordingStartedAt
-                ? 'Recording requested. Each microphone needs consent and local permission.'
-                : 'Group recording is off.'}
-            </p>
-            {manage && (
-              <div className="project-row-actions">
-                {live && (
-                  <Button
-                    loading={recordingBusy}
-                    onClick={() => void toggleRecording()}
-                  >
-                    {meeting.recordingStartedAt
-                      ? 'Stop group recording'
-                      : 'Start group recording'}
-                  </Button>
-                )}
-                <Button onClick={() => setTransferOpen(true)}>
-                  Transfer hosting
-                </Button>
-              </div>
-            )}
-          </section>
-        )}
-
-        {ready && meeting.status === 'scheduled' && (
-          <section
-            className="meeting-note"
-            aria-labelledby="meeting-not-started"
-          >
-            <h2 id="meeting-not-started">Not started yet</h2>
-            <p>
-              {manage
-                ? 'Start the meeting when the team is ready. Members can then join. Recording depends on each participant’s consent and local controls.'
-                : 'You can join after the Host starts this meeting.'}
-            </p>
-          </section>
-        )}
-
-        {ready && meeting.status === 'ended' && !participant && (
-          <section className="meeting-note" aria-labelledby="meeting-ended">
-            <h2 id="meeting-ended">This meeting has ended</h2>
-            <p>You did not join it, so nothing was recorded for you.</p>
-          </section>
-        )}
-
-        {ready && (live || (meeting.status === 'ended' && participant)) && (
-          <ol className="meeting-steps" aria-label="Your participation">
-            <JoinStep
-              meeting={meeting}
-              participant={participant}
-              app={app}
-              busy={room.writing === 'attend'}
-              error={joinError}
-              onAppChange={(next) => {
-                setApp(next);
-                setJoinError(null);
-              }}
-              onJoin={() => void join()}
-            />
-            <ConsentStep
-              meeting={meeting}
-              participant={participant}
-              controller={controller}
-              consent={consent}
-              onChanged={() => void room.refresh({ quiet: true })}
-              onOpenSettings={onPrivacy}
-            />
-            <RecordingStep
-              meeting={meeting}
-              participant={participant}
-              // A withdrawal hides the recorder before the server confirms,
-              // and while it waits on this computer for the server.
-              blocked={
-                consent.writing === 'withdrawn' ||
-                (consent.load.status === 'ready' && !consent.consented)
-              }
-              authorizationNotice={room.authorizationNotice}
-              recorder={
-                participant &&
-                live &&
-                meeting.recordingStartedAt && (
-                  <ParticipantRecorder
-                    key={meeting.recordingStartedAt}
-                    participant={participant}
-                  />
-                )
-              }
-              upload={
-                // The recorder is gone once the meeting ends. Uploading and
-                // closing the recording are not.
-                participant &&
-                meeting.status === 'ended' && (
-                  <UploadStatusPanel
-                    meetingId={participant.meetingId}
-                    participantId={participant.id}
-                  />
-                )
-              }
-            />
-          </ol>
-        )}
-
-        {participant && (
-          <InterruptedRecordings
-            key={participant.id}
-            meetingId={participant.meetingId}
-            participantId={participant.id}
+        {showPanel && (
+          <MeetingPanel
+            key={meeting.id}
+            controller={controller}
+            meetingId={meeting.id}
+            onAccessLost={onAccessLost}
           />
         )}
       </div>

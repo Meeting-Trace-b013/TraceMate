@@ -17,7 +17,9 @@ The recorder is one column: a console, then **Microphone**, **Smart Mute**, **Up
 
 ## Leader live status
 
-The [page](../../apps/desktop/src/renderer/pages/LiveStatusPage.tsx) uses only the rows main already receives ([ADR 029](../decisions/029-leader-live-status.md)). It shows no audio, levels or anything the heartbeat does not carry.
+FEAT-07 retired this page on 2026-12-22 for the [meeting panel](DESIGN_SYSTEM.md) beside the live meeting room. This section records the page as designed.
+
+The [page](https://github.com/Meeting-Trace-b013/TraceMate/blob/0cc82f6687f168040b45a1694fa2f020346c5aa1/apps/desktop/src/renderer/pages/LiveStatusPage.tsx) uses only the rows main already receives ([ADR 029](../decisions/029-leader-live-status.md)). It shows no audio, levels or anything the heartbeat does not carry.
 
 - **Summary.** It opens with attendance and readiness ("9 joined. Recording consent: 7 granted, 1 pending, 1 declined."), the update time, and a strip of counts for Recording, Paused, Idle, No signal and Not reported yet. Each count is as wide as its label, so a narrow window wraps whole counts rather than words. The paused breakdown by reason and the heartbeat-based waiting uploads follow. Stale data says so above the summary and marks the update time **(stale)**.
 - **Rows.** The table has five columns: Participant with the meeting app, Recorder with the pause reason and mute mode, Consent, Saved / uploaded / waiting, and Last report. It fits a 900 × 640 window without horizontal scrolling. Each row is marked recording, paused, connected (idle), stale (No signal), waiting (not reported) or unavailable (declined or withdrawn) by a leading bar and words. A broken bar marks stale rows, whose counts read **Last known**. Unavailable rows are muted and read **Not recorded**. Consent decides first, so a withdrawn participant is never shown as recordable. In narrow windows the table scrolls inside its keyboard-focusable region and keeps the name column in view.

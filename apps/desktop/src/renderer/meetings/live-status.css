@@ -1,7 +1,8 @@
-/* Leader live status (Task 3.8, redesigned in FE-07). The table needs room,
-   so this screen widens the shell. Logical properties keep it right-to-left
-   safe. Each state is a word; the dot, the row bar and colour only repeat
-   it. The recording colour marks active capture only. */
+/* Shared live status parts of the meeting panel (Task 3.8, FE-07, FR-039):
+   the state line, the counts, the recorder status and the key. Logical
+   properties keep them right-to-left safe. Each state is a word; the dot,
+   the row bar and colour only repeat it. The recording colour marks active
+   capture only. */
 
 .live-status {
   display: grid;
@@ -36,20 +37,6 @@ p.live-status-state[data-tone='stopped'] {
 }
 
 /* Summary: attendance, counts, pause reasons and uploads */
-
-.live-status-summary {
-  display: grid;
-  min-inline-size: 0;
-  gap: var(--space-3);
-}
-
-.live-status-overview {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--space-1) var(--space-4);
-}
 
 .live-status-attendance {
   margin: 0;
@@ -156,131 +143,10 @@ p.live-status-state[data-tone='stopped'] {
   --live-status-tone: var(--text-muted);
 }
 
-/* Table */
-
-.live-status-table {
-  min-inline-size: 0;
-  overflow-x: auto;
-  border: var(--border-width) solid var(--border-subtle);
-  border-radius: var(--radius-surface);
-  background: var(--surface-panel);
-}
-
-.live-status-table:focus-visible {
-  outline: var(--focus-width) solid var(--focus-ring);
-  outline-offset: var(--focus-offset);
-}
-
-.live-status-table table {
-  inline-size: 100%;
-  min-inline-size: 34rem;
-  border-collapse: separate;
-  border-spacing: 0;
-  font: var(--weight-normal) var(--type-body) var(--font-ui);
-}
-
-.live-status-table caption {
-  padding: var(--space-3) var(--space-4) var(--space-2);
-  color: var(--text-secondary);
-  font: var(--weight-semibold) var(--type-meta) var(--font-ui);
-  text-align: start;
-}
-
-.live-status-table th,
-.live-status-table td {
-  padding: var(--space-2) var(--space-3);
-  border-block-start: var(--border-width) solid var(--border-subtle);
-  text-align: start;
-  vertical-align: top;
-}
-
-.live-status-table thead th {
-  color: var(--text-muted);
-  font: var(--weight-semibold) var(--type-meta) var(--font-ui);
-  vertical-align: bottom;
-}
-
-.live-status-table thead abbr {
-  text-decoration: none;
-}
-
-/* The name column stays in view when the table scrolls sideways. */
-.live-status-table tbody th,
-.live-status-table thead th:first-child {
-  position: sticky;
-  inset-inline-start: 0;
-  z-index: 1;
-  background: var(--surface-panel);
-}
-
-.live-status-table tbody th {
-  min-inline-size: 8rem;
-  max-inline-size: 16rem;
-  padding-inline-start: var(--space-4);
-  color: var(--text-primary);
-  font-weight: var(--weight-semibold);
-  overflow-wrap: anywhere;
-}
-
-.live-status-table thead th:first-child {
-  padding-inline-start: var(--space-4);
-}
-
-/* The row bar. Solid for recording, paused and connected; broken for a
-   laptop with No signal, whose figures are the last known ones. */
-.live-status-table tbody th::before {
-  position: absolute;
-  inset-block: var(--space-2);
-  inset-inline-start: var(--space-1);
-  inline-size: 3px;
-  border-radius: 2px;
-  background: var(--live-status-tone, transparent);
-  content: '';
-}
-
-.live-status-table tr[data-tone='connected'] th::before {
-  background: var(--border-control);
-}
-
-.live-status-table tr[data-tone='stale'] th::before {
-  background: repeating-linear-gradient(
-    to bottom,
-    var(--status-warning) 0 0.25rem,
-    transparent 0.25rem 0.4375rem
-  );
-}
-
-.live-status-table
-  tr:is([data-tone='waiting'], [data-tone='unavailable'])
-  th::before {
-  background: transparent;
-}
-
-.live-status-table tr[data-tone='unavailable'] :is(th, td) {
-  color: var(--text-muted);
-}
-
-.live-status-table tr[data-tone='stale'] td:is(.numeric) {
-  color: var(--text-secondary);
-}
-
 .live-status-sub {
   display: block;
   color: var(--text-muted);
   font: var(--weight-normal) var(--type-meta) var(--font-ui);
-}
-
-.live-status-table .recorder-cell {
-  min-inline-size: 8rem;
-  max-inline-size: 16rem;
-}
-
-.live-status-table td[data-consent] {
-  white-space: nowrap;
-}
-
-.live-status-table .numeric {
-  white-space: nowrap;
 }
 
 .recorder-status {
@@ -350,10 +216,4 @@ p.live-status-state[data-tone='stopped'] {
   .live-status-legend dd {
     margin-block-end: var(--space-1);
   }
-}
-
-.live-status-empty {
-  margin: 0;
-  color: var(--text-secondary);
-  font: var(--weight-normal) var(--type-body) var(--font-ui);
 }

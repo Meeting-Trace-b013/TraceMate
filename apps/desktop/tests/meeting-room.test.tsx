@@ -281,6 +281,7 @@ function server({
     onUploadStatusChanged: () => () => undefined,
     reportNetworkOnline: vi.fn(async () => undefined),
     getInterruptedRecordings: vi.fn(async () => ok([])),
+    reportMicrophoneReadiness: vi.fn(async () => ok(null)),
     watchLiveStatus: vi.fn(async () => ok(null)),
     unwatchLiveStatus: vi.fn(async () => ok(null)),
     onLiveStatusChanged: (listener: (snapshot: LiveStatusSnapshot) => void) => {
@@ -321,6 +322,8 @@ describe('meetings and the meeting room', () => {
   const main = () => container.querySelector('main')!;
   const text = () => main().textContent ?? '';
   const heading = () => container.querySelector('h1')?.textContent;
+  /** The member panel beside the live meeting room (FR-039). */
+  const panel = () => main().querySelector<HTMLElement>('.meeting-panel');
   const breadcrumbs = () =>
     container.querySelector<HTMLElement>('.workspace-breadcrumbs')!;
   const dialog = () =>
@@ -481,8 +484,9 @@ describe('meetings and the meeting room', () => {
         const { fake } = server({ role });
         await start(fake);
         expect(!!find('New meeting', main())).toBe(true);
-        expect(!!find('Live status for Weekly sync')).toBe(true);
         expect(!!find('Join Weekly sync')).toBe(true);
+        // FR-039 retired the Live status page: the panel is in the room.
+        expect(text()).not.toContain('Live status');
       },
     );
 
@@ -496,39 +500,103 @@ describe('meetings and the meeting room', () => {
     });
   });
 
-  describe('Live status after a role change (FIX-06)', () => {
+  describe('meeting panel (FR-039) and role changes (FIX-06)', () => {
     const sidebarRole = () =>
       container.querySelector('.workspace-project-role')?.textContent;
+    const otherHost = { ...live, hostUserId: 'another-host' };
 
-    it('keeps Host controls after the Leader is demoted', async () => {
+    it.each([
+      ['the Host who is a Leader', 'leader', live, true],
+      ['the Host who is a Member', 'member', live, true],
+      ['a Leader who is not the Host', 'leader', otherHost, true],
+      ['a Co-Leader who is not the Host', 'co_leader', otherHost, false],
+      ['a Member who is not the Host', 'member', otherHost, false],
+    ] as const)(
+      'shows the panel beside the live room to %s: %s',
+      async (_name, role, meetingValue, shown) => {
+        const { fake } = server({
+          role,
+          meetings: [meetingValue, scheduled, ended],
+        });
+        await start(fake);
+        await openMeeting('Weekly sync');
+        expect(!!panel()).toBe(shown);
+        expect(fake.watchLiveStatus).toHaveBeenCalledTimes(shown ? 1 : 0);
+        if (shown) {
+          expect(panel()!.tagName).toBe('ASIDE');
+          expect(panel()!.querySelector('h2')?.textContent).toBe('Members');
+          // The room keeps the main task; the panel sits beside it.
+          expect(
+            main().querySelector('.meeting-layout')?.firstElementChild
+              ?.className,
+          ).toBe('meeting-room');
+          expect(
+            main()
+              .querySelector('.workspace-content')
+              ?.getAttribute('data-width') ??
+              container
+                .querySelector('.workspace-content')
+                ?.getAttribute('data-width'),
+          ).toBe('wide');
+        }
+      },
+    );
+
+    it('closes the panel when hosting moves to someone else (ADR 040)', async () => {
+      const { fake, state } = server({ role: 'member' });
+      await start(fake);
+      await openMeeting('Weekly sync');
+      expect(panel()).not.toBeNull();
+      state.meetings.set(live.id, otherHost);
+      await act(async () =>
+        state.realtime.forEach((listener) =>
+          listener({
+            kind: 'signal',
+            topic: 'meetings',
+            projectId,
+            meetingId: live.id,
+          }),
+        ),
+      );
+      expect(panel()).toBeNull();
+      expect(fake.unwatchLiveStatus).toHaveBeenCalledTimes(1);
+    });
+
+    it('shows no panel before the meeting starts or after it ends', async () => {
+      const { fake } = server({ role: 'leader' });
+      await start(fake);
+      await openMeeting('Sprint planning');
+      expect(panel()).toBeNull();
+      await openProject();
+      await openMeeting('Kickoff');
+      expect(panel()).toBeNull();
+      expect(fake.watchLiveStatus).not.toHaveBeenCalled();
+    });
+
+    it('keeps the panel for the Host after the Leader is demoted', async () => {
       const { fake, state } = server({ role: 'leader' });
       await start(fake);
-      expect(find('Live status for Weekly sync')).toBeDefined();
       expect(sidebarRole()).toBe('Leader');
 
-      // The owner makes them a member. The project list read earlier still
-      // says leader.
+      // The new Leader makes them a member. The project list read earlier
+      // still says leader.
       state.role = 'member';
       await openMeeting('Weekly sync');
       expect(fake.getProjectSummary).toHaveBeenCalledWith(projectId);
       expect(sidebarRole()).toBe('Member');
-      expect(find('Live status for Weekly sync')).toBeDefined();
-      await click('Graduation project', breadcrumbs());
-      expect(find('Live status for Weekly sync')).toBeDefined();
-      expect(find('Join Weekly sync')).toBeDefined();
-      expect(sidebarRole()).toBe('Member');
+      expect(panel()).not.toBeNull();
     });
 
-    it('closes an open Live status view when the server refuses it', async () => {
+    it('reads the role again and closes the panel when the server refuses it', async () => {
       const { fake, state } = server({ role: 'leader' });
+      state.meetings.set(live.id, otherHost);
       await start(fake);
-      await click('Live status for Weekly sync');
-      expect(heading()).toBe('Live status');
+      await openMeeting('Weekly sync');
       expect(fake.watchLiveStatus).toHaveBeenCalledWith(live.id);
+      const reads = fake.getProjectSummary.mock.calls.length;
       const focused = document.activeElement;
 
       state.role = 'member';
-      state.meetings.set(live.id, { ...live, hostUserId: 'another-host' });
       await act(async () => {
         for (const listener of state.liveStatus)
           listener({
@@ -538,26 +606,14 @@ describe('meetings and the meeting room', () => {
             lastUpdatedAt: null,
           });
       });
-      expect(text()).toContain(
-        'Only the current Meeting Host can see consent and live status.',
-      );
+      expect(fake.getProjectSummary.mock.calls.length).toBeGreaterThan(reads);
       expect(sidebarRole()).toBe('Member');
-      expect(main().querySelector('table')).toBeNull();
-      // Reading the role again does not move focus or the page.
+      // The room stays as it was: reading the role again does not move focus.
+      expect(heading()).toBe('Weekly sync');
       expect(document.activeElement).toBe(focused);
-      await click('Graduation project', breadcrumbs());
-      expect(find('Live status for Weekly sync')).toBeUndefined();
-    });
-
-    it('keeps Live status for a Member Host promoted to Leader', async () => {
-      const { fake, state } = server({ role: 'member' });
-      await start(fake);
-      expect(find('Live status for Weekly sync')).toBeDefined();
-      state.role = 'leader';
-      await openMeeting('Weekly sync');
-      expect(sidebarRole()).toBe('Leader');
-      await click('Graduation project', breadcrumbs());
-      expect(find('Live status for Weekly sync')).toBeDefined();
+      // With the new role, the panel goes away.
+      expect(panel()).toBeNull();
+      expect(fake.unwatchLiveStatus).toHaveBeenCalled();
     });
   });
 
@@ -663,7 +719,8 @@ describe('meetings and the meeting room', () => {
         await openMeeting('Weekly sync');
         expect(!!find('End meeting', actions())).toBe(manage);
         expect(find('Start meeting', actions())).toBeUndefined();
-        expect(!!find('Live status for Weekly sync')).toBe(manage);
+        // The fixture meeting's Host is this account, so the panel shows.
+        expect(!!panel()).toBe(manage);
 
         await openProject();
         await openMeeting('Kickoff');
