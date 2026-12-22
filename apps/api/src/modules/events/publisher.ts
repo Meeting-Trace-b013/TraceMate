@@ -7,7 +7,7 @@ import {
   processingJobs,
   projectMembers,
 } from '../../db/schema.js';
-import { isProjectRole } from '../projects/capabilities.js';
+import { hasCapability, isProjectRole } from '../projects/capabilities.js';
 import type { EventHub, EventSignal, EventTopic } from './hub.js';
 
 export interface ProjectAudience {
@@ -17,6 +17,12 @@ export interface ProjectAudience {
    * current active Host and the project's active Leader (FR-039).
    */
   panel?: boolean;
+  /**
+   * Only the project's reviewers receive it: the Leader, every Co-Leader and
+   * each Member with a review grant (FR-015). Pending AI suggestions are not
+   * for anyone else.
+   */
+  reviewers?: boolean;
   /**
    * Accounts that hear it whatever their role now is. A member who was just
    * added or whose role just changed needs to hear about their own change.
@@ -55,7 +61,10 @@ export interface EventPublisher {
    * meeting record, through `participant`, so it is not sent twice.
    */
   accountConsent(userId: string): void;
-  /** The meeting and project are found from a processing job row. */
+  /**
+   * The meeting and project are found from a processing job row. Reviewers
+   * also hear `reviews`, as a job that moves on may have sealed suggestions.
+   */
   job(jobId: string): void;
 }
 
@@ -129,6 +138,7 @@ export function createEventPublisher(
         .select({
           userId: projectMembers.userId,
           roleKey: projectMembers.roleKey,
+          canReview: projectMembers.canReview,
         })
         .from(projectMembers)
         .where(
@@ -140,6 +150,11 @@ export function createEventPublisher(
         );
       for (const row of rows) {
         if (!isProjectRole(row.roleKey)) continue;
+        if (
+          audience.reviewers &&
+          !hasCapability(row.roleKey, 'reviews.read', row.canReview)
+        )
+          continue;
         heard.add(row.userId);
       }
     }
@@ -259,6 +274,9 @@ export function createEventPublisher(
           projectId: row.projectId,
           meetingId: row.meetingId,
         });
+        // A job that moves on may have sealed new suggestions for review.
+        const reviewers = await recipients(row.projectId, { reviewers: true });
+        hub.publish(reviewers, { topic: 'reviews', projectId: row.projectId });
       });
     },
   };

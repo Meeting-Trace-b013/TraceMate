@@ -24,6 +24,7 @@ import {
 import { registerProjects } from './modules/projects/http.js';
 import { registerRecordings } from './modules/recordings/http.js';
 import { registerReviews } from './modules/reviews/http.js';
+import { registerTasks } from './modules/tasks/http.js';
 import { registerErrorHandling } from './plugins/error-handling.js';
 import { registerHealthRoute } from './routes/health.js';
 
@@ -98,7 +99,8 @@ export function buildServer(
   registerProjects(app, database, events);
   registerMeetings(app, database, signingKey, options.clock, events);
   registerProcessing(app, database, events);
-  registerReviews(app, database);
+  registerReviews(app, database, events);
+  registerTasks(app, database, events);
   const recordings = registerRecordings(
     app,
     database,

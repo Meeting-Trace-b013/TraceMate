@@ -15,6 +15,10 @@ export const eventTopics = [
   'attendance',
   'meeting-consent',
   'processing',
+  // A task was created or changed (FR-016, FR-030). Every member hears it.
+  'tasks',
+  // A suggestion was published or decided (FR-015). Only reviewers hear it.
+  'reviews',
   // The account's own recording consent changed (ADR 037). Sent only to that
   // account's devices, with no project or meeting.
   'consent',

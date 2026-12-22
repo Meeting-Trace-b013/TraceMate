@@ -12,6 +12,8 @@ import type {
   ReviewStatus,
   SequenceRange,
   Task,
+  TaskChangeSet,
+  TaskPriority,
 } from '@tracemate/contracts';
 import { sql } from 'drizzle-orm';
 import {
@@ -1242,9 +1244,15 @@ export const tasks = pgTable(
     description: text(),
     assigneeId: uuid('assignee_id'),
     dueAt: timestamp('due_at', { withTimezone: true }),
-    priority: text(),
+    priority: text().$type<TaskPriority>(),
     status: text().$type<Task['status']>().notNull().default('todo'),
     revision: bigint({ mode: 'number' }).notNull().default(1),
+    /** When and by whom the task was made, by hand or by approval (FR-016). */
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .default(sql`clock_timestamp()`),
+    /** Null only on tasks from before migration 0021. */
+    createdBy: uuid('created_by').references(() => users.id),
   },
   (table) => [
     foreignKey({
@@ -1252,6 +1260,10 @@ export const tasks = pgTable(
       columns: [table.projectId, table.assigneeId],
       foreignColumns: [projectMembers.projectId, projectMembers.userId],
     }),
+    check(
+      'tasks_priority_valid',
+      sql`${table.priority} IS NULL OR ${table.priority} IN ('low', 'medium', 'high')`,
+    ),
     check(
       'tasks_status_valid',
       sql`${table.status} IN ('todo', 'in_progress', 'blocked', 'done', 'cancelled')`,
@@ -1288,6 +1300,36 @@ export const taskSourceItems = pgTable(
       .default(sql`clock_timestamp()`),
   },
   (table) => [primaryKey({ columns: [table.taskId, table.itemId] })],
+);
+
+/**
+ * Every change to a task, appended in the transaction that makes it (FR-030):
+ * the actor, the time, an optional note and each field's old and new value.
+ * Rows are never updated or deleted. Creation is the first row.
+ */
+export const taskChanges = pgTable(
+  'task_changes',
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    taskId: uuid('task_id')
+      .notNull()
+      .references(() => tasks.id),
+    actorId: uuid('actor_id')
+      .notNull()
+      .references(() => users.id),
+    recordedAt: timestamp('recorded_at', { withTimezone: true })
+      .notNull()
+      .default(sql`clock_timestamp()`),
+    note: text(),
+    changes: jsonb().$type<TaskChangeSet>().notNull(),
+  },
+  (table) => [
+    index('task_changes_task_idx').on(table.taskId, table.recordedAt, table.id),
+    check(
+      'task_changes_changes_valid',
+      sql`jsonb_typeof(${table.changes}) = 'object' AND ${table.changes} <> '{}'::jsonb`,
+    ),
+  ],
 );
 
 /** Durable in-app assignment record. Delivery and read routes belong to notifications. */

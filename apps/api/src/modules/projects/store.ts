@@ -61,6 +61,7 @@ function toMember(row: MemberRow, displayName: string): ProjectMember {
     displayName,
     roleKey: row.roleKey,
     joinedAt: row.joinedAt.toISOString(),
+    canReview: row.canReview,
   };
 }
 

@@ -5,6 +5,7 @@ import type {
   ReviewResult,
   ReviewWrite,
   Task,
+  TaskPriority,
 } from '@tracemate/contracts';
 import { and, asc, eq, gt, inArray, isNotNull, isNull, or } from 'drizzle-orm';
 import type { ApiDatabase } from '../../db/connection.js';
@@ -33,6 +34,8 @@ import { utcTimestamp } from '../meetings/inputs.js';
 import { isUuid, type ProjectAccess } from '../projects/authorization.js';
 import { hasCapability, isProjectRole } from '../projects/capabilities.js';
 import { encodeCursor, pageSize } from '../projects/inputs.js';
+import { taskPriorities } from '../tasks/inputs.js';
+import { creationRecord, recordTaskChange, toTask } from '../tasks/store.js';
 import { nonemptyText } from './inputs.js';
 
 export const itemMissing = {
@@ -127,12 +130,12 @@ async function checkTaskDetails(
   const { description, assigneeId, dueAt, priority } = details;
   if (
     (description != null && !nonemptyText(description)) ||
-    (priority != null && !nonemptyText(priority))
+    (priority != null && !taskPriorities.includes(priority as TaskPriority))
   )
     return failure(
       422,
       'invalid_task_details',
-      'Task description or priority is invalid.',
+      'Task description or priority is invalid. Priority is low, medium or high.',
     );
 
   const due = dueAt == null ? null : utcTimestamp(dueAt);
@@ -173,7 +176,7 @@ async function checkTaskDetails(
 
   return {
     description: description ?? null,
-    priority: priority ?? null,
+    priority: (priority as TaskPriority | null | undefined) ?? null,
     assigneeId: owner,
     dueAt: due === null ? null : new Date(due),
   };
@@ -433,9 +436,7 @@ export function writeReview(
           .where(eq(taskSourceItems.taskId, linkedTask.id))
           .orderBy(itemEvidence.segmentId);
         task = {
-          ...linkedTask,
-          evidenceSegmentIds: [...new Set(sources.map((row) => row.id))],
-          dueAt: linkedTask.dueAt?.toISOString() ?? null,
+          ...toTask(linkedTask, [...new Set(sources.map((row) => row.id))]),
           overdue:
             linkedTask.dueAt !== null && linkedTask.dueAt < review.recordedAt,
         };
@@ -448,9 +449,17 @@ export function writeReview(
             projectId: access.projectId,
             sourceItemId: itemId,
             sourceMeetingId: scope.meetingId,
+            createdBy: access.userId,
           })
           .returning();
         if (!published) throw new Error('Task insert returned no row.');
+        // The approval is the task's first history entry (FR-030).
+        await recordTaskChange(tx, {
+          taskId: published.id,
+          actorId: access.userId,
+          changes: creationRecord(published),
+          note: input.reason ?? null,
+        });
         await tx
           .insert(taskSourceItems)
           .values({ taskId: published.id, itemId });
@@ -461,9 +470,7 @@ export function writeReview(
           });
         }
         task = {
-          ...published,
-          evidenceSegmentIds,
-          dueAt: published.dueAt?.toISOString() ?? null,
+          ...toTask(published, evidenceSegmentIds),
           overdue:
             published.dueAt !== null && published.dueAt < review.recordedAt,
         };

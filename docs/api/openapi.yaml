@@ -422,12 +422,13 @@ paths:
         ready` once when the stream is live, then `event: signal` whenever
         something changes that the caller may read. A signal is JSON with a
         `topic` (`projects`, `members`, `meetings`, `attendance`,
-        `processing` or `consent`) and, when they apply, a `projectId` and a
+        `processing`, `consent`, `tasks` or `reviews`) and, when they apply, a `projectId` and a
         `meetingId`. It carries no other data: the client reads the new state
         from the normal routes, which apply the caller's role. `attendance`
         and meeting-consent signals reach only the current Meeting Host. `consent` reaches only
         the account whose recording consent changed, on every device, and names
-        no project or meeting. A comment line (`:
+        no project or meeting. `tasks` reaches every project member and
+        `reviews` only the project's reviewers. A comment line (`:
         keepalive`) arrives every 15 seconds. The stream ends when the
         session is revoked or expires, when the same account opens more than
         eight streams (the oldest ends), when the client reads too slowly, and
@@ -1876,10 +1877,12 @@ paths:
         - Tasks
       summary: List tasks
       description: >-
-        List AI-approved and manually created tasks. Include cancelled tasks on
-        request and support filtering to tasks assigned to the caller.
-      x-tracemate-status: proposed
-      x-authorization: Project member with task read access
+        List AI-approved and manually created tasks, oldest first. Cancelled
+        tasks appear only with includeCancelled=true, and mine=true keeps the
+        caller's own. overdue is true when the deadline has passed on the
+        server's clock and the task is neither Completed nor Cancelled.
+      x-tracemate-status: implemented
+      x-authorization: Any project member (tasks.read)
       parameters:
         - '$ref': '#/components/parameters/Cursor'
         - name: mine
@@ -1913,10 +1916,11 @@ paths:
         - Tasks
       summary: Create a manual task
       description: >-
-        Create a task without an AI source item. Validate any assignee as an active
-        project member.
-      x-tracemate-status: proposed
-      x-authorization: Project Leader or Co-Leader
+        Create a task without an AI source item. Any assignee must be an active
+        project member (422 invalid_task_assignee). The task's first history
+        entry records its creation.
+      x-tracemate-status: implemented
+      x-authorization: Project Leader or Co-Leader (tasks.manage)
       parameters:
         - '$ref': '#/components/parameters/IdempotencyKey'
       requestBody:
@@ -1946,6 +1950,44 @@ paths:
           '$ref': '#/components/responses/Unprocessable'
         default:
           '$ref': '#/components/responses/Unexpected'
+  '/projects/{projectId}/review-queue':
+    parameters:
+      - name: projectId
+        in: path
+        required: true
+        schema:
+          '$ref': '#/components/schemas/EntityId'
+    get:
+      operationId: listReviewQueue
+      tags:
+        - Extraction
+      summary: List the project's pending AI suggestions
+      description: >-
+        Pending items from every meeting of the project, newest processing job
+        first, for the desktop Review page (FR-015). Only items a reviewer may
+        decide: sealed by their job and from a job no rerun replaced. Each item
+        carries its meeting title and its evidence lines.
+      x-tracemate-status: implemented
+      x-authorization: Project Leader, Co-Leader or Member with an existing review grant (reviews.read)
+      parameters:
+        - '$ref': '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Success.
+          content:
+            application/json:
+              schema:
+                '$ref': '#/components/schemas/ReviewQueuePage'
+        '400':
+          '$ref': '#/components/responses/BadRequest'
+        '401':
+          '$ref': '#/components/responses/Unauthenticated'
+        '403':
+          '$ref': '#/components/responses/Forbidden'
+        '404':
+          '$ref': '#/components/responses/NotFound'
+        default:
+          '$ref': '#/components/responses/Unexpected'
   '/tasks/{taskId}':
     parameters:
       - name: taskId
@@ -1959,12 +2001,15 @@ paths:
         - Tasks
       summary: Update task
       description: >-
-        Update task details or status against the expected revision. Only a Leader or
-        Co-Leader may edit ownership, deadline or priority. A member may update only
-        their own task status. Append history with actor, time and optional note.
-        Stale revisions return 409.
-      x-tracemate-status: proposed
-      x-authorization: Project Leader or Co-Leader. A member may update status on their own task only.
+        Update task details or status against the expected revision. The Leader
+        and Co-Leaders may change any field. A Member may change only the status
+        of a task assigned to them, never to or from Cancelled, with an optional
+        note (403 otherwise). Each real change bumps the revision and appends one
+        history entry with actor, time, note and each field's old and new value;
+        a body that changes nothing returns the task unchanged. A stale revision
+        returns 409 revision_conflict.
+      x-tracemate-status: implemented
+      x-authorization: Project Leader or Co-Leader. A Member may change the status of their own task, except to or from Cancelled.
       parameters:
         - '$ref': '#/components/parameters/IdempotencyKey'
       requestBody:
@@ -1990,6 +2035,8 @@ paths:
           '$ref': '#/components/responses/NotFound'
         '409':
           '$ref': '#/components/responses/Conflict'
+        '422':
+          '$ref': '#/components/responses/Unprocessable'
         default:
           '$ref': '#/components/responses/Unexpected'
   '/processing-jobs/{jobId}/summary':
@@ -2379,10 +2426,10 @@ paths:
         - Tasks
       summary: Read task change history
       description: >-
-        Read status, owner, deadline and other task changes with actor, timestamp and
-        optional note.
-      x-tracemate-status: proposed
-      x-authorization: Active project member with access to the referenced resource
+        Read the task's history, oldest first: its creation, then status, owner,
+        deadline and other changes with actor, timestamp and optional note.
+      x-tracemate-status: implemented
+      x-authorization: Any member of the task's project (tasks.read)
       parameters:
         - '$ref': '#/components/parameters/Cursor'
       responses:
@@ -2967,6 +3014,7 @@ components:
         - displayName
         - roleKey
         - joinedAt
+        - canReview
       properties:
         projectId:
           '$ref': '#/components/schemas/EntityId'
@@ -2982,6 +3030,12 @@ components:
           '$ref': '#/components/schemas/ProjectRoleKey'
         joinedAt:
           '$ref': '#/components/schemas/UtcTimestamp'
+        canReview:
+          type: boolean
+          description: >-
+            The member holds an existing project review grant, so they may review
+            AI suggestions as a Member (FR-015). The Leader and Co-Leaders review
+            whatever this says.
     MemberRoleChange:
       type: object
       additionalProperties: false
@@ -4994,8 +5048,13 @@ components:
           uniqueItems: true
     TaskPriority:
       type: string
-      minLength: 1
-      description: Priority is supported. Its value registry awaits approval.
+      enum:
+        - low
+        - medium
+        - high
+      description: >-
+        Low, Medium or High (FR-016, 2026-12-22). The database refuses any other
+        value, and a reviewed AI task with another priority answers 422.
     TaskCreate:
       type: object
       description: Create a manual task without an AI source item. Approval of a qualifying extracted TASK uses the review operation.
@@ -5027,16 +5086,23 @@ components:
       type: object
       additionalProperties: false
       required:
+        - id
         - taskId
         - actorId
+        - actorName
         - recordedAt
         - note
         - changes
       properties:
+        id:
+          '$ref': '#/components/schemas/EntityId'
         taskId:
           '$ref': '#/components/schemas/EntityId'
         actorId:
           '$ref': '#/components/schemas/EntityId'
+        actorName:
+          type: string
+          description: The actor's current display name, read at response time.
         recordedAt:
           '$ref': '#/components/schemas/UtcTimestamp'
         note:
@@ -5046,8 +5112,28 @@ components:
             - type: 'null'
         changes:
           type: object
-          additionalProperties: true
           minProperties: 1
+          description: >-
+            Each changed field with its value before and after. The first entry
+            of every task is `created`, whose `to` holds the starting values.
+          propertyNames:
+            enum:
+              - created
+              - status
+              - title
+              - description
+              - assigneeId
+              - dueAt
+              - priority
+          additionalProperties:
+            type: object
+            additionalProperties: false
+            required:
+              - from
+              - to
+            properties:
+              from: {}
+              to: {}
     TaskChangePage:
       type: object
       additionalProperties: false
@@ -5059,6 +5145,58 @@ components:
           type: array
           items:
             '$ref': '#/components/schemas/TaskChange'
+        nextCursor:
+          oneOf:
+            - '$ref': '#/components/schemas/Cursor'
+            - type: 'null'
+    ReviewEvidenceLine:
+      type: object
+      additionalProperties: false
+      required:
+        - segmentId
+        - speakerName
+        - startMs
+        - text
+      properties:
+        segmentId:
+          '$ref': '#/components/schemas/EntityId'
+        speakerName:
+          type: string
+        startMs:
+          type: integer
+          minimum: 0
+        text:
+          type: string
+    ReviewQueueItem:
+      type: object
+      additionalProperties: false
+      required:
+        - item
+        - meetingTitle
+        - evidence
+      properties:
+        item:
+          '$ref': '#/components/schemas/ExtractedItem'
+        meetingTitle:
+          type: string
+        evidence:
+          type: array
+          description: >-
+            The item's evidence lines in transcript order. Suppressed duplicates
+            and lines of quarantined recordings are left out.
+          items:
+            '$ref': '#/components/schemas/ReviewEvidenceLine'
+    ReviewQueuePage:
+      type: object
+      additionalProperties: false
+      required:
+        - items
+        - nextCursor
+      properties:
+        items:
+          type: array
+          items:
+            '$ref': '#/components/schemas/ReviewQueueItem'
         nextCursor:
           oneOf:
             - '$ref': '#/components/schemas/Cursor'
