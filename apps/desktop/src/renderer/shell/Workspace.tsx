@@ -38,8 +38,14 @@ import './workspace.css';
 
 export type Screen =
   | { name: 'projects' }
-  /** The account's Privacy & recording settings (ADR 037, FEAT-03). */
-  | { name: 'privacy' }
+  /**
+   * The account's Privacy & recording settings (ADR 037, FEAT-03). Opened
+   * from a meeting room, it offers the way back to that room.
+   */
+  | {
+      name: 'privacy';
+      back?: { summary: ProjectSummary; meeting: Meeting };
+    }
   | { name: 'meetings'; summary: ProjectSummary; created?: boolean }
   | { name: 'members' | 'project-settings'; summary: ProjectSummary }
   | {
@@ -499,7 +505,17 @@ export function Workspace({
               }
             />
           )}
-          {screen.name === 'privacy' && <PrivacyPage controller={controller} />}
+          {screen.name === 'privacy' && (
+            <PrivacyPage
+              controller={controller}
+              backTo={
+                screen.back && {
+                  title: screen.back.meeting.title,
+                  onSelect: () => navigate({ name: 'join', ...screen.back! }),
+                }
+              }
+            />
+          )}
           {screen.name === 'members' && (
             <MembersPage
               key={screen.summary.project.id}
@@ -541,7 +557,12 @@ export function Workspace({
                   })
                 }
                 onBack={() => openProject(screen.summary)}
-                onPrivacy={() => navigate({ name: 'privacy' })}
+                onPrivacy={() =>
+                  navigate({
+                    name: 'privacy',
+                    back: { summary: screen.summary, meeting: screen.meeting },
+                  })
+                }
               />
             </RecordingActivityContext>
           )}

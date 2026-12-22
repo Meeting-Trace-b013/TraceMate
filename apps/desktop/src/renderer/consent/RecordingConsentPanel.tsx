@@ -48,9 +48,11 @@ const titles: Record<PolicyTarget, string> = {
 };
 
 /**
- * The account's recording consent with its one action: withdraw it, or give
- * it. Settings shows it in full, and the meeting room in short (`compact`),
- * so consent can be withdrawn during a recording without leaving the room.
+ * The account's recording consent. Settings shows it in full, with its one
+ * action: withdraw it, or give it. The meeting room shows it in short
+ * (`compact`): the state in words, the notice and a link to Settings, and no
+ * consent button, as ADR 037 decision C1 and FR-008 require. Privacy stop is
+ * the way to stop recording from inside a meeting.
  */
 export function RecordingConsentPanel({
   controller,
@@ -105,7 +107,8 @@ export function RecordingConsentPanel({
   const pending = view?.withdrawalPending ?? false;
   const state = pending ? 'withdrawn' : (status?.state ?? null);
   const copy = state ? consentStateCopy[state] : null;
-  const canWithdraw = state === 'consented';
+  const canWithdraw = !compact && state === 'consented';
+  const canAgree = !compact && !canWithdraw && !!status && !pending;
 
   async function openNotice(target: PolicyTarget = 'recording') {
     setPolicyError(null);
@@ -197,6 +200,13 @@ export function RecordingConsentPanel({
         </p>
       )}
 
+      {compact && (
+        <p className="consent-panel-hint">
+          You change this in Privacy & recording. To stop recording now, use
+          Privacy stop.
+        </p>
+      )}
+
       <div className="consent-panel-actions">
         {canWithdraw ? (
           <Button
@@ -213,8 +223,7 @@ export function RecordingConsentPanel({
               : 'Withdraw recording consent'}
           </Button>
         ) : (
-          status &&
-          !pending && (
+          canAgree && (
             <Button
               variant="primary"
               loading={writing === 'granted'}
@@ -237,39 +246,42 @@ export function RecordingConsentPanel({
           </Button>
         )}
       </div>
-      {!canWithdraw && status && !pending && (
+      {canAgree && (
         <p className="consent-panel-hint">
-          Agreeing covers every meeting you join until you withdraw. In a
-          meeting that is already live, start recording again after you agree.
+          Agreeing covers every meeting you join until you withdraw. In a live
+          meeting with group recording on, recording starts when you open its
+          meeting room.
         </p>
       )}
 
-      <Dialog
-        open={confirming}
-        title="Withdraw recording consent?"
-        description="TraceMate stops recording your microphone now, on every device you use, including in a meeting in progress. Audio already recorded is kept and processed. You can agree again at any time."
-        initialFocus={keepButton}
-        onDismiss={() => {
-          if (writing !== 'withdrawn') setConfirming(false);
-        }}
-      >
-        <div className="consent-dialog-actions">
-          <Button
-            ref={keepButton}
-            disabled={writing === 'withdrawn'}
-            onClick={() => setConfirming(false)}
-          >
-            Keep consent
-          </Button>
-          <Button
-            variant="danger"
-            loading={writing === 'withdrawn'}
-            onClick={() => void submit('withdrawn')}
-          >
-            {writing === 'withdrawn' ? 'Withdrawing…' : 'Withdraw'}
-          </Button>
-        </div>
-      </Dialog>
+      {!compact && (
+        <Dialog
+          open={confirming}
+          title="Withdraw recording consent?"
+          description="TraceMate stops recording your microphone now, on every device you use, including in a meeting in progress. Audio already recorded is kept and processed. You can agree again at any time."
+          initialFocus={keepButton}
+          onDismiss={() => {
+            if (writing !== 'withdrawn') setConfirming(false);
+          }}
+        >
+          <div className="consent-dialog-actions">
+            <Button
+              ref={keepButton}
+              disabled={writing === 'withdrawn'}
+              onClick={() => setConfirming(false)}
+            >
+              Keep consent
+            </Button>
+            <Button
+              variant="danger"
+              loading={writing === 'withdrawn'}
+              onClick={() => void submit('withdrawn')}
+            >
+              {writing === 'withdrawn' ? 'Withdrawing…' : 'Withdraw'}
+            </Button>
+          </div>
+        </Dialog>
+      )}
 
       <Dialog
         open={reading !== null}

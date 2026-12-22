@@ -227,25 +227,46 @@ async function smoke(origin, directory) {
     await wait('compact meeting viewport', 'innerWidth === 360');
     await capture('meeting-host-compact');
     await client.send('Emulation.clearDeviceMetricsOverride');
+    // The Host's press is the only one: the room starts this desktop's
+    // microphone by itself (FR-040).
     await click('Start group recording');
-    await click('Enable microphone');
     await wait(
-      'saved synthetic audio',
+      'saved synthetic audio with no participant action',
       'window.traceMate.getRecorderState().then(s => s.chunksSaved >= 1)',
+    );
+    assert.equal(
+      await read(
+        `[...document.querySelectorAll('button')].some(b => /^(Enable microphone|Start recording|Pause|Resume)$/.test(b.textContent.trim()))`,
+      ),
+      false,
+      'FR-040 leaves no Enable, Start, Pause or Resume control.',
     );
     await click('Privacy stop');
     await wait(
       'completed recording',
       'window.traceMate.getRecorderState().then(s => s.status === "idle" && s.chunksSaved >= 1)',
     );
+    await wait('Record again offered', `Boolean(${button('Record again')})`);
     await click('Stop group recording');
-    // Withdrawn from the meeting room, asked once. It is the account's
-    // consent, so it reaches this meeting at once.
+    // The meeting room shows consent but has no consent button (ADR 037 C1,
+    // FR-008): it is withdrawn in Privacy & recording, asked once.
+    assert.equal(
+      await read(`Boolean(${button('Withdraw recording consent')})`),
+      false,
+      'The meeting room has no Withdraw button.',
+    );
+    const backToRoom = `[...document.querySelectorAll('main button')].find(b => b.textContent.trim().startsWith('Back to '))`;
+    await click('Privacy & recording settings');
     await click('Withdraw recording consent');
     await click(
       'Withdraw',
       `[...document.querySelectorAll('dialog[open] button')].find(b => b.textContent.trim() === 'Withdraw')`,
     );
+    await wait(
+      'withdrawn in Settings',
+      `!${button('Withdraw recording consent')}`,
+    );
+    await click('Back to the meeting room', backToRoom);
     await wait(
       'withdrawn consent',
       `Boolean(document.querySelector('[data-consent="withdrawn"]'))`,
@@ -254,15 +275,32 @@ async function smoke(origin, directory) {
       await read('Boolean(document.querySelector("#microphone-title"))'),
       false,
     );
-    // Regrant is still an account choice. A new group window is needed
-    // before a consented participant can enable their local microphone.
+    // Agreeing again is also made in Settings.
+    await click('Privacy & recording settings');
     await click('Agree to recording');
+    await wait(
+      'agreed in Settings',
+      `Boolean(${button('Withdraw recording consent')})`,
+    );
+    await click('Back to the meeting room', backToRoom);
     await wait(
       'consent given again',
       `Boolean(document.querySelector('[data-consent="granted"]'))`,
     );
+    // A new group window does not lift this meeting's Privacy stop: only
+    // the participant's Record again does.
     await click('Start group recording');
-    await click('Enable microphone');
+    await wait(
+      'held after a new group window',
+      `Boolean(${button('Record again')})`,
+    );
+    await delay(2_000);
+    assert.notEqual(
+      await read('window.traceMate.getRecorderState().then(s => s.status)'),
+      'recording',
+      'Privacy stop holds through a new group window.',
+    );
+    await click('Record again');
     await wait(
       'capture in a new group window',
       'window.traceMate.getRecorderState().then(s => s.status === "recording" && s.chunksSaved >= 1)',
