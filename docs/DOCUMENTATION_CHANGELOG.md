@@ -1,5 +1,9 @@
 # Documentation change history
 
+## Development platform verification amendment
+
+The [development platform verification policy](development/GIT_WORKFLOW.md#development-platform-verification) allows eligible PRs to `dev` to defer unavailable Windows and paired hardware checks with explicit maintainer acknowledgment. The [tracker](development/CROSS_PLATFORM_VERIFICATION.md) carries outstanding checks into promotion and release. The effective date is the merge date of the approved amendment PR. Its maintainer approval and merge record document adoption.
+
 ## 2026-12-20 · Local testing on one Mac (unassigned)
 
 Adds the [local testing guide](development/LOCAL_TESTING.md) for `scripts/dev/tm.sh`, which starts the disposable development stack and opens one desktop window per participant, each with its own profile. Linked it from the [development notes](development/README.md) and the [scripts README](../scripts/README.md). No product behavior, requirement or contract changes.

@@ -59,7 +59,7 @@ The scripted macOS pass on 13 December 2026 used real API data. Every listed che
 
 ## Verification still open
 
-- **Windows is blocked.** This slice changes the renderer that drives the recorder, the microphone, Smart Mute and upload. Under the [temporary local policy](../development/GIT_WORKFLOW.md#temporary-local-verification-while-hosted-ci-is-unavailable) it is platform-sensitive, and Windows cannot be deferred. No Windows device is available, so the Windows column stays **Blocked** and the PR is not mergeable under the active policy until it runs. When a Windows desktop is available, run on the PR's latest commit:
+- **Windows outstanding.** This platform-sensitive slice changes the renderer that drives the recorder, the microphone, Smart Mute and upload. Windows was **Blocked** in the original run because no Windows device was available. Follow the [development platform verification policy](../development/GIT_WORKFLOW.md#development-platform-verification) for current merge and release requirements. When a Windows desktop is available, run these checks on the applicable candidate:
   - the baseline (`npm ci`, `npm run lint`, `npm run format:check`, `npm run typecheck`, `npm test`, `npm run build`);
   - `npm run test:package -w @tracemate/desktop`;
   - the acceptance runner's Electron UI and synthetic capture check (`scripts/acceptance/run-windows.ps1`);
