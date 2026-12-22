@@ -159,7 +159,7 @@ Each change below lands in its own PR and needs approval there, under the same r
 | 9    | Automatic new session after device change, reconnection and restart                           | Desktop                   |
 | 10   | Acceptance evidence and remaining documentation                                               | Documentation             |
 
-Until step 8 lands, the desktop keeps today's manual controls and the old requirement evidence describes them. The schema-hardening migration of the results work lands before step 2. The results publishing and read PRs touch other modules and can proceed in parallel. Real-meeting end-to-end acceptance runs on the new flow.
+Step 8 is delivered by [FR-040](../requirements/SRS.md#fr-040) on 2026-12-22 ([ADR 040](040-meeting-host-authorization.md#start-recording-with-no-participant-action-fr-040-2026-12-22)), with the Host's group window of ADR 037 in place of acceptance: the manual controls are removed, and the privacy stop and its durable hold (local journal schema 9) work as described above. The release is labelled **Record again**, the maintainer's choice, rather than Allow recording again. Of step 9, a microphone change and a reopened room or reconnect start a new session by themselves; a recovery after a restart starts again when the participant opens the meeting room, because capture never runs with the room closed. Before step 8 landed, the desktop kept the manual controls and the old requirement evidence described them. The schema-hardening migration of the results work lands before step 2. The results publishing and read PRs touch other modules and can proceed in parallel. Real-meeting end-to-end acceptance runs on the new flow.
 
 ## Proposed details (confirm in the implementing PR)
 
