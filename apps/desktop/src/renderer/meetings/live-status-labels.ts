@@ -1,9 +1,11 @@
 import {
+  microphoneStaleAfterMs,
   recorderNoSignalAfterMs,
   type ConferenceApp,
-  type MeetingParticipant,
+  type MeetingRosterEntry,
   type MuteMode,
   type PauseReason,
+  type RosterConsent,
 } from '@tracemate/contracts';
 import type {
   LivePauseReason,
@@ -85,15 +87,32 @@ export function pauseReasonText(reason: LivePauseReason): PauseReasonCopy {
   return reason === 'other' ? otherPauseReason : pauseReasonCopy[reason];
 }
 
-export const consentLabels: Record<MeetingParticipant['consentState'], string> =
+/** One word per member, as ADR 037 "States the leader sees" defines. */
+export const consentLabels: Record<RosterConsent, string> = {
+  consented: 'Consented',
+  no_consent: 'No consent',
+  withdrawn: 'Withdrawn',
+};
+
+export const microphoneLabels: Record<
+  MeetingRosterEntry['microphone'],
+  string
+> = {
+  ready: 'Ready',
+  no_permission: 'No permission',
+  no_device: 'No microphone',
+  unknown: 'Unknown',
+};
+
+/** What each microphone word means, for the panel's key. */
+export const microphoneNotes: Record<MeetingRosterEntry['microphone'], string> =
   {
-    // Consent belongs to the account (ADR 037): a member who joins with it
-    // is consented, and one without it has none. `declined` is an answer
-    // only the retired per-meeting step gave.
-    pending: 'No consent',
-    granted: 'Consented',
-    declined: 'No consent',
-    withdrawn: 'Withdrawn',
+    ready: 'Their computer allows TraceMate to use a connected microphone.',
+    no_permission:
+      'Their computer has not allowed TraceMate to use the microphone. Ask them to allow it in their system settings.',
+    no_device:
+      'Their computer has no microphone connected. Ask them to connect one.',
+    unknown: `Not known: they have not joined, or their TraceMate has not reported in the last ${microphoneStaleAfterMs / 1000} seconds.`,
   };
 
 export const muteModeLabels: Record<MuteMode, string> = {
@@ -150,10 +169,17 @@ export const waitingUploadsNote =
  * and `waiting` a participant whose laptop has never reported.
  */
 export type LiveRowTone =
-  'recording' | 'paused' | 'connected' | 'stale' | 'waiting' | 'unavailable';
+  | 'recording'
+  | 'paused'
+  | 'connected'
+  | 'stale'
+  | 'waiting'
+  | 'unavailable'
+  | 'absent';
 
 export function liveRowTone(row: LiveStatusRow): LiveRowTone {
-  if (row.consentState !== 'granted') return 'unavailable';
+  if (!row.joined) return 'absent';
+  if (row.consent !== 'consented') return 'unavailable';
   switch (row.recorder) {
     case 'recording':
       return 'recording';
@@ -168,7 +194,6 @@ export function liveRowTone(row: LiveStatusRow): LiveRowTone {
   }
 }
 
-/** The summary's consent words, in order. Pending and declined share one. */
 const consentOrder: readonly string[] = [
   'Consented',
   'No consent',
@@ -176,24 +201,24 @@ const consentOrder: readonly string[] = [
 ];
 
 /**
- * Attendance and recording readiness in one sentence: everyone who joined,
- * then consent by its words, with Consented always named and empty ones left
- * out.
+ * Attendance and recording readiness in one sentence: how many members
+ * joined, then every member's consent by its words, with Consented always
+ * named and empty ones left out.
  */
 export function attendanceText(rows: readonly LiveStatusRow[]): string {
+  const joined = rows.filter((row) => row.joined).length;
   const counts = new Map<string, number>();
   for (const row of rows) {
-    const label = consentLabels[row.consentState];
+    const label = consentLabels[row.consent];
     counts.set(label, (counts.get(label) ?? 0) + 1);
   }
   const consent = consentOrder
     .filter((label) => label === 'Consented' || (counts.get(label) ?? 0) > 0)
     .map((label) => `${counts.get(label) ?? 0} ${label.toLowerCase()}`)
     .join(', ');
-  return `${rows.length} joined. Recording consent: ${consent}.`;
+  return `${joined} of ${rows.length} joined. Recording consent: ${consent}.`;
 }
 
-/** The paused breakdown, or null when nobody is paused for a known reason. */
 export function pausedReasonsText(summary: LiveStatusSummary): string | null {
   if (summary.pausedByReason.length === 0) return null;
   return summary.pausedByReason

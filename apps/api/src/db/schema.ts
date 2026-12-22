@@ -242,6 +242,17 @@ export const participants = pgTable(
       .notNull()
       .default('pending'),
     consentEventNumber: integer('consent_event_number').notNull().default(0),
+    /**
+     * The participant's own desktop's latest microphone readiness report
+     * (FR-039): OS permission and device presence only, never a device name.
+     * Older than `microphoneStaleAfterMs` it reads as unknown.
+     */
+    microphoneState: text('microphone_state', {
+      enum: ['ready', 'no_permission', 'no_device'],
+    }),
+    microphoneReportedAt: timestamp('microphone_reported_at', {
+      withTimezone: true,
+    }),
   },
   (table) => [
     foreignKey({
@@ -269,6 +280,13 @@ export const participants = pgTable(
       sql`
       (${table.consentState} = 'pending' AND ${table.consentEventNumber} = 0)
       OR (${table.consentState} IN ('granted', 'declined', 'withdrawn') AND ${table.consentEventNumber} > 0)
+    `,
+    ),
+    check(
+      'participants_microphone_valid',
+      sql`
+      (${table.microphoneState} IS NULL AND ${table.microphoneReportedAt} IS NULL)
+      OR (${table.microphoneState} IN ('ready', 'no_permission', 'no_device') AND ${table.microphoneReportedAt} IS NOT NULL)
     `,
     ),
   ],

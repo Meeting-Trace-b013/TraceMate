@@ -21,7 +21,6 @@ export function MeetingsPage({
   summary,
   created,
   onOpen,
-  onLiveStatus,
   onFinalize,
   onResults,
 }: {
@@ -30,7 +29,6 @@ export function MeetingsPage({
   created?: boolean;
   /** Opens the meeting room for a meeting in any state. */
   onOpen: (meeting: Meeting) => void;
-  onLiveStatus?: (meeting: Meeting) => void;
   /** Hosts check recordings and start processing. */
   onFinalize?: (meeting: Meeting) => void;
   /** Every member reads an ended meeting's transcript and summary. */
@@ -163,14 +161,6 @@ export function MeetingsPage({
                     )}
                     {meeting.status === 'in_progress' && (
                       <div className="project-row-actions">
-                        {onLiveStatus && host && (
-                          <Button
-                            onClick={() => onLiveStatus(meeting)}
-                            aria-label={`Live status for ${meeting.title}`}
-                          >
-                            Live status
-                          </Button>
-                        )}
                         <Button
                           variant="primary"
                           onClick={() => onOpen(meeting)}

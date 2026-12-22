@@ -53,3 +53,39 @@ export async function lockMeetingHost(
   if (meeting.hostUserId !== userId) return hostRequired();
   return meeting;
 }
+
+export const panelRequired = () =>
+  failure(
+    403,
+    'meeting_panel_forbidden',
+    'Only the current Meeting Host and the project Leader can see this.',
+  );
+
+/**
+ * The meeting panel's gate (FR-039, ADR 040 maintainer review): the current
+ * Meeting Host or the project's current Leader, both active members. Takes
+ * the meeting and the caller's membership FOR SHARE, so a Host transfer, a
+ * leadership transfer or a removal waits for the read or is seen by it.
+ */
+export async function lockMeetingPanel(
+  tx: Transaction,
+  id: string,
+  projectId: string,
+  userId: string,
+) {
+  const [meeting] = await tx
+    .select()
+    .from(meetings)
+    .where(meetingScope(id, projectId))
+    .for('share');
+  const [member] = await tx
+    .select({ roleKey: projectMembers.roleKey })
+    .from(projectMembers)
+    .where(activeMemberScope(projectId, userId))
+    .for('share');
+  if (!meeting || !member)
+    return failure(404, 'meeting_not_found', 'Meeting not found.');
+  if (meeting.hostUserId !== userId && member.roleKey !== 'leader')
+    return panelRequired();
+  return meeting;
+}

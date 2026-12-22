@@ -133,7 +133,8 @@ export function decodeCursor(value: unknown): string | null | undefined {
 
 type MeetingCursorScope =
   | readonly ['meetings', projectId: string]
-  | readonly ['attendance', projectId: string, meetingId: string];
+  | readonly ['attendance', projectId: string, meetingId: string]
+  | readonly ['roster', projectId: string, meetingId: string];
 
 export function createMeetingCursors(key: Buffer) {
   // Domain-separate cursor authentication from JWTs signed with the same key.

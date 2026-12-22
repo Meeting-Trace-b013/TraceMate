@@ -285,6 +285,8 @@ export interface RecordingScope {
 
 export const enableMicrophoneChannel = 'tracemate:enable-meeting-microphone';
 export const disableMicrophoneChannel = 'tracemate:disable-meeting-microphone';
+export const reportMicrophoneReadinessChannel =
+  'tracemate:report-microphone-readiness';
 export const microphoneAuthorizationLostChannel =
   'tracemate:microphone-authorization-lost';
 
@@ -308,6 +310,15 @@ export const recordingChunkSavedChannel = 'tracemate:recording-chunk-saved';
 export interface RecorderBridge {
   enableMicrophone(scope: RecordingScope): Promise<DesktopResult<null>>;
   disableMicrophone(scope: RecordingScope): Promise<void>;
+  /**
+   * Tells the meeting panel whether this computer could record (FR-039).
+   * Main adds the OS microphone permission. It never opens the microphone
+   * and sends no device name.
+   */
+  reportMicrophoneReadiness(
+    meetingId: string,
+    deviceAvailable: boolean,
+  ): Promise<DesktopResult<null>>;
   onMicrophoneAuthorizationLost(
     listener: (message: string) => void,
   ): () => void;

@@ -91,6 +91,7 @@ import {
 } from './recorder/recorder-service';
 import { createRecordingStore } from './recorder/recording-store';
 import { createUploadHandlers } from './upload/upload-ipc';
+import { createMicrophoneReadinessHandlers } from './microphone-readiness';
 import { createLiveStatusHandlers } from './live-status/live-status-ipc';
 import {
   createLiveStatusPoller,
@@ -641,7 +642,9 @@ async function launch(): Promise<void> {
         signal.kind === 'resync' ||
         signal.topic === 'attendance' ||
         signal.topic === 'meeting-consent' ||
-        signal.topic === 'meetings'
+        signal.topic === 'meetings' ||
+        // Joining the project, a removal or a role change alters the roster.
+        signal.topic === 'members'
       ) {
         liveStatus.poke();
       }
@@ -926,6 +929,16 @@ async function launch(): Promise<void> {
   registerTrustedHandlers(
     ipcMain,
     createLiveStatusHandlers(liveStatus),
+    assertTrustedSender,
+  );
+  // Microphone readiness for the meeting panel (FR-039). Never opens it.
+  registerTrustedHandlers(
+    ipcMain,
+    createMicrophoneReadinessHandlers({
+      transport: apiTransport,
+      account: () => signedInAccounts.getUploadAccount(),
+      permission: () => microphoneAccess.read().status,
+    }),
     assertTrustedSender,
   );
   registerTrustedHandlers(

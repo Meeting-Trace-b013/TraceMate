@@ -9,9 +9,11 @@
  */
 import type {
   ConferenceApp,
-  MeetingParticipant,
+  MeetingRosterEntry,
   MuteMode,
   PauseReason,
+  ProjectRoleKey,
+  RosterConsent,
 } from '@tracemate/contracts';
 
 /**
@@ -52,22 +54,21 @@ export interface LiveStatusCounts {
 }
 
 export interface LiveStatusRow {
-  participantId: string;
+  userId: string;
+  /** Null for a member who has not joined this meeting. */
+  participantId: string | null;
   displayName: string;
-  consentState: MeetingParticipant['consentState'];
+  projectRole: ProjectRoleKey;
+  isHost: boolean;
+  joined: boolean;
+  consent: RosterConsent;
+  microphone: MeetingRosterEntry['microphone'];
   conferenceApp: ConferenceApp | null;
   recorder: RecorderStatusKey;
-  /**
-   * Why the recorder is paused, shown to the leader next to "Paused" (Task
-   * 3.9). Always null unless `recorder` is `paused`.
-   */
   pauseReason: LivePauseReason | null;
   muteMode: MuteMode | null;
-  /** The latest reported counts, or null when nothing was ever reported. */
   counts: LiveStatusCounts | null;
-  /** The counts are the last known ones from a laptop with No signal. */
   countsStale: boolean;
-  /** The server's receive time of the latest report (ISO 8601). */
   lastHeartbeatAt: string | null;
 }
 
@@ -105,15 +106,18 @@ export interface LiveStatusSnapshot {
   lastUpdatedAt: number | null;
 }
 
-export function toLiveStatusRow(
-  participant: MeetingParticipant,
-): LiveStatusRow {
-  const presence = participant.recorderPresence;
+export function toLiveStatusRow(entry: MeetingRosterEntry): LiveStatusRow {
+  const presence = entry.recorderPresence;
   const base = {
-    participantId: participant.id,
-    displayName: participant.displayName,
-    consentState: participant.consentState,
-    conferenceApp: participant.conferenceApp,
+    userId: entry.userId,
+    participantId: entry.participantId,
+    displayName: entry.displayName,
+    projectRole: entry.projectRole,
+    isHost: entry.isHost,
+    joined: entry.participantId !== null,
+    consent: entry.consent,
+    microphone: entry.microphone,
+    conferenceApp: entry.conferenceApp,
   };
   if (!presence)
     return {
@@ -145,20 +149,25 @@ export function toLiveStatusRow(
   };
 }
 
-/** Rows by name, then by participant ID so equal names keep their order. */
+/** Joined members first, then by name, then by user ID for a stable order. */
 export function sortLiveStatusRows(rows: LiveStatusRow[]): LiveStatusRow[] {
   return [...rows].sort(
     (a, b) =>
+      Number(b.joined) - Number(a.joined) ||
       a.displayName.localeCompare(b.displayName) ||
-      (a.participantId < b.participantId
-        ? -1
-        : a.participantId > b.participantId
-          ? 1
-          : 0),
+      (a.userId < b.userId ? -1 : a.userId > b.userId ? 1 : 0),
   );
 }
 
 export interface LiveStatusSummary {
+  /** Every current project member. */
+  members: number;
+  joined: number;
+  consented: number;
+  withdrawn: number;
+  noConsent: number;
+  /** Joined members whose microphone reports ready. */
+  microphoneReady: number;
   recording: number;
   paused: number;
   /**
@@ -192,6 +201,12 @@ export const pauseReasonOrder: readonly LivePauseReason[] = [
 export function summarizeLiveStatus(rows: LiveStatusRow[]): LiveStatusSummary {
   const byReason = new Map<LivePauseReason, number>();
   const summary: LiveStatusSummary = {
+    members: rows.length,
+    joined: 0,
+    consented: 0,
+    withdrawn: 0,
+    noConsent: 0,
+    microphoneReady: 0,
     recording: 0,
     paused: 0,
     pausedByReason: [],
@@ -202,6 +217,13 @@ export function summarizeLiveStatus(rows: LiveStatusRow[]): LiveStatusSummary {
     waitingUploads: 0,
   };
   for (const row of rows) {
+    if (row.consent === 'consented') summary.consented += 1;
+    else if (row.consent === 'withdrawn') summary.withdrawn += 1;
+    else summary.noConsent += 1;
+    // Recorder state belongs to the meeting, so only joined members count.
+    if (!row.joined) continue;
+    summary.joined += 1;
+    if (row.microphone === 'ready') summary.microphoneReady += 1;
     switch (row.recorder) {
       case 'recording':
         summary.recording += 1;

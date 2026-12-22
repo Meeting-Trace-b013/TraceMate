@@ -32,9 +32,9 @@ Task listing and project/meeting chatbot endpoints are future work. They must us
 | Initiate recording request           | Yes  | No          | Starting the group window is the recording request                        |
 | Manage own recording consent         | Yes  | Yes         | ADR 037 account endpoint                                                  |
 | Start and stop group recording       | Yes  | No          | Current Host under the meeting row lock                                   |
-| View consent panel                   | Yes  | No          | Host-only attendance list and live coverage                               |
-| Receive meeting consent notification | Yes  | No          | Host-only `meeting-consent` invalidation for affected attendance          |
-| View participants’ live status       | Yes  | No          | Host-only attendance and coverage                                         |
+| View consent panel                   | Yes  | No          | Host and project Leader: the member roster (FEAT-07)                      |
+| Receive meeting consent notification | Yes  | No          | Host and project Leader: `meeting-consent` invalidation (FEAT-07)         |
+| View participants’ live status       | Yes  | No          | Host and project Leader: the member roster (FEAT-07)                      |
 | View own recording status            | Yes  | Yes         | Participant ownership or current Host                                     |
 | Transfer hosting                     | Yes  | No          | Atomic update to eligible joined project member                           |
 | Finalize or rerun processing         | Yes  | No          | Current Host under the meeting row lock, including key replay             |
@@ -62,9 +62,21 @@ The `meetings` signal invalidates the meeting list and open meeting surfaces whe
 A review of the code against the maintainer's plan (DOC-01) found that this ADR delivers part of the side panel and Start Recording steps of [ADR 037](037-account-recording-consent.md#delivery-plan), not all of them. The maintainer decided:
 
 - **Every member may still create and host a meeting.** The maintainer kept this ADR's rule over the earlier "only the leader starts a meeting" decision ([FIX-05](../requirements/TRACEABILITY.md#fix-05--leader-only-meeting-start)), for now.
+- **Project chat moves to phase 2.** The chat permissions above stay as a contract for later. No chat route is built before the graduation demo.
 - **Host Stop stays.** Stop group recording remains, replacing the earlier rule that no one stops recording for everyone.
 - **Start Recording needs no participant action.** Starting group recording must start every joined device that has account consent and a ready microphone, including late joiners and reconnects. Today each participant must press Enable microphone first. [FR-040](../requirements/SRS.md#fr-040) is rewritten and stays partly implemented.
 - **The Leader sees the panel too.** The project Leader sees the panel in every live meeting, hosting or not. This changes "View consent panel" and "View participants’ live status" in the meeting permissions above from Host only to Host and Leader. The Leader gains no other Host permission.
 - **The Host's panel lists every member.** It shows members who have not joined and microphone readiness, beside the meeting room. Today's Live status page lists only joined participants. [FR-039](../requirements/SRS.md#fr-039) is rewritten and stays partly implemented.
 
 - **No one leaves a project.** Only the Leader removes members, and no one can leave a project on their own. The code already works this way. [FR-044](../requirements/SRS.md#fr-044) says so, and the leave-project part of FEAT-05 is dropped.
+
+## Meeting panel as delivered (FEAT-07, 2026-12-22)
+
+FEAT-07 delivers the panel the review above describes ([FR-039](../requirements/SRS.md#fr-039)). The project Leader reads the panel through the same gate as the current Host, and gains no other Host permission: a Leader who is not hosting still cannot start or end the meeting, control group recording, transfer hosting or finalize.
+
+- **Roster.** `GET /meetings/{id}/roster` lists every active project member in user ID order, joined or not: display name, project role, whether they host, attendance and conference app when joined, account consent in the panel's words (Consented, No consent, Withdrawn), microphone readiness and recorder presence. It locks the meeting and the caller's membership for share, answers 404 to anyone outside the project and 403 `meeting_panel_forbidden` to a Co-Leader or Member who is not the Host. It pages 50 at a time with an opaque cursor scoped to the project and meeting.
+- **Microphone readiness.** `PUT /meetings/{id}/participants/me/microphone` takes `ready`, `no_permission` or `no_device` from the caller's own desktop while the meeting is live. Migration 0018 stores the word and the server time it arrived on the attendance row, with a check that both are set or both are empty. A report older than 45 s (three missed 15 s reports) reads Unknown, and a late report never overwrites a newer one. The desktop derives the word from the OS permission and whether an input device exists. It never opens the microphone to find out, and no device name leaves the renderer.
+- **Who hears it.** `attendance` and `meeting-consent` go to the current Host and the project Leader. A Host transfer drops merged copies for everyone but the new Host and the Leader. A microphone report signals only when the word changes. An account consent change also signals the panel of every live meeting in the person's projects that they have not joined, because the panel lists them too.
+- **Desktop.** The meeting room shows the panel beside the room for the whole live meeting, for the Host and the Leader, and the shell widens while it shows. In a narrow window it wraps below the room. The separate Live status page and its buttons are retired. A refused read closes the panel and reads the caller's role again.
+
+The migration is additive and needs the maintainer's approval in the PR. Verification is in the [FR-039 row](../requirements/TRACEABILITY.md#account-recording-consent-adr-037).

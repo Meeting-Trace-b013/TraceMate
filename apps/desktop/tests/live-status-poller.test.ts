@@ -1,6 +1,6 @@
 import {
   recorderHeartbeatIntervalMs,
-  type MeetingParticipant,
+  type MeetingRosterEntry,
 } from '@tracemate/contracts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LiveStatusSnapshot } from '../src/live-status';
@@ -11,19 +11,18 @@ import {
   liveStatusRequestTimeoutMs,
   type LiveStatusLogEvent,
 } from '../src/main/live-status/live-status-poller';
-import { meeting, meetingId, participant } from './fakes/api';
+import { meeting, meetingId, rosterEntry } from './fakes/api';
 
 const token = 'secret-token-must-never-reach-the-renderer';
 const meetingPath = `/api/v1/meetings/${meetingId}`;
-const listPath = `${meetingPath}/participants`;
+const listPath = `${meetingPath}/roster`;
 
-function person(index: number, over: Partial<MeetingParticipant> = {}) {
+function person(index: number, over: Partial<MeetingRosterEntry> = {}) {
   const suffix = String(index).padStart(12, '0');
-  return participant({
-    id: `66666666-6666-4666-8666-${suffix}`,
+  return rosterEntry({
+    participantId: `66666666-6666-4666-8666-${suffix}`,
     userId: `77777777-7777-4777-8777-${suffix}`,
     displayName: `Person ${String(index).padStart(3, '0')}`,
-    consentState: 'granted',
     ...over,
   });
 }
@@ -36,7 +35,7 @@ const error = (status: number): ApiResponse => ({
 });
 
 /** Serves the meeting and pages of `people` 50 at a time, like the API. */
-function pagedServer(people: MeetingParticipant[]) {
+function pagedServer(people: MeetingRosterEntry[]) {
   return (request: ApiRequest): ApiResponse => {
     if (request.path === meetingPath) return ok(meeting());
     const url = new URL(request.path, 'http://api.test');
@@ -135,14 +134,37 @@ describe('live status poller', () => {
     poller.unwatch();
   });
 
-  it('never sends the token, a user ID or a raw response to the renderer', async () => {
+  // FR-039: a member who has not joined has no participant ID, so each row
+  // keeps the member's user ID, which the Members page already shows this
+  // renderer. The token, the cursor and the raw presence still stay in main.
+  it('never sends the token, a cursor or a raw response to the renderer', async () => {
     const { poller, snapshots } = setup();
     poller.watch(meetingId);
     await settle();
     const text = JSON.stringify(snapshots);
     expect(text).not.toContain(token);
-    expect(text).not.toContain('77777777-7777');
-    expect(text).not.toMatch(/nextCursor|userId|recorderPresence/u);
+    expect(text).not.toMatch(/nextCursor|recorderPresence|joinedAt/u);
+    for (const snapshot of snapshots)
+      for (const row of snapshot.rows)
+        expect(Object.keys(row).sort()).toEqual(
+          [
+            'conferenceApp',
+            'consent',
+            'counts',
+            'countsStale',
+            'displayName',
+            'isHost',
+            'joined',
+            'lastHeartbeatAt',
+            'microphone',
+            'muteMode',
+            'participantId',
+            'pauseReason',
+            'projectRole',
+            'recorder',
+            'userId',
+          ].sort(),
+        );
     poller.unwatch();
   });
 
@@ -401,7 +423,7 @@ describe('live status poller', () => {
     poller.unwatch();
   });
 
-  it('reads every page for more than 50 participants, in name order', async () => {
+  it('reads every page for more than 50 members, in name order', async () => {
     const people = Array.from({ length: 123 }, (_, index) =>
       person(123 - index),
     );
@@ -417,7 +439,7 @@ describe('live status poller', () => {
     expect(last().rows).toHaveLength(123);
     expect(last().rows[0]!.displayName).toBe('Person 001');
     expect(last().rows[122]!.displayName).toBe('Person 123');
-    expect(new Set(last().rows.map((row) => row.participantId)).size).toBe(123);
+    expect(new Set(last().rows.map((row) => row.userId)).size).toBe(123);
     poller.unwatch();
   });
 

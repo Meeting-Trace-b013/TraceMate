@@ -424,6 +424,39 @@ describe('v1 design contracts', () => {
     ).toBe(true);
   });
 
+  it('documents the meeting panel roster and a microphone report with no device detail (FR-039)', () => {
+    const notJoined = {
+      userId: '0f8fad5b-d9cb-469f-a165-70867728950e',
+      displayName: 'Lina',
+      projectRole: 'leader',
+      isHost: false,
+      participantId: null,
+      joinedAt: null,
+      conferenceApp: null,
+      consent: 'consented',
+      microphone: 'unknown',
+      recorderPresence: null,
+    };
+    expect(
+      validate('MeetingRosterPage', { items: [notJoined], nextCursor: null }),
+    ).toBe(true);
+    expect(
+      validate('MeetingRosterEntry', { ...notJoined, consent: 'granted' }),
+    ).toBe(false);
+    expect(
+      validate('MicrophoneReadinessReport', { microphone: 'no_device' }),
+    ).toBe(true);
+    expect(
+      validate('MicrophoneReadinessReport', {
+        microphone: 'ready',
+        deviceName: 'USB Mic',
+      }),
+    ).toBe(false);
+    expect(
+      validate('MicrophoneReadinessReport', { microphone: 'unknown' }),
+    ).toBe(false);
+  });
+
   it('documents server time as an uncached authenticated reading in UTC', () => {
     expect(api.paths?.['/time']?.get).toMatchObject({
       operationId: 'sampleServerTime',
@@ -492,6 +525,8 @@ describe('v1 design contracts', () => {
       'joinMeeting',
       'getOwnAttendance',
       'listParticipants',
+      'getMeetingRoster',
+      'reportMicrophoneReadiness',
       'openRecordingSession',
       'uploadAudioChunk',
       'reportRecordingPresence',

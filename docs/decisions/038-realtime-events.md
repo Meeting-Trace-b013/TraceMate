@@ -72,6 +72,10 @@ A signal read is quiet. It shows no spinner and no error, keeps the list on scre
 - The token stays in main. The renderer cannot start, stop or read the stream. Main parses each frame, drops any topic it does not know and any ID that is not a UUID, and copies no other field.
 - Logs carry outcome classes and status codes only.
 
+## Amended by ADR 040 and FEAT-07
+
+[ADR 040](040-meeting-host-authorization.md) moved `attendance` and `meeting-consent` from Leaders and Co-Leaders to the current meeting Host. FEAT-07 (2026-12-22) adds the project Leader to that audience, because the Leader sees the [meeting panel](040-meeting-host-authorization.md#meeting-panel-as-delivered-feat-07-2026-12-22) too. A microphone readiness change sends `attendance`, and an account consent change also sends `meeting-consent` to the panel of each live meeting the person has not joined. The rows above keep the original audience as history.
+
 ## Not decided here
 
 - **Member removal.** The product has no way to remove a member or to leave a project ([ADR 014](014-project-authorization.md)). The workspace now handles the loss of access safely (E11), and `members` signals will carry a removal when one is built. Whether and how members are removed belongs to the maintainer. Since [ADR 039](039-project-leadership.md) the Leader removes members and the removal publishes `members` signals. No one leaves a project on their own (maintainer decision of 2026-12-22).
