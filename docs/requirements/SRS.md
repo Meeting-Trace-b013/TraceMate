@@ -4,7 +4,7 @@
 
 ## Scope and operating context
 
-Student and small project teams use TraceMate alongside Zoom, Teams, Meet or Discord. The system captures local microphones with consent, processes separate tracks, and presents evidence-linked suggestions and project knowledge. The required product includes Smart Mute, review, an approved task board, and project chat. A [two-laptop demo](../DEMO_STORY.md) provides a staged verification path. A meeting recording bot is outside scope.
+Student and small project teams use TraceMate alongside Zoom, Teams, Meet or Discord. The system captures local microphones with consent, processes separate tracks, and presents evidence-linked suggestions and project knowledge. The required product includes Smart Mute, review, an approved task board, and project chat. On 2026-12-22 the maintainer postponed project chat ([FR-031](#fr-031) to [FR-033](#fr-033)) to phase 2, after the graduation demo. A [two-laptop demo](../DEMO_STORY.md) provides a staged verification path. A meeting recording bot is outside scope.
 
 ## Actors and use cases
 
