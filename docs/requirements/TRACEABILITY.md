@@ -1,6 +1,6 @@
 # Requirements traceability matrix
 
-**Requirements baseline 0.28.1.** [TraceMate — Features (November 30, 2026)](TraceMate-Features-2026-11-30.pdf) supplies product scope. Page links refer to the PDF's printed page numbers. Foundation entries retain their prior evidence. **Planned** means implementation or acceptance evidence is pending. **Implemented** means inspectable code exists. **Verified** means passing evidence covers the stated acceptance condition.
+**Requirements baseline 0.28.2.** [TraceMate — Features (November 30, 2026)](TraceMate-Features-2026-11-30.pdf) supplies product scope. Page links refer to the PDF's printed page numbers. Foundation entries retain their prior evidence. **Planned** means implementation or acceptance evidence is pending. **Implemented** means inspectable code exists. **Verified** means passing evidence covers the stated acceptance condition.
 
 Implementation work packages below are descriptions for planning. Replace them with issue and PR links as work lands. A passing OpenAPI schema test verifies draft shape consistency. It does not verify the proposed feature. The [test strategy](../TEST_STRATEGY.md) describes the future run conditions.
 
