@@ -40,6 +40,7 @@ export interface RecordingPolicyControllerOptions {
   detectors: readonly MuteDetector[];
   mode: MuteMode;
   consent?: RecordingConsent;
+  disableUnknownOverride?: boolean;
   resumeSettleMs?: number;
   unknownNoticeDelayMs?: number;
   now?: () => number;
@@ -271,6 +272,7 @@ export function createRecordingPolicyController(
           }
         : null,
       checking: isChecking(),
+      ...(options.disableUnknownOverride && { unknownOverrideDisabled: true }),
       decidedAt: now(),
     };
   }
@@ -412,6 +414,7 @@ export function createRecordingPolicyController(
       const missing = meetingAppCheckMissing();
       if (
         ended ||
+        options.disableUnknownOverride ||
         override ||
         mode !== 'strict' ||
         consent !== 'granted' ||

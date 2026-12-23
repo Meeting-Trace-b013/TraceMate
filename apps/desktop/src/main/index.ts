@@ -467,8 +467,11 @@ async function launch(): Promise<void> {
           message:
             'Set TRACEMATE_RECORDER_MUTE_MODE to default or strict to enable recording.',
         },
-    createPolicy: (input) =>
-      createRecordingPolicyController({
+    createPolicy: (input) => {
+      const conferenceApp = input
+        ? authorization.conferenceApp(input.participantId)
+        : null;
+      return createRecordingPolicyController({
         detectors: input
           ? [
               ...createSystemMuteDetectors({
@@ -480,10 +483,8 @@ async function launch(): Promise<void> {
                 microphoneAllowed: () =>
                   microphoneAccess.read().status === 'granted',
               }),
-              ...browserDetectorsFor(
-                authorization.conferenceApp(input.participantId),
-                () =>
-                  createBrowserExtensionDetector({ tracker: browserMeeting }),
+              ...browserDetectorsFor(conferenceApp, () =>
+                createBrowserExtensionDetector({ tracker: browserMeeting }),
               ),
               ...developmentZoomDetectors({
                 platform: process.platform,
@@ -491,7 +492,7 @@ async function launch(): Promise<void> {
                   import.meta.env.DEV && rendererDevUrl !== undefined,
                 optIn: process.env.TRACEMATE_DEV_ZOOM_AX,
                 muteMode,
-                conferenceApp: authorization.conferenceApp(input.participantId),
+                conferenceApp,
                 mainDirectory: __dirname,
                 microphoneAllowed: () =>
                   microphoneAccess.read().status === 'granted',
@@ -502,7 +503,7 @@ async function launch(): Promise<void> {
                   import.meta.env.DEV && rendererDevUrl !== undefined,
                 optIn: process.env.TRACEMATE_DEV_ZOOM_MSAA,
                 muteMode,
-                conferenceApp: authorization.conferenceApp(input.participantId),
+                conferenceApp,
                 mainDirectory: __dirname,
                 microphoneAllowed: () =>
                   microphoneAccess.read().status === 'granted',
@@ -510,7 +511,10 @@ async function launch(): Promise<void> {
             ]
           : [],
         mode: muteMode === 'strict' ? 'strict' : 'default',
-      }),
+        disableUnknownOverride:
+          process.platform === 'darwin' && conferenceApp === 'zoom',
+      });
+    },
     onPolicyChanged: createPolicyBroadcaster(
       () => BrowserWindow.getAllWindows().map((window) => window.webContents),
       rendererUrl,

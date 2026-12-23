@@ -150,6 +150,8 @@ export interface RecordingPolicySnapshot {
   checks: MuteCheckStatus[];
   /** The active override, or null. */
   override: UnknownOverride | null;
+  /** This session requires every Strict check to pass. */
+  unknownOverrideDisabled?: boolean;
   /**
    * Some check has not reported its first reading yet and the start-up grace
    * period is still running, so the screen says "checking" and offers no

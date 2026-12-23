@@ -38,6 +38,8 @@ export interface HelperProtocol {
   };
   /** Deadline for the first reply, which includes process start. */
   startupTimeoutMs?: number;
+  /** First-response deadline for helpers that re-read after a cold start. */
+  warmupTimeoutMs?: number;
   /** A known observation expires this long after its request began. */
   freshness?: { maxAgeMs: number; reason: string };
 }
@@ -89,7 +91,9 @@ export function createHelperMuteDetector(
   }: HelperDetectorOptions,
 ): MuteDetector {
   const { reasons, replies } = protocol;
-  const startupTimeoutMs = protocol.startupTimeoutMs ?? responseTimeoutMs;
+  const { warmupTimeoutMs } = protocol;
+  const startupTimeoutMs =
+    warmupTimeoutMs ?? protocol.startupTimeoutMs ?? responseTimeoutMs;
   const listeners = new Set<(event: MuteDetectorEvent) => void>();
   let active: Run | null = null;
   let lastObservedAt = 0;
@@ -132,7 +136,7 @@ export function createHelperMuteDetector(
     let requestStartedAt = 0;
     let validUntil: number | null = null;
     let reply = '';
-    let first = true;
+    let starting = true;
     const freshness = protocol.freshness;
     const helperFailed = () => {
       if (run.child === child) stopObserving(run, reasons.stopped);
@@ -152,8 +156,7 @@ export function createHelperMuteDetector(
         permissionLost();
         return;
       }
-      const timeout = first ? startupTimeoutMs : responseTimeoutMs;
-      first = false;
+      const timeout = starting ? startupTimeoutMs : responseTimeoutMs;
       requestStartedAt = monotonicNow();
       deadline = requestStartedAt + timeout;
       run.timer = setTimeout(expired, timeout);
@@ -206,18 +209,35 @@ export function createHelperMuteDetector(
         stopObserving(run, outcome.invalidate);
         return;
       }
+      const wasStarting = starting;
+      starting = false;
       clearTimeout(run.expiryTimer);
       validUntil = null;
       if (freshness && outcome.state !== 'unknown') {
         validUntil = requestStartedAt + freshness.maxAgeMs;
         if (receivedAt >= validUntil) {
-          stale();
+          validUntil = null;
+          if (wasStarting && warmupTimeoutMs !== undefined) {
+            // Process initialization shares the first request's clock. Keep the
+            // binding, but require a fresh read before admitting any audio.
+            report(run, 'unknown', freshness.reason);
+            if (run.child === child) run.timer = setTimeout(poll, 0);
+          } else {
+            stale();
+          }
           return;
         }
         run.expiryTimer = setTimeout(stale, validUntil - receivedAt);
       }
       report(run, outcome.state, outcome.reason, outcome.controlText);
-      if (run.child === child) run.timer = setTimeout(poll, pollMs);
+      if (run.child === child) {
+        // Leave time for the next reply before a slow reading expires.
+        const delay =
+          warmupTimeoutMs === undefined
+            ? pollMs
+            : Math.max(0, pollMs - (receivedAt - requestStartedAt));
+        run.timer = setTimeout(poll, delay);
+      }
     });
     poll();
   }
