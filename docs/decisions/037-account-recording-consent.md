@@ -42,7 +42,7 @@ Three separate things stay separate everywhere: **attendance** (joined the meeti
 
 The recording consent text is the existing versioned **consent notice** (`consent_notices`, immutable per version). Its first version `recording-v1` says recording is optional per meeting, so a new version `recording-v2` replaces it. The drafts are in [docs/legal/](../legal/README.md).
 
-[ADR 030 D7](030-processing-jobs.md#provider-consent-d7) still applies: no real person's audio or transcript may go to a third-party provider until the active notice version names that processing. `recording-v2` names each provider class that receives audio or text and what it does, so shipping it is the precondition for turning real-participant provider calls on.
+[ADR 030 D7](030-processing-jobs.md#provider-consent-d7) still applies: no real person's audio or transcript may go to a third-party provider until the active notice version names that processing. `recording-v2`, and its draft successor `recording-v3` (DOC-02), name each provider class that receives audio or text and what it does, so shipping it is the precondition for turning real-participant provider calls on.
 
 ## The account's consent
 

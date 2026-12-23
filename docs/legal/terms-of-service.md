@@ -1,6 +1,6 @@
 # TraceMate Terms of Service
 
-**WORDING APPROVED on 2026-12-16 by the maintainer · placeholders not yet filled · not legal advice.** Replace every `[PLACEHOLDER]` before FEAT-01 seeds this text. See the [README](README.md).
+**`terms-v2` · DRAFT, awaiting the maintainer's approval (DOC-02) · placeholders not yet filled · not legal advice.** It replaces `terms-v1`, approved on 2026-12-16. See the [README](README.md).
 
 _Last updated: [DATE OF APPROVAL]_
 
@@ -18,18 +18,18 @@ By creating an account you agree to these terms. If you do not agree, do not cre
 
 ## 3. Projects and roles
 
-Your account belongs to one or more projects. In each project you have one role: **owner**, **leader**, **reviewer** or **member**. The role decides what you can do and see. For example, owners and leaders can see who in a meeting has agreed to recording, whether each person's recorder is running, and whose audio is missing from a transcript. Members and reviewers cannot. The Privacy Policy explains this in more detail.
+Your account belongs to one or more projects. In each project you have one role: **Leader**, **Co-Leader** or **Member**. The role decides what you can do and see. A Member can also be given permission to review the AI's suggestions. Each meeting also has a **Host**, who starts and ends it and starts its group recording. The Host and the project's Leader and Co-Leaders can see who in a meeting has agreed to recording, whether each person's recorder is running, and whose audio is missing from a transcript. Other Members cannot. The Privacy Policy explains this in more detail.
 
 ## 4. Recording
 
-- TraceMate records **only your own microphone**, only on your own computer, and only when **your recording consent is on** and your project's leader has started a recording in a meeting.
+- TraceMate records **only your own microphone**, only on your own computer, and only when **your recording consent is on** and the meeting's Host has started its group recording.
 - You give or withdraw recording consent separately from these terms, in **Settings → Privacy & Recording**. You agree to recording consent when you create your account because recording is what TraceMate is for. If you withdraw it, you keep your account, and you can still attend meetings, read results and work on tasks without being recorded.
 - Withdrawing consent stops recording from that moment. The Recording Consent text explains what happens to audio recorded before that moment.
 - You use TraceMate alongside a meeting application such as Zoom, Teams, Meet or Discord. TraceMate is not a bot in that meeting and does not record other people's microphones. **You** are responsible for telling the other people in your meeting that the team uses TraceMate and for following the rules of your school, your employer and the places where the meeting's participants are.
 
 ## 5. AI output is a suggestion
 
-TraceMate uses automatic speech recognition and language models. They make mistakes: they can mishear a word, miss a speaker, attach a task to the wrong person or invent something. Nothing the AI produces is official until an owner, leader or reviewer approves it. Do not rely on a transcript, summary or suggestion for anything important without checking it against what was said.
+TraceMate uses automatic speech recognition and language models. They make mistakes: they can mishear a word, miss a speaker, attach a task to the wrong person or invent something. Nothing the AI produces is official until your project's Leader, a Co-Leader or a Member given permission to review approves it. Do not rely on a transcript, summary or suggestion for anything important without checking it against what was said.
 
 ## 6. What you must not do
 

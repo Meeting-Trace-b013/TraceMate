@@ -1065,8 +1065,9 @@ describe('meeting and consent HTTP API', () => {
           .select({ roleKey: projectMembers.roleKey })
           .from(projectMembers),
       ).toEqual([{ roleKey: 'leader' }]);
-      // recording-v1 for meetings, recording-v2 for the account (ADR 037).
-      expect(await db.select().from(consentNotices)).toHaveLength(2);
+      // recording-v1 for meetings, recording-v2 and recording-v3 for the
+      // account (ADR 037, DOC-02).
+      expect(await db.select().from(consentNotices)).toHaveLength(3);
       expect(await db.select().from(consentRecords)).toEqual([]);
     } finally {
       await legacyApp?.close();

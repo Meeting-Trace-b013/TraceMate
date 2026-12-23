@@ -162,6 +162,13 @@
       "when": 1797983700298,
       "tag": "0022_bilingual_summaries",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1798042646058,
+      "tag": "0023_policy_v2",
+      "breakpoints": true
     }
   ]
 }
