@@ -1,6 +1,6 @@
 # TraceMate Privacy Policy
 
-**`privacy-v3` · Approved by the maintainer on 2026-12-23 (DOC-03) · not legal advice.** It replaces `privacy-v2`, the same text with its placeholders unfilled, and `privacy-v1`, approved on 2026-12-16. See the [README](README.md).
+**`privacy-v4` · Approved by the maintainer on 2026-12-23 (DOC-20) · not legal advice.** It replaces `privacy-v3` (approved on 2026-12-23, DOC-03), whose section 5 did not say plainly that automatic deletion is not running yet, `privacy-v2`, the same text with its placeholders unfilled, and `privacy-v1`, approved on 2026-12-16. See the [README](README.md).
 
 _Last updated: 23 December 2026_
 
@@ -45,17 +45,18 @@ These providers handle your data under their own terms. We do not send your audi
 
 ## 5. How long we keep it
 
-The planned defaults, confirmed by the maintainer on 2026-12-16, are:
+**Automatic deletion is not running yet.** This server does not yet remove audio by itself. Until it does, your recorded audio stays on your computer and on the server until it is deleted at your request (see section 6), and the timers below do not apply.
+
+When automatic deletion starts, these defaults, confirmed by the maintainer on 2026-12-16, will apply:
 
 - **On your computer**, the recorded audio is removed 3 days after the server confirms it has it.
-- **On the server**, audio is converted to a speech-only compressed copy after 7 days, and the full audio is removed after 30 days. Transcripts, summaries, approved tasks and the short evidence clips that back them are kept for as long as the project exists. A pending review can delay removal.
-- Account details stay while the account exists.
+- **On the server**, audio is converted to a speech-only compressed copy after 7 days, and the full audio is removed after 30 days. A pending review can delay removal.
 
-These timers are defaults the project team can change for its project. If the removal tools are not yet running on this server, audio stays until they are. The TraceMate graduation project team will say so when it applies.
+Transcripts, summaries and approved tasks are kept for as long as the project exists. Account details stay while the account exists. The project team can change the timers for its project. We will publish a new version of this policy, and ask you to accept it, before automatic deletion starts.
 
 ## 6. Your choices
 
-- **Recording consent.** You agree to it when you create your account, because recording is what TraceMate is for. You can turn it **off at any time** in **Settings → Privacy & Recording**, and on again later. Off means TraceMate stops recording you from that moment, also in a meeting that is running.
+- **Recording consent.** You agree to it when you create your account, because recording is what TraceMate is for. You can turn it **off at any time** in **Settings → Privacy & recording**, and on again later. Off means TraceMate stops recording you from that moment, also in a meeting that is running.
 - **What withdrawing does not do.** Audio recorded **before** you withdrew is kept and used to make that meeting's transcript and summary. It is **not** deleted when you withdraw. Withdrawing also does not remove what your team already approved.
 - **Asking us to delete or correct.** Write to tracemate2@gmail.com to ask for access to your data, for it to be corrected, or for it to be deleted, including audio you recorded earlier. We will answer, and tell you what we can and cannot remove (for example, an approved task that other people rely on).
 - **The privacy stop.** In a meeting you can stop your own recording at once without changing your consent. It stays stopped until you allow it again.
