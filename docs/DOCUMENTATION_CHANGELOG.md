@@ -1,5 +1,14 @@
 # Documentation change history
 
+## 0.28.6 · 2026-12-23 · Fifteenth contradiction check (DOC-21)
+
+A further pass after #144 that compared the docs with `privacy-v4`: retention statements outside the legal texts, the policy versions named in the test protocols and guides, the agreement gate, and the Settings page name. The retention statements are requirements and designs (FR-034, FR-035, ADR 007, the archival row of SYSTEM_ARCHITECTURE), not claims that deletion runs. The earlier PowerShell recipes that call the retired consent route are covered by the [TEST_STRATEGY note](TEST_STRATEGY.md) on them. Fixed:
+
+- **[SRS](requirements/SRS.md) (0.28.6)** [FR-041](requirements/SRS.md#fr-041) and **[ADR 037](decisions/037-account-recording-consent.md)** wrote "Settings → Privacy & Recording". The desktop names the page **Privacy & recording**, as `privacy-v4` now does.
+- **Versions.** The SRS, the traceability matrix and the thesis README move to 0.28.6.
+
+Not changed: the Terms (`terms-v3`) and the recording notice (`recording-v4`) still write "Privacy & Recording". Their stored text is immutable, so changing it needs new versions that every account accepts again.
+
 ## 2026-12-23 · Privacy Policy privacy-v4: automatic deletion not running yet (DOC-20)
 
 **Approval.** On 2026-12-23 the maintainer approved the wording of `privacy-v4`, after a check found that `privacy-v3` section 5 described the retention timers without saying plainly that the deletion tooling ([FR-034](requirements/SRS.md#fr-034), [FR-035](requirements/SRS.md#fr-035)) is not built.
