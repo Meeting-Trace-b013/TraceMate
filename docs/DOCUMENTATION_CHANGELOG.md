@@ -1,5 +1,19 @@
 # Documentation change history
 
+## 0.28.0 · 2026-12-23 · Documentation contradictions resolved (DOC-02)
+
+A one-off cleanup after the role, Host, consent and recording-control changes of December 2026, so that the living documents state one rule each. The maintainer answered each contradiction on 2026-12-23.
+
+- **Rules now stated everywhere.** Three roles: Leader, Co-Leader and Member, with any number of Co-Leaders and a review grant for a Member ([ADR 039](decisions/039-project-leadership.md)). The current Meeting Host starts and ends a meeting, starts and stops its group recording, and alone reads coverage, names omissions, runs Finalize & process and reruns ([ADR 040](decisions/040-meeting-host-authorization.md)). The Host, the Leader and every Co-Leader see the meeting panel. Tasks belong to the Leader and Co-Leaders. Recording consent is the account's, changed in Settings, and withdrawal is not final. The only recording controls are Privacy stop and Record again. Partial finalize runs with named omissions. Redis carries nothing.
+- **FR-042 changed.** Consent-change notifications go to the live meeting's Host and the project's Leader and Co-Leaders, during a live meeting only. The requirement stays Postponed.
+- **Updated.**
+  - SRS (0.28.0): the delivery paragraph, rewritten to the current state; FR-004's acceptance; FR-042.
+  - TRACEABILITY: FR-013 is now Partly implemented, and FR-039, FR-042 and NFR-005 are updated. Stale ADR 034 "Planned" notes are replaced. Dated Task and FIX sections get Superseded notes.
+  - README, CONTRACT_NOTES, OpenAPI descriptions, SYSTEM_ARCHITECTURE, TWO_LAPTOP_ACCEPTANCE, the TEST_STRATEGY two-laptop protocol, DESIGN_SYSTEM, AUDIT, FE-03 and thesis 03.
+  - ADRs 005, 014, 015, 022, 028, 029, 030, 033, 034, 037, 039 and 040 get banners or notes, and the register row for 033 is updated.
+- **Kept as history.** Run logs, earlier changelog entries, ADR decision text and the thesis 05 and 06 chronology keep their words under a Superseded note.
+- **AGENTS.md** says that text marked Superseded or Retired records the past and that the rule its note names is the one to follow. [Maintaining affected documents](DOCUMENTATION.md#maintaining-affected-documents) is unchanged.
+
 ## 0.27.0 · 2026-12-23 · Smart Mute: Default mode only (DOC-02)
 
 [ADR 042](decisions/042-default-mute-only.md) records the decision to keep one Smart Mute mode. A detected mute pauses and resumes automatically. An unknown check keeps recording and the recorder names it. Strict, Compatibility, the ADR 025 override and `TRACEMATE_RECORDER_MUTE_MODE` are removed. The Features document offers Strict as an option on p. 4, so this is a deviation, and the SRS deviation row says maintainer approval is not recorded. Heartbeats accept only `default`. Recording sessions and stored presence still read `strict` from older recordings, and the desktop journal keeps its `recording_overrides` table and `mute_mode` checks unchanged.

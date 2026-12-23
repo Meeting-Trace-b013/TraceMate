@@ -28,7 +28,7 @@ Role changes apply only to existing members. Transferring leadership makes the c
 
 Migration 0016 keeps a sole existing Leader, or promotes the former Owner if no Leader existed. It makes a distinct former Owner and each former Reviewer a Member. The migration preserves their existing review grant separately from the active role. It retains the old Owner ID as historical metadata and keeps membership keys, timestamps and dependent history. The migration reports project IDs and counts when a project has multiple Leaders or lacks one unambiguous Owner, then rolls back. Resolve those rows with the project team before rollout. Apply the migration before starting the updated API and upgrade desktop clients with the API.
 
-The former fixed-Owner model supported only one immutable administrator. A single transferable Leader and an optional Co-Leader give a project a clear administrator and allow meetings to proceed when that person is away. Deletion of projects with meeting or task history requires a separate retention decision.
+The former fixed-Owner model supported only one immutable administrator. A single transferable Leader and any number of Co-Leaders ([below](#several-co-leaders-2026-12-22)) give a project a clear administrator and allow meetings to proceed when that person is away. Deletion of projects with meeting or task history requires a separate retention decision.
 
 ## Membership removal and meeting authority
 

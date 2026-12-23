@@ -1,5 +1,7 @@
 # FE-01 · Frontend architecture and UI/UX audit
 
+> **Superseded in part (DOC-02, 2026-12-23).** Projects have three roles, Leader, Co-Leader and Member ([ADR 039](../decisions/039-project-leadership.md)). Any member creates a meeting and becomes its Host; the current Host starts and ends it, starts the group recording and runs Finalize & process ([ADR 040](../decisions/040-meeting-host-authorization.md)). The Host, the Leader and every Co-Leader see the meeting panel. Recording consent is the account's and withdrawal is not final ([ADR 037](../decisions/037-account-recording-consent.md)). The audit below records the app as it was on its baseline.
+
 **Baseline** · `dev` at `384ef7c` · 12 December 2026 · Audit and proposed follow-up work
 
 TraceMate has a usable participant path from sign-in through recording and upload, plus a leader view for live presence. Project and meeting administration and post-meeting processing have server support and still lack desktop entry points. The highest-priority work is to scope navigation to the signed-in account, make consent decisions easy to reach, and fix horizontal overflow with valid project names.

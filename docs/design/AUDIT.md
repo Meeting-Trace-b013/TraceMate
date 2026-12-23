@@ -25,7 +25,7 @@ The capture run exercised real sign-in, project navigation and opening the conse
 
 [FE-04](FE-04-AUTHENTICATION.md) delivers the sign-in and registration part of the P1 tokens and sign-in row, verified in Electron on macOS. Land the small set of controls needed by P0 with the consent slice or in a prerequisite PR. Extend them in P1. Each slice needs its own screenshots and behavioral checks. The foundation PR establishes the baseline and workflow without shipping any redesign.
 
-[FE-05](FE-05-PROJECTS-MEMBERS.md) delivers the project and meeting workspace rows, the project roster and the owner settings destination. Its verification record tracks macOS evidence and the outstanding Windows checks.
+[FE-05](FE-05-PROJECTS-MEMBERS.md) delivers the project and meeting workspace rows, the project roster and the Leader's settings destination (the owner's before [ADR 039](../decisions/039-project-leadership.md)). Its verification record tracks macOS evidence and the outstanding Windows checks.
 
 [FE-06](FE-06-MEETINGS-CONSENT.md) delivers meeting scheduling, start and end, the meeting room for every state and a join step that is separate from recording consent. It fixes the microphone instruction shown after a meeting ends. Windows verification is blocked until a Windows desktop is available.
 

@@ -22,7 +22,7 @@ The signed-in workspace replaces the 576 px centered column. Sign-in and session
 
 The page contents are the same components as before. Legacy colors in [the application stylesheet](../../apps/desktop/src/renderer/styles/app.css) now point to the [semantic tokens](DESIGN_SYSTEM.md#semantic-tokens). Panels lost their shadows and large radii, and badges use sentence case. Layout inside the pages is unchanged and is left to the later FE slices in the [redesign plan](FE-01-AUDIT.md#6-prioritized-implementation-plan).
 
-[FE-05](FE-05-PROJECTS-MEMBERS.md) adds Members and owner Settings to this project navigation. Both destinations use the guard below.
+[FE-05](FE-05-PROJECTS-MEMBERS.md) adds Members and the Leader's Settings (the owner's before ADR 039) to this project navigation. Both destinations use the guard below.
 
 [FE-06](FE-06-MEETINGS-CONSENT.md) opens every meeting, not only live ones, in the same Meeting room destination. The guard is unchanged.
 

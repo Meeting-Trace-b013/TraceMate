@@ -2,7 +2,7 @@
 
 FE-02 implements the [semantic tokens](../../apps/desktop/src/renderer/styles/tokens.css), [component styles](../../apps/desktop/src/renderer/styles/primitives.css) and [React primitives](../../apps/desktop/src/renderer/ui/index.ts). FE-03 puts the signed-in pages inside the [application shell](FE-03-SHELL.md) and points every legacy color in [the application stylesheet](../../apps/desktop/src/renderer/styles/app.css) to these tokens. FE-04 rebuilds sign-in, registration and session restore from the primitives ([authentication record](FE-04-AUTHENTICATION.md)). The page contents still use that stylesheet's layout. Adopt the primitives inside the pages one flow at a time through the [redesign plan](AUDIT.md#redesign-order).
 
-[FE-05](FE-05-PROJECTS-MEMBERS.md) applies this system to projects, meetings, the roster and the owner settings form. The vocabulary textarea shares the native field surface, focus ring and error treatment.
+[FE-05](FE-05-PROJECTS-MEMBERS.md) applies this system to projects, meetings, the roster and the Leader's settings form. The vocabulary textarea shares the native field surface, focus ring and error treatment.
 
 [FE-06](FE-06-MEETINGS-CONSENT.md) adds the meeting state line, the new-meeting and lifecycle dialogs (since 2026-12-22 **New meeting** asks only for a title and starts the meeting at once) and the meeting room's numbered steps: Join, Recording consent and Local recording. A step marker is decorative. The ordered list gives the position, each step has its own heading, and `aria-current="step"` marks the next action. Focus moves to the following step's heading when a completing control unmounts. Live regions exist before their message and take no space while empty.
 
