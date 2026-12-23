@@ -8,8 +8,8 @@ info:
     implemented are served by the API, including server time for clock
     alignment. The remaining operations are draft. IDs are opaque UUIDs and
     timestamps are UTC. See CONTRACT_NOTES.md for wire mappings and unresolved
-    decisions. Draft errors include a stable code. The foundation envelope uses
-    error and message.
+    decisions. Errors include a stable code (APIError). The health endpoint's
+    foundation envelope uses error and message only.
 servers:
   - url: '/api/v1'
 security:
