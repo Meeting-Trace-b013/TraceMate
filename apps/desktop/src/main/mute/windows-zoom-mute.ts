@@ -125,21 +125,21 @@ interface DevelopmentZoomOptions extends Omit<
   platform: NodeJS.Platform;
   developmentRenderer: boolean;
   optIn: string | undefined;
-  muteMode: string;
   conferenceApp: ConferenceApp | null;
   mainDirectory: string;
 }
 
 /**
  * The Windows Zoom check runs only in an explicit development session: the dev
- * renderer, TRACEMATE_DEV_ZOOM_MSAA=1, Strict mode and Zoom as the meeting
- * app. Production builds never contain the helper. ADR 002.
+ * renderer, TRACEMATE_DEV_ZOOM_MSAA=1 and Zoom as the meeting app. It runs in
+ * Default and Strict alike, and the recording policy applies each mode's
+ * rule to its reading: a mute pauses in both, an unknown reading pauses only
+ * in Strict. Production builds never contain the helper. ADR 002, ADR 003.
  */
 export function developmentWindowsZoomDetectors({
   platform,
   developmentRenderer,
   optIn,
-  muteMode,
   conferenceApp,
   mainDirectory,
   ...options
@@ -148,7 +148,6 @@ export function developmentWindowsZoomDetectors({
     platform !== 'win32' ||
     !developmentRenderer ||
     optIn !== '1' ||
-    muteMode !== 'strict' ||
     conferenceApp !== 'zoom'
   )
     return [];
