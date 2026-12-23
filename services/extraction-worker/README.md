@@ -147,7 +147,7 @@ A worker that runs processing jobs claims them from the API's private worker API
 
 ### Run as a pipeline stage
 
-`tm-extract stage` runs the extracting stage of one job that a worker has already claimed ([ADR 035](../../docs/decisions/035-extraction-publishing-and-duplicates.md)). The claim loop is Task 3.11.
+`tm-extract stage` runs the extracting stage of one job that a worker has already claimed ([ADR 035](../../docs/decisions/035-extraction-publishing-and-duplicates.md)). The claim loop (`tm-speech work`, Task 3.11) runs it, and `tm-extract summarize` for the summarizing stage.
 
 ```bash
 tm-extract stage --api http://127.0.0.1:3001 --job <job id> --worker-id <claim name> --fencing-token <n>

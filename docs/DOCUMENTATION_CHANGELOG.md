@@ -1,5 +1,14 @@
 # Documentation change history
 
+## 0.28.2 · 2026-12-23 · Fifth contradiction check (DOC-06)
+
+A further pass after #130. This one also compared the speech and extraction model chains, the numeric limits and the delivered-work claims with the code. Links, limits and the speech chain agree. Fixed:
+
+- **[Architecture overview](architecture/overview.md).** Its delivery table dated from Task 3.2: manual Start and Stop, upload planned, "no real worker has run", extraction planned. It now describes automatic recording, the upload queue, the job loop and both workers, and lists what is still proposed.
+- **[SYSTEM_ARCHITECTURE](architecture/SYSTEM_ARCHITECTURE.md).** The extraction chain named Gemini 2.0 Flash, which [ADR 020](decisions/020-extraction-stage.md) and the code replaced with Google's `gemini-flash-latest` and `gemini-flash-lite-latest` aliases. A TASK approval stores an assignment record; it does not yet notify anyone ([FR-020](requirements/SRS.md#fr-020) is Planned). Task 3.15 is described as delivered.
+- **SRS (0.28.2).** The Leader's use cases include reviewing AI suggestions and managing every task, as the Co-Leader's already did and as the code allows. The Host's consent notifications are marked [FR-042](requirements/SRS.md#fr-042), Postponed, shared with the Leader and Co-Leaders. The review delivery bullet no longer says Task 3.15 must still supply outputs.
+- **Thesis 04, the development guide and the extraction worker README** no longer describe the workers, Task 2.6 storage or the claim loop as future work.
+
 ## 2026-12-23 · Fourth contradiction check (DOC-05)
 
 A further pass after #129 that also compared the ADR register with each ADR, implementation-status claims with the code, repository paths with the tree, and the documented authorization of each API operation with its route gate. Fixed:
