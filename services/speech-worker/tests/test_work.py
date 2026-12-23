@@ -3,12 +3,14 @@ No network and no model."""
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 from tracemate_speech import cli
 from tracemate_speech.engines.scripted import PlaceholderTranscriber
-from tracemate_speech.runner import Outcome
-from tracemate_speech.work import describe, extract_command, new_worker_id, third_party, work_loop
+from tracemate_speech.runner import Outcome, ProjectSpeech
+from tracemate_speech.work import describe, extract_command, job_settings, new_worker_id, third_party, work_loop
 from tracemate_speech.worker_api import ApiError, Job, Unauthorized
 
 
@@ -87,7 +89,47 @@ def test_helpers():
     assert new_worker_id().startswith("speech-")
     assert extract_command(None) == ["tm-extract"]
     assert third_party([PlaceholderTranscriber()]) == []
-    assert "another claim" in describe("j", Outcome("lease_lost"))
+    assert describe("j", Outcome("lease_lost")) == "j: stopped, this worker no longer holds the job."
+
+
+def test_job_settings_come_from_the_project():
+    env = {"TM_SPEECH_LANGUAGE": "mixed", "TM_SPEECH_VOCABULARY": "worker words"}
+
+    def used(project, language=None, vocabulary=None):
+        settings = job_settings(project, language, vocabulary, env)
+        return settings.language_mode, settings.vocabulary
+
+    assert used(ProjectSpeech("en", "TraceMate, backend")) == ("en", "TraceMate, backend")
+    assert used(ProjectSpeech("ar", "")) == ("ar", "")  # an empty list stays empty
+    assert used(ProjectSpeech("en", "TraceMate"), "auto", "flag words") == ("auto", "flag words")
+    assert used(ProjectSpeech()) == ("mixed", "worker words")  # an API that sends no settings
+    assert job_settings(ProjectSpeech(), None, None, {}).language_mode == "ar"
+
+
+def test_work_hands_the_project_settings_to_the_speech_stage(monkeypatch, tmp_path):
+    monkeypatch.setenv("WORKER_API_TOKEN", "t" * 40)
+    monkeypatch.setenv("TM_SPEECH_LANGUAGE", "ar")
+    heard = []
+
+    class Stage:
+        def __init__(self, engines, vad, detector):
+            self.vad = vad
+
+        def run(self, audio, settings):
+            heard.append((settings.language_mode, settings.vocabulary))
+            return SimpleNamespace(segments=[])
+
+    class Loop:
+        def __init__(self, api, transcribe, *rest):
+            transcribe(None, ProjectSpeech("en", "TraceMate"))
+            transcribe(None, ProjectSpeech("auto", ""))
+
+    monkeypatch.setattr(cli, "SpeechStage", Stage)
+    monkeypatch.setattr(cli, "JobRunner", Loop)
+    monkeypatch.setattr(cli, "work_loop", lambda *args, **kwargs: 0)
+    args = ["--env-file", "missing.env", "work", "--engines", "placeholder", "--vad", "energy", "--once"]
+    assert cli.main([*args, "--scratch", str(tmp_path)]) == 0
+    assert heard == [("en", "TraceMate"), ("auto", "")]
 
 
 def test_work_needs_a_token(monkeypatch, capsys):

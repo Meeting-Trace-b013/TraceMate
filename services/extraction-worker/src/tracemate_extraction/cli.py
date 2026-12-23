@@ -29,6 +29,10 @@ from .meeting import LANGUAGES, DatasetError, Meeting, load_manifest, load_trans
 from .pipeline import ApiError, LeaseLost, WorkerApi, run_extracting_stage, run_summarizing_stage
 from .validate import check_labels
 
+# Exit code of ``stage`` and ``summarize`` when no model answered and the job is already failed with its
+# public code, so the speech worker does not fail it again.
+JOB_FAILED = 4
+
 
 def _configure_output() -> None:
     # Windows consoles default to a legacy code page; Arabic must still print.
@@ -178,7 +182,7 @@ def _cmd_stage(args: argparse.Namespace) -> int:
         return 1
     if outcome.status == "failed":
         print(f"{args.job}: no extraction model answered. The job was failed with extraction_unavailable.")
-        return 1
+        return JOB_FAILED
     if outcome.status == "already_complete":
         print(f"{args.job}: the extracting stage is already complete. Nothing to do.")
         return 0
@@ -204,7 +208,7 @@ def _cmd_summarize(args: argparse.Namespace) -> int:
         return 1
     if outcome.status == "failed":
         print(f"{args.job}: no summary model answered. The job was failed with summary_unavailable.")
-        return 1
+        return JOB_FAILED
     if outcome.status == "already_complete":
         print(f"{args.job}: the summarizing stage is already complete. Nothing to do.")
         return 0

@@ -348,3 +348,17 @@ def test_the_summarize_command_needs_a_worker_token(monkeypatch, tmp_path, capsy
     )
     assert code == 2
     assert "WORKER_API_TOKEN" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("command", "code"), [("stage", "extraction_unavailable"), ("summarize", "summary_unavailable")]
+)
+def test_the_commands_exit_with_4_after_failing_the_job(monkeypatch, tmp_path, capsys, command, code):
+    fake = FakeApi()
+    monkeypatch.setenv("WORKER_API_TOKEN", "t" * 40)
+    monkeypatch.setattr(cli, "WorkerApi", lambda *_: api(fake))
+    monkeypatch.setattr(cli, "build_chain", lambda _: chain(ModelUnavailable("quota", 3600.0))[0])
+    claim = ["--api", "http://127.0.0.1:3001", "--job", JOB, "--worker-id", "worker-1", "--fencing-token", "7"]
+    assert cli.main(["--env-file", str(tmp_path / "missing.env"), command, *claim]) == 4
+    assert code in capsys.readouterr().out
+    assert fake.calls[-1][2]["code"] == code

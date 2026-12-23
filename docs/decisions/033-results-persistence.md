@@ -120,7 +120,7 @@ The worker route `PUT /jobs/{jobId}/stages/summarizing/summary` ([WORKER_API](..
 
 R13: when `findWithdrawalsSinceFreeze` lists anyone, the route stores nothing and answers `withheld: true`. No entry of that summary is kept. The stage still completes, and the job succeeds without a summary, so the summary half of R3 holds only for jobs with no withdrawal. The analysis-only rerun that writes a fresh summary is still planned (above).
 
-In the speech worker, the `summarizing` stage runs `tm-extract summarize` with the same claim, as `extracting` runs `tm-extract stage` ([ADR 036](036-worker-job-loop.md)). An exit code of 3 means the lease was lost, and any other failure fails the job with `summary_failed`. When no model answers, `tm-extract summarize` fails the job with `summary_unavailable`. Since [ADR 041](041-summary-language.md) the worker publishes an Arabic and an English summary, the one in the meeting's main language first, and the project's summary language setting ([FR-018](../requirements/SRS.md#fr-018)) applies when a summary is read.
+In the speech worker, the `summarizing` stage runs `tm-extract summarize` with the same claim, as `extracting` runs `tm-extract stage` ([ADR 036](036-worker-job-loop.md)). An exit code of 3 means the lease was lost. When no model answers, `tm-extract summarize` fails the job with `summary_unavailable` and exits with code 4. Any other failure fails the job with `summary_failed`. Since [ADR 041](041-summary-language.md) the worker publishes an Arabic and an English summary, the one in the meeting's main language first, and the project's summary language setting ([FR-018](../requirements/SRS.md#fr-018)) applies when a summary is read.
 
 ## Open for the team
 

@@ -7,11 +7,14 @@ WORKER_API_URL         http://127.0.0.1:3001   the API's private worker listener
 WORKER_API_TOKEN       (required, at least 32 characters; never printed)
 TM_SPEECH_ENGINES      the FR-027 chain (ADR 032): cohere:cohere-transcribe-2.0,
                        groq:whisper-large-v3-turbo,groq:whisper-large-v3,local
-TM_SPEECH_LANGUAGE     ar        (ar, en, mixed or auto, FR-018)
-TM_SPEECH_VOCABULARY   (empty)   names and technical terms for the engines that take a prompt
+TM_SPEECH_LANGUAGE     ar        (ar, en, mixed or auto) only when the API sends no project settings
+TM_SPEECH_VOCABULARY   (empty)   names and technical terms, only when the API sends no project settings
 TM_WORKER_SCRATCH      <home>/.tracemate/worker-scratch   private audio scratch, cleared per job
 TM_EXTRACT_COMMAND     tm-extract
 TM_ALLOW_PROVIDERS     (unset)   1 allows third-party engines (Groq, Cohere) for job audio
+
+The speech language and vocabulary come from each job's project (FR-018). ``--language`` and
+``--vocabulary`` replace them for every job of this worker, for tests.
 
 Provider consent (ADR 030, D7): no real participant's audio goes to a third-party provider until
 the consent notice names it. Until then, third-party engines in the chain need
@@ -26,10 +29,11 @@ import os
 import shlex
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
-from .runner import JobRunner, Outcome
+from .runner import JobRunner, Outcome, ProjectSpeech
+from .stage import SpeechSettings
 from .worker_api import ApiError, Unauthorized, WorkerApi
 
 log = logging.getLogger("tracemate.speech.work")
@@ -52,6 +56,15 @@ def extract_command(value: str | None) -> list[str]:
     return shlex.split(value or "tm-extract", posix=os.name != "nt")
 
 
+def job_settings(
+    project: ProjectSpeech, language: str | None, vocabulary: str | None, env: Mapping[str, str]
+) -> SpeechSettings:
+    """The settings for one job: this worker's flags, then the project's own, then the environment."""
+    mode = language or project.language or env.get("TM_SPEECH_LANGUAGE") or "ar"
+    words = next((v for v in (vocabulary, project.vocabulary) if v is not None), env.get("TM_SPEECH_VOCABULARY", ""))
+    return SpeechSettings(language_mode=mode, vocabulary=words)
+
+
 def third_party(engines) -> list[str]:
     """Names of the engines in the chain that send audio to a third-party provider."""
     return [e.name for e in engines if getattr(e, "provider", "") in THIRD_PARTY]
@@ -63,7 +76,7 @@ def describe(job_id: str, outcome: Outcome) -> str:
         return f"{job_id}: processing complete ({counts or 'no counts'})."
     if outcome.status == "failed":
         return f"{job_id}: failed at {outcome.stage} with {outcome.code}."
-    return f"{job_id}: stopped, another claim owns the job now."
+    return f"{job_id}: stopped, this worker no longer holds the job."
 
 
 def work_loop(

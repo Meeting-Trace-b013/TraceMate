@@ -2,7 +2,8 @@
 
 preparing      read the manifest and download every chunk into the private scratch directory,
                checking each against the manifest. A participant who withdrew is skipped.
-transcribing   join each run of consecutive chunks of a session in sequence order and run the
+transcribing   use the project's speech language and vocabulary from the manifest (FR-018).
+               Join each run of consecutive chunks of a session in sequence order and run the
                speech stage on it with the fallback chain (FR-027). A job that processes the
                audio a participant has (FIX-04) can miss chunks: audio is never joined across a
                missing chunk, so no line spans it. Nor across a break in capture (a pause, or the
@@ -31,6 +32,7 @@ from pathlib import Path
 import numpy as np
 
 from .audio import load_audio_file
+from .language import normalize_mode
 from .stage import AllEnginesUnavailable
 from .timeline import Timeline, TimelineError, build_timeline, parse_manifest
 from .worker_api import ApiError, Heartbeat, Job, LeaseLost, Unauthorized, WorkerApi, clear_scratch, make_scratch
@@ -47,12 +49,32 @@ FAILURES = {
     "worker_error": "The processing worker stopped on an error.",
 }
 
-TranscribeTrack = Callable[[np.ndarray], list[dict]]
-"""Transcribe one session's joined track. Answers segments as the speech stage writes them."""
+
+@dataclass(frozen=True)
+class ProjectSpeech:
+    """The project's speech settings from the manifest (FR-018). None: the API did not send them."""
+
+    language: str | None = None  # a mode of language.py: ar, en, mixed or auto
+    vocabulary: str | None = None  # comma-separated; "" when the project has no words
+
+    @classmethod
+    def from_manifest(cls, manifest: dict) -> ProjectSpeech:
+        speech = manifest.get("speech")
+        if speech is None:  # an API from before the setting was sent
+            return cls()
+        return cls(normalize_mode(speech["language"]), ", ".join(speech["vocabulary"]))
+
+
+TranscribeTrack = Callable[[np.ndarray, ProjectSpeech], list[dict]]
+"""Transcribe one session's joined track with the project's speech settings. Answers segments as
+the speech stage writes them."""
 
 RunExtraction = Callable[[Job], int]
 """Run an analysis stage for a claim. Answers the exit code of ``tm-extract stage`` or
-``tm-extract summarize``: 0 done, 3 lease lost, anything else failed."""
+``tm-extract summarize``: 0 done, 3 lease lost, 4 no model answered and the command already failed
+the job, anything else failed."""
+
+JOB_FAILED = 4
 
 
 class JobFailed(Exception):
@@ -62,6 +84,10 @@ class JobFailed(Exception):
         super().__init__(code)
         self.stage = stage
         self.code = code
+
+
+class JobAlreadyFailed(JobFailed):
+    """``tm-extract`` already failed the job with this public code, so there is nothing to send."""
 
 
 @dataclass
@@ -168,6 +194,8 @@ class JobRunner:
             return Outcome("lease_lost", stage)
         except Unauthorized:
             raise
+        except JobAlreadyFailed as e:
+            return Outcome("failed", e.stage, e.code, state.counts)
         except JobFailed as e:
             return self._fail(job, e.stage, e.code, state)
         except AllEnginesUnavailable:
@@ -226,6 +254,7 @@ class JobRunner:
         if state.segments is not None:
             return
         self._download(state)
+        speech = ProjectSpeech.from_manifest(state.manifest)
         sessions = [s for s in state.manifest.get("sessions") or [] if isinstance(s, dict)]
         segments: dict[str, list[dict]] = {}
         for index, info in enumerate(sessions, 1):
@@ -242,7 +271,7 @@ class JobRunner:
             segments[session] = [
                 _placed(seg, start_s, length_s if partial else None)
                 for start_s, length_s, run in runs
-                for seg in self.transcribe(np.concatenate([self.load_audio(p.path) for p in run]))
+                for seg in self.transcribe(np.concatenate([self.load_audio(p.path) for p in run]), speech)
             ]
             if state.progress_stage == "transcribing":
                 self.api.progress(state.job, "transcribing", index / len(sessions))
@@ -286,6 +315,8 @@ class JobRunner:
         code = self.extract(state.job)
         if code == 3:
             raise LeaseLost(409, "lease_lost")
+        if code == JOB_FAILED:
+            raise JobAlreadyFailed("extracting", "extraction_unavailable")
         if code != 0:
             raise JobFailed("extracting", "extraction_failed")
 
@@ -294,6 +325,8 @@ class JobRunner:
         code = self.summarize(state.job)
         if code == 3:
             raise LeaseLost(409, "lease_lost")
+        if code == JOB_FAILED:
+            raise JobAlreadyFailed("summarizing", "summary_unavailable")
         if code != 0:
             raise JobFailed("summarizing", "summary_failed")
 

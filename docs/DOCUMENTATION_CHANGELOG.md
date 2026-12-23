@@ -1,5 +1,9 @@
 # Documentation change history
 
+## 2026-12-23 · Project speech settings in the worker (FR-018)
+
+The speech worker now transcribes each job with its project's speech language and vocabulary ([FR-018](requirements/SRS.md#fr-018)). The job manifest carries the project's current settings, and `TM_SPEECH_LANGUAGE` and `TM_SPEECH_VOCABULARY` apply only when the API sends none. `tm-extract stage` and `summarize` exit with code 4 when no model answered, so the worker prints the public failure code instead of saying that another claim owns the job. Updated: the [worker API](api/WORKER_API.md#manifest), [ADR 036](decisions/036-worker-job-loop.md), [ADR 033](decisions/033-results-persistence.md), the [traceability matrix](requirements/TRACEABILITY.md), the [test strategy](TEST_STRATEGY.md#project-speech-settings-in-the-worker-fr-018-2026-12-23), [chapter 5](thesis/05-implementation.md) and the speech and extraction worker READMEs. The requirements are unchanged, so the baseline stays 0.26.1.
+
 ## 0.26.1 · 2026-12-23 · Review page (FR-015)
 
 The desktop gains a **Review** page in the project sidebar for the Leader, the Co-Leaders and Members with a review grant, with the number of suggestions waiting. It lists pending AI suggestions by meeting with their warnings, a possible repeat and the evidence lines, and edits, approves or rejects each with the revision the reviewer saw. An approved task appears on the Tasks page. FR-015 is now **Implemented (not verified on two laptops)**. The [SRS](requirements/SRS.md) Co-Leader row no longer says review waits for the task board, a wording correction, so the baseline becomes 0.26.1. The [traceability matrix](requirements/TRACEABILITY.md), the [contract notes](api/CONTRACT_NOTES.md#tasks-and-the-review-queue-fr-016-fr-030), the [test strategy](TEST_STRATEGY.md#review-page-fr-015-2026-12-23), the [design system](design/DESIGN_SYSTEM.md) and [chapter 5](thesis/05-implementation.md) say so. Hosted CI is Deferred.

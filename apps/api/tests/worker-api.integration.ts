@@ -355,7 +355,15 @@ describe(
           )
         ).status,
       ).toBe(200);
-      return { owner, leader, reviewer, member, outsider, meetingId };
+      return {
+        owner,
+        leader,
+        reviewer,
+        member,
+        outsider,
+        meetingId,
+        projectId: project.body.id,
+      };
     }
 
     async function join(meetingId: string, person: Person) {
@@ -916,6 +924,36 @@ describe(
 
     // ---------------------------------------------------------------------
     describe('stages, checkpoints and completion', () => {
+      it("gives the worker the project's current speech settings (FR-018)", async () => {
+        const t = await finalized(1, 1);
+        const { lease, jobId } = await claimed();
+        const speech = async () => {
+          const manifest = await worker<{ speech: unknown }>(
+            'GET',
+            `/jobs/${jobId}/manifest`,
+            { lease },
+          );
+          expect(manifest.status).toBe(200);
+          return manifest.body.speech;
+        };
+        expect(await speech()).toEqual({ language: 'arabic', vocabulary: [] });
+        const saved = await request(
+          'PUT',
+          `/api/v1/projects/${t.projectId}/ai-settings`,
+          t.owner.token,
+          {
+            speechLanguage: 'english',
+            summaryLanguage: 'arabic',
+            vocabulary: ['TraceMate', 'رحلة'],
+          },
+        );
+        expect(saved.status).toBe(200);
+        expect(await speech()).toEqual({
+          language: 'english',
+          vocabulary: ['TraceMate', 'رحلة'],
+        });
+      });
+
       it('runs a job end to end and shows rising progress to every member', async () => {
         const t = await finalized(3, 2);
         const { lease, jobId } = await claimed();
