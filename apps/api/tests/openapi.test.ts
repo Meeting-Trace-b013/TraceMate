@@ -95,7 +95,7 @@ const readyCoverage = {
 const pausedHeartbeat = {
   status: 'paused',
   pauseReason: 'mute_unavailable',
-  muteMode: 'strict',
+  muteMode: 'default',
   chunksSaved: 2,
   chunksUploaded: 1,
   chunksWaiting: 1,
@@ -214,6 +214,7 @@ const examples = {
     mediaType: 'audio/flac',
     sampleRateHz: 16000,
     channelCount: 1,
+    // A session recorded before ADR 042 retired Strict.
     muteMode: 'strict',
     status: 'open',
     expectedChunkCount: null,

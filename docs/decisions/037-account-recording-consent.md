@@ -197,7 +197,7 @@ Each change lands in its own PR and needs approval there, under the same rule as
 
 ## Proposed details (confirm in the implementing PR)
 
-1. **Where the choices of the old request card go.** The microphone, conferencing app and recording mode move to the join step, with Strict preselected. They are not consent and the join works without consent.
+1. **Where the choices of the old request card go.** The microphone, conferencing app and recording mode move to the join step, with Strict preselected. (Superseded by [ADR 042](042-default-mute-only.md): there is no mode to choose.) They are not consent and the join works without consent.
 2. **The tolerance** on the window check is 2 s, and the join and withdrawal use the server's `clock_timestamp()` for the authoritative time.
 3. **Settings copy.** The Settings screen shows the consent state, the active notice version and date, the two links, and a plain sentence that earlier audio is kept ([C4](#decisions)).
 4. **A withdrawal confirmation.** Settings asks once before withdrawing and says what stops and what stays. It does not ask the person to justify it.

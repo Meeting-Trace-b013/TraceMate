@@ -1243,7 +1243,6 @@ describe('preload bridge', () => {
       bridgeModule.requestMicrophoneAccessChannel,
       bridgeModule.openMicrophoneSettingsChannel,
       bridgeModule.getRecordingPolicyChannel,
-      bridgeModule.recordingOverrideChannel,
       bridgeModule.getRecorderStateChannel,
       bridgeModule.startRecordingChannel,
       bridgeModule.appendRecordingAudioChannel,

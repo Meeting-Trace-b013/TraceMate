@@ -45,7 +45,7 @@ describe('recorder with the Google Meet browser check', () => {
     await rm(root, { recursive: true, force: true });
   });
 
-  function setup(mode: 'strict' | 'default') {
+  function setup() {
     const link = new FakeExtensionLink();
     const tracker = createBrowserMeetingTracker({ link });
     const mic = createScriptedDetector({
@@ -69,7 +69,6 @@ describe('recorder with the Google Meet browser check', () => {
       newSessionId: () => sessionId,
       createPolicy: () =>
         createRecordingPolicyController({
-          mode,
           detectors: [mic, createBrowserExtensionDetector({ tracker })],
           resumeSettleMs: 5,
         }),
@@ -83,26 +82,21 @@ describe('recorder with the Google Meet browser check', () => {
     });
   }
 
-  it('Strict pauses until Meet reports unmuted, pauses on mute and on a dead extension, and journals each edge', async () => {
-    const { link, mic, recorder } = setup('strict');
+  it('records until Meet reports a mute, records through a dead extension, and journals each edge', async () => {
+    const { link, mic, recorder } = setup();
     expect(
       (await recorder.start({ participantId, deviceId: 'default' })).ok,
     ).toBe(true);
     mic.report('unmuted');
     await vi.advanceTimersByTimeAsync(10);
-    expect(recorder.snapshot()).toMatchObject({
-      status: 'paused',
-      pauseReason: 'mute_unavailable',
-    });
-    expect(recorder.append(sessionId, 1, tone(1_600, 440))).toBe(false);
+    // Meet has not reported: unknown keeps recording (ADR 042).
+    expect(recorder.snapshot().status).toBe('recording');
 
     link.report('unmuted');
     await vi.advanceTimersByTimeAsync(10);
-    expect(recorder.snapshot()).toMatchObject({
-      status: 'recording',
-      captureGeneration: 2,
-    });
-    expect(recorder.append(sessionId, 2, tone(1_600, 440))).toBe(true);
+    const generation = recorder.snapshot().captureGeneration!;
+    expect(recorder.snapshot().status).toBe('recording');
+    expect(recorder.append(sessionId, generation, tone(1_600, 440))).toBe(true);
 
     link.report('muted');
     expect(recorder.snapshot()).toMatchObject({
@@ -120,12 +114,13 @@ describe('recorder with the Google Meet browser check', () => {
     await vi.advanceTimersByTimeAsync(10);
     expect(recorder.snapshot().status).toBe('recording');
 
-    // No heartbeat for three periods: the check turns unknown and Strict pauses.
+    // No heartbeat for three periods: the check turns unknown and recording
+    // continues with the check disclosed.
     await vi.advanceTimersByTimeAsync(sourceTimeoutMs);
-    expect(recorder.snapshot()).toMatchObject({
-      status: 'paused',
-      pauseReason: 'mute_unavailable',
-    });
+    expect(recorder.snapshot().status).toBe('recording');
+    expect(recorder.policySnapshot().decision.allowedUnknown).toEqual([
+      browserDetectorId,
+    ]);
 
     await recorder.stop('user');
     using db = journal();
@@ -134,12 +129,11 @@ describe('recorder with the Google Meet browser check', () => {
         .prepare('SELECT event, reason FROM recording_events ORDER BY sequence')
         .all(),
     ).toEqual([
-      { event: 'pause', reason: 'mute_unavailable' },
-      { event: 'resume', reason: 'mute_unavailable' },
       { event: 'pause', reason: 'mute_detected' },
       { event: 'resume', reason: 'mute_detected' },
-      { event: 'pause', reason: 'mute_unavailable' },
     ]);
+    // No override exists any more, so nothing is journaled for one.
+    expect(db.prepare('SELECT * FROM recording_overrides').all()).toEqual([]);
     // The observed control text stays in memory for the local view only.
     const everything = JSON.stringify(
       db
@@ -150,8 +144,8 @@ describe('recorder with the Google Meet browser check', () => {
     expect(everything).not.toMatch(/microphone \(ctrl|Google Meet reports/u);
   });
 
-  it('Default records while the extension is not connected and pauses on a Meet mute', async () => {
-    const { link, mic, recorder } = setup('default');
+  it('records while the extension is not connected and pauses on a Meet mute', async () => {
+    const { link, mic, recorder } = setup();
     await recorder.start({ participantId, deviceId: 'default' });
     mic.report('unmuted');
     await vi.advanceTimersByTimeAsync(10);
@@ -166,43 +160,5 @@ describe('recorder with the Google Meet browser check', () => {
       pauseReason: 'mute_detected',
     });
     await recorder.stop('user');
-  });
-
-  it('records the Strict override of an unknown browser check without control text', async () => {
-    const { link, mic, recorder } = setup('strict');
-    await recorder.start({ participantId, deviceId: 'default' });
-    mic.report('unmuted');
-    link.report('unknown', {
-      detail: 'ambiguous',
-      controlText: 'Secret label text',
-    });
-    await vi.advanceTimersByTimeAsync(3_100);
-    expect(recorder.applyOverride(sessionId, 'start')?.accepted).toBe(true);
-    await vi.advanceTimersByTimeAsync(10);
-    expect(recorder.snapshot().status).toBe('recording');
-    await recorder.stop('user');
-    using db = journal();
-    const rows = db
-      .prepare(
-        'SELECT event, checks, end_reason FROM recording_overrides ORDER BY sequence',
-      )
-      .all();
-    expect(rows).toEqual([
-      {
-        event: 'start',
-        checks: JSON.stringify([
-          { detectorId: browserDetectorId, basis: 'unavailable' },
-        ]),
-        end_reason: null,
-      },
-      {
-        event: 'end',
-        checks: JSON.stringify([
-          { detectorId: browserDetectorId, basis: 'unavailable' },
-        ]),
-        end_reason: 'session_end',
-      },
-    ]);
-    expect(JSON.stringify(rows)).not.toContain('Secret label text');
   });
 });

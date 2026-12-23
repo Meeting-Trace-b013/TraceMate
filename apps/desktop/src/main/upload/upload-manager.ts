@@ -105,7 +105,6 @@ export interface UploadManagerOptions {
     ): Promise<DesktopResult<OwnAttendance>>;
   };
   transport: ApiTransport;
-  fallbackMuteMode: 'default' | 'strict';
   now?: () => number;
   random?: () => number;
   newKey?: () => string;
@@ -221,7 +220,6 @@ export function createUploadManager(
     apiOrigin,
     transport,
     accounts,
-    fallbackMuteMode,
     now = () => Date.now(),
     random = Math.random,
     newKey = () => randomUUID(),
@@ -858,7 +856,9 @@ export function createUploadManager(
         anchorSessionId: anchor.id,
         startedAt: anchor.startedAt,
         clockUncertaintyMs: anchor.clockUncertaintyMs,
-        muteMode: anchor.muteMode ?? fallbackMuteMode,
+        // A session journaled before modes were recorded counts as Default,
+        // the only mode since ADR 042.
+        muteMode: anchor.muteMode ?? 'default',
       });
     }
     if (row.blockedReason) return null;

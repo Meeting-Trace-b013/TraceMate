@@ -309,7 +309,7 @@ describe('browser extension check under the recording policy', () => {
   beforeEach(() => vi.useFakeTimers({ now: clock }));
   afterEach(() => vi.useRealTimers());
 
-  async function policy(mode: 'strict' | 'default') {
+  async function policy() {
     const { link, detector } = setup();
     const mic = createScriptedDetector({
       id: 'os-mic',
@@ -317,7 +317,6 @@ describe('browser extension check under the recording policy', () => {
     });
     const controller = createRecordingPolicyController({
       detectors: [mic, detector],
-      mode,
       consent: 'granted',
       resumeSettleMs: 250,
       unknownNoticeDelayMs: 0,
@@ -327,12 +326,13 @@ describe('browser extension check under the recording policy', () => {
     return { link, mic, controller };
   }
 
-  it('Strict pauses on muted and on unknown, and resumes on unmuted', async () => {
-    const { link, controller } = await policy('strict');
+  it('pauses on muted, resumes on unmuted and records through a dead extension', async () => {
+    const { link, controller } = await policy();
+    // No extension yet: unknown, so recording continues and is disclosed.
     expect(controller.snapshot().decision).toMatchObject({
-      state: 'paused',
-      pauseReason: 'mute_unavailable',
-      blockers: [{ kind: 'unknown', detectorId: browserDetectorId }],
+      state: 'recording',
+      blockers: [],
+      allowedUnknown: [browserDetectorId],
       meetingAppCheckMissing: false,
     });
 
@@ -357,16 +357,17 @@ describe('browser extension check under the recording policy', () => {
     await vi.advanceTimersByTimeAsync(250);
     expect(controller.snapshot().decision.state).toBe('recording');
 
-    // The extension dies: no heartbeat, so the tab times out to unknown.
+    // The extension dies: no heartbeat, so the tab times out to unknown and
+    // recording continues with the check disclosed (ADR 042).
     await vi.advanceTimersByTimeAsync(sourceTimeoutMs);
     expect(controller.snapshot().decision).toMatchObject({
-      state: 'paused',
-      pauseReason: 'mute_unavailable',
+      state: 'recording',
+      allowedUnknown: [browserDetectorId],
     });
   });
 
-  it('Default records on unknown and discloses it, and pauses on muted', async () => {
-    const { link, controller } = await policy('default');
+  it('records on unknown and discloses it, and pauses on muted', async () => {
+    const { link, controller } = await policy();
     expect(controller.snapshot().decision).toMatchObject({
       state: 'recording',
       allowedUnknown: [browserDetectorId],
@@ -381,22 +382,6 @@ describe('browser extension check under the recording policy', () => {
     expect(controller.snapshot().decision).toMatchObject({
       state: 'recording',
       allowedUnknown: [browserDetectorId],
-    });
-  });
-
-  it('keeps the Task 2.14 override working on the browser check', async () => {
-    const { link, controller } = await policy('strict');
-    const started = controller.startOverride();
-    expect(started.accepted).toBe(true);
-    expect(started.snapshot.override?.checks).toEqual([
-      { detectorId: browserDetectorId, basis: 'unavailable' },
-    ]);
-    expect(controller.snapshot().decision.state).toBe('recording');
-    // A known state from the extension ends the override, and muted pauses.
-    link.report('muted');
-    expect(controller.snapshot()).toMatchObject({
-      override: null,
-      decision: { state: 'paused', pauseReason: 'mute_detected' },
     });
   });
 });

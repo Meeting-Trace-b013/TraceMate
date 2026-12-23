@@ -59,7 +59,6 @@ function setup(
   options: {
     respond?: (request: ApiRequest, index: number) => Promise<ApiResponse>;
     signedIn?: boolean;
-    muteMode?: 'default' | 'strict';
   } = {},
 ) {
   const recorder = fakeRecorder();
@@ -91,7 +90,6 @@ function setup(
         ...counts,
       }),
     },
-    muteMode: options.muteMode ?? 'default',
     now: () => Date.now(),
     log: (event) => logs.push(event),
   });
@@ -133,7 +131,7 @@ describe('recorder presence reporter (FR-019)', () => {
     });
 
     it('sends the exact request: own route, bearer token in main, six fields', async () => {
-      const harness = setup({ muteMode: 'strict' });
+      const harness = setup();
       reporter = harness.reporter;
       harness.recorder.set(snapshot({ status: 'recording' }));
       reporter.start(scope);
@@ -149,7 +147,8 @@ describe('recorder presence reporter (FR-019)', () => {
       expect(request?.body).toEqual({
         status: 'recording',
         pauseReason: null,
-        muteMode: 'strict',
+        // Default is the only Smart Mute mode (ADR 042).
+        muteMode: 'default',
         chunksSaved: 6,
         chunksUploaded: 4,
         chunksWaiting: 2,

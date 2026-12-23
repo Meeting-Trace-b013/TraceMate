@@ -44,10 +44,7 @@ import type {
   StopRecordingInput,
 } from './recorder';
 import type { UploadScopeInput, UploadStatus } from './upload';
-import type {
-  OverrideAction,
-  RecordingPolicySnapshot,
-} from './recording-policy';
+import type { RecordingPolicySnapshot } from './recording-policy';
 
 export const checkBackendChannel = 'tracemate:check-backend';
 export const getMicrophoneAccessChannel = 'tracemate:get-microphone-access';
@@ -95,7 +92,6 @@ export interface DesktopBridge
 }
 
 export const getRecordingPolicyChannel = 'tracemate:get-recording-policy';
-export const recordingOverrideChannel = 'tracemate:recording-override';
 /** Main to renderer only: a new recording-policy snapshot. */
 export const recordingPolicyChangedChannel =
   'tracemate:recording-policy-changed';
@@ -106,15 +102,6 @@ export const recordingPolicyChangedChannel =
  */
 export interface RecordingPolicyBridge {
   getRecordingPolicy(): Promise<RecordingPolicySnapshot>;
-  /**
-   * Strict mode only (Task 2.14). `start` records through the checks that are
-   * unknown now. `end` returns to the normal policy. It never clears a
-   * detected mute, consent or Stop.
-   */
-  requestUnknownOverride(
-    sessionId: string,
-    action: OverrideAction,
-  ): Promise<DesktopResult<RecordingPolicySnapshot>>;
   /** Calls the listener with each changed snapshot. Returns an unsubscribe. */
   onRecordingPolicyChanged(
     listener: (snapshot: RecordingPolicySnapshot) => void,

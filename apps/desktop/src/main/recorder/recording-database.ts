@@ -78,7 +78,9 @@ const migrations = [
   DROP TABLE recording_events_v2;`,
   // Schema v4 (Task 2.14, ADR 025): the participant's Strict unknown-state
   // override. Additive, so every v3 row is untouched. It stores detector IDs
-  // and observation bases only: no control text, reasons or audio.
+  // and observation bases only: no control text, reasons or audio. ADR 042
+  // retired Strict and the override, so nothing writes here any more; the
+  // table stays so journals written before then still open.
   `CREATE TABLE recording_overrides (
     session_id TEXT NOT NULL REFERENCES recording_sessions(id),
     sequence INTEGER NOT NULL CHECK (sequence >= 0),

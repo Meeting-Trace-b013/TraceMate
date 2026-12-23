@@ -17,7 +17,6 @@ import {
   liveRowTone,
   microphoneLabels,
   microphoneNotes,
-  muteModeLabels,
   pausedReasonsText,
   pauseReasonText,
   recorderStatusNotes,
@@ -305,10 +304,9 @@ function MemberRow({ row, nowMs }: { row: LiveStatusRow; nowMs: number }) {
                   status={row.recorder}
                   pauseReason={row.pauseReason}
                 />
-                {(row.muteMode || counts || row.lastHeartbeatAt) && (
+                {(counts || row.lastHeartbeatAt) && (
                   <span className="live-status-sub">
                     {[
-                      row.muteMode && `${muteModeLabels[row.muteMode]} mode`,
                       counts &&
                         `${counts}${row.countsStale ? ' (last known)' : ''}`,
                       row.lastHeartbeatAt &&

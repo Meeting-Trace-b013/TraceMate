@@ -1,5 +1,7 @@
 # Default and Strict mute policies
 
+> **Superseded in part by [ADR 042](042-default-mute-only.md) (2026-12-23).** Strict is removed and Default is the only policy: a detected mute pauses, an unknown check keeps recording and is disclosed. This is a deviation from Features p. 4, which offers Strict as an option. The text below records the decision as it was made.
+
 **Status** Accepted for the functional baseline. Implementation details and results are tracked separately. [ADR 034](034-leader-orchestrated-recording.md) amends it on 2026-12-15 ([below](#amended-by-adr-034)).
 
 [Features, p. 4](../requirements/TraceMate-Features-2026-11-30.pdf#page=4) specifies both modes and automatic pause and resume.

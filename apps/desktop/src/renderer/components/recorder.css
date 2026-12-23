@@ -21,12 +21,6 @@
   font: var(--weight-semibold) var(--type-section) var(--font-ui);
 }
 
-.recorder-panel-mode {
-  margin: 0;
-  color: var(--text-muted);
-  font: var(--weight-medium) var(--type-meta) var(--font-ui);
-}
-
 /* Console: the state, the controls, then the clocks ------------------ */
 
 .recorder-sticky {
@@ -456,12 +450,6 @@
 
 /* Smart Mute */
 
-.smart-mute-mode {
-  margin: 0;
-  color: var(--text-secondary);
-  font: var(--weight-semibold) var(--type-meta) var(--font-ui);
-}
-
 .smart-mute-summary {
   display: flex;
   flex-wrap: wrap;
@@ -575,13 +563,4 @@
 
 .mute-notice ul {
   padding-inline-start: var(--space-5);
-}
-
-.mute-notice:focus-visible {
-  outline: var(--focus-width) solid var(--focus-ring);
-  outline-offset: var(--focus-offset);
-}
-
-.mute-notice .recorder-section-actions {
-  margin-block-start: var(--space-1);
 }

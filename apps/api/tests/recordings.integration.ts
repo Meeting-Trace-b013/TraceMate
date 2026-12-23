@@ -576,6 +576,24 @@ describe.skipIf(!audioVolumeSupported)(
       expect(await db().select().from(audioChunks)).toHaveLength(2);
     });
 
+    it('still opens a session recorded in the retired Strict mode, with that mode (ADR 042)', async () => {
+      const { owner, participantId, input } = await prepare();
+      const opened = await openSession(participantId, owner.token, {
+        ...input,
+        muteMode: 'strict',
+      });
+      expect(opened.status).toBe(201);
+      expect(opened.body).toMatchObject({ muteMode: 'strict' });
+      expect(
+        (
+          await openSession(participantId, owner.token, {
+            ...input,
+            muteMode: 'loose' as never,
+          })
+        ).status,
+      ).toBe(400);
+    });
+
     it('requires both a Host-started window and the Host’s own account consent', async () => {
       const owner = await account();
       const project = await request<{ id: string }>(

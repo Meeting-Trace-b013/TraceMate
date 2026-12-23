@@ -1149,12 +1149,20 @@ describe('upload manager', () => {
       expect(h.api.stored()).toHaveLength(1);
     });
 
-    it('uses the mute mode recorded with the local session, or the launch default', async () => {
+    it('uploads a session from before ADR 042 with the Strict mode it was recorded in', async () => {
       await h.record({ sessionId: sessionOne, count: 1, muteMode: 'strict' });
-      const manager = h.manager({ fallbackMuteMode: 'default' });
+      const manager = h.manager();
       await manager.start();
       await settle(() => h.api.posts().length === 1);
       expect(h.api.posts()[0]!.body).toMatchObject({ muteMode: 'strict' });
+    });
+
+    it('sends Default for a new session', async () => {
+      await h.record({ sessionId: sessionOne, count: 1 });
+      const manager = h.manager();
+      await manager.start();
+      await settle(() => h.api.posts().length === 1);
+      expect(h.api.posts()[0]!.body).toMatchObject({ muteMode: 'default' });
     });
   });
 

@@ -1,13 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
-import type { DesktopResult } from '../../bridge';
 import {
   meetingAppDetectorKinds,
   type MuteCheckStatus,
   type MuteObservationBasis,
-  type OverrideAction,
   type RecordingPolicySnapshot,
 } from '../../recording-policy';
-import { Button } from '../ui';
 
 const basisText: Record<MuteObservationBasis, string> = {
   reported: 'reported a state',
@@ -20,57 +16,35 @@ const basisText: Record<MuteObservationBasis, string> = {
 
 export type NoticeKind =
   | 'none'
-  /** Strict is waiting for the first readings. Quiet, no override. */
+  /** Waiting for the first readings. Quiet. */
   | 'checking'
-  /** Strict is paused on unknown checks and offers the override. */
-  | 'strict-unknown'
-  /** The participant chose to record through unknown checks. */
-  | 'override-active'
-  /** Default records while some checks are unknown. */
-  | 'default-unknown';
+  /** Recording continues while some checks are unknown (ADR 042). */
+  | 'unknown';
 
 /**
- * Which notice the policy needs. A detected mute, missing consent and Stop
- * never offer the override, so they show no notice here.
+ * Which notice the policy needs. It appears only while recording runs: a
+ * detected mute, missing consent and Stop are shown by the recorder state, and
+ * "recording continues" would be untrue while one of them holds.
  */
 export function noticeKind(policy: RecordingPolicySnapshot | null): NoticeKind {
-  if (!policy || policy.decision.state === 'idle') return 'none';
-  if (policy.override) return 'override-active';
-  if (policy.mode === 'default') {
-    if (policy.decision.allowedUnknown.length === 0) return 'none';
-    // No disclosure while a check is only waiting for its first reading.
-    return policy.checking ? 'checking' : 'default-unknown';
-  }
-  const { blockers } = policy.decision;
+  if (!policy || policy.decision.state !== 'recording') return 'none';
   if (
-    policy.manual !== 'active' ||
-    blockers.some(
-      (blocker) => blocker.kind === 'muted' || blocker.kind === 'consent',
-    )
+    policy.decision.allowedUnknown.length === 0 &&
+    !policy.decision.meetingAppCheckMissing
   )
     return 'none';
-  if (
-    !blockers.some(
-      (b) => b.kind === 'unknown' || b.kind === 'meeting-app-check-missing',
-    )
-  )
-    return 'none';
-  return policy.checking ? 'checking' : 'strict-unknown';
+  // No disclosure while a check is only waiting for its first reading.
+  return policy.checking ? 'checking' : 'unknown';
 }
 
 function checkLine(check: MuteCheckStatus): string {
   return `${check.label} ${basisText[check.observation.basis]}. ${check.observation.reason}`;
 }
 
-/** The checks the participant is asked about, in plain words. */
+/** The checks TraceMate cannot read, in plain words. */
 export function unknownLines(policy: RecordingPolicySnapshot): string[] {
   const lines = policy.checks
-    .filter(
-      (check) =>
-        check.observation.state === 'unknown' &&
-        check.verdict !== 'pass' &&
-        check.verdict !== 'overridden',
-    )
+    .filter((check) => check.verdict === 'allow-unknown')
     .map(checkLine);
   if (
     policy.decision.meetingAppCheckMissing &&
@@ -83,56 +57,19 @@ export function unknownLines(policy: RecordingPolicySnapshot): string[] {
   return lines;
 }
 
-export interface UnknownMuteNoticeProps {
-  policy: RecordingPolicySnapshot | null;
-  sessionId: string | null;
-  onOverride(action: OverrideAction): Promise<DesktopResult<unknown>>;
-}
-
 /**
- * Explains an unknown mute state and, in Strict, lets the participant record
- * anyway (Task 2.14, ADR 025). It shows the check's basis and short reason,
- * never the control text. Focus moves only after the participant's own
- * action, so a notice that appears by itself never steals it.
+ * Tells the participant that recording continues while TraceMate cannot tell
+ * whether they are muted (Task 2.14, ADR 042). It shows each check's basis
+ * and short reason, never the control text. It is a polite status, so it
+ * never takes focus.
  */
 export function UnknownMuteNotice({
   policy,
-  sessionId,
-  onOverride,
-}: UnknownMuteNoticeProps) {
+}: {
+  policy: RecordingPolicySnapshot | null;
+}) {
   const kind = noticeKind(policy);
-  const [error, setError] = useState<string | null>(null);
-  const [pending, setPending] = useState(false);
-  const focusAfter = useRef<'end' | 'notice' | null>(null);
-  const endRef = useRef<HTMLButtonElement>(null);
-  const noticeRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (kind === 'override-active' && focusAfter.current === 'end') {
-      endRef.current?.focus();
-      focusAfter.current = null;
-    } else if (kind === 'strict-unknown' && focusAfter.current === 'notice') {
-      noticeRef.current?.focus();
-      focusAfter.current = null;
-    }
-  }, [kind]);
-
   if (kind === 'none' || !policy) return null;
-
-  async function change(action: OverrideAction) {
-    if (!sessionId || pending) return;
-    setPending(true);
-    setError(null);
-    focusAfter.current = action === 'start' ? 'end' : 'notice';
-    const result = await onOverride(action).catch(() => null);
-    setPending(false);
-    if (!result?.ok) {
-      focusAfter.current = null;
-      setError(
-        result?.error.message ?? 'TraceMate could not change this setting.',
-      );
-    }
-  }
 
   if (kind === 'checking') {
     return (
@@ -142,116 +79,21 @@ export function UnknownMuteNotice({
     );
   }
 
-  if (kind === 'default-unknown') {
-    const unknown = policy.checks.filter(
-      (check) => check.verdict === 'allow-unknown',
-    );
-    return (
-      <div
-        className="notice mute-notice"
-        role="status"
-        data-notice="default-unknown"
-      >
-        <p>
-          <strong>
-            Recording continues while some checks are unavailable.
-          </strong>
-        </p>
-        <p>
-          Default mode records when TraceMate cannot read a mute check. If you
-          are muted in the meeting, your audio may still be saved here.
-        </p>
-        <ul>
-          {unknown.map((check) => (
-            <li key={check.detectorId}>{checkLine(check)}</li>
-          ))}
-        </ul>
-      </div>
-    );
-  }
-
-  if (kind === 'override-active') {
-    return (
-      <div
-        className="notice mute-notice"
-        role="status"
-        data-notice="override-active"
-      >
-        <p>
-          <strong>Override on.</strong> You told TraceMate you are unmuted, so
-          recording continues even though these checks are unknown:
-        </p>
-        <ul>
-          {unknownLines(policy).length > 0 ? (
-            unknownLines(policy).map((line) => <li key={line}>{line}</li>)
-          ) : (
-            <li>All covered checks are now known.</li>
-          )}
-        </ul>
-        <p>
-          A detected mute or a new unknown check ends this override and pauses
-          recording. Privacy stop ends it too.
-        </p>
-        <div className="recorder-section-actions">
-          <Button
-            ref={endRef}
-            aria-disabled={pending || undefined}
-            onClick={() => void change('end')}
-          >
-            End override
-          </Button>
-        </div>
-        {error && (
-          <p className="recorder-problem" role="alert">
-            {error}
-          </p>
-        )}
-      </div>
-    );
-  }
-
-  const lines = unknownLines(policy);
   return (
-    <div
-      className="notice mute-notice"
-      role="alert"
-      tabIndex={-1}
-      ref={noticeRef}
-      data-notice="strict-unknown"
-    >
+    <div className="notice mute-notice" role="status" data-notice="unknown">
       <p>
-        <strong>
-          Recording is paused: TraceMate cannot tell if you are muted.
-        </strong>
+        <strong>Recording continues while some checks are unavailable.</strong>
+      </p>
+      <p>
+        TraceMate records when it cannot read a mute check. If you are muted in
+        the meeting, your audio may still be saved here. Use Privacy stop if you
+        do not want to be recorded.
       </p>
       <ul>
-        {lines.map((line) => (
+        {unknownLines(policy).map((line) => (
           <li key={line}>{line}</li>
         ))}
       </ul>
-      <p>
-        Recording stays paused until the checks show you are unmuted.
-        {!policy.unknownOverrideDisabled &&
-          ' If you are sure you are unmuted, you can record anyway. TraceMate saves that choice on this computer. It ends if a check reports mute, if a new check becomes unknown, or if you use Privacy stop.'}
-      </p>
-      {!policy.unknownOverrideDisabled && (
-        <>
-          <div className="recorder-section-actions">
-            <Button
-              variant="primary"
-              aria-disabled={pending || undefined}
-              onClick={() => void change('start')}
-            >
-              I’m unmuted, record anyway
-            </Button>
-          </div>
-          {error && (
-            <p className="recorder-problem" role="alert">
-              {error}
-            </p>
-          )}
-        </>
-      )}
     </div>
   );
 }

@@ -1,12 +1,8 @@
-import type { MuteMode } from '@tracemate/contracts';
-import {
-  meetingAppDetectorKinds,
-  type ManualControlState,
-  type MuteObservation,
-  type OverrideEndReason,
-  type RecordingConsent,
-  type RecordingPolicySnapshot,
-  type UnknownOverride,
+import type {
+  ManualControlState,
+  MuteObservation,
+  RecordingConsent,
+  RecordingPolicySnapshot,
 } from '../../recording-policy';
 import {
   awaitingObservation,
@@ -31,44 +27,22 @@ export const defaultResumeSettleMs = 250;
 /**
  * How long after start a check may stay `awaiting` and still count as "still
  * checking" rather than "unknown after checking". Until it passes, the screen
- * shows no warning and offers no override, so a normal start does not flash a
- * notice while the first readings arrive (Task 2.14, ADR 025).
+ * shows no warning, so a normal start does not flash a notice while the first
+ * readings arrive (Task 2.14).
  */
 export const defaultUnknownNoticeDelayMs = 3000;
 
 export interface RecordingPolicyControllerOptions {
   detectors: readonly MuteDetector[];
-  mode: MuteMode;
   consent?: RecordingConsent;
-  disableUnknownOverride?: boolean;
   resumeSettleMs?: number;
   unknownNoticeDelayMs?: number;
   now?: () => number;
 }
 
 /**
- * One edge of a participant override, for the local journal. It carries only
- * detector IDs and observation bases, never control text or reasons.
- */
-export interface OverrideEvent {
-  type: 'start' | 'end';
-  mode: MuteMode;
-  checks: UnknownOverride['checks'];
-  coversMissingMeetingApp: boolean;
-  /** Why the override ended. Null for a start. */
-  reason: OverrideEndReason | null;
-  /** Milliseconds since the epoch. */
-  at: number;
-}
-
-export interface IntentResult {
-  accepted: boolean;
-  snapshot: RecordingPolicySnapshot;
-}
-
-/**
- * Combines every detector's latest observation with the mode, consent and the
- * session's Stop, and publishes the recording decision. Task
+ * Combines every detector's latest observation with consent and the session's
+ * Stop, and publishes the recording decision. Task
  * 2.11 subscribes to start and stop the recorder; the renderer receives the
  * same snapshots through the preload bridge.
  */
@@ -81,18 +55,6 @@ export interface RecordingPolicyController {
   subscribe(listener: (snapshot: RecordingPolicySnapshot) => void): () => void;
   /** Set by main from the server's consent record, never by the renderer. */
   setConsent(consent: RecordingConsent): void;
-  setMode(mode: MuteMode): void;
-  /**
-   * The participant chooses to record through the checks that are unknown
-   * now. Strict only. Rejected for a detected mute, missing consent or
-   * Stop, and while checks are still starting. Main calls this only
-   * for a validated request from the participant's own renderer.
-   */
-  startOverride(): IntentResult;
-  /** The participant ends the override. Recording pauses again if still unknown. */
-  endOverride(): IntentResult;
-  /** Reports each override start and end, in order, for the local journal. */
-  subscribeOverrides(listener: (event: OverrideEvent) => void): () => void;
 }
 
 interface Tracked {
@@ -104,11 +66,9 @@ interface Tracked {
 
 function decisionKey(snapshot: RecordingPolicySnapshot): string {
   return JSON.stringify([
-    snapshot.mode,
     snapshot.consent,
     snapshot.manual,
     snapshot.decision,
-    snapshot.override,
     snapshot.checking,
     snapshot.checks.map((check) => [
       check.detectorId,
@@ -126,18 +86,15 @@ export function createRecordingPolicyController(
 ): RecordingPolicyController {
   const now = options.now ?? Date.now;
   const settleMs = options.resumeSettleMs ?? defaultResumeSettleMs;
-  let mode = options.mode;
   let consent: RecordingConsent = options.consent ?? 'pending';
   let manual: ManualControlState = 'active';
   let ended = false;
   let resumeTimer: ReturnType<typeof setTimeout> | null = null;
   const listeners = new Set<(snapshot: RecordingPolicySnapshot) => void>();
-  const overrideListeners = new Set<(event: OverrideEvent) => void>();
   const graceMs = options.unknownNoticeDelayMs ?? defaultUnknownNoticeDelayMs;
   const createdAt = now();
   let graceOver = graceMs <= 0;
   let graceTimer: ReturnType<typeof setTimeout> | null = null;
-  let override: UnknownOverride | null = null;
 
   const tracked = new Map<string, Tracked>();
   for (const detector of options.detectors) {
@@ -170,88 +127,10 @@ export function createRecordingPolicyController(
     );
   }
 
-  /** Checks that are unknown after checking, as an override would cover them. */
-  function settledUnknown(): Tracked[] {
-    return [...tracked.values()].filter(
-      (entry) =>
-        entry.observation.state === 'unknown' &&
-        (entry.observation.basis !== 'awaiting' || graceElapsed()),
-    );
-  }
-
-  function meetingAppCheckMissing(): boolean {
-    return ![...tracked.values()].some((entry) =>
-      meetingAppDetectorKinds.includes(entry.detector.kind),
-    );
-  }
-
-  function emitOverride(
-    type: OverrideEvent['type'],
-    current: UnknownOverride,
-    reason: OverrideEndReason | null,
-  ): void {
-    const event: OverrideEvent = {
-      type,
-      mode,
-      checks: current.checks.map((check) => ({ ...check })),
-      coversMissingMeetingApp: current.coversMissingMeetingApp,
-      reason,
-      at: now(),
-    };
-    for (const listener of [...overrideListeners]) {
-      try {
-        listener(event);
-      } catch {
-        // A failing journal listener must not change the decision.
-      }
-    }
-  }
-
-  function endOverrideNow(reason: OverrideEndReason): void {
-    if (!override) return;
-    const previous = override;
-    override = null;
-    emitOverride('end', previous, reason);
-  }
-
-  /**
-   * Ends the override when any condition that covers it no longer holds.
-   * Muted wins over everything, then a covered check that now reports a known
-   * state, then a new unknown check that the participant never saw.
-   */
-  function reconcileOverride(): void {
-    if (!override) return;
-    const entries = [...tracked.values()];
-    let reason: OverrideEndReason | null = null;
-    if (consent !== 'granted') reason = 'consent';
-    else if (manual === 'stopped') reason = 'stop';
-    else if (mode !== 'strict') reason = 'mode_switch';
-    else if (entries.some((entry) => entry.observation.state === 'muted'))
-      reason = 'muted';
-    else {
-      const covered = new Set(override.checks.map((check) => check.detectorId));
-      if (
-        entries.some(
-          (entry) =>
-            covered.has(entry.detector.id) &&
-            entry.observation.state !== 'unknown',
-        )
-      )
-        reason = 'known_state';
-      else if (
-        settledUnknown().some((entry) => !covered.has(entry.detector.id))
-      )
-        reason = 'new_unknown';
-    }
-    if (reason) endOverrideNow(reason);
-  }
-
   function compute(): RecordingPolicySnapshot {
     const { decision, checks } = evaluateRecordingPolicy({
-      mode,
       consent,
       manual,
-      override,
       checks: [...tracked.values()].map(({ detector, observation }) => ({
         detectorId: detector.id,
         kind: detector.kind,
@@ -260,19 +139,11 @@ export function createRecordingPolicyController(
       })),
     });
     return {
-      mode,
       consent,
       manual,
       decision,
       checks,
-      override: override
-        ? {
-            ...override,
-            checks: override.checks.map((check) => ({ ...check })),
-          }
-        : null,
       checking: isChecking(),
-      ...(options.disableUnknownOverride && { unknownOverrideDisabled: true }),
       decidedAt: now(),
     };
   }
@@ -306,7 +177,6 @@ export function createRecordingPolicyController(
    * Participant and consent changes apply immediately.
    */
   function update(source: 'observation' | 'control'): void {
-    reconcileOverride();
     const next = compute();
     const resuming =
       next.decision.state === 'recording' &&
@@ -373,7 +243,6 @@ export function createRecordingPolicyController(
         clearTimeout(graceTimer);
         graceTimer = null;
       }
-      endOverrideNow('session_end');
       manual = 'stopped';
       const entries = [...tracked.values()];
       for (const entry of entries) {
@@ -399,55 +268,6 @@ export function createRecordingPolicyController(
       if (ended || next === consent) return;
       consent = next;
       update('control');
-    },
-
-    setMode(next) {
-      if (ended || next === mode) return;
-      endOverrideNow('mode_switch');
-      mode = next;
-      update('control');
-    },
-
-    startOverride() {
-      const entries = [...tracked.values()];
-      const covered = settledUnknown();
-      const missing = meetingAppCheckMissing();
-      if (
-        ended ||
-        options.disableUnknownOverride ||
-        override ||
-        mode !== 'strict' ||
-        consent !== 'granted' ||
-        manual !== 'active' ||
-        isChecking() ||
-        entries.some((entry) => entry.observation.state === 'muted') ||
-        (covered.length === 0 && !missing)
-      ) {
-        return { accepted: false, snapshot: published };
-      }
-      override = {
-        startedAt: now(),
-        checks: covered.map((entry) => ({
-          detectorId: entry.detector.id,
-          basis: entry.observation.basis,
-        })),
-        coversMissingMeetingApp: missing,
-      };
-      emitOverride('start', override, null);
-      update('control');
-      return { accepted: true, snapshot: published };
-    },
-
-    endOverride() {
-      if (ended || !override) return { accepted: false, snapshot: published };
-      endOverrideNow('participant');
-      update('control');
-      return { accepted: true, snapshot: published };
-    },
-
-    subscribeOverrides(listener) {
-      overrideListeners.add(listener);
-      return () => overrideListeners.delete(listener);
     },
   };
 }

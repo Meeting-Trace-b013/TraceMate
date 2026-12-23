@@ -3,7 +3,6 @@ import {
   recorderNoSignalAfterMs,
   type ConferenceApp,
   type MeetingRosterEntry,
-  type MuteMode,
   type PauseReason,
   type RosterConsent,
 } from '@tracemate/contracts';
@@ -57,7 +56,8 @@ export const pauseReasonCopy: Record<PauseReason, PauseReasonCopy> = {
   mute_unavailable: {
     label: 'Mute status unknown',
     summary: 'mute status unknown',
-    hint: 'Strict mode paused because TraceMate could not check whether they are muted. Ask them to follow the notice on their screen.',
+    // Sent only by a desktop from before ADR 042 retired Strict.
+    hint: 'Their TraceMate paused because it could not check whether they are muted. Ask them to update TraceMate.',
   },
   manual: {
     // Reads "Paused · By participant" in the table, not "Paused · Paused by…".
@@ -114,11 +114,6 @@ export const microphoneNotes: Record<MeetingRosterEntry['microphone'], string> =
       'Their computer has no microphone connected. Ask them to connect one.',
     unknown: `Not known: they have not joined, or their TraceMate has not reported in the last ${microphoneStaleAfterMs / 1000} seconds.`,
   };
-
-export const muteModeLabels: Record<MuteMode, string> = {
-  default: 'Default',
-  strict: 'Strict',
-};
 
 export function conferenceAppLabel(app: ConferenceApp | null): string {
   if (!app) return 'Not given';

@@ -1,4 +1,3 @@
-import type { MuteMode } from '@tracemate/contracts';
 import { describe, expect, it } from 'vitest';
 import {
   checkVerdict,
@@ -11,6 +10,7 @@ import {
   normalizeDetectorEvent,
 } from '../src/main/mute/detector';
 import type {
+  ManualControlState,
   MuteDetectorKind,
   MuteState,
   RecordingConsent,
@@ -37,7 +37,6 @@ function check(
 
 function input(overrides: Partial<PolicyInput> = {}): PolicyInput {
   return {
-    mode: 'default',
     consent: 'granted',
     manual: 'active',
     checks: [
@@ -49,86 +48,62 @@ function input(overrides: Partial<PolicyInput> = {}): PolicyInput {
   };
 }
 
-const modes: MuteMode[] = ['default', 'strict'];
 const states: MuteState[] = ['muted', 'unmuted', 'unknown'];
 
 describe('checkVerdict', () => {
   it.each([
-    ['unmuted', 'default', 'pass'],
-    ['unmuted', 'strict', 'pass'],
-    ['muted', 'default', 'block'],
-    ['muted', 'strict', 'block'],
-    ['unknown', 'default', 'allow-unknown'],
-    ['unknown', 'strict', 'block'],
-  ] as const)('%s in %s is %s', (state, mode, verdict) => {
-    expect(checkVerdict(state, mode)).toBe(verdict);
+    ['unmuted', 'pass'],
+    ['muted', 'block'],
+    ['unknown', 'allow-unknown'],
+  ] as const)('%s is %s', (state, verdict) => {
+    expect(checkVerdict(state)).toBe(verdict);
   });
 });
 
 describe('evaluateRecordingPolicy: every check combination', () => {
-  // Three checks, each muted, unmuted or unknown, in both modes: 54 cases.
-  const cases: [MuteMode, MuteState, MuteState, MuteState][] = [];
-  for (const mode of modes) {
-    for (const mic of states) {
-      for (const silence of states) {
-        for (const app of states) cases.push([mode, mic, silence, app]);
-      }
+  // Three checks, each muted, unmuted or unknown: 27 cases.
+  const cases: [MuteState, MuteState, MuteState][] = [];
+  for (const mic of states) {
+    for (const silence of states) {
+      for (const app of states) cases.push([mic, silence, app]);
     }
   }
 
-  it.each(cases)(
-    '%s: mic %s, silence %s, app %s',
-    (mode, mic, silence, app) => {
-      const all = [mic, silence, app];
-      const { decision, checks } = evaluateRecordingPolicy(
-        input({
-          mode,
-          checks: [
-            check('os-mic', 'system-microphone', mic),
-            check('silence', 'digital-silence', silence),
-            check('zoom', 'desktop-meeting-app', app),
-          ],
-        }),
-      );
+  it.each(cases)('mic %s, silence %s, app %s', (mic, silence, app) => {
+    const all = [mic, silence, app];
+    const { decision, checks } = evaluateRecordingPolicy(
+      input({
+        checks: [
+          check('os-mic', 'system-microphone', mic),
+          check('silence', 'digital-silence', silence),
+          check('zoom', 'desktop-meeting-app', app),
+        ],
+      }),
+    );
 
-      // Recording runs only while every check passes. Any mute pauses. Unknown
-      // continues in Default and pauses in Strict.
-      if (all.includes('muted')) {
-        expect(decision.state).toBe('paused');
-        expect(decision.pauseReason).toBe('mute_detected');
-      } else if (all.includes('unknown') && mode === 'strict') {
-        expect(decision.state).toBe('paused');
-        expect(decision.pauseReason).toBe('mute_unavailable');
-      } else {
-        expect(decision.state).toBe('recording');
-        expect(decision.pauseReason).toBeNull();
-        expect(decision.blockers).toEqual([]);
-      }
+    // Any mute pauses. An unknown check keeps recording and is disclosed.
+    if (all.includes('muted')) {
+      expect(decision.state).toBe('paused');
+      expect(decision.pauseReason).toBe('mute_detected');
+    } else {
+      expect(decision.state).toBe('recording');
+      expect(decision.pauseReason).toBeNull();
+      expect(decision.blockers).toEqual([]);
+    }
 
-      const ids = ['os-mic', 'silence', 'zoom'];
-      const mutedIds = ids.filter((_, index) => all[index] === 'muted');
-      const unknownIds = ids.filter((_, index) => all[index] === 'unknown');
-      expect(decision.blockers).toEqual([
-        ...ids.flatMap((id, index) => {
-          if (all[index] === 'muted')
-            return [{ kind: 'muted', detectorId: id }];
-          if (all[index] === 'unknown' && mode === 'strict') {
-            return [{ kind: 'unknown', detectorId: id }];
-          }
-          return [];
-        }),
-      ]);
-      expect(decision.allowedUnknown).toEqual(
-        mode === 'default' ? unknownIds : [],
-      );
-      expect(mutedIds.length).toBe(
-        decision.blockers.filter((b) => b.kind === 'muted').length,
-      );
-      expect(checks.map((c) => c.verdict)).toEqual(
-        all.map((state) => checkVerdict(state, mode)),
-      );
-    },
-  );
+    const ids = ['os-mic', 'silence', 'zoom'];
+    expect(decision.blockers).toEqual(
+      ids.flatMap((id, index) =>
+        all[index] === 'muted' ? [{ kind: 'muted', detectorId: id }] : [],
+      ),
+    );
+    expect(decision.allowedUnknown).toEqual(
+      ids.filter((_, index) => all[index] === 'unknown'),
+    );
+    expect(checks.map((c) => c.verdict)).toEqual(
+      all.map((state) => checkVerdict(state)),
+    );
+  });
 });
 
 describe('evaluateRecordingPolicy: consent and manual control', () => {
@@ -136,15 +111,12 @@ describe('evaluateRecordingPolicy: consent and manual control', () => {
 
   it.each(
     consents.flatMap((consent) =>
-      modes.flatMap((mode) =>
-        states.map((state) => [consent, mode, state] as const),
-      ),
+      states.map((state) => [consent, state] as const),
     ),
-  )('never records without consent (%s, %s, app %s)', (consent, mode, app) => {
+  )('never records without consent (%s, app %s)', (consent, app) => {
     const { decision } = evaluateRecordingPolicy(
       input({
         consent,
-        mode,
         checks: [check('zoom', 'desktop-meeting-app', app)],
       }),
     );
@@ -153,11 +125,10 @@ describe('evaluateRecordingPolicy: consent and manual control', () => {
     expect(decision.blockers[0]).toEqual({ kind: 'consent', consent });
   });
 
-  it.each(modes)('Stop is idle whatever the checks report (%s)', (mode) => {
+  it('Stop is idle whatever the checks report', () => {
     for (const state of states) {
       const { decision } = evaluateRecordingPolicy(
         input({
-          mode,
           manual: 'stopped',
           checks: [check('zoom', 'desktop-meeting-app', state)],
         }),
@@ -167,25 +138,52 @@ describe('evaluateRecordingPolicy: consent and manual control', () => {
     }
   });
 
-  it('reports a mute before unknown, and never a manual pause (FR-040)', () => {
+  it('reports a mute even beside an unknown check, and never a manual pause (FR-040)', () => {
     const checks = [
       check('os-mic', 'system-microphone', 'unknown'),
       check('zoom', 'desktop-meeting-app', 'muted'),
     ];
-    const { decision } = evaluateRecordingPolicy(
-      input({ mode: 'strict', checks }),
-    );
+    const { decision } = evaluateRecordingPolicy(input({ checks }));
     expect(decision.pauseReason).toBe('mute_detected');
-    for (const mode of modes)
-      for (const state of states) {
-        const each = evaluateRecordingPolicy(
-          input({
-            mode,
-            checks: [check('zoom', 'desktop-meeting-app', state)],
-          }),
-        ).decision;
-        expect(each.pauseReason).not.toBe('manual');
-      }
+    for (const state of states) {
+      const each = evaluateRecordingPolicy(
+        input({ checks: [check('zoom', 'desktop-meeting-app', state)] }),
+      ).decision;
+      expect(each.pauseReason).not.toBe('manual');
+    }
+  });
+
+  it('is pure: the same input gives the same decision', () => {
+    const same = input({
+      checks: [check('zoom', 'desktop-meeting-app', 'unknown')],
+    });
+    expect(evaluateRecordingPolicy(same)).toEqual(
+      evaluateRecordingPolicy(same),
+    );
+  });
+
+  it('never records when it should not: full matrix of consent, Stop and checks', () => {
+    const allConsents: RecordingConsent[] = ['granted', ...consents];
+    const manuals: ManualControlState[] = ['active', 'stopped'];
+    for (const consent of allConsents)
+      for (const manual of manuals)
+        for (const mic of states)
+          for (const app of states) {
+            const { decision } = evaluateRecordingPolicy({
+              consent,
+              manual,
+              checks: [
+                check('os-mic', 'system-microphone', mic),
+                check('zoom', 'desktop-meeting-app', app),
+              ],
+            });
+            const label = JSON.stringify([consent, manual, mic, app]);
+            if (consent !== 'granted' || manual === 'stopped')
+              expect(decision.state, label).toBe('idle');
+            else if (mic === 'muted' || app === 'muted')
+              expect(decision.state, label).toBe('paused');
+            else expect(decision.state, label).toBe('recording');
+          }
   });
 });
 
@@ -195,27 +193,18 @@ describe('evaluateRecordingPolicy: missing meeting-app detection', () => {
     check('silence', 'digital-silence', 'unmuted'),
   ];
 
-  it('continues in Default on the other checks', () => {
+  it('keeps recording on the other checks and flags the missing check', () => {
     const { decision } = evaluateRecordingPolicy(
       input({ checks: noMeetingApp }),
     );
     expect(decision.state).toBe('recording');
+    expect(decision.blockers).toEqual([]);
     expect(decision.meetingAppCheckMissing).toBe(true);
   });
 
-  it('pauses in Strict until a meeting-app check reports unmuted', () => {
-    const missing = evaluateRecordingPolicy(
-      input({ mode: 'strict', checks: noMeetingApp }),
-    );
-    expect(missing.decision.state).toBe('paused');
-    expect(missing.decision.pauseReason).toBe('mute_unavailable');
-    expect(missing.decision.blockers).toEqual([
-      { kind: 'meeting-app-check-missing' },
-    ]);
-
+  it('clears the flag once a browser or desktop meeting-app check exists', () => {
     const browser = evaluateRecordingPolicy(
       input({
-        mode: 'strict',
         checks: [
           ...noMeetingApp,
           check('meet', 'browser-meeting-app', 'unmuted'),
@@ -259,25 +248,23 @@ describe('detector errors become unknown, never unmuted', () => {
     expect(observation.state).toBe('unknown');
     expect(observation.basis).not.toBe('reported');
 
-    for (const mode of modes) {
-      const { decision } = evaluateRecordingPolicy(
-        input({
-          mode,
-          checks: [
-            {
-              detectorId: 'zoom',
-              kind: 'desktop-meeting-app',
-              label: 'Zoom',
-              observation,
-            },
-          ],
-        }),
-      );
-      expect(decision.state).toBe(mode === 'strict' ? 'paused' : 'recording');
-      expect(decision.allowedUnknown).toEqual(
-        mode === 'default' ? ['zoom'] : [],
-      );
-    }
+    // An unknown check never counts as unmuted: it is disclosed, and only a
+    // known mute pauses (ADR 042).
+    const { decision, checks } = evaluateRecordingPolicy(
+      input({
+        checks: [
+          {
+            detectorId: 'zoom',
+            kind: 'desktop-meeting-app',
+            label: 'Zoom',
+            observation,
+          },
+        ],
+      }),
+    );
+    expect(decision.state).toBe('recording');
+    expect(decision.allowedUnknown).toEqual(['zoom']);
+    expect(checks[0]?.verdict).toBe('allow-unknown');
   });
 
   it('keeps no error detail in the observation', () => {

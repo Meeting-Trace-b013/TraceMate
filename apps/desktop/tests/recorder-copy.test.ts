@@ -11,11 +11,11 @@ import type {
 import {
   interruptionNextStep,
   microphoneSetup,
-  muteModeCopy,
   muteSummary,
   panelState,
   pauseDetail,
   recorderHeadline,
+  smartMuteText,
   type MicrophoneSetup,
   type RecorderPanelState,
 } from '../src/renderer/components/recorder-copy';
@@ -46,11 +46,9 @@ function policy(
   decision: Partial<RecordingPolicySnapshot['decision']> = {},
 ): RecordingPolicySnapshot {
   return {
-    mode: 'default',
     consent: 'granted',
     manual: 'active',
     checks,
-    override: null,
     checking: false,
     decidedAt: 1,
     ...over,
@@ -145,7 +143,11 @@ describe('pause reasons', () => {
     // Only an older desktop pauses by hand; nothing offers Resume (FR-040).
     ['manual', /^Recording is paused\.$/u],
     ['mute_detected', /^Smart Mute found your microphone muted\./u],
-    ['mute_unavailable', /^Strict mode is waiting for mute detection\./u],
+    // Only a desktop from before ADR 042 pauses for this.
+    [
+      'mute_unavailable',
+      /^Recording is paused because TraceMate could not tell/u,
+    ],
     ['device_interrupted', /stopped sending audio/u],
     ['permission_lost', /verifies recording consent/u],
     ['authorization_unavailable', /verifies recording consent/u],
@@ -250,7 +252,7 @@ describe('recorder headline', () => {
         status: 'paused',
         pauseReason: 'mute_unavailable',
       }).detail,
-    ).toMatch(/^Strict mode is waiting/u);
+    ).toMatch(/^Recording is paused because TraceMate could not tell/u);
   });
 
   it('says a stopped recording is saved and how to record again', () => {
@@ -282,11 +284,10 @@ describe('recorder headline', () => {
 });
 
 describe('Smart Mute copy', () => {
-  it('explains Default and Strict by what each does when a check cannot tell', () => {
-    expect(muteModeCopy.default.text).toMatch(
-      /cannot tell, recording continues/u,
-    );
-    expect(muteModeCopy.strict.text).toMatch(/muted or cannot tell/u);
+  it('explains that a mute pauses and that recording continues when a check cannot tell', () => {
+    expect(smartMuteText).toMatch(/^Pauses when a check finds you muted/u);
+    expect(smartMuteText).toMatch(/cannot tell, recording continues/u);
+    expect(smartMuteText).not.toMatch(/Strict|Default|mode/u);
   });
 
   it('summarises mute status from the checks', () => {

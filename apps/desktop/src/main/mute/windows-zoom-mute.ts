@@ -131,10 +131,9 @@ interface DevelopmentZoomOptions extends Omit<
 
 /**
  * The Windows Zoom check runs only in an explicit development session: the dev
- * renderer, TRACEMATE_DEV_ZOOM_MSAA=1 and Zoom as the meeting app. It runs in
- * Default and Strict alike, and the recording policy applies each mode's
- * rule to its reading: a mute pauses in both, an unknown reading pauses only
- * in Strict. Production builds never contain the helper. ADR 002, ADR 003.
+ * renderer, TRACEMATE_DEV_ZOOM_MSAA=1 and Zoom as the meeting app. A Zoom mute
+ * pauses recording; an unknown reading keeps it running and is disclosed
+ * (ADR 042). Production builds never contain the helper. ADR 002, ADR 003.
  */
 export function developmentWindowsZoomDetectors({
   platform,

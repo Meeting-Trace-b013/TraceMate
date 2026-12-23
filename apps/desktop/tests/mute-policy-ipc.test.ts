@@ -27,9 +27,7 @@ vi.mock('electron', () => ({
   },
 }));
 
-const sessionId = '9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d';
 const rendererUrl = 'file:///app/out/renderer/index.html';
-const noOverride = () => null;
 
 async function grantedController() {
   const zoom = createScriptedDetector({
@@ -38,7 +36,6 @@ async function grantedController() {
   });
   const controller = createRecordingPolicyController({
     detectors: [zoom],
-    mode: 'default',
     consent: 'granted',
   });
   await controller.start();
@@ -49,28 +46,22 @@ async function grantedController() {
 describe('recording policy handlers', () => {
   it('returns the current snapshot', async () => {
     const { controller } = await grantedController();
-    const handlers = createRecordingPolicyHandlers(
-      () => controller.snapshot(),
-      noOverride,
-    );
+    const handlers = createRecordingPolicyHandlers(() => controller.snapshot());
     await expect(
       handlers[bridgeModule.getRecordingPolicyChannel]?.(),
     ).resolves.toBe(controller.snapshot());
   });
 
-  it('offers no channel that sets consent, mode, observations or a manual Pause', async () => {
+  it('offers no channel that sets consent, observations, an override or a manual Pause', async () => {
     const { controller } = await grantedController();
     // FR-040: recording pauses only automatically, so no Pause, Resume or
-    // Stop intent reaches the policy from the renderer.
+    // Stop intent reaches the policy from the renderer. ADR 042 removed the
+    // unknown-state override, so only the read channel remains.
     expect(
-      Object.keys(
-        createRecordingPolicyHandlers(() => controller.snapshot(), noOverride),
-      ),
-    ).toEqual([
-      bridgeModule.recordingOverrideChannel,
-      bridgeModule.getRecordingPolicyChannel,
-    ]);
+      Object.keys(createRecordingPolicyHandlers(() => controller.snapshot())),
+    ).toEqual([bridgeModule.getRecordingPolicyChannel]);
     expect(bridgeModule).not.toHaveProperty('recordingIntentChannel');
+    expect(bridgeModule).not.toHaveProperty('recordingOverrideChannel');
   });
 });
 
@@ -81,14 +72,13 @@ describe('recording policy sender validation', () => {
   async function setup() {
     const { controller } = await grantedController();
     const snapshot = vi.spyOn(controller, 'snapshot');
-    const applyOverride = vi.fn(noOverride);
     const listeners = new Map<
       string,
       (event: FakeEvent, ...args: unknown[]) => unknown
     >();
     registerTrustedHandlers<FakeEvent>(
       { handle: (channel, listener) => listeners.set(channel, listener) },
-      createRecordingPolicyHandlers(() => controller.snapshot(), applyOverride),
+      createRecordingPolicyHandlers(() => controller.snapshot()),
       (event, action) => {
         if (
           !isTrustedIpcSender(
@@ -101,7 +91,7 @@ describe('recording policy sender validation', () => {
         }
       },
     );
-    return { listeners, applyOverride, snapshot };
+    return { listeners, snapshot };
   }
 
   it('serves the app renderer main frame', async () => {
@@ -112,36 +102,27 @@ describe('recording policy sender validation', () => {
         senderFrame: frame,
         sender: { mainFrame: frame },
       }),
-    ).resolves.toMatchObject({ mode: 'default' });
+    ).resolves.toMatchObject({ consent: 'granted' });
     expect(snapshot).toHaveBeenCalled();
   });
 
   it('refuses subframes and other origins before reading or changing state', async () => {
-    const { listeners, applyOverride, snapshot } = await setup();
+    const { listeners, snapshot } = await setup();
     snapshot.mockClear();
     const main = { url: rendererUrl };
     const evil = { url: 'https://evil.example/' };
-    for (const channel of [
-      bridgeModule.getRecordingPolicyChannel,
-      bridgeModule.recordingOverrideChannel,
-    ]) {
-      const listener = listeners.get(channel);
-      expect(() =>
-        listener?.(
-          { senderFrame: { url: rendererUrl }, sender: { mainFrame: main } },
-          sessionId,
-          'start',
-        ),
-      ).toThrow(new RegExp(`cannot use ${channel}`, 'u'));
-      expect(() =>
-        listener?.(
-          { senderFrame: evil, sender: { mainFrame: evil } },
-          sessionId,
-          'start',
-        ),
-      ).toThrow();
-    }
-    expect(applyOverride).not.toHaveBeenCalled();
+    const channel = bridgeModule.getRecordingPolicyChannel;
+    const listener = listeners.get(channel);
+    expect(listener).toBeDefined();
+    expect(() =>
+      listener?.({
+        senderFrame: { url: rendererUrl },
+        sender: { mainFrame: main },
+      }),
+    ).toThrow(new RegExp(`cannot use ${channel}`, 'u'));
+    expect(() =>
+      listener?.({ senderFrame: evil, sender: { mainFrame: evil } }),
+    ).toThrow();
     expect(snapshot).not.toHaveBeenCalled();
   });
 });
@@ -185,14 +166,13 @@ describe('recording policy preload methods', () => {
     bridge = electron.exposeInMainWorld.mock.calls[0]?.[1] as DesktopBridge;
   });
 
-  it('invokes the policy channels and offers no manual Pause', async () => {
+  it('invokes the policy channel and offers no manual Pause or override', async () => {
     await bridge.getRecordingPolicy();
-    await bridge.requestUnknownOverride(sessionId, 'start');
     expect(electron.invoke.mock.calls).toEqual([
       [bridgeModule.getRecordingPolicyChannel],
-      [bridgeModule.recordingOverrideChannel, sessionId, 'start'],
     ]);
     expect(bridge).not.toHaveProperty('requestRecordingIntent');
+    expect(bridge).not.toHaveProperty('requestUnknownOverride');
   });
 
   it('forwards only the snapshot and removes the listener', () => {

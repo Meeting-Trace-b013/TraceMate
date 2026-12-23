@@ -1,4 +1,3 @@
-import type { MuteMode } from '@tracemate/contracts';
 import type {
   RecorderErrorKind,
   RecorderSnapshot,
@@ -155,8 +154,9 @@ export function pauseDetail(
         ? `Smart Mute found your microphone muted (${labels.join(', ')}). Recording resumes on its own when you unmute.`
         : 'Smart Mute found your microphone muted. Recording resumes on its own when you unmute.';
     }
+    // Only a desktop from before ADR 042 retired Strict pauses for this.
     case 'mute_unavailable':
-      return 'Strict mode is waiting for mute detection. Recording resumes once TraceMate can confirm you are unmuted.';
+      return 'Recording is paused because TraceMate could not tell whether you are muted.';
     case 'device_interrupted':
       return 'Your microphone stopped sending audio. Check your microphone or headset.';
     case 'permission_lost':
@@ -278,22 +278,9 @@ export function recorderHeadline(
   }
 }
 
-export interface MuteModeCopy {
-  label: string;
-  text: string;
-}
-
-/** Default and Strict, as the participant should understand them. */
-export const muteModeCopy: Record<MuteMode, MuteModeCopy> = {
-  default: {
-    label: 'Default',
-    text: 'Pauses when a check finds you muted and resumes when you unmute. If a check cannot tell, recording continues.',
-  },
-  strict: {
-    label: 'Strict',
-    text: 'Pauses when a check finds you muted or cannot tell. Recording resumes only when the checks show you are unmuted.',
-  },
-};
+/** What Smart Mute does, as the participant should understand it (ADR 042). */
+export const smartMuteText =
+  'Pauses when a check finds you muted and resumes when you unmute. If a check cannot tell, recording continues and TraceMate tells you which check is unavailable.';
 
 export type MuteSummaryState = 'checking' | 'muted' | 'unmuted' | 'unconfirmed';
 

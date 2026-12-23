@@ -113,4 +113,4 @@ The detector emits its current reading on start and then only changes. A reading
 8. Popup localization (Arabic and right-to-left) and an accessibility review of the popup.
 9. A shorter presence window, which needs a faster service worker heartbeat than `chrome.alarms` allows.
 10. An automated browser end-to-end job (for example Playwright with Chromium) once CI can run browsers.
-11. Live Google Meet acceptance on Windows and macOS in Chrome and Edge, in Default and Strict, to move the ADR 002 cells to Verified.
+11. Live Google Meet acceptance on Windows and macOS in Chrome and Edge (one mode since [ADR 042](042-default-mute-only.md)), to move the ADR 002 cells to Verified.

@@ -1,4 +1,4 @@
-import type { MuteMode, PauseReason } from '@tracemate/contracts';
+import type { PauseReason } from '@tracemate/contracts';
 
 /**
  * Smart Mute and recording-policy types shared by main, preload and renderer.
@@ -54,12 +54,10 @@ export interface MuteObservation {
 }
 
 /**
- * How a check's state affects recording under the current mode. `overridden`
- * is a Strict unknown check that the participant chose to record through
- * (Task 2.14, ADR 025).
+ * How a check's state affects recording (ADR 042). A mute blocks. An unknown
+ * check lets recording continue and is disclosed to the participant.
  */
-export type MuteCheckVerdict =
-  'pass' | 'block' | 'allow-unknown' | 'overridden';
+export type MuteCheckVerdict = 'pass' | 'block' | 'allow-unknown';
 
 export interface MuteCheckStatus {
   detectorId: string;
@@ -83,9 +81,7 @@ export type ManualControlState = 'active' | 'stopped';
 export type RecordingBlocker =
   | { kind: 'consent'; consent: Exclude<RecordingConsent, 'granted'> }
   | { kind: 'manual-stop' }
-  | { kind: 'muted'; detectorId: string }
-  | { kind: 'unknown'; detectorId: string }
-  | { kind: 'meeting-app-check-missing' };
+  | { kind: 'muted'; detectorId: string };
 
 /**
  * Whether recording may run. `idle` means it may not run at all (no consent
@@ -98,64 +94,24 @@ export interface RecordingDecision {
   pauseReason: PauseReason | null;
   blockers: RecordingBlocker[];
   /**
-   * Default mode only: checks that are unknown but let recording continue.
-   * The Task 2.14 notice discloses these to the participant.
+   * Checks that are unknown but let recording continue. The Task 2.14 notice
+   * discloses these to the participant.
    */
   allowedUnknown: string[];
   /** No desktop or browser meeting-app check is registered. */
   meetingAppCheckMissing: boolean;
 }
 
-/** The stable name of the missing conferencing check in override records. */
-export const missingMeetingAppCheckId = 'meeting-app-check-missing';
-
-/**
- * The participant's choice to record through unknown checks in Strict mode.
- * It covers only the checks that were unknown when the participant chose it.
- * It holds only detector IDs and observation bases, never control text.
- */
-export interface UnknownOverride {
-  /** When the participant chose it, in milliseconds since the epoch. */
-  startedAt: number;
-  checks: { detectorId: string; basis: MuteObservationBasis }[];
-  /** The override also covers a missing conferencing check. */
-  coversMissingMeetingApp: boolean;
-}
-
-export const overrideActions = ['start', 'end'] as const;
-export type OverrideAction = (typeof overrideActions)[number];
-
-/** Why an override ended. */
-export const overrideEndReasons = [
-  'participant',
-  'known_state',
-  'muted',
-  'new_unknown',
-  // Written only by desktops that still had a manual Pause. Kept so that
-  // older local journal rows stay readable.
-  'manual_pause',
-  'stop',
-  'consent',
-  'mode_switch',
-  'session_end',
-] as const;
-export type OverrideEndReason = (typeof overrideEndReasons)[number];
-
 /** Everything the recorder screen needs to show the decision and checks. */
 export interface RecordingPolicySnapshot {
-  mode: MuteMode;
   consent: RecordingConsent;
   manual: ManualControlState;
   decision: RecordingDecision;
   checks: MuteCheckStatus[];
-  /** The active override, or null. */
-  override: UnknownOverride | null;
-  /** This session requires every Strict check to pass. */
-  unknownOverrideDisabled?: boolean;
   /**
    * Some check has not reported its first reading yet and the start-up grace
-   * period is still running, so the screen says "checking" and offers no
-   * override.
+   * period is still running, so the screen says "checking" rather than
+   * "unavailable".
    */
   checking: boolean;
   /** When this decision was made, in milliseconds since the epoch. */

@@ -454,19 +454,10 @@ async function launch(): Promise<void> {
     assertTrustedSender,
   );
 
-  const muteMode =
-    process.env.TRACEMATE_RECORDER_MUTE_MODE?.trim() || 'default';
-  const validMuteMode = muteMode === 'default' || muteMode === 'strict';
   const recorder = createRecorderService({
     store,
     authorization,
-    chunkDuration: validMuteMode
-      ? readChunkDurationMs(process.env.TRACEMATE_RECORDER_CHUNK_MS)
-      : {
-          ok: false,
-          message:
-            'Set TRACEMATE_RECORDER_MUTE_MODE to default or strict to enable recording.',
-        },
+    chunkDuration: readChunkDurationMs(process.env.TRACEMATE_RECORDER_CHUNK_MS),
     createPolicy: (input) => {
       const conferenceApp = input
         ? authorization.conferenceApp(input.participantId)
@@ -491,7 +482,6 @@ async function launch(): Promise<void> {
                 developmentRenderer:
                   import.meta.env.DEV && rendererDevUrl !== undefined,
                 optIn: process.env.TRACEMATE_DEV_ZOOM_AX,
-                muteMode,
                 conferenceApp,
                 mainDirectory: __dirname,
                 microphoneAllowed: () =>
@@ -509,9 +499,6 @@ async function launch(): Promise<void> {
               }),
             ]
           : [],
-        mode: muteMode === 'strict' ? 'strict' : 'default',
-        disableUnknownOverride:
-          process.platform === 'darwin' && conferenceApp === 'zoom',
       });
     },
     onPolicyChanged: createPolicyBroadcaster(
@@ -540,7 +527,6 @@ async function launch(): Promise<void> {
         }),
     },
     transport: apiTransport,
-    fallbackMuteMode: muteMode === 'strict' ? 'strict' : 'default',
     clockPending: (sessionId) => recorder.clockPending(sessionId),
     onStatus: (status) => broadcast(uploadStatusChangedChannel, status),
     log: (event) => {
@@ -606,7 +592,6 @@ async function launch(): Promise<void> {
     account: () => signedInAccounts.getUploadAccount(),
     recorder,
     uploads,
-    muteMode: muteMode === 'strict' ? 'strict' : 'default',
     log: logPresence,
   });
   const releaseMicrophone = () => {
@@ -887,10 +872,7 @@ async function launch(): Promise<void> {
 
   registerTrustedHandlers(
     ipcMain,
-    createRecordingPolicyHandlers(
-      recorder.policySnapshot,
-      recorder.applyOverride,
-    ),
+    createRecordingPolicyHandlers(recorder.policySnapshot),
     assertTrustedSender,
   );
 

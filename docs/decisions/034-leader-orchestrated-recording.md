@@ -1,5 +1,7 @@
 # ADR 034 · Leader-orchestrated distributed recording
 
+> **Superseded in part by [ADR 042](042-default-mute-only.md) (2026-12-23).** D7 (Strict and Compatibility), the mode choice when joining, delivery step 7 and proposed details 1 to 3 are withdrawn: Smart Mute has only the Default behaviour, where an unknown check keeps recording and is disclosed. The deviation row for Features p. 4 below is replaced by ADR 042's. The text below records the decision as it was made.
+
 > [ADR 040](040-meeting-host-authorization.md) supersedes this decision where it assigns meeting powers or meeting consent notifications by project role. ADR 037 continues to govern account consent and consent windows.
 
 ## Project leadership amendment
