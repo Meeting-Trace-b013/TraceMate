@@ -1,4 +1,4 @@
-/* Leader Finalize & process (Task 3.21). Rows rather than a table, so the
+/* Host Finalize & process (Task 3.21). Rows rather than a table, so the
    screen stays readable at the 360 px minimum without sideways scrolling.
    Every state is a word; the row bar and the dot only repeat it. Logical
    properties keep it right-to-left safe. */

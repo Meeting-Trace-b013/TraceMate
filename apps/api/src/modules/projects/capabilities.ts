@@ -10,7 +10,8 @@ const everyRole = projectRoles;
 const projectManagers = ['leader', 'co_leader'] as const;
 
 /**
- * Approved capability matrix (SRS "Actors and use cases", ADR 006 and ADR 014).
+ * Approved capability matrix (SRS "Actors and use cases", ADR 039 for the
+ * three roles). Meeting Host powers are a separate gate (ADR 040).
  * Each future task adds its own capability here when it implements the route.
  * A capability that is absent from this table is denied to every role.
  */

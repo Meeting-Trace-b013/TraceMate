@@ -286,7 +286,7 @@ describe('meeting panel view (FR-039)', () => {
     ['ended', /meeting has ended\. The member list has stopped updating/u],
     [
       'forbidden',
-      /Only the current Meeting Host, the project Leader and the Co-Leader can see the member list/u,
+      /Only the current Meeting Host, the project Leader and its Co-Leaders can see the member list/u,
     ],
     ['not_found', /no longer available to you/u],
     ['signed_out', /session has ended/u],

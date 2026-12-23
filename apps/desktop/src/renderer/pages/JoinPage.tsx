@@ -46,7 +46,7 @@ const transitionDone: Record<MeetingTransitionTarget, string> = {
  * recording are separate steps. Recording consent belongs to the account
  * (ADR 037): the room shows it and can change it, and any change made
  * elsewhere shows here at once. The current Host can start or end it.
- * While it is live, the Host, the project Leader and the Co-Leader see every
+ * While it is live, the Host, the project Leader and its Co-Leaders see every
  * member beside the room (FR-039). If the Host's TraceMate is gone, the
  * Leader or Co-Leader can take over hosting (FEAT-08).
  */

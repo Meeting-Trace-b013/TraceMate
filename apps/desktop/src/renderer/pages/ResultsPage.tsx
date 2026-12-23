@@ -91,7 +91,7 @@ export function ResultsPage({
   controller: AuthController;
   summary: ProjectSummary;
   meeting: Meeting;
-  /** Opens Finalize & process; offered to Leaders only. */
+  /** Opens Finalize & process; offered to the current Meeting Host only. */
   onFinalize?: (meeting: Meeting) => void;
 }) {
   const [load, setLoad] = useState<Load>({ status: 'loading' });

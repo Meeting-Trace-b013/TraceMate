@@ -21,7 +21,7 @@ export const reasonCopy: Record<UploadReason, { text: string; next: string }> =
     },
     server_unavailable: {
       text: 'The server is not responding. TraceMate will try again shortly.',
-      next: 'Nothing to do unless this lasts. If it does, tell your project leader.',
+      next: 'Nothing to do unless this lasts. If it does, tell the meeting Host or project Leader.',
     },
     server_busy: {
       text: 'The server is busy. TraceMate will try again shortly.',
@@ -41,7 +41,7 @@ export const reasonCopy: Record<UploadReason, { text: string; next: string }> =
     },
     consent_reference_missing: {
       text: 'TraceMate has no record of your consent for this recording. The audio is kept.',
-      next: 'Ask your project leader. Do not delete the recordings folder.',
+      next: 'Ask the meeting Host or project Leader. Do not delete the recordings folder.',
     },
     outside_consent_window: {
       text: 'Part of this recording was captured while your recording consent was off, so the server did not take it. It stays on this computer.',
@@ -53,51 +53,51 @@ export const reasonCopy: Record<UploadReason, { text: string; next: string }> =
     },
     window_closed: {
       text: 'The upload window for this meeting has closed. The audio stays on this computer.',
-      next: 'Tell your project leader that this recording did not arrive.',
+      next: 'Tell the meeting Host or project Leader that this recording did not arrive.',
     },
     meeting_not_live: {
       text: 'The meeting ended before this recording was registered, so it cannot upload. The audio is kept.',
-      next: 'Tell your project leader that this recording did not arrive.',
+      next: 'Tell the meeting Host or project Leader that this recording did not arrive.',
     },
     session_conflict: {
       text: 'The server already has an open recording for you in this meeting. The audio is kept.',
-      next: 'Ask your project leader. Do not delete the recordings folder.',
+      next: 'Ask the meeting Host or project Leader. Do not delete the recordings folder.',
     },
     session_unknown: {
       text: 'The server no longer knows this recording. The audio is kept.',
-      next: 'Ask your project leader. Do not delete the recordings folder.',
+      next: 'Ask the meeting Host or project Leader. Do not delete the recordings folder.',
     },
     timing_rejected: {
       text: 'The server rejected the recording time. The audio is kept.',
-      next: 'Set this computer’s clock to update automatically, then tell your project leader.',
+      next: 'Set this computer’s clock to update automatically, then tell the meeting Host or project Leader.',
     },
     invalid_audio: {
       text: 'The server rejected some audio. The audio is kept.',
-      next: 'Tell your project leader. The rest of the recording keeps uploading.',
+      next: 'Tell the meeting Host or project Leader. The rest of the recording keeps uploading.',
     },
     chunk_conflict: {
       text: 'The server holds different audio for part of this recording. The audio is kept.',
-      next: 'Tell your project leader. The rest of the recording keeps uploading.',
+      next: 'Tell the meeting Host or project Leader. The rest of the recording keeps uploading.',
     },
     rejected: {
       text: 'The server rejected part of this recording. The audio is kept.',
-      next: 'Tell your project leader. The rest of the recording keeps uploading.',
+      next: 'Tell the meeting Host or project Leader. The rest of the recording keeps uploading.',
     },
     file_missing: {
       text: 'Some saved audio files are missing from this computer, so they cannot upload.',
-      next: 'Do not move or delete files in the recordings folder. Tell your project leader.',
+      next: 'Do not move or delete files in the recordings folder. Tell the meeting Host or project Leader.',
     },
     file_corrupt: {
       text: 'Some saved audio files failed their integrity check and were not uploaded. They are kept.',
-      next: 'Do not edit files in the recordings folder. Tell your project leader.',
+      next: 'Do not edit files in the recordings folder. Tell the meeting Host or project Leader.',
     },
     outside_recording_manifest: {
       text: 'Some audio was saved after this recording was closed, so the server cannot accept it. It stays on this computer.',
-      next: 'Tell your project leader. The rest of the recording keeps uploading.',
+      next: 'Tell the meeting Host or project Leader. The rest of the recording keeps uploading.',
     },
     manifest_conflict: {
       text: 'The server already has a different final list for this recording. The audio is kept.',
-      next: 'Tell your project leader. Do not delete the recordings folder.',
+      next: 'Tell the meeting Host or project Leader. Do not delete the recordings folder.',
     },
   };
 
@@ -151,7 +151,7 @@ export function sealMessage(status: UploadStatus): SealMessage | null {
           reason === null || reason === 'rejected'
             ? 'The server refused to close this recording. The audio is kept.'
             : reasonCopy[reason].text,
-        next: 'Tell your project leader.',
+        next: 'Tell the meeting Host or project Leader.',
         urgent: true,
       };
     }
@@ -222,7 +222,7 @@ export function uploadMessage(status: UploadStatus): UploadMessage | null {
           ? 'Uploads are not getting through. Audio is safe on this computer and TraceMate keeps trying.'
           : copy.text,
         next: status.stalled
-          ? 'Check your network connection, then choose Retry now. If it still fails, tell your project leader.'
+          ? 'Check your network connection, then choose Retry now. If it still fails, tell the meeting Host or project Leader.'
           : copy.next,
         urgent: false,
         canRetry: true,

@@ -63,12 +63,12 @@ export const panelRequired = () =>
   failure(
     403,
     'meeting_panel_forbidden',
-    'Only the current Meeting Host, the project Leader and the Co-Leader can see this.',
+    'Only the current Meeting Host, the project Leader and its Co-Leaders can see this.',
   );
 
 /**
  * The meeting panel's gate (FR-039, ADR 040 maintainer review, FEAT-08): the
- * current Meeting Host, the project's Leader or its Co-Leader, all active
+ * current Meeting Host, the project's Leader or any of its Co-Leaders, all active
  * members. Takes the meeting and the caller's membership FOR SHARE, so a
  * Host transfer, a leadership transfer or a removal waits for the read or is
  * seen by it.

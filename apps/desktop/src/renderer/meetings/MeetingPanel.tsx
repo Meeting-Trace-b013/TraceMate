@@ -60,7 +60,7 @@ function stateMessage(
     case 'forbidden':
       return {
         tone: 'stopped',
-        text: 'Only the current Meeting Host, the project Leader and the Co-Leader can see the member list.',
+        text: 'Only the current Meeting Host, the project Leader and its Co-Leaders can see the member list.',
       };
     case 'not_found':
       return {
@@ -329,7 +329,7 @@ function MemberRow({ row, nowMs }: { row: LiveStatusRow; nowMs: number }) {
 
 /**
  * The meeting panel beside the live meeting room (FR-039), for the current
- * Meeting Host, the project Leader and the Co-Leader (FEAT-08). Main reads
+ * Meeting Host, the project Leader and its Co-Leaders (FEAT-08). Main reads
  * the roster while it is mounted and stops when it unmounts.
  */
 export function MeetingPanel({
