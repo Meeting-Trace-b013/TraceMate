@@ -2121,6 +2121,77 @@ describe(
         expect(late.status).toBe(409);
       });
 
+      it('stores both languages apart, serves the main one and seals both (ADR 041)', async () => {
+        const { t, lease, jobId } = await summarizing();
+        const arabic = summaryBody({
+          language: 'ar',
+          isMain: false,
+          overview: 'خطط الفريق للتقرير.',
+        });
+        // The main summary comes first.
+        const early = await publishSummary(jobId, lease, arabic);
+        expect(early.status).toBe(409);
+        expect(early.body).toMatchObject({ code: 'main_summary_missing' });
+
+        const english = summaryBody({ isMain: true });
+        for (const body of [english, arabic, arabic])
+          expect((await publishSummary(jobId, lease, body)).status).toBe(200);
+        let rows = await stored(jobId);
+        expect(
+          rows.summary
+            .map(({ languageTag, isMain }) => [languageTag, isMain])
+            .sort(),
+        ).toEqual([
+          ['ar', false],
+          ['en', true],
+        ]);
+        expect(rows.entries).toHaveLength(4);
+        expect(rows.evidence).toHaveLength(6);
+
+        // The main summary again starts over, so no old translation stays.
+        expect((await publishSummary(jobId, lease, english)).status).toBe(200);
+        expect((await stored(jobId)).summary).toHaveLength(1);
+        expect((await publishSummary(jobId, lease, arabic)).status).toBe(200);
+
+        expect(
+          (await stageCall(jobId, lease, 'summarizing', 'complete')).status,
+        ).toBe(200);
+        rows = await stored(jobId);
+        expect(rows.summary.map(({ sealedAt }) => sealedAt)).toEqual([
+          now,
+          now,
+        ]);
+        const read = await http<Record<string, unknown>>(
+          origin,
+          'GET',
+          `/api/v1/processing-jobs/${jobId}/summary`,
+          { token: t.owner.token },
+        );
+        expect(read.status).toBe(200);
+        expect(read.body).toMatchObject({
+          languageTag: 'en',
+          summary: 'The team planned the synthetic report.',
+        });
+        expect(read.body.topics).toHaveLength(1);
+        expect(read.body.nextSteps).toHaveLength(1);
+      });
+
+      it('withholds both languages when a withdrawal comes between them (R13)', async () => {
+        const { t, lease, jobId } = await summarizing();
+        expect((await publishSummary(jobId, lease, summaryBody())).status).toBe(
+          200,
+        );
+        await legacyWithdraw(t.b.participantId);
+        const second = await publishSummary(
+          jobId,
+          lease,
+          summaryBody({ language: 'ar', isMain: false }),
+        );
+        expect(second.status).toBe(200);
+        expect(second.body).toMatchObject({ withheld: true });
+        expect((await stored(jobId)).summary).toEqual([]);
+      });
+
       it('accepts an explicit empty summary', async () => {
         const { lease, jobId } = await summarizing();
         const published = await publishSummary(jobId, lease, {
@@ -2179,6 +2250,8 @@ describe(
         for (const bad of [
           null,
           { overview: 'No language.' },
+          summaryBody({ language: 'fr' }),
+          summaryBody({ isMain: 'yes' }),
           summaryBody({ topics: [{ title: '', evidence: [1] }] }),
           summaryBody({ nextSteps: [{ text: 'Step', evidence: [0] }] }),
           summaryBody({ topics: 'not a list' }),

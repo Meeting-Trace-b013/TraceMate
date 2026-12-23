@@ -35,6 +35,8 @@ import {
   uuid,
 } from 'drizzle-orm/pg-core';
 
+export const summaryLanguageTags = ['ar', 'en'] as const;
+
 export const users = pgTable(
   'users',
   {
@@ -47,6 +49,26 @@ export const users = pgTable(
     check(
       'users_normalized_email',
       sql`${table.email} <> '' AND ${table.email} = lower(btrim(${table.email}))`,
+    ),
+  ],
+);
+
+/** What an account chose for itself (ADR 041). No row until it first chooses. */
+export const userPreferences = pgTable(
+  'user_preferences',
+  {
+    userId: uuid('user_id')
+      .primaryKey()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    /** The language this person reads meeting summaries in. */
+    summaryLanguage: text('summary_language', {
+      enum: summaryLanguageTags,
+    }).notNull(),
+  },
+  (table) => [
+    check(
+      'user_preferences_summary_language_valid',
+      sql`${table.summaryLanguage} IN ('ar', 'en')`,
     ),
   ],
 );
@@ -1009,18 +1031,20 @@ export const transcriptSegments = pgTable(
 );
 
 /**
- * A job's meeting summary (FR-017, FR-028; ADR 033). Staging until
- * `sealed_at`, then fixed. Written by one worker claim (`published_epoch`) or
- * copied by a rerun (`source_job_id`).
+ * A job's meeting summary in one language (FR-017, FR-028; ADR 033, ADR 041).
+ * A job has at most one per language, and `is_main` marks the one in the
+ * meeting's main language. Staging until `sealed_at`, then fixed. Written by
+ * one worker claim (`published_epoch`) or copied by a rerun (`source_job_id`).
  */
 export const meetingSummaries = pgTable(
   'meeting_summaries',
   {
     jobId: uuid('job_id')
-      .primaryKey()
+      .notNull()
       .references(() => processingJobs.id),
     overview: text().notNull(),
-    languageTag: text('language_tag').notNull(),
+    languageTag: text('language_tag', { enum: summaryLanguageTags }).notNull(),
+    isMain: boolean('is_main').notNull().default(false),
     publishedEpoch: bigint('published_epoch', { mode: 'number' }),
     sourceJobId: uuid('source_job_id').references(() => processingJobs.id),
     createdAt: timestamp('created_at', { withTimezone: true })
@@ -1029,9 +1053,13 @@ export const meetingSummaries = pgTable(
     sealedAt: timestamp('sealed_at', { withTimezone: true }),
   },
   (table) => [
+    primaryKey({ columns: [table.jobId, table.languageTag] }),
+    uniqueIndex('meeting_summaries_one_main_idx')
+      .on(table.jobId)
+      .where(sql`${table.isMain}`),
     check(
       'meeting_summaries_language_valid',
-      sql`char_length(${table.languageTag}) >= 1`,
+      sql`${table.languageTag} IN ('ar', 'en')`,
     ),
     check(
       'meeting_summaries_provenance_valid',
@@ -1047,16 +1075,22 @@ export const summaryEntryKinds = ['topic', 'next_step'] as const;
 export const summaryEntries = pgTable(
   'summary_entries',
   {
-    jobId: uuid('job_id')
-      .notNull()
-      .references(() => meetingSummaries.jobId),
+    jobId: uuid('job_id').notNull(),
+    languageTag: text('language_tag', { enum: summaryLanguageTags }).notNull(),
     kind: text({ enum: summaryEntryKinds }).notNull(),
     position: integer().notNull(),
     title: text(),
     body: text().notNull(),
   },
   (table) => [
-    primaryKey({ columns: [table.jobId, table.kind, table.position] }),
+    primaryKey({
+      columns: [table.jobId, table.languageTag, table.kind, table.position],
+    }),
+    foreignKey({
+      name: 'summary_entries_summary_fk',
+      columns: [table.jobId, table.languageTag],
+      foreignColumns: [meetingSummaries.jobId, meetingSummaries.languageTag],
+    }),
     check(
       'summary_entries_kind_valid',
       sql`${table.kind} IN ('topic', 'next_step')`,
@@ -1075,19 +1109,28 @@ export const summaryEvidence = pgTable(
   'summary_evidence',
   {
     jobId: uuid('job_id').notNull(),
+    languageTag: text('language_tag', { enum: summaryLanguageTags }).notNull(),
     kind: text({ enum: summaryEntryKinds }).notNull(),
     position: integer().notNull(),
     segmentId: uuid('segment_id').notNull(),
   },
   (table) => [
     primaryKey({
-      columns: [table.jobId, table.kind, table.position, table.segmentId],
+      name: 'summary_evidence_pk',
+      columns: [
+        table.jobId,
+        table.languageTag,
+        table.kind,
+        table.position,
+        table.segmentId,
+      ],
     }),
     foreignKey({
       name: 'summary_evidence_entry_fk',
-      columns: [table.jobId, table.kind, table.position],
+      columns: [table.jobId, table.languageTag, table.kind, table.position],
       foreignColumns: [
         summaryEntries.jobId,
+        summaryEntries.languageTag,
         summaryEntries.kind,
         summaryEntries.position,
       ],

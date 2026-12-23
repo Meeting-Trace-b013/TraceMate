@@ -445,12 +445,12 @@ Lines come in line order. Suppressed duplicates are left out (ADR 033 R4). So is
 
 ### Publishing the summary
 
-`PUT /jobs/{jobId}/stages/summarizing/summary` takes the summary that `tm-extract summarize` writes: `{"language", "overview", "topics": [{"title", "summary", "evidence"}], "nextSteps": [{"text", "evidence"}]}` ([ADR 033](../decisions/033-results-persistence.md#summary-publishing-unassigned)). Other fields, such as `models` and `prompt`, are ignored. The summarizing stage must be running for the current lease and the transcript must be sealed (`409 stage_not_running`, `409 transcript_not_sealed`).
+`PUT /jobs/{jobId}/stages/summarizing/summary` takes one language of the summary that `tm-extract summarize` writes: `{"language", "isMain", "overview", "topics": [{"title", "summary", "evidence"}], "nextSteps": [{"text", "evidence"}]}` ([ADR 033](../decisions/033-results-persistence.md#summary-publishing-unassigned)). Other fields, such as `models` and `prompt`, are ignored. The summarizing stage must be running for the current lease and the transcript must be sealed (`409 stage_not_running`, `409 transcript_not_sealed`).
 
-- `language` is a short language tag. The overview has at most 5,000 characters. Topics and next steps together are at most 50, each with at most 50 evidence lines. A topic needs a title of 1 to 500 characters and a next step needs text. Anything else is `400 invalid_input`.
-- Every call **replaces** the job's earlier summary whole, so a retry is safe. Completing the summarizing stage seals it, and a later call is `409 summary_sealed`.
+- `language` is `ar` or `en`. `isMain` is true for the summary in the meeting's main language and is true when left out ([ADR 041](../decisions/041-summary-language.md)). The overview has at most 5,000 characters. Topics and next steps together are at most 50, each with at most 50 evidence lines. A topic needs a title of 1 to 500 characters and a next step needs text. Anything else is `400 invalid_input`.
+- Publish the main summary first, then the other language. The main one **replaces** every summary the job had, and the other language replaces only itself, so a retry is safe. The other language without a main summary of the same claim is `409 main_summary_missing`. The second language is optional. Completing the summarizing stage seals both, and a later call is `409 summary_sealed`.
 - Evidence lines map to the lines that [`/transcript`](#transcript) serves. Any other line is dropped, and an entry left with no evidence is not stored, because a sealed entry must cite a line. An empty summary is a valid, explicit result (R3).
-- When a participant of the job withdrew in the meeting and their sessions are quarantined, nothing is stored and the answer says `"withheld": true` (R13). The job still completes the stage. The answer never says who withdrew.
+- When a participant of the job withdrew in the meeting and their sessions are quarantined, no language is stored, one already published is removed, and the answer says `"withheld": true` (R13). The job still completes the stage. The answer never says who withdrew.
 - The answer has counts only: `topics`, `nextSteps`, `droppedEntries` and `withheld`.
 
 ## Not here yet

@@ -1,14 +1,21 @@
-import type { MeetingSummary, TranscriptSegment } from '@tracemate/contracts';
-import { and, asc, count, eq, gt, isNull } from 'drizzle-orm';
+import type {
+  MeetingSummary,
+  SummaryLanguageTag,
+  TranscriptSegment,
+} from '@tracemate/contracts';
+import { and, asc, count, eq, gt, isNotNull, isNull } from 'drizzle-orm';
 import type { ApiDatabase } from '../../db/connection.js';
 import {
   extractedItems,
   jobInputSessions,
+  meetings,
   meetingSummaries,
   processingJobs,
+  projects,
   summaryEntries,
   summaryEvidence,
   transcriptSegments,
+  userPreferences,
 } from '../../db/schema.js';
 import { encodeCursor, pageSize } from '../projects/inputs.js';
 import { toJob } from './store.js';
@@ -94,37 +101,79 @@ export async function readTranscriptPage(
     nextCursor: rows.length > pageSize && last ? encodeCursor(last.id) : null,
   };
 }
+/** The project's fixed summary language, or none for the meeting's own. */
+function projectLanguage(
+  setting: string | undefined,
+): SummaryLanguageTag | undefined {
+  if (setting === 'arabic') return 'ar';
+  if (setting === 'english') return 'en';
+  return undefined;
+}
+
 export type SummaryRead =
   { kind: 'ok'; summary: MeetingSummary } | { kind: 'not_ready' };
 
 /**
- * A job's sealed summary (ADR 033 "Summaries"). A summary that is missing or
- * still being written is not ready. Every entry cites at least one line once
- * sealed, which the database checks at the seal.
+ * A job's sealed summary in one language (ADR 033 "Summaries", ADR 041): the
+ * requested one, else the one the reader chose, else the project's fixed
+ * summary language (FR-018), else the meeting's main one. A language this job has no summary in falls back to the
+ * main one, so an older meeting still shows its only summary. A summary that is
+ * missing or still being written is not ready. Every entry cites at least one
+ * line once sealed, which the database checks at the seal.
  */
 export async function readSummary(
   database: ApiDatabase,
   jobId: string,
+  readerId: string,
+  requested?: SummaryLanguageTag,
 ): Promise<SummaryRead> {
-  const [job] = await database
-    .select()
+  const [found] = await database
+    .select({
+      job: processingJobs,
+      setting: projects.summaryLanguage,
+      chosen: userPreferences.summaryLanguage,
+    })
     .from(processingJobs)
+    .innerJoin(meetings, eq(meetings.id, processingJobs.meetingId))
+    .innerJoin(projects, eq(projects.id, meetings.projectId))
+    .leftJoin(userPreferences, eq(userPreferences.userId, readerId))
     .where(eq(processingJobs.id, jobId));
-  const [stored] = await database
+  const sealed = await database
     .select()
     .from(meetingSummaries)
-    .where(eq(meetingSummaries.jobId, jobId));
-  if (!job || !stored || !stored.sealedAt) return { kind: 'not_ready' };
+    .where(
+      and(
+        eq(meetingSummaries.jobId, jobId),
+        isNotNull(meetingSummaries.sealedAt),
+      ),
+    )
+    .orderBy(asc(meetingSummaries.languageTag));
+  const wanted = requested ?? found?.chosen ?? projectLanguage(found?.setting);
+  const stored =
+    sealed.find((summary) => summary.languageTag === wanted) ??
+    sealed.find((summary) => summary.isMain);
+  if (!found || !stored) return { kind: 'not_ready' };
+  const { job } = found;
 
   const entries = await database
     .select()
     .from(summaryEntries)
-    .where(eq(summaryEntries.jobId, jobId))
+    .where(
+      and(
+        eq(summaryEntries.jobId, jobId),
+        eq(summaryEntries.languageTag, stored.languageTag),
+      ),
+    )
     .orderBy(asc(summaryEntries.kind), asc(summaryEntries.position));
   const evidence = await database
     .select()
     .from(summaryEvidence)
-    .where(eq(summaryEvidence.jobId, jobId));
+    .where(
+      and(
+        eq(summaryEvidence.jobId, jobId),
+        eq(summaryEvidence.languageTag, stored.languageTag),
+      ),
+    );
   const [approved] = await database
     .select({ count: count() })
     .from(extractedItems)
@@ -164,6 +213,7 @@ export async function readSummary(
           evidenceSegmentIds: citedBy('next_step', entry.position),
         })),
       languageTag: stored.languageTag,
+      availableLanguages: sealed.map((summary) => summary.languageTag),
     },
   };
 }

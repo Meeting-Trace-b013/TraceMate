@@ -61,11 +61,11 @@ A sealed transcript takes no new line and loses none. Only `text` and `revision`
 
 ### Summaries
 
-| Table               | Holds                                                                                                      |
-| ------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `meeting_summaries` | One per job: overview, language tag, the fencing token **or** the source job of a rerun copy, `sealed_at`. |
-| `summary_entries`   | Topics (title and text) and next steps (text only), each with a 1-based position.                          |
-| `summary_evidence`  | The lines that support an entry. Composite foreign keys tie the entry and the line to the same job.        |
+| Table               | Holds                                                                                                                                                                                 |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `meeting_summaries` | One per job and language since [ADR 041](041-summary-language.md) (one per job before): overview, language tag, the fencing token **or** the source job of a rerun copy, `sealed_at`. |
+| `summary_entries`   | Topics (title and text) and next steps (text only), each with a 1-based position.                                                                                                     |
+| `summary_evidence`  | The lines that support an entry. Composite foreign keys tie the entry and the line to the same job.                                                                                   |
 
 A summary is written only over a sealed transcript, by the current fencing token or as a rerun copy. Evidence never cites a suppressed line. At the seal every entry has at least one line of evidence, which matches the `minItems: 1` of PR #78's proposed contract. A sealed summary is fixed. Before the seal a worker can remove its summary and write it again. A summary with no entries is a valid, explicit result (R3).
 
@@ -120,7 +120,7 @@ The worker route `PUT /jobs/{jobId}/stages/summarizing/summary` ([WORKER_API](..
 
 R13: when `findWithdrawalsSinceFreeze` lists anyone, the route stores nothing and answers `withheld: true`. No entry of that summary is kept. The stage still completes, and the job succeeds without a summary, so the summary half of R3 holds only for jobs with no withdrawal. The analysis-only rerun that writes a fresh summary is still planned (above).
 
-In the speech worker, the `summarizing` stage runs `tm-extract summarize` with the same claim, as `extracting` runs `tm-extract stage` ([ADR 036](036-worker-job-loop.md)). An exit code of 3 means the lease was lost, and any other failure fails the job with `summary_failed`. When no model answers, `tm-extract summarize` fails the job with `summary_unavailable`. The summary language is `auto` (the meeting's main language, [FR-028](../requirements/SRS.md#fr-028)). The project's summary language setting ([FR-018](../requirements/SRS.md#fr-018)) is not in the job manifest yet, so the worker does not read it.
+In the speech worker, the `summarizing` stage runs `tm-extract summarize` with the same claim, as `extracting` runs `tm-extract stage` ([ADR 036](036-worker-job-loop.md)). An exit code of 3 means the lease was lost, and any other failure fails the job with `summary_failed`. When no model answers, `tm-extract summarize` fails the job with `summary_unavailable`. Since [ADR 041](041-summary-language.md) the worker publishes an Arabic and an English summary, the one in the meeting's main language first, and the project's summary language setting ([FR-018](../requirements/SRS.md#fr-018)) applies when a summary is read.
 
 ## Open for the team
 

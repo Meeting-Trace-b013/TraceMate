@@ -692,6 +692,79 @@ describe('PostgreSQL persistence', () => {
     }
   });
 
+  it('upgrades to bilingual summaries (0022) and keeps an existing sealed summary as the main one', async () => {
+    const folder = await mkdtemp(join(tmpdir(), 'tracemate-pre-bilingual-'));
+    const client = new Client({ connectionString: config.connectionString });
+    try {
+      await mkdir(join(folder, 'meta'));
+      const journal = JSON.parse(
+        await readFile(join(migrationsFolder, 'meta', '_journal.json'), 'utf8'),
+      ) as { entries: { tag: string }[] };
+      const previous = journal.entries.slice(0, 22);
+      expect(previous.at(-1)?.tag).toBe('0021_task_history');
+      await writeFile(
+        join(folder, 'meta', '_journal.json'),
+        JSON.stringify({ ...journal, entries: previous }),
+      );
+      for (const { tag } of previous)
+        await copyFile(
+          join(migrationsFolder, `${tag}.sql`),
+          join(folder, `${tag}.sql`),
+        );
+      await applyMigrations(config, folder);
+
+      // A sealed Arabic summary from the previous release, standing alone.
+      const [jobId, segmentId] = [randomUUID(), randomUUID()];
+      await client.connect();
+      await client.query('SET session_replication_role = replica');
+      await client.query(
+        `INSERT INTO processing_jobs (id, meeting_id, requested_by, status, progress_percent, current_stage, attempt_count)
+         VALUES ($1, $2, $3, 'queued', 0, NULL, 0)`,
+        [jobId, randomUUID(), randomUUID()],
+      );
+      await client.query(
+        `INSERT INTO transcript_segments (id, job_id, session_id, line_number, start_ms, end_ms, clock_uncertainty_ms,
+           speaker_name, original_text, text, quality_flags)
+         VALUES ($1, $2, $3, 1, 0, 500, 0, 'Fixture speaker', 'line', 'line', '{}')`,
+        [segmentId, jobId, randomUUID()],
+      );
+      await client.query(
+        `INSERT INTO meeting_summaries (job_id, overview, language_tag, published_epoch, sealed_at)
+         VALUES ($1, 'Fixture overview', 'ar', 1, now())`,
+        [jobId],
+      );
+      await client.query(
+        `INSERT INTO summary_entries (job_id, kind, position, title, body) VALUES ($1, 'topic', 1, 'Topic', '')`,
+        [jobId],
+      );
+      await client.query(
+        `INSERT INTO summary_evidence (job_id, kind, position, segment_id) VALUES ($1, 'topic', 1, $2)`,
+        [jobId, segmentId],
+      );
+      await client.query('RESET session_replication_role');
+
+      await applyMigrations(config);
+      await expectAllMigrationsApplied();
+      const { rows } = await client.query(
+        `SELECT s.is_main, s.sealed_at IS NOT NULL AS sealed, e.language_tag AS entry, v.language_tag AS evidence
+         FROM meeting_summaries s JOIN summary_entries e USING (job_id) JOIN summary_evidence v USING (job_id)`,
+      );
+      expect(rows).toEqual([
+        { is_main: true, sealed: true, entry: 'ar', evidence: 'ar' },
+      ]);
+      // The guards are on again after the upgrade.
+      await expect(
+        client.query(`UPDATE meeting_summaries SET overview = 'Changed'`),
+      ).rejects.toMatchObject({ code: '23000' });
+      await expect(
+        client.query(`DELETE FROM summary_evidence`),
+      ).rejects.toMatchObject({ code: '23000' });
+    } finally {
+      await client.end().catch(() => undefined);
+      await rm(folder, { recursive: true, force: true });
+    }
+  });
+
   it('upgrades the partial-audio schema (0013) to policy acceptance and keeps an existing account (FEAT-01)', async () => {
     const folder = await mkdtemp(join(tmpdir(), 'tracemate-pre-policy-'));
     const client = new Client({ connectionString: config.connectionString });

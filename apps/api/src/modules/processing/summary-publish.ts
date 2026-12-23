@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import type { ApiDatabase } from '../../db/connection.js';
 import {
   meetingSummaries,
@@ -32,7 +32,9 @@ export interface PublishedEntry {
 
 /** The summary as tm-extract writes it (summary.py, to_dict). */
 export interface PublishedSummary {
-  language: string;
+  language: 'ar' | 'en';
+  /** True for the summary in the meeting's main language (ADR 041). */
+  isMain: boolean;
   overview: string;
   topics: PublishedEntry[];
   nextSteps: PublishedEntry[];
@@ -66,8 +68,12 @@ export function readSummary(
 ): { ok: true; summary: PublishedSummary } | { ok: false; message: string } {
   const fail = (message: string) => ({ ok: false as const, message });
   if (!isObject(body)) return fail('Send the summary as tm-extract writes it.');
-  const language = text(body.language, 20);
-  if (!language) return fail('language must be a short language tag.');
+  const language = body.language;
+  if (language !== 'ar' && language !== 'en')
+    return fail('language must be ar or en.');
+  // A worker that sends one summary and no isMain sends the main one.
+  const isMain = body.isMain ?? true;
+  if (typeof isMain !== 'boolean') return fail('isMain must be true or false.');
   const overview = text(body.overview ?? '', summaryLimits.overviewChars);
   if (overview === false)
     return fail(
@@ -104,7 +110,10 @@ export function readSummary(
       return fail(`${at}: needs text and evidence line numbers.`);
     nextSteps.push({ title: null, body, evidenceLines: evidence });
   }
-  return { ok: true, summary: { language, overview, topics, nextSteps } };
+  return {
+    ok: true,
+    summary: { language, isMain, overview, topics, nextSteps },
+  };
 }
 
 export interface SummaryPublishResult {
@@ -118,8 +127,10 @@ export interface SummaryPublishResult {
 }
 
 /**
- * Replaces the job's staging summary (ADR 033). A retry replaces rather than
- * adds. Completing the summarizing stage seals it (worker-store.ts, apply).
+ * Stores one language of the job's staging summary (ADR 033, ADR 041). The
+ * main summary comes first and starts over: it removes every summary an earlier
+ * attempt left. The other language then replaces only itself, so a retry never
+ * adds. Completing the summarizing stage seals both (worker-store.ts, apply).
  */
 export function publishSummary(
   database: ApiDatabase,
@@ -146,37 +157,62 @@ export function publishSummary(
           'transcript_not_sealed',
           'The transcript of this job is not sealed yet.',
         );
-      const [existing] = await tx
-        .select({ sealedAt: meetingSummaries.sealedAt })
+      const existing = await tx
+        .select({
+          isMain: meetingSummaries.isMain,
+          languageTag: meetingSummaries.languageTag,
+          publishedEpoch: meetingSummaries.publishedEpoch,
+          sealedAt: meetingSummaries.sealedAt,
+        })
         .from(meetingSummaries)
         .where(eq(meetingSummaries.jobId, row.id));
-      if (existing?.sealedAt)
+      if (existing.some((stored) => stored.sealedAt))
         return reject(
           409,
           'summary_sealed',
           'The summary of this job is sealed. Nothing was changed.',
         );
 
+      // R13: after a withdrawal every language of the summary is held back.
+      const withheld =
+        (await findWithdrawalsSinceFreeze(tx, row.id)).length > 0;
+      if (
+        !withheld &&
+        !summary.isMain &&
+        !existing.some(
+          (stored) =>
+            stored.isMain &&
+            stored.languageTag !== summary.language &&
+            stored.publishedEpoch === row.leaseEpoch,
+        )
+      )
+        return reject(
+          409,
+          'main_summary_missing',
+          'Publish the summary in the main language first, with this claim.',
+        );
+
       // Remove an earlier attempt: evidence, then entries, then the summary.
-      await tx.delete(summaryEvidence).where(eq(summaryEvidence.jobId, row.id));
-      await tx.delete(summaryEntries).where(eq(summaryEntries.jobId, row.id));
-      await tx
-        .delete(meetingSummaries)
-        .where(eq(meetingSummaries.jobId, row.id));
+      const all = withheld || summary.isMain;
+      for (const table of [summaryEvidence, summaryEntries, meetingSummaries])
+        await tx
+          .delete(table)
+          .where(
+            and(
+              eq(table.jobId, row.id),
+              all ? undefined : eq(table.languageTag, summary.language),
+            ),
+          );
 
       const result: SummaryPublishResult = {
         jobId: row.id,
-        withheld: false,
+        withheld,
         topics: 0,
         nextSteps: 0,
         droppedEntries: 0,
       };
 
-      // R13: after a withdrawal the whole summary is held back.
-      if ((await findWithdrawalsSinceFreeze(tx, row.id)).length) {
-        result.withheld = true;
-        return { ok: true, status: 200, body: result };
-      }
+      if (withheld) return { ok: true, status: 200, body: result };
 
       const { eligible } = await eligibleLines(tx, row.id);
       const segmentOf = new Map(eligible.map((l) => [l.line, l.segmentId]));
@@ -185,6 +221,7 @@ export function publishSummary(
         jobId: row.id,
         overview: summary.overview,
         languageTag: summary.language,
+        isMain: summary.isMain,
         publishedEpoch: row.leaseEpoch,
       });
 
@@ -207,6 +244,7 @@ export function publishSummary(
           position++;
           await tx.insert(summaryEntries).values({
             jobId: row.id,
+            languageTag: summary.language,
             kind,
             position,
             title: entry.title,
@@ -215,6 +253,7 @@ export function publishSummary(
           await tx.insert(summaryEvidence).values(
             segments.map((segmentId) => ({
               jobId: row.id,
+              languageTag: summary.language,
               kind,
               position,
               segmentId,

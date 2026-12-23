@@ -65,6 +65,7 @@ const accountChannels = [
   bridgeModule.getLatestProcessingJobChannel,
   bridgeModule.requestProcessingChannel,
   bridgeModule.getMeetingResultsChannel,
+  bridgeModule.setSummaryLanguageChannel,
   bridgeModule.listTranscriptSegmentsChannel,
   bridgeModule.listTasksChannel,
   bridgeModule.createTaskChannel,
@@ -108,6 +109,7 @@ function fakeService(): AccountService &
     getLatestProcessingJob: vi.fn(async () => result),
     requestProcessing: vi.fn(async () => result),
     getMeetingResults: vi.fn(async () => result),
+    setSummaryLanguage: vi.fn(async () => result),
     listTranscriptSegments: vi.fn(async () => result),
     listTasks: vi.fn(async () => result),
     createTask: vi.fn(async () => result),
@@ -704,6 +706,29 @@ describe('meeting results IPC', () => {
     });
   });
 
+  it('passes only an Arabic or English summary language to the service (ADR 041)', async () => {
+    const service = fakeService();
+    const handler = createAccountHandlers(service)[
+      bridgeModule.setSummaryLanguageChannel
+    ] as IpcHandler;
+    for (const bad of [
+      null,
+      { meetingId, jobId },
+      { meetingId, jobId, language: 'fr' },
+      { meetingId, jobId: '../x', language: 'ar' },
+      { meetingId: 'x', jobId, language: 'ar' },
+      { meetingId, jobId, language: 'ar', extra: true },
+    ])
+      expect(await handler(bad)).toEqual(invalid);
+    expect(service.setSummaryLanguage).not.toHaveBeenCalled();
+    await handler({ meetingId, jobId, language: 'ar' });
+    expect(service.setSummaryLanguage).toHaveBeenCalledWith({
+      meetingId,
+      jobId,
+      language: 'ar',
+    });
+  });
+
   it('refuses malformed meeting IDs, job IDs and cursors before the API', async () => {
     const service = fakeService();
     const handlers = createAccountHandlers(service);
@@ -986,6 +1011,11 @@ describe('preload bridge', () => {
       requestId: 'finalize-1',
     });
     await bridge.getMeetingResults(meetingId);
+    await bridge.setSummaryLanguage({
+      meetingId,
+      jobId: meetingId,
+      language: 'ar',
+    });
     await bridge.listTranscriptSegments({
       meetingId,
       jobId: meetingId,
@@ -1029,6 +1059,10 @@ describe('preload bridge', () => {
         },
       ],
       [bridgeModule.getMeetingResultsChannel, meetingId],
+      [
+        bridgeModule.setSummaryLanguageChannel,
+        { meetingId, jobId: meetingId, language: 'ar' },
+      ],
       [
         bridgeModule.listTranscriptSegmentsChannel,
         { meetingId, jobId: meetingId, cursor: 'c2' },

@@ -1,7 +1,11 @@
 import { eq } from 'drizzle-orm';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { ApiDatabase } from '../../db/connection.js';
-import { meetings, processingJobs } from '../../db/schema.js';
+import {
+  meetings,
+  processingJobs,
+  summaryLanguageTags,
+} from '../../db/schema.js';
 import { noEvents, type EventPublisher } from '../events/publisher.js';
 import { hostRequired } from '../meetings/authorization.js';
 import { sendOutcome } from '../projects/http.js';
@@ -364,7 +368,10 @@ export function registerProcessing(
       },
     );
 
-    routes.get<{ Params: { jobId: string } }>(
+    routes.get<{
+      Params: { jobId: string };
+      Querystring: { language?: unknown };
+    }>(
       '/api/v1/processing-jobs/:jobId/summary',
       {
         onRequest: [
@@ -373,10 +380,21 @@ export function registerProcessing(
         ],
       },
       async (request, reply) => {
-        if (!database) return unavailable(reply);
+        if (!database || !request.identity) return unavailable(reply);
+        const { language } = request.query;
+        const requested = summaryLanguageTags.find((tag) => tag === language);
+        if (language !== undefined && !requested)
+          return sendError(
+            reply,
+            400,
+            'invalid_input',
+            'language must be ar or en.',
+          );
         const read = await readSummary(
           database,
           request.params.jobId.toLowerCase(),
+          request.identity.user.id,
+          requested,
         );
         if (read.kind === 'not_ready')
           return sendError(

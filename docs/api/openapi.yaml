@@ -353,6 +353,44 @@ paths:
           '$ref': '#/components/responses/Unavailable'
         default:
           '$ref': '#/components/responses/Unexpected'
+  '/users/me/summary-language':
+    put:
+      operationId: setSummaryLanguage
+      tags:
+        - Dashboard
+      summary: Set the account's summary language
+      description: >-
+        Save the language this account reads meeting summaries in (ADR 041). It
+        applies to every meeting and device of the account and changes nothing
+        for other members. Repeating the same choice is safe. Send JSON up to
+        1024 bytes.
+      x-tracemate-status: implemented
+      x-authorization: Authenticated user
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              '$ref': '#/components/schemas/SummaryLanguagePreference'
+      responses:
+        '200':
+          description: Saved.
+          content:
+            application/json:
+              schema:
+                '$ref': '#/components/schemas/SummaryLanguagePreference'
+        '400':
+          '$ref': '#/components/responses/BadRequest'
+        '401':
+          '$ref': '#/components/responses/Unauthenticated'
+        '413':
+          '$ref': '#/components/responses/BodyTooLarge'
+        '415':
+          '$ref': '#/components/responses/UnsupportedMediaType'
+        '503':
+          '$ref': '#/components/responses/Unavailable'
+        default:
+          '$ref': '#/components/responses/Unexpected'
   '/policies/current':
     get:
       operationId: getCurrentPolicies
@@ -2054,7 +2092,15 @@ paths:
       description: >-
         Read the transcript-grounded overview, topics and next steps with job coverage. The generated
         summary does not make pending suggestions or proposed tasks official. A not-ready summary
-        returns 409.
+        returns 409. Without a language, the one the account saved applies, else the project's summary
+        language, else the meeting's main language. A language the meeting has no summary in returns the main one, and
+        languageTag names the language returned.
+      parameters:
+        - name: language
+          in: query
+          description: The language to read the summary in. Any other value returns 400.
+          schema:
+            '$ref': '#/components/schemas/SummaryLanguageTag'
       x-tracemate-status: implemented
       x-authorization: Any project member (Leader, Co-Leader or Member) with summary read access
       responses:
@@ -4234,6 +4280,7 @@ components:
         - topics
         - nextSteps
         - languageTag
+        - availableLanguages
       properties:
         meetingId:
           '$ref': '#/components/schemas/EntityId'
@@ -4271,8 +4318,27 @@ components:
           items:
             '$ref': '#/components/schemas/SummaryNextStep'
         languageTag:
-          type: string
-          minLength: 1
+          '$ref': '#/components/schemas/SummaryLanguageTag'
+        availableLanguages:
+          type: array
+          description: Every language this meeting's summary can be read in.
+          minItems: 1
+          uniqueItems: true
+          items:
+            '$ref': '#/components/schemas/SummaryLanguageTag'
+    SummaryLanguagePreference:
+      type: object
+      additionalProperties: false
+      required:
+        - language
+      properties:
+        language:
+          '$ref': '#/components/schemas/SummaryLanguageTag'
+    SummaryLanguageTag:
+      type: string
+      enum:
+        - ar
+        - en
     SummaryTopic:
       type: object
       additionalProperties: false

@@ -20,6 +20,7 @@ import type {
   ProcessingJob,
   ProjectRoleKey,
   RecordingConsentStatus,
+  SummaryLanguageTag,
   Task,
   TaskChangePage,
   TaskCreate,
@@ -217,6 +218,7 @@ export interface FinalizeBridge {
 }
 
 export const getMeetingResultsChannel = 'tracemate:get-meeting-results';
+export const setSummaryLanguageChannel = 'tracemate:set-summary-language';
 export const listTranscriptSegmentsChannel =
   'tracemate:list-transcript-segments';
 
@@ -248,12 +250,26 @@ export interface TranscriptPageInput {
   cursor: string;
 }
 
+export interface SummaryLanguageInput {
+  /** The meeting and job whose summary is read again in the new language. */
+  meetingId: string;
+  jobId: string;
+  language: SummaryLanguageTag;
+}
+
 /**
  * Meeting results (transcript and summary). Every project member can read
  * them; the server rechecks membership and role on every request.
  */
 export interface ResultsBridge {
   getMeetingResults(meetingId: string): Promise<DesktopResult<MeetingResults>>;
+  /**
+   * Saves the language this account reads summaries in, for every meeting and
+   * device (ADR 041), then answers this meeting's summary in that language.
+   */
+  setSummaryLanguage(
+    input: SummaryLanguageInput,
+  ): Promise<DesktopResult<MeetingSummary>>;
   listTranscriptSegments(
     input: TranscriptPageInput,
   ): Promise<DesktopResult<TranscriptSegmentPage>>;

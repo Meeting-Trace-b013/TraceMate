@@ -211,8 +211,9 @@ def _cmd_summarize(args: argparse.Namespace) -> int:
     if (outcome.result or {}).get("withheld"):
         print(f"{args.job}: the summary was withheld after a withdrawal. The stage is complete.")
         return 0
+    languages = f"{outcome.language} and {outcome.other_language}" if outcome.other_language else outcome.language
     print(
-        f"{args.job}: published the summary in {outcome.language} "
+        f"{args.job}: published the summary in {languages} "
         f"({outcome.topics} topics, {outcome.next_steps} next steps). The stage is complete."
     )
     return 0
@@ -270,7 +271,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--worker-id", required=True, help="the worker name used for the claim")
     p.add_argument("--fencing-token", required=True, type=int, help="the fencing token of the claim")
     p.add_argument(
-        "--language", default="auto", choices=("auto", "ar", "en"), help="summary language (auto: main language)"
+        "--language", default="auto", choices=("auto", "ar", "en"), help="main summary language (auto: the meeting's)"
     )
     p.add_argument("--chain", help="model specs, best first (default: TM_LLM_CHAIN or the standard chain)")
     p.set_defaults(func=_cmd_summarize)

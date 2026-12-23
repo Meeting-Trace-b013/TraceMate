@@ -155,6 +155,13 @@
       "when": 1797977252589,
       "tag": "0021_task_history",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1797983700298,
+      "tag": "0022_bilingual_summaries",
+      "breakpoints": true
     }
   ]
 }

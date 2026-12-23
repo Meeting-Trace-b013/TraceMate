@@ -203,17 +203,20 @@ SUMMARY_STAGE = "summarizing"
 @dataclass
 class SummaryOutcome:
     status: str  # "published", "already_complete" or "failed"
-    language: str = ""
+    language: str = ""  # the main language
+    other_language: str = ""  # the second summary's language, empty when it was not published
     topics: int = 0
     next_steps: int = 0
     result: dict | None = None
 
 
 def run_summarizing_stage(api: WorkerApi, job_id: str, chain: ModelChain, language: str = "auto") -> SummaryOutcome:
-    """Run the summarizing stage of a claimed job (ADR 033): read the sealed transcript, write the
-    summary with the model chain, publish it and complete the stage, which seals it. ``language`` is
-    "auto" (the meeting's main language, FR-028), "ar" or "en". An empty transcript publishes an
-    explicit empty summary without calling a model. Raises LeaseLost when the claim is gone."""
+    """Run the summarizing stage of a claimed job (ADR 033, ADR 041): read the sealed transcript,
+    write the summary in Arabic and in English with the model chain, publish both and complete the
+    stage, which seals them. ``language`` names the main one: "auto" (the meeting's main language,
+    FR-028), "ar" or "en". The main summary is published first. If no model answers for the other
+    language, the job keeps the main summary alone. An empty transcript publishes explicit empty
+    summaries without calling a model. Raises LeaseLost when the claim is gone."""
     checkpoints = api.call("GET", api.path(job_id, "checkpoints")) or {}
     if ((checkpoints.get("stages") or {}).get(SUMMARY_STAGE) or {}).get("completed"):
         return SummaryOutcome("already_complete")
@@ -237,8 +240,19 @@ def run_summarizing_stage(api: WorkerApi, job_id: str, chain: ModelChain, langua
         )
         return SummaryOutcome("failed")
 
-    body = summary.to_dict()
-    result = api.call("PUT", api.path(job_id, f"stages/{SUMMARY_STAGE}/summary"), body)
+    path = api.path(job_id, f"stages/{SUMMARY_STAGE}/summary")
+    result = api.call("PUT", path, summary.to_dict() | {"isMain": True})
+    other_language = ""
+    if not (result or {}).get("withheld"):  # a withheld summary is withheld in both languages
+        try:
+            other = summarize(meeting, chain, "en" if summary.language == "ar" else "ar")
+        except AllModelsUnavailable:
+            log.warning("No summary model answered for the second language; keeping the main summary alone.")
+        else:
+            result = api.call("PUT", path, other.to_dict() | {"isMain": False})
+            other_language = other.language
     api.call("POST", api.path(job_id, f"stages/{SUMMARY_STAGE}/complete"))
     log.info("Published the summary for the job.")
-    return SummaryOutcome("published", summary.language, len(summary.topics), len(summary.next_steps), result)
+    return SummaryOutcome(
+        "published", summary.language, other_language, len(summary.topics), len(summary.next_steps), result
+    )
