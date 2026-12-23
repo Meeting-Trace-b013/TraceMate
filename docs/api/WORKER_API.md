@@ -97,17 +97,18 @@ A `200` answers with the **job view**. Every state-changing route returns the sa
 }
 ```
 
-`nextStage` is where to start. It is `null` when every stage is already complete: go straight to `/complete`. `rerunMode` is `null` for a first job. `attempt` counts claims: a job whose worker died is claimed again with the next number. The worker never sees a participant name, a project name or an email.
+`nextStage` is where to start. It is `null` when every stage is already complete: go straight to `/complete`. `rerunMode` is `null` for a first job. `attempt` counts claims: a job whose worker died is claimed again with the next number. The job view never holds a participant name, a project name or an email.
 
 ### Manifest
 
-`GET /jobs/{jobId}/manifest` returns what Finalize froze. Later uploads never change it.
+`GET /jobs/{jobId}/manifest` returns what Finalize froze, and the project's speech settings. Later uploads never change the frozen part.
 
 ```json
 {
   "jobId": "…",
   "meetingId": "…",
   "inputCoverage": "complete",
+  "speech": { "language": "mixed", "vocabulary": ["TraceMate", "backend"] },
   "sessions": [
     {
       "sessionId": "…",
@@ -141,6 +142,8 @@ A `200` answers with the **job view**. Every state-changing route returns the sa
   ]
 }
 ```
+
+`speech` holds the project's speech language (`arabic`, `english`, `mixed` or `auto`) and its vocabulary, at most 200 entries ([FR-018](../requirements/SRS.md#fr-018)). They are **not** frozen: the API reads them when the manifest is requested, so a rerun that transcribes again uses the settings as they are then. A vocabulary entry can be a person's name, so never log the list. An engine that takes a prompt sends it to its provider, under the same provider consent as the audio.
 
 `inputCoverage` is `partial` when the leader left participants out (Task 3.4) or chose to process the audio a participant has (FIX-04). Left-out sessions and chunks are not in the manifest, and reading one is `404 audio_chunk_not_found`. A worker is not told who was left out.
 

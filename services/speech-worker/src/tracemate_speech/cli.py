@@ -29,7 +29,7 @@ from .runner import JobRunner, extraction_command
 from .stage import AllEnginesUnavailable, SpeechSettings, SpeechStage
 from .timeline import TimelineError, build_timeline, parse_manifest
 from .vad import make_vad
-from .work import default_scratch, extract_command, new_worker_id, third_party, work_loop
+from .work import default_scratch, extract_command, job_settings, new_worker_id, third_party, work_loop
 from .worker_api import WorkerApi
 
 
@@ -133,7 +133,7 @@ def _work(args: argparse.Namespace) -> int:
     token = env.get("WORKER_API_TOKEN", "")
     if len(token) < 32:
         raise ValueError("set WORKER_API_TOKEN (at least 32 characters) in the environment or the .env file")
-    mode = normalize_mode(args.language or env.get("TM_SPEECH_LANGUAGE") or "ar")
+    normalize_mode(args.language or env.get("TM_SPEECH_LANGUAGE"))  # a bad setting stops here, not in a job
     engines = build_engines(args.engines)
     remote = third_party(engines)
     allowed = args.allow_providers or env.get("TM_ALLOW_PROVIDERS", "") == "1"
@@ -143,11 +143,12 @@ def _work(args: argparse.Namespace) -> int:
             "names them (ADR 030, D7), add --allow-providers only for recordings of team members who know "
             "about it or synthetic content, or use --engines local"
         )
-    detector = build_detector() if needs_detection(mode) and not args.no_detector else None
+    # Each job brings its project's language, so the detector is always ready. Its model loads on first use.
+    detector = None if args.no_detector else build_detector()
     stage = SpeechStage(engines, make_vad(args.vad or env.get("TM_VAD", "silero")), detector)
-    settings = SpeechSettings(language_mode=mode, vocabulary=args.vocabulary or env.get("TM_SPEECH_VOCABULARY", ""))
 
-    def transcribe(audio):
+    def transcribe(audio, project):
+        settings = job_settings(project, args.language, args.vocabulary, env)
         return [s.to_dict() for s in stage.run(audio, settings).segments]
 
     api_url = (args.api or env.get("WORKER_API_URL") or "http://127.0.0.1:3001").rstrip("/")
@@ -159,7 +160,7 @@ def _work(args: argparse.Namespace) -> int:
     runner = JobRunner(api, transcribe, extract, scratch, summarize)
     print(
         f"Worker {api.worker_id} | API {api_url} | engines: {', '.join(e.name for e in engines)} | "
-        f"VAD: {stage.vad.name} | language: {mode}"
+        f"VAD: {stage.vad.name} | language: {args.language or 'from each project'}"
     )
     try:
         return work_loop(api, runner, once=args.once, poll_s=args.poll_seconds)
@@ -195,8 +196,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--once", action="store_true", help="run at most one job, then exit")
     p.add_argument("--poll-seconds", type=float, default=5.0, help="first wait when no job is queued (max 30)")
     p.add_argument("--engines", help="comma-separated engine chain (default: TM_SPEECH_ENGINES)")
-    p.add_argument("--language", choices=MODES, help="speech language (default: TM_SPEECH_LANGUAGE or ar)")
-    p.add_argument("--vocabulary", help="names and technical terms (default: TM_SPEECH_VOCABULARY)")
+    p.add_argument("--language", choices=MODES, help="speech language for every job (default: the project's setting)")
+    p.add_argument("--vocabulary", help="names and technical terms for every job (default: the project's list)")
     p.add_argument("--vad", choices=("silero", "energy"), help="default: TM_VAD or silero")
     p.add_argument("--no-detector", action="store_true", help="mixed/auto: let the engine detect the language")
     p.add_argument("--scratch", help="private audio scratch folder (default: TM_WORKER_SCRATCH)")

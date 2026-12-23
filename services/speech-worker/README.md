@@ -173,11 +173,13 @@ tm-speech work --allow-providers                           # keep claiming, Groq
 | `summarizing`   | `tm-extract summarize` runs with the same claim and publishes the summary.                                                     |
 | `validating`    | Completes.                                                                                                                     |
 
-Settings come from the environment or this folder's `.env` (see `.env.example`). `WORKER_API_TOKEN` is required and is the API's token. `WORKER_API_URL` defaults to `http://127.0.0.1:3001`. `TM_SPEECH_LANGUAGE` (default `ar`), `TM_SPEECH_VOCABULARY`, `TM_WORKER_SCRATCH` and `TM_EXTRACT_COMMAND` are optional, and every one has a flag. The chain is `TM_SPEECH_ENGINES` or the default Groq chain.
+Settings come from the environment or this folder's `.env` (see `.env.example`). `WORKER_API_TOKEN` is required and is the API's token. `WORKER_API_URL` defaults to `http://127.0.0.1:3001`. `TM_WORKER_SCRATCH` and `TM_EXTRACT_COMMAND` are optional, and every one has a flag. The chain is `TM_SPEECH_ENGINES` or the default Groq chain.
+
+**Speech language and vocabulary.** Each job uses its project's settings from the app (**Settings** in the project, [FR-018](../../docs/requirements/SRS.md#fr-018)), as they are when the job is claimed. `--language` and `--vocabulary` replace them for every job of this worker, for tests. `TM_SPEECH_LANGUAGE` (default `ar`) and `TM_SPEECH_VOCABULARY` apply only when the API sends no settings. Cohere takes no vocabulary, so the words reach only the Whisper engines.
 
 **Provider consent.** Until the consent notice names third-party providers ([ADR 030, D7](../../docs/decisions/030-processing-jobs.md#provider-consent-d7)), a chain with Groq or Cohere needs `--allow-providers` (or `TM_ALLOW_PROVIDERS=1`). Use it only for recordings of team members who know about it, or synthetic content.
 
-The command prints one line per job with counts, never transcript text or the token. A lost lease stops the job quietly. Any other problem fails it with a public code: `speech_unavailable`, `audio_unavailable`, `timeline_invalid`, `extraction_failed` or `worker_error`. Ctrl+C stops the worker, and a job it held returns to the queue when its lease ends.
+The command prints one line per job with counts, never transcript text or the token. A lost lease stops the job quietly. Any other problem fails it with a public code: `speech_unavailable`, `audio_unavailable`, `timeline_invalid`, `extraction_failed`, `summary_failed` or `worker_error`. When no model answers, `tm-extract` fails the job itself with `extraction_unavailable` or `summary_unavailable`, and the line shows that code. Ctrl+C stops the worker, and a job it held returns to the queue when its lease ends.
 
 ### Automatic worker on the development stack
 

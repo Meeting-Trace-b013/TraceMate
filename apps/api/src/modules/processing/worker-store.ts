@@ -13,9 +13,11 @@ import type { ApiDatabase } from '../../db/connection.js';
 import {
   jobInputs,
   jobInputSessions,
+  meetings,
   meetingSummaries,
   participants,
   processingJobs,
+  projects,
   recordingSessions,
   transcriptSegments,
 } from '../../db/schema.js';
@@ -631,7 +633,11 @@ export function completeJob(
   );
 }
 
-/** The frozen inputs, with timing. No audio bytes and no file path. */
+/**
+ * The frozen inputs, with timing. No audio bytes and no file path. The project's
+ * speech settings (FR-018) are not frozen: they are read now, so a rerun after
+ * a settings change uses the new ones.
+ */
 export function readManifest(
   database: ApiDatabase,
   jobId: string,
@@ -652,6 +658,14 @@ export function readManifest(
       .from(jobInputs)
       .where(eq(jobInputs.jobId, row.id))
       .orderBy(asc(jobInputs.sessionId), asc(jobInputs.sequence));
+    const [speech] = await tx
+      .select({
+        language: projects.speechLanguage,
+        vocabulary: projects.vocabulary,
+      })
+      .from(meetings)
+      .innerJoin(projects, eq(projects.id, meetings.projectId))
+      .where(eq(meetings.id, row.meetingId));
     return {
       ok: true as const,
       status: 200 as const,
@@ -659,6 +673,7 @@ export function readManifest(
         jobId: row.id,
         meetingId: row.meetingId,
         inputCoverage: row.inputCoverage,
+        speech: speech!,
         sessions: sessions.map((session) => ({
           sessionId: session.sessionId,
           participantId: session.participantId,

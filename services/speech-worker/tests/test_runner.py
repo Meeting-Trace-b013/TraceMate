@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 from tracemate_speech.audio import SAMPLE_RATE, encode_flac
-from tracemate_speech.runner import JobRunner, api_lines, extraction_command
+from tracemate_speech.runner import JobRunner, ProjectSpeech, api_lines, extraction_command
 from tracemate_speech.stage import AllEnginesUnavailable
 from tracemate_speech.timeline import build_timeline, parse_manifest
 from tracemate_speech.worker_api import ApiError, Job, LeaseLost, Unauthorized
@@ -128,8 +128,10 @@ class Transcriber:
     def __init__(self, fail: Exception | None = None):
         self.fail = fail
         self.lengths: list[float] = []
+        self.speech: list[ProjectSpeech] = []
 
-    def __call__(self, audio):
+    def __call__(self, audio, speech):
+        self.speech.append(speech)
         if self.fail:
             raise self.fail
         self.lengths.append(len(audio) / SAMPLE_RATE)
@@ -203,6 +205,21 @@ def test_runs_every_stage_in_order_and_publishes_the_timeline(tmp_path):
     assert not (tmp_path / "scratch").exists()
 
 
+def test_transcribes_with_the_project_speech_settings(tmp_path):
+    manifest, audio = make_manifest()
+    manifest["speech"] = {"language": "english", "vocabulary": ["TraceMate", "رحلة"]}
+    transcriber = Transcriber()
+    assert runner(FakeApi(manifest, audio), tmp_path, transcriber).run(job()).status == "succeeded"
+    assert transcriber.speech == [ProjectSpeech("en", "TraceMate, رحلة")] * 2
+
+
+def test_an_api_that_sends_no_speech_settings_still_works(tmp_path):
+    manifest, audio = make_manifest()
+    transcriber = Transcriber()
+    assert runner(FakeApi(manifest, audio), tmp_path, transcriber).run(job()).status == "succeeded"
+    assert transcriber.speech == [ProjectSpeech()] * 2
+
+
 def test_skips_a_withdrawn_participant_and_carries_on(tmp_path):
     manifest, audio = make_manifest()
     api = FakeApi(manifest, audio, withdrawn=(S_B,))
@@ -250,6 +267,18 @@ def test_fails_the_summarizing_stage_when_tm_extract_summarize_fails(tmp_path):
     outcome = runner(api, tmp_path, summary_code=1).run(job("summarizing"))
     assert (outcome.status, outcome.stage, outcome.code) == ("failed", "summarizing", "summary_failed")
     assert api.calls[-1] == ("fail", "summarizing", "summary_failed")
+
+
+@pytest.mark.parametrize(
+    ("stage", "public_code"), [("extracting", "extraction_unavailable"), ("summarizing", "summary_unavailable")]
+)
+def test_reports_the_failure_tm_extract_already_sent(tmp_path, stage, public_code):
+    manifest, audio = make_manifest()
+    api = FakeApi(manifest, audio)
+    codes = {"extract_code": 4} if stage == "extracting" else {"summary_code": 4}
+    outcome = runner(api, tmp_path, **codes).run(job(stage))
+    assert (outcome.status, outcome.stage, outcome.code) == ("failed", stage, public_code)
+    assert not any(c[0] == "fail" for c in api.calls)  # the job is failed once, by tm-extract
 
 
 def test_stops_quietly_when_tm_extract_summarize_lost_the_lease(tmp_path):
@@ -419,7 +448,7 @@ class WholeTrack(Transcriber):
     """One segment from the first to the last sample of whatever it hears: the worst case, a
     speaker talking up to the moment capture stopped and again from the moment it restarted."""
 
-    def __call__(self, audio):
+    def __call__(self, audio, speech):
         self.lengths.append(len(audio) / SAMPLE_RATE)
         return [{"start_s": 0.0, "end_s": len(audio) / SAMPLE_RATE, "text": "Synthetic speech", "language": "en"}]
 

@@ -36,14 +36,14 @@ The route refuses with `400 invalid_input`, before it touches the database, a bo
 
 ## The job runner
 
-| Stage           | What the worker does                                                                                                                                                                                                   |
-| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `preparing`     | Reads the manifest and downloads every chunk through the checked audio route into the private scratch directory, checking each against the manifest's length and SHA-256. A participant who withdrew is dropped whole. |
-| `transcribing`  | Joins each session's chunks in sequence order and runs the speech stage with the chain (W8). Progress is reported per session.                                                                                         |
-| `synchronizing` | Builds the timeline with the guards from the manifest's clocks and chunk maps, publishes the lines with their media offsets and completes the stage, which seals them.                                                 |
-| `extracting`    | Runs `tm-extract stage` (W2). Exit code 3 means the lease was lost.                                                                                                                                                    |
-| `summarizing`   | Runs `tm-extract summarize`, which publishes the summary and completes the stage (ADR 033). Exit code 3 means the lease was lost.                                                                                      |
-| `validating`    | Completes with the checkpoint `{"published": false}`.                                                                                                                                                                  |
+| Stage           | What the worker does                                                                                                                                                                                                                     |
+| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `preparing`     | Reads the manifest and downloads every chunk through the checked audio route into the private scratch directory, checking each against the manifest's length and SHA-256. A participant who withdrew is dropped whole.                   |
+| `transcribing`  | Joins each session's chunks in sequence order and runs the speech stage with the chain (W8) and the project's speech language and vocabulary from the manifest (FR-018, added 2026-12-23). Progress is reported per session.             |
+| `synchronizing` | Builds the timeline with the guards from the manifest's clocks and chunk maps, publishes the lines with their media offsets and completes the stage, which seals them.                                                                   |
+| `extracting`    | Runs `tm-extract stage` (W2). Exit code 3 means the lease was lost. Exit code 4 means no model answered and the command already failed the job with `extraction_unavailable`.                                                            |
+| `summarizing`   | Runs `tm-extract summarize`, which publishes the summary and completes the stage (ADR 033). Exit code 3 means the lease was lost. Exit code 4 means no model answered and the command already failed the job with `summary_unavailable`. |
+| `validating`    | Completes with the checkpoint `{"published": false}`.                                                                                                                                                                                    |
 
 A lost lease, from any call or from the background heartbeat, stops the job quietly and discards its local work. Every other problem fails the job with a public code and a fixed message: `speech_unavailable` (no engine could answer), `audio_unavailable` (a chunk could not be read or verified), `timeline_invalid`, `extraction_failed`, `summary_failed` (added with summary publishing) and `worker_error`. No message carries transcript text, a name, a key or a path. The scratch directory is cleared when a job starts and when it ends, whatever the outcome.
 
@@ -58,11 +58,10 @@ A lost lease, from any call or from the background heartbeat, stops the job quie
 
 - Rerun carry-over (ADR 033). Summary publishing and the read routes were delivered later.
 - The consent notice that names providers, and the API-side refusal of the D7 ticket (ADR 030).
-- The project speech language (FR-018) is a worker setting (`TM_SPEECH_LANGUAGE`, default `ar`), not read per project.
 - A worker service in the Compose `workers` profile.
 - A run on a real meeting recording with real speech, and on two laptops (Task 3.18).
 
 ## Open for the team
 
 - Approve W1 to W9, the route limits and the new error codes.
-- Decide where the project speech language comes from for a job.
+- Approve where the speech language and vocabulary come from (2026-12-23): the job's manifest carries the project's current settings, read when the worker asks and not frozen at Finalize. `TM_SPEECH_LANGUAGE` and `TM_SPEECH_VOCABULARY` apply only when the API sends none.
