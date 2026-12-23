@@ -229,6 +229,7 @@ describe('policy acceptance and account recording consent (ADR 037, FEAT-01)', (
       'recording-v1',
       'recording-v2',
       'recording-v3',
+      'recording-v4',
     ]);
     await expect(
       db.query("UPDATE policy_documents SET text = 'changed'"),
@@ -356,9 +357,9 @@ describe('policy acceptance and account recording consent (ADR 037, FEAT-01)', (
       [old.id],
     );
     expect((await status(old.token)).body).toMatchObject({
-      terms: { version: 'terms-v2', accepted: false },
-      privacy: { version: 'privacy-v2', accepted: false },
-      recording: { version: 'recording-v3', state: 'out_of_date' },
+      terms: { version: 'terms-v3', accepted: false },
+      privacy: { version: 'privacy-v3', accepted: false },
+      recording: { version: 'recording-v4', state: 'out_of_date' },
       pending: ['terms', 'privacy', 'recording'],
     });
     const answered = await answer(old.token);
@@ -376,7 +377,43 @@ describe('policy acceptance and account recording consent (ADR 037, FEAT-01)', (
           [old.id],
         )
       ).rows.map((row) => row.notice_version),
-    ).toEqual(['recording-v2', 'recording-v3']);
+    ).toEqual(['recording-v2', 'recording-v4']);
+  });
+
+  it('asks an account that agreed to the texts with unfilled placeholders again (DOC-03)', async () => {
+    const old = await existing('placeholder-versions');
+    await db.query(
+      `INSERT INTO policy_acceptances (user_id, kind, version)
+       VALUES ($1, 'terms', 'terms-v2'), ($1, 'privacy', 'privacy-v2')`,
+      [old.id],
+    );
+    await db.query(
+      `INSERT INTO account_consents (user_id, event_number, decision, notice_version)
+       VALUES ($1, 1, 'granted', 'recording-v3')`,
+      [old.id],
+    );
+    expect((await status(old.token)).body).toMatchObject({
+      terms: { version: 'terms-v3', accepted: false },
+      privacy: { version: 'privacy-v3', accepted: false },
+      recording: { version: 'recording-v4', state: 'out_of_date' },
+      pending: ['terms', 'privacy', 'recording'],
+    });
+    const answered = await answer(old.token);
+    expect(answered.status).toBe(200);
+    expect(answered.body).toMatchObject({
+      recording: { state: 'consented' },
+      pending: [],
+    });
+    // The earlier acceptances and grant stay, beside the new ones.
+    expect(await count('policy_acceptances', old.id)).toBe(4);
+    expect(
+      (
+        await db.query(
+          'SELECT notice_version FROM account_consents WHERE user_id = $1 ORDER BY event_number',
+          [old.id],
+        )
+      ).rows.map((row) => row.notice_version),
+    ).toEqual(['recording-v3', 'recording-v4']);
   });
 
   it('lets an existing account decline recording and keeps it from being asked again', async () => {

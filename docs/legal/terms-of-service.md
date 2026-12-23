@@ -1,20 +1,20 @@
 # TraceMate Terms of Service
 
-**`terms-v2` · DRAFT, awaiting the maintainer's approval (DOC-02) · placeholders not yet filled · not legal advice.** It replaces `terms-v1`, approved on 2026-12-16. See the [README](README.md).
+**`terms-v3` · Approved by the maintainer on 2026-12-23 (DOC-03) · not legal advice.** It replaces `terms-v2`, the same text with its placeholders unfilled, and `terms-v1`, approved on 2026-12-16. See the [README](README.md).
 
-_Last updated: [DATE OF APPROVAL]_
+_Last updated: 23 December 2026_
 
 ## 1. What TraceMate is
 
-TraceMate helps a project team record what its members say in a meeting, turn it into a transcript and a summary, and suggest tasks and decisions for the team to review. It is a university graduation project, run by [OPERATOR NAME] ("we"). It is provided for study and project work, **as is**, and it may change, stop working or be shut down.
+TraceMate helps a project team record what its members say in a meeting, turn it into a transcript and a summary, and suggest tasks and decisions for the team to review. It is a university graduation project, run by the TraceMate graduation project team ("we"). It is provided for study and project work, **as is**, and it may change, stop working or be shut down.
 
 By creating an account you agree to these terms. If you do not agree, do not create an account.
 
 ## 2. Your account
 
-- You must be at least [MINIMUM AGE] years old.
+- You must be at least 18 years old.
 - Give a real email address and keep your password to yourself. You are responsible for what happens under your account.
-- Tell us at [CONTACT EMAIL] if you think someone else is using it.
+- Tell us at tracemate2@gmail.com if you think someone else is using it.
 
 ## 3. Projects and roles
 
@@ -47,12 +47,12 @@ You and your team own what you record and what the team writes. You allow us to 
 ## 8. Changes and ending
 
 - We may change these terms. A change is a **new version**. You are asked to accept it the next time you sign in, and you cannot keep using TraceMate for new work until you do.
-- You can stop using TraceMate at any time. Closing an account and removing its data is requested at [CONTACT EMAIL] and is handled as the Privacy Policy describes.
+- You can stop using TraceMate at any time. Closing an account and removing its data is requested at tracemate2@gmail.com and is handled as the Privacy Policy describes.
 
 ## 9. No guarantee and limits on our responsibility
 
-TraceMate is a student project. We do not promise that it will be available, accurate or free of errors, or that audio and text will never be lost. To the extent the law allows, we are not responsible for loss that comes from using it. [A LAWYER OR THE UNIVERSITY SHOULD REVIEW THIS SECTION BEFORE APPROVAL.]
+TraceMate is a student project. We do not promise that it will be available, accurate or free of errors, or that audio and text will never be lost. To the extent the law allows, we are not responsible for loss that comes from using it.
 
 ## 10. Law and contact
 
-These terms are governed by [GOVERNING LAW]. Questions: [CONTACT EMAIL].
+These terms are governed by the laws of the Arab Republic of Egypt. Questions: tracemate2@gmail.com.

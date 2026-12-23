@@ -1,5 +1,14 @@
 # Documentation change history
 
+## 0.28.1 · 2026-12-23 · Re-audit after DOC-02 and approved legal texts (DOC-03)
+
+A second pass over every Markdown file after #124 to #127 were merged, checked against each other and against the code.
+
+- **Checked and consistent.** Every link and anchor; the timing constants the docs quote (presence every 5 s, No signal after 20 s, microphone and app presence stale after 45 s, the 3 s notice grace, 10 s chunks); every environment variable and npm script the docs name; the version lines.
+- **Fixed.** [WORKER_API](api/WORKER_API.md) and [SYSTEM_ARCHITECTURE](architecture/SYSTEM_ARCHITECTURE.md) said a project owner or leader reruns or names omissions; the code allows only the current Meeting Host ([ADR 040](decisions/040-meeting-host-authorization.md)). [DATABASE_DESIGN](architecture/DATABASE_DESIGN.md) named an owner trigger, now a Leader one. [DEPLOYMENT](development/DEPLOYMENT.md) called Redis a queue. [TWO_LAPTOP_ACCEPTANCE](development/TWO_LAPTOP_ACCEPTANCE.md) and [DEMO_STORY](DEMO_STORY.md) used the owner role. FR-039 in the SRS (0.28.1), CONTRACT_NOTES, SYSTEM_ARCHITECTURE, DEMO_STORY and DESIGN_SYSTEM named a single Co-Leader where every Co-Leader is meant.
+- **Superseded notes added** to TRACEABILITY Task 3.4 and FIX-04, a SYSTEM_ARCHITECTURE delivery paragraph, FE-05, a DEPLOYMENT verification row and the Strict manual acceptance block in TEST_STRATEGY.
+- **Legal texts.** DOC-02 (#126) published `terms-v2`, `privacy-v2` and `recording-v3` in migration 0023, live with their placeholders visible; the 0.28.0 entry did not record it. On 2026-12-23 the maintainer filled the placeholders (operator, contact email, minimum age 18, Egyptian law, date), removed two review notes and approved the texts. They are `terms-v3`, `privacy-v3` and `recording-v4`, seeded by migration 0024, and every account is asked to accept them at its next sign-in ([legal texts](legal/README.md), [ADR 037](decisions/037-account-recording-consent.md)).
+
 ## 0.28.0 · 2026-12-23 · Documentation contradictions resolved (DOC-02)
 
 A one-off cleanup after the role, Host, consent and recording-control changes of December 2026, so that the living documents state one rule each. The maintainer answered each contradiction on 2026-12-23.

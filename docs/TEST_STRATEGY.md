@@ -726,7 +726,7 @@ http
 
 **Local verification instead of CI.** Hosted GitHub Actions minutes were exhausted for this task, so a run that fails to start is an external limit and not a code failure, and it is never reported as passed. The same commands as `.github/workflows/ci.yml` ran locally on Windows: `npm run lint`, `npm run format:check`, `npm run typecheck`, `npm test` and `npm run build`. The PR description records each exit code, test count and the final commit. `npm run test:db` is not needed because no API, database, contract or shared package changed. The workflow has no desktop packaging or Electron smoke job.
 
-**Manual Windows acceptance** (Strict, real microphone, no conferencing detector, so the missing conferencing check is the unknown):
+**Retired ([ADR 042](decisions/042-default-mute-only.md)).** **Manual Windows acceptance** (Strict, real microphone, no conferencing detector, so the missing conferencing check is the unknown):
 
 1. In PowerShell run `$env:TRACEMATE_RECORDER_MUTE_MODE = "strict"; npm run dev:desktop`. Sign in, join a meeting, grant consent, enable the microphone and select **Start recording**.
 2. Expected: a short **Checking whether your microphone is muted** line may appear for under 3 seconds with no warning. Then a notice says **Recording is paused: TraceMate cannot tell if you are muted**, lists the meeting app check as not available, and offers **I'm unmuted, record anyway** and **Stay paused**. The status reads **Recording paused**. No chunks are saved while paused.

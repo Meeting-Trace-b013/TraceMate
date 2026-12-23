@@ -246,17 +246,17 @@ A read is not a heartbeat and does not extend the lease. Keep heartbeating from 
 
 ## Failure and lease expiry are different
 
-| Event                                                   | Result                                                                                                                      |
-| ------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| The worker calls `/fail`                                | The job is `failed` **now** and **never retries on its own**. A project owner or leader decides what to do (reruns, below). |
-| The lease expires with attempts left                    | The job returns to `queued` keeping its progress, finished stages and checkpoints. The next claim is the next attempt.      |
-| The lease expires on the last attempt (`attempt` = max) | The job is `failed` with code `max_attempts_exceeded` at the stage that was running.                                        |
+| Event                                                   | Result                                                                                                                       |
+| ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| The worker calls `/fail`                                | The job is `failed` **now** and **never retries on its own**. The meeting's current Host decides what to do (reruns, below). |
+| The lease expires with attempts left                    | The job returns to `queued` keeping its progress, finished stages and checkpoints. The next claim is the next attempt.       |
+| The lease expires on the last attempt (`attempt` = max) | The job is `failed` with code `max_attempts_exceeded` at the stage that was running.                                         |
 
 Only lease expiry requeues. A bug a worker can detect belongs in `/fail`. A crash or a lost network cannot be reported, so it is covered by the lease. The API finds expired leases when a worker claims and in a sweep every 15 seconds. The sweep is safe to run in several API processes at once.
 
 ## Reruns
 
-A project owner or leader can start a rerun of a **finished** job. A rerun is a **new job** with its own ID that copies the frozen inputs. A worker claims it like any job and learns what to do from `completedStages`, `nextStage` and `rerunMode`:
+The meeting's current Host can start a rerun of a **finished** job ([ADR 040](../decisions/040-meeting-host-authorization.md)). A rerun is a **new job** with its own ID that copies the frozen inputs. A worker claims it like any job and learns what to do from `completedStages`, `nextStage` and `rerunMode`:
 
 | Mode                     | Starts at             | Reuses                                |
 | ------------------------ | --------------------- | ------------------------------------- |
