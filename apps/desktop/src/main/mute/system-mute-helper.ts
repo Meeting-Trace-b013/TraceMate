@@ -20,6 +20,8 @@ export type HelperReply =
       controlText?: string;
       /** The app was briefly too busy to read. See `holdMs`. */
       transient?: true;
+      /** Lets a known reading stand this long from its request instead. */
+      holdMs?: number;
     }
   /** The binding is no longer valid. The check stays unknown for the run. */
   | { invalidate: string };
@@ -146,6 +148,7 @@ export function createHelperMuteDetector(
     let deadline: number | null = null;
     let requestStartedAt = 0;
     let validUntil: number | null = null;
+    let knownAt = 0;
     let reply = '';
     let first = true;
     let late = false;
@@ -254,6 +257,11 @@ export function createHelperMuteDetector(
         (outcome.transient && validUntil !== null)
       ) {
         // Too old to use, or no reading at all. A held reading still expires.
+        if (outcome.holdMs !== undefined && validUntil !== null) {
+          validUntil = Math.max(validUntil, knownAt + outcome.holdMs);
+          clearTimeout(run.expiryTimer);
+          run.expiryTimer = setTimeout(stale, validUntil - receivedAt);
+        }
         run.timer = setTimeout(poll, pollMs);
         return;
       }
@@ -265,7 +273,8 @@ export function createHelperMuteDetector(
         return;
       }
       if (freshness && outcome.state !== 'unknown') {
-        validUntil = requestStartedAt + (protocol.holdMs ?? freshness.maxAgeMs);
+        knownAt = requestStartedAt;
+        validUntil = knownAt + (protocol.holdMs ?? freshness.maxAgeMs);
         if (receivedAt >= requestStartedAt + freshness.maxAgeMs) {
           stale();
           if (run.child === child) run.timer = setTimeout(poll, pollMs);

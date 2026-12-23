@@ -127,6 +127,26 @@ namespace TraceMate.WindowsZoomMute
         [DllImport("user32.dll")]
         internal static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
 
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct GuiThreadInfo
+        {
+            public int Size;
+            public uint Flags;
+            public IntPtr Active;
+            public IntPtr Focus;
+            public IntPtr Capture;
+            public IntPtr MenuOwner;
+            public IntPtr MoveSize;
+            public IntPtr Caret;
+            public int Left;
+            public int Top;
+            public int Right;
+            public int Bottom;
+        }
+
+        [DllImport("user32.dll")]
+        internal static extern bool GetGUIThreadInfo(uint thread, ref GuiThreadInfo info);
+
         [DllImport("user32.dll")]
         internal static extern bool IsWindow(IntPtr hwnd);
 
@@ -196,6 +216,7 @@ namespace TraceMate.WindowsZoomMute
         private const uint ProcessQueryLimited = 0x1000;
         private const uint Synchronize = 0x100000;
         private const uint WaitObject0 = 0;
+        private const uint GuiInMoveSize = 0x2;
         private const uint ObjectIdClient = 0xFFFFFFFC;
         private const int ChildIdSelf = 0;
         private const int NodeBudget = 64;
@@ -207,7 +228,7 @@ namespace TraceMate.WindowsZoomMute
         // reused, so the PID and the handle identify the same process for the run.
         private static IntPtr boundProcess;
         private static uint boundPid;
-        private static IntPtr boundWindow;
+        private static volatile IntPtr boundWindow;
         private static uint rejectedPid;
         private static long rejectedCreation;
 
@@ -258,13 +279,28 @@ namespace TraceMate.WindowsZoomMute
             return "starting";
         }
 
+        // Whether the user is dragging or resizing a window of Zoom's meeting thread.
+        // Windows answers this itself, so it works while Zoom is too busy to reply.
+        private static string Unanswered()
+        {
+            IntPtr window = boundWindow;
+            if (window == IntPtr.Zero) return "read-failed";
+            uint pid;
+            uint thread = Native.GetWindowThreadProcessId(window, out pid);
+            Native.GuiThreadInfo info = new Native.GuiThreadInfo();
+            info.Size = Marshal.SizeOf(typeof(Native.GuiThreadInfo));
+            return thread != 0 && Native.GetGUIThreadInfo(thread, ref info) && (info.Flags & GuiInMoveSize) != 0
+                ? "moving"
+                : "read-failed";
+        }
+
         // A slow or hung Zoom reply never blocks the pipe past the budget. A
         // request made while the last read is still running fails at once.
         private static string Request(int budgetMs)
         {
             lock (gate)
             {
-                if (requested != completed) return "read-failed";
+                if (requested != completed) return Unanswered();
                 requested++;
                 Monitor.PulseAll(gate);
                 DateTime deadline = DateTime.UtcNow.AddMilliseconds(budgetMs);
@@ -273,7 +309,7 @@ namespace TraceMate.WindowsZoomMute
                     int remaining = (int)(deadline - DateTime.UtcNow).TotalMilliseconds;
                     if (remaining <= 0 || !Monitor.Wait(gate, remaining)) break;
                 }
-                return completed == requested ? completedReply : "read-failed";
+                return completed == requested ? completedReply : Unanswered();
             }
         }
 

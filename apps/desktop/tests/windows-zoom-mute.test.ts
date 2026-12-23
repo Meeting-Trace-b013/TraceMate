@@ -152,6 +152,42 @@ describe('Windows Zoom helper', () => {
     await detector.stop();
   });
 
+  it('holds a known reading for three seconds while the window is being moved', async () => {
+    const { detector, helper, events } = setup();
+    await detector.start();
+    helper.reply = 'moving\n';
+    vi.advanceTimersByTime(2_999);
+    expect(events).toHaveLength(1);
+    vi.advanceTimersByTime(1);
+    expect(events[1]).toMatchObject({
+      state: 'unknown',
+      reason: expect.stringContaining('expired'),
+    });
+    await detector.stop();
+  });
+
+  it('reads a mute at once while the window is being moved', async () => {
+    const { detector, helper, events } = setup();
+    await detector.start();
+    helper.reply = 'moving\n';
+    vi.advanceTimersByTime(1_500);
+    helper.reply = 'muted\n';
+    vi.advanceTimersByTime(150);
+    expect(events.at(-1)).toMatchObject({ state: 'muted' });
+    await detector.stop();
+  });
+
+  it('does not treat a move as unmuted without a known reading', async () => {
+    const { detector, helper, events } = setup();
+    helper.reply = 'moving\n';
+    await detector.start();
+    expect(events.at(-1)).toMatchObject({
+      state: 'unknown',
+      reason: 'The Zoom window is being moved.',
+    });
+    await detector.stop();
+  });
+
   it('does not let repeated failures extend a held reading, and reads a mute at once', async () => {
     const { detector, helper, events } = setup();
     await detector.start();

@@ -76,6 +76,13 @@ export const windowsZoomProtocol: HelperProtocol = {
       reason:
         'The Zoom microphone control did not expose a recognized English state.',
     },
+    // Zoom is too busy to answer because its window is being dragged or resized.
+    moving: {
+      state: 'unknown',
+      reason: 'The Zoom window is being moved.',
+      transient: true,
+      holdMs: 3_000,
+    },
     'read-failed': {
       state: 'unknown',
       reason: 'Windows could not read the Zoom microphone control.',
@@ -97,8 +104,8 @@ export const windowsZoomProtocol: HelperProtocol = {
   // Zoom rebuilds its toolbar when the meeting window is restored, resized or
   // gains a panel, and that read can outlast the 300 ms freshness limit.
   slowReadLimitMs: 5_000,
-  // Zoom answers late or not at all while its window is being moved. Holding the
-  // last reading for one second keeps that from pausing the recording.
+  // Zoom also answers late when it is briefly busy. Holding the last reading for
+  // one second keeps that from pausing the recording.
   holdMs: 1_000,
 };
 
