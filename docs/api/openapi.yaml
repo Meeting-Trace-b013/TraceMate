@@ -312,8 +312,8 @@ paths:
         the request arrived, and never closes a window before it opened. 201
         when something changed, 200 when nothing did. The same Idempotency-Key
         and body replay the original answer. The account's devices receive a
-        `consent` signal and the current Host a `meeting-consent` signal for each
-        meeting changed. Send JSON up to 1024 bytes.
+        `consent` signal, and the current Host, the project Leader and every
+        Co-Leader a `meeting-consent` signal for each meeting changed. Send JSON up to 1024 bytes.
       x-tracemate-status: implemented
       x-authorization: Authenticated user
       parameters:
@@ -460,10 +460,11 @@ paths:
         ready` once when the stream is live, then `event: signal` whenever
         something changes that the caller may read. A signal is JSON with a
         `topic` (`projects`, `members`, `meetings`, `attendance`,
-        `processing`, `consent`, `tasks` or `reviews`) and, when they apply, a `projectId` and a
+        `meeting-consent`, `processing`, `consent`, `tasks` or `reviews`) and, when they apply, a `projectId` and a
         `meetingId`. It carries no other data: the client reads the new state
         from the normal routes, which apply the caller's role. `attendance`
-        and meeting-consent signals reach only the current Meeting Host. `consent` reaches only
+        and `meeting-consent` signals reach the meeting panel's readers: the
+        current Meeting Host, the project Leader and every Co-Leader. `consent` reaches only
         the account whose recording consent changed, on every device, and names
         no project or meeting. `tasks` reaches every project member and
         `reviews` only the project's reviewers. A comment line (`:

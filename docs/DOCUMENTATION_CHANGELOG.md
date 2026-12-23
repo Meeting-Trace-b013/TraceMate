@@ -1,5 +1,13 @@
 # Documentation change history
 
+## 2026-12-23 · Third contradiction check (DOC-04)
+
+A further pass after #128 over every Markdown file, the OpenAPI descriptions and the code. Links, anchors, timing constants, environment variables, npm scripts, requirement statuses and the capability table agree. Fixed:
+
+- **Realtime audience.** [CONTRACT_NOTES](api/CONTRACT_NOTES.md) said `attendance` reaches Leaders and Co-Leaders "as `attendance.read` does", a capability that no longer exists. The [OpenAPI](api/openapi.yaml) said `attendance` and `meeting-consent` reach only the current Host, and left `meeting-consent` out of the topic list. The code sends both to the meeting panel's readers: the current Host, the project Leader and every Co-Leader. [ADR 038](decisions/038-realtime-events.md)'s decision row now points to its amendment.
+- **[DEMO_STORY](DEMO_STORY.md)** step 5: the meeting Host, not the leader, requests processing.
+- **[ADR 040](decisions/040-meeting-host-authorization.md)** no longer calls the retired Live status page "today's".
+
 ## 0.28.1 · 2026-12-23 · Re-audit after DOC-02 and approved legal texts (DOC-03)
 
 A second pass over every Markdown file after #124 to #127 were merged, checked against each other and against the code.
