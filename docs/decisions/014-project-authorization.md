@@ -1,6 +1,6 @@
 # ADR 014 · Project membership and authorization
 
-> [ADR 040](040-meeting-host-authorization.md) supersedes this decision where it assigns meeting powers or meeting consent notifications by project role. ADR 037 continues to govern account consent and consent windows.
+> [ADR 039](039-project-leadership.md) replaces the four roles below with three: Leader, Co-Leader and Member, with an optional review grant for a Member. [ADR 040](040-meeting-host-authorization.md) supersedes this decision where it assigns meeting powers or meeting consent notifications by project role. ADR 037 continues to govern account consent and consent windows.
 
 ## Current project capabilities
 

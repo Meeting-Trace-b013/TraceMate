@@ -2,6 +2,8 @@
 
 **Status** Accepted for the functional baseline. Implementation details and results are tracked separately.
 
+> **Amended (DOC-02, 2026-12-23).** Finalize & process belongs to the current Meeting Host ([ADR 040](040-meeting-host-authorization.md)), not the leader. It may run with missing or incomplete audio when the Host names the omissions ([ADR 030, Task 3.4](030-processing-jobs.md#partial-finalize-task-34)). The text below records the original decision.
+
 [Features, pp. 3–5](../requirements/TraceMate-Features-2026-11-30.pdf#page=3) requires meeting end, complete uploads and a separate leader action to finalize and process.
 
 ## Problem

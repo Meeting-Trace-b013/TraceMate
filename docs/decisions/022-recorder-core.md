@@ -1,5 +1,7 @@
 # ADR 022 · Desktop recorder core
 
+> **Superseded in part (DOC-02, 2026-12-23).** Withdrawal is no longer terminal ([ADR 037](037-account-recording-consent.md)), consent belongs to the account, and the manual recorder controls are replaced by Privacy stop and Record again ([FR-040](../requirements/SRS.md#fr-040)). The text below records the decision as it was made.
+
 **Status** Proposed for Task 2.9 on 2026-12-08. The Task 2.9 brief specifies the behavior here. Team acceptance follows review of the Task 2.9 PR. [FR-009](../requirements/SRS.md#fr-009), [FR-021](../requirements/SRS.md#fr-021) and [NFR-001](../requirements/SRS.md#nfr-001) apply. [ADR 001](001-participant-recording.md) limits capture to the participant's own microphone, [ADR 016](016-microphone-access.md) grants audio-only access, and [ADR 018](018-audio-chunk-intake.md) sets the API's chunk checks.
 
 ## Problem

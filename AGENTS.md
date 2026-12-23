@@ -26,7 +26,7 @@ Node 24, npm 11. Run: `npm run infra:up`, then `npm run dev`.
 
 ## Mandatory rules
 
-- Sources of truth: `docs/requirements/TraceMate-Features-2026-11-30.pdf`, `SRS.md`, `TRACEABILITY.md`, `docs/architecture/`, `docs/decisions/`. Keep the Node.js API and separate Python workers.
+- Sources of truth: `docs/requirements/TraceMate-Features-2026-11-30.pdf`, `SRS.md`, `TRACEABILITY.md`, `docs/architecture/`, `docs/decisions/`. Text marked "Superseded" or "Retired" records the past; follow the rule its note names. Keep the Node.js API and separate Python workers.
 - Each consenting desktop records only its own participant's mic as a separate 16 kHz mono FLAC track. No meeting bot. Journal sessions, chunks and pause/resume events in local SQLite. Preserve participant identity and timing through transcription.
 - The current Meeting Host starts the group recording window separately from the meeting (ADR 040). Capture requires server-confirmed current account consent and a current group recording window. The Host's start alone starts every joined, consented device while its meeting room is open (FR-040); the participant presses nothing. Keep the privacy stop and its hold, which only the participant's Record again lifts, never open the mic in the background, and keep consent, attendance and recording status separate.
 - Smart Mute uses OS, desktop-app and browser observations and has one mode (ADR 042). A detected mute pauses and resumes automatically. An unknown check keeps recording and tells the participant. There is no mode choice and no override. Consent, withdrawal and the privacy-stop hold always win over automatic start and resume.

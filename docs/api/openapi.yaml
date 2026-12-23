@@ -1103,7 +1103,8 @@ paths:
         (ADR 037, FEAT-03). Without it the attendance stays as it is, `pending`
         on a first join. A retry returns the same participant, its current
         consent state and the grant a recording names, and appends no second
-        grant. Owners and leaders receive an `attendance` signal.
+        grant. The current Host, the project Leader and every Co-Leader receive an
+        `attendance` signal.
       x-tracemate-status: implemented
       x-authorization: Project member permitted to join
       responses:
@@ -3229,8 +3230,8 @@ components:
           maxLength: 100
           description:
             The participant's account display name, read from the account at
-            response time. The owner and leader see it for every participant on
-            the participant list. The own-attendance and join routes return only
+            response time. The current Host, the project Leader and every Co-Leader
+            see it for every participant on the participant list. The own-attendance and join routes return only
             the caller's own name (ADR 029, Task 3.8).
         joinedAt:
           '$ref': '#/components/schemas/UtcTimestamp'
