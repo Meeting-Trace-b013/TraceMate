@@ -4190,7 +4190,7 @@ For every cell, capture the OS and app or browser versions, extension version wh
 - the shared conformance suite, the verified labels and polling 150 ms after each reply
 - each unknown code, and `disconnected` showing **Join audio**
 - the 5-second first deadline, with `starting` accepted at 4,999 ms, and the 300 ms deadline after it
-- expired and late readings being discarded while the same helper keeps polling, an ended binding in a late reply, and a helper silent for five seconds being ended
+- a known reading held through failed reads for one second and no longer, a late mute accepted and a late unmute discarded, an ended binding in a late reply, and a helper silent for five seconds being ended
 - `binding-changed` and `app-terminated` ending the check, and `app-closed` polling on
 - lost microphone permission, helper exit, stop cleanup and malformed replies
 - the gate table: only `win32`, a development renderer, `TRACEMATE_DEV_ZOOM_MSAA=1`, Strict and Zoom register the check
@@ -4204,7 +4204,7 @@ On Windows it also compiles [the C# selector test](../apps/desktop/tests/native/
 3. Send `r` about every 150 ms from a small driver and log each reply with its time.
 4. Mute and unmute by click and by Alt+A. Leave computer audio, then join it again. Minimize the meeting and restore it. Turn the controls setting off and let the toolbar hide. Open the participants panel. End the meeting.
 
-**Expected.** Each step gives `muted`, `unmuted`, `disconnected`, `minimized`, `missing-control` and finally `missing-window` and then `app-terminated`. **Mute All** never matches.
+**Expected.** Minimizing keeps the current mute state, and a mute or unmute while minimized is read. The other steps give `muted`, `unmuted`, `disconnected`, `missing-control` and finally `missing-window` and then `app-terminated`. **Mute All** never matches.
 
 **Observed, 2026-12-22.** Windows 10 19045 en-US and Zoom Workplace 7.2.5 (51704), run with a helper build before the `starting` reply. Every expected reply appeared. Over 1,451 reads, the median was 9.5 ms, the p95 20.5 ms, the p99 26.5 ms and the maximum 127.2 ms. A few transient `read-failed` replies came at the 120 ms budget while Zoom rebuilt its toolbar.
 

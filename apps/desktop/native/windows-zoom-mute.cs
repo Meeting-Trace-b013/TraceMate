@@ -43,6 +43,8 @@ namespace TraceMate.WindowsZoomMute
         internal const int StateInvisible = 0x8000;
         internal const string MeetingWindowClass = "ConfMultiTabContentWndClass";
         internal const string MinimizedWindowClass = "ZPFloatVideoWndClass";
+        // Shown while the participant shares a screen.
+        internal const string SharingWindowClass = "ZPFloatToolbarClass";
         internal const string ToolbarClass = "ZPControlPanelClass";
 
         // The toolbar row sits at this depth below the panel's client object.
@@ -358,6 +360,34 @@ namespace TraceMate.WindowsZoomMute
             return windows;
         }
 
+        // The hidden meeting window of a process whose floating window is showing.
+        // Zoom also keeps a hidden window of the same class without a toolbar.
+        private static List<IntPtr> HiddenMeetings(List<IntPtr> floating)
+        {
+            List<IntPtr> windows = new List<IntPtr>();
+            Native.EnumWindows(delegate(IntPtr hwnd, IntPtr lParam)
+            {
+                if (!Native.IsWindowVisible(hwnd) && ClassOf(hwnd) == Selector.MeetingWindowClass &&
+                    OwnsVisible(floating, OwnerOf(hwnd)) && Toolbars(hwnd).Count > 0)
+                {
+                    windows.Add(hwnd);
+                }
+                return true;
+            }, IntPtr.Zero);
+            return windows;
+        }
+
+        private static List<IntPtr> Toolbars(IntPtr window)
+        {
+            List<IntPtr> panels = new List<IntPtr>();
+            Native.EnumChildWindows(window, delegate(IntPtr hwnd, IntPtr lParam)
+            {
+                if (ClassOf(hwnd) == Selector.ToolbarClass) panels.Add(hwnd);
+                return true;
+            }, IntPtr.Zero);
+            return panels;
+        }
+
         private static bool OwnsVisible(List<IntPtr> windows, uint pid)
         {
             foreach (IntPtr hwnd in windows)
@@ -460,12 +490,20 @@ namespace TraceMate.WindowsZoomMute
             Dictionary<uint, bool> cache = new Dictionary<uint, bool>();
             List<IntPtr> meetings = ZoomWindows(Selector.MeetingWindowClass, cache);
             List<IntPtr> minimized = ZoomWindows(Selector.MinimizedWindowClass, cache);
+            minimized.AddRange(ZoomWindows(Selector.SharingWindowClass, cache));
+            bool hidden = false;
 
             if (boundProcess == IntPtr.Zero)
             {
                 string unbound = Selector.Unbound(
                     meetings.Count, minimized.Count > 0, meetings.Count == 0 && minimized.Count == 0 && ZoomRunning());
-                if (unbound != null) return unbound;
+                if (unbound == "minimized")
+                {
+                    meetings = HiddenMeetings(minimized);
+                    if (meetings.Count != 1) return meetings.Count == 0 ? unbound : "ambiguous";
+                    hidden = true;
+                }
+                else if (unbound != null) return unbound;
                 string failure = Bind(meetings[0]);
                 if (failure != null) return failure;
             }
@@ -485,24 +523,22 @@ namespace TraceMate.WindowsZoomMute
                     alive && Native.IsWindowVisible(boundWindow),
                     alive && Native.IsIconic(boundWindow),
                     OwnsVisible(minimized, boundPid));
-                if (bound != null) return bound;
+                // Zoom keeps the hidden toolbar's names current. Read them only while
+                // its floating window shows that the meeting is still running.
+                hidden = bound == "minimized" && OwnsVisible(minimized, boundPid);
+                if (bound != null && !hidden) return bound;
             }
 
-            string reading = ReadToolbar(boundWindow);
+            string reading = ReadToolbar(boundWindow, hidden);
             // Discard a reading taken while the bound process was exiting.
             return Exited(boundProcess) ? "app-terminated" : reading;
         }
 
-        private static string ReadToolbar(IntPtr window)
+        private static string ReadToolbar(IntPtr window, bool hidden)
         {
-            List<IntPtr> panels = new List<IntPtr>();
-            Native.EnumChildWindows(window, delegate(IntPtr hwnd, IntPtr lParam)
-            {
-                if (ClassOf(hwnd) == Selector.ToolbarClass) panels.Add(hwnd);
-                return true;
-            }, IntPtr.Zero);
+            List<IntPtr> panels = Toolbars(window);
             if (panels.Count > 1) return "ambiguous";
-            if (panels.Count == 0 || !Native.IsWindowVisible(panels[0])) return "missing-control";
+            if (panels.Count == 0 || (!hidden && !Native.IsWindowVisible(panels[0]))) return "missing-control";
 
             object root;
             if (Native.AccessibleObjectFromWindow(panels[0], ObjectIdClient, ref accessibleId, out root) != 0)

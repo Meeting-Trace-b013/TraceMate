@@ -18,6 +18,8 @@ export type HelperReply =
       state: 'muted' | 'unmuted' | 'unknown';
       reason: string;
       controlText?: string;
+      /** The app was briefly too busy to read. See `holdMs`. */
+      transient?: true;
     }
   /** The binding is no longer valid. The check stays unknown for the run. */
   | { invalidate: string };
@@ -47,6 +49,12 @@ export interface HelperProtocol {
    * check for the run.
    */
   slowReadLimitMs?: number;
+  /**
+   * How long after its request a known reading may stand while the app is too
+   * busy to answer. Only transient and late replies are bridged. Every other
+   * reply applies at once. Defaults to the freshness limit.
+   */
+  holdMs?: number;
 }
 
 export interface HelperDetectorOptions {
@@ -161,10 +169,10 @@ export function createHelperMuteDetector(
         return;
       }
       late = true;
-      forgetReading();
       clearTimeout(run.timer);
       run.timer = setTimeout(expired, remaining);
-      report(run, 'unknown', reasons.timeout);
+      // A held reading stands until its own expiry timer.
+      if (validUntil === null) report(run, 'unknown', reasons.timeout);
     };
     const stale = () => {
       if (!freshness) return;
@@ -239,16 +247,26 @@ export function createHelperMuteDetector(
         stopObserving(run, outcome.invalidate);
         return;
       }
-      forgetReading();
-      if (late) {
-        // The reading is too old to use. The next request gets a fresh one.
-        late = false;
+      const wasLate = late;
+      late = false;
+      if (
+        (wasLate && outcome.state !== 'muted') ||
+        (outcome.transient && validUntil !== null)
+      ) {
+        // Too old to use, or no reading at all. A held reading still expires.
         run.timer = setTimeout(poll, pollMs);
         return;
       }
+      forgetReading();
+      if (wasLate) {
+        // A late mute still pauses. The next request refreshes it.
+        report(run, outcome.state, outcome.reason, outcome.controlText);
+        if (run.child === child) run.timer = setTimeout(poll, pollMs);
+        return;
+      }
       if (freshness && outcome.state !== 'unknown') {
-        validUntil = requestStartedAt + freshness.maxAgeMs;
-        if (receivedAt >= validUntil) {
+        validUntil = requestStartedAt + (protocol.holdMs ?? freshness.maxAgeMs);
+        if (receivedAt >= requestStartedAt + freshness.maxAgeMs) {
           stale();
           if (run.child === child) run.timer = setTimeout(poll, pollMs);
           return;

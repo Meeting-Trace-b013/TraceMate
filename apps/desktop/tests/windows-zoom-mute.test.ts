@@ -126,7 +126,6 @@ describe('Windows Zoom helper', () => {
     'app-closed',
     'unrecognized',
     'untrusted-app',
-    'read-failed',
   ])('clears the known state and text when Zoom reports %s', async (code) => {
     const { detector, helper, events } = setup();
     await detector.start();
@@ -135,6 +134,48 @@ describe('Windows Zoom helper', () => {
     expect(events.at(-1)).toMatchObject({ state: 'unknown' });
     expect(events.at(-1)).not.toHaveProperty('controlText');
     expect(helper.killed).toBe(false);
+    await detector.stop();
+  });
+
+  it('holds a known reading through failed reads for one second from its request', async () => {
+    const { detector, helper, events } = setup();
+    await detector.start();
+    helper.reply = 'read-failed\n';
+    vi.advanceTimersByTime(999);
+    expect(events).toHaveLength(1);
+    vi.advanceTimersByTime(1);
+    expect(events.at(-1)).toMatchObject({
+      state: 'unknown',
+      reason: expect.stringContaining('expired'),
+    });
+    expect(helper.killed).toBe(false);
+    await detector.stop();
+  });
+
+  it('does not let repeated failures extend a held reading, and reads a mute at once', async () => {
+    const { detector, helper, events } = setup();
+    await detector.start();
+    helper.reply = 'read-failed\n';
+    vi.advanceTimersByTime(300);
+    helper.reply = 'muted\n';
+    vi.advanceTimersByTime(150);
+    expect(events.map((event) => 'state' in event && event.state)).toEqual([
+      'unmuted',
+      'muted',
+    ]);
+    await detector.stop();
+  });
+
+  it('accepts a late mute but never a late unmute', async () => {
+    const { detector, helper, events } = setup();
+    await detector.start();
+    helper.reply = null;
+    vi.advanceTimersByTime(500);
+    helper.output('muted\n');
+    expect(events.at(-1)).toMatchObject({ state: 'muted' });
+    vi.advanceTimersByTime(1_300);
+    helper.output('unmuted\n');
+    expect(events.at(-1)).not.toMatchObject({ state: 'unmuted' });
     await detector.stop();
   });
 
@@ -278,11 +319,11 @@ describe('Windows Zoom helper', () => {
     await detector.stop();
   });
 
-  it('expires an unrefreshed reading before the next request deadline, then recovers with a fresh reply', async () => {
+  it('expires an unrefreshed reading after one second, then recovers', async () => {
     const { detector, helper, events } = setup();
     await detector.start();
     helper.reply = null;
-    vi.advanceTimersByTime(299);
+    vi.advanceTimersByTime(999);
     expect(helper.requests).toEqual(['r', 'r']);
     expect(events.at(-1)).toMatchObject({ state: 'unmuted' });
     vi.advanceTimersByTime(1);
@@ -290,7 +331,7 @@ describe('Windows Zoom helper', () => {
       state: 'unknown',
       reason: expect.stringContaining('expired'),
     });
-    // The request sent at 150 ms is still inside its own 300 ms limit.
+    // The request sent at 150 ms is late, but a mute always applies.
     helper.output('muted\n');
     expect(events.at(-1)).toMatchObject({ state: 'muted' });
     expect(helper.killed).toBe(false);
@@ -301,12 +342,11 @@ describe('Windows Zoom helper', () => {
     const { detector, helper, launch, events } = setup();
     await detector.start();
     helper.reply = null;
-    vi.advanceTimersByTime(450);
+    vi.advanceTimersByTime(1_450);
     expect(events.at(-1)).toMatchObject({
       state: 'unknown',
-      reason: expect.stringContaining('did not respond'),
+      reason: expect.stringContaining('expired'),
     });
-    vi.advanceTimersByTime(1_000);
     const before = events.length;
     helper.output('unmuted\n');
     expect(events).toHaveLength(before);
@@ -348,9 +388,11 @@ describe('Windows Zoom helper', () => {
   it('reports an expired reading before accepting the next one when the expiration timer is late', async () => {
     const { detector, helper, events, jumpMonotonicClock } = setup();
     await detector.start();
+    helper.reply = 'read-failed\n';
+    vi.advanceTimersByTime(899);
     helper.reply = null;
-    vi.advanceTimersByTime(150);
-    jumpMonotonicClock(150);
+    vi.advanceTimersByTime(1);
+    jumpMonotonicClock(100);
     helper.output('unmuted\n');
     expect(events.slice(-2)).toEqual([
       expect.objectContaining({
