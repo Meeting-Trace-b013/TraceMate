@@ -1,6 +1,6 @@
 # TraceMate demo story
 
-This planned demonstration follows two consenting participants from their own microphones through approved work and project chat. The current repository implements the desktop and API foundation. Track case results in the [test protocol](TEST_STRATEGY.md#two-laptop-protocol).
+This planned demonstration follows two consenting participants from their own microphones through approved work and project chat. The repository implements the recording, upload, processing, review and task steps. Steps that need transcript playback and correction, notifications, the dashboard or project chat wait for those features, which are not built yet ([traceability](requirements/TRACEABILITY.md)). Track case results in the [test protocol](TEST_STRATEGY.md#two-laptop-protocol).
 
 ## Essential path
 
