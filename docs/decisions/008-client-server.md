@@ -1,6 +1,8 @@
 # ADR 008 · Client–server communication
 
-**Status** Proposed
+**Status** Proposed, then accepted as implemented on 2026-12-23 (below).
+
+**Accepted as implemented on 2026-12-23 by the maintainer (DOC-15).** The behavior the code implements, including choices recorded below as proposed or needing team approval, is accepted. Anything below that the code does not implement is postponed beyond graduation with the [open decisions](README.md#open-decisions-and-implementation-follow-up).
 
 ## Problem
 

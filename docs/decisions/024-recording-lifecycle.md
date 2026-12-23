@@ -2,6 +2,8 @@
 
 **Status** Proposed for Task 2.11 on 2026-12-09. [ADR 034](034-leader-orchestrated-recording.md) amends it on 2026-12-15 ([below](#amended-by-adr-034)). [FR-008](../requirements/SRS.md#fr-008), [FR-009](../requirements/SRS.md#fr-009), [FR-021](../requirements/SRS.md#fr-021), [FR-022](../requirements/SRS.md#fr-022), [FR-024](../requirements/SRS.md#fr-024) and [NFR-001](../requirements/SRS.md#nfr-001) apply. [ADR 003](003-unknown-mute.md) defines mute policy and [ADR 004](004-local-recovery.md) defines the recovery behavior.
 
+**Accepted as implemented on 2026-12-23 by the maintainer (DOC-15).** The behavior the code implements, including choices recorded below as proposed or needing team approval, is accepted. Anything below that the code does not implement is postponed beyond graduation with the [open decisions](README.md#open-decisions-and-implementation-follow-up).
+
 ## State and authority
 
 | Current state            | Event                                                                          | Result                                                                                                                                                                                                                                     |

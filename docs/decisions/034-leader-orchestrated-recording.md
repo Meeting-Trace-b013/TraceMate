@@ -140,7 +140,7 @@ Each change below lands in its own PR and needs approval there, under the same r
 
 - **API migration** (after the planned results hardening migration): a policy version table and an append-only policy acceptance table. No change to the consent, attendance or meeting tables.
 - **Account contract:** the registration body names the accepted policy version, plus a current-policy read and an acceptance write. A grant without current acceptance is refused with a new error code.
-- **Consent roster:** an owner and leader read of current members with display name, attendance and consent, under a new capability in the ADR 014 table. It widens the [ADR 029](029-leader-live-status.md#display-names-contract-change-needs-team-approval) display-name rule to members who have not joined, and only for those two roles.
+- **Consent roster:** an owner and leader read of current members with display name, attendance and consent, under a new capability in the ADR 014 table. It widens the [ADR 029](029-leader-live-status.md#display-names-contract-change-accepted-2026-12-23) display-name rule to members who have not joined, and only for those two roles.
 - **Pending requests:** a read of the caller's live meetings whose request is still Pending.
 - **Mute mode vocabulary:** `MuteMode` gains `compatibility`. `default` stays readable for older desktops and is shown as the retired continue-on-unknown mode.
 - **Desktop journal:** a privacy hold table, and a non-error `meeting-ended` stop reason if stop reasons are stored.

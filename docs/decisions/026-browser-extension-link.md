@@ -1,6 +1,8 @@
 # ADR 026 · Browser extension prototype and local link for Google Meet
 
-**Status** Implemented for Task 2.15 on 2026-12-10 as a prototype for one web meeting app, Google Meet in Chrome and Edge. The transport, the link checks and the reading rules below are implementation choices within the accepted [ADR 002](002-mute-observations.md) and [ADR 003](003-unknown-mute.md). The rules under [Proposed, needs team approval](#proposed-needs-team-approval) are not yet agreed. Production hardening is handed to Task 3.10. [FR-023](../requirements/SRS.md#fr-023), [FR-024](../requirements/SRS.md#fr-024), [FR-025](../requirements/SRS.md#fr-025), [NFR-001](../requirements/SRS.md#nfr-001) and [NFR-003](../requirements/SRS.md#nfr-003) apply. The functional source is [Features, pp. 4–6](../requirements/TraceMate-Features-2026-11-30.pdf#page=4) (Smart Mute, the Chrome and Edge extension and its local channel).
+**Status** Implemented for Task 2.15 on 2026-12-10 as a prototype for one web meeting app, Google Meet in Chrome and Edge. The transport, the link checks and the reading rules below are implementation choices within the accepted [ADR 002](002-mute-observations.md) and [ADR 003](003-unknown-mute.md). The rules under [Proposed details](#proposed-details-accepted-2026-12-23) were accepted as implemented on 2026-12-23. Production hardening is handed to Task 3.10. [FR-023](../requirements/SRS.md#fr-023), [FR-024](../requirements/SRS.md#fr-024), [FR-025](../requirements/SRS.md#fr-025), [NFR-001](../requirements/SRS.md#nfr-001) and [NFR-003](../requirements/SRS.md#nfr-003) apply. The functional source is [Features, pp. 4–6](../requirements/TraceMate-Features-2026-11-30.pdf#page=4) (Smart Mute, the Chrome and Edge extension and its local channel).
+
+**Accepted as implemented on 2026-12-23 by the maintainer (DOC-15).** The behavior the code implements, including choices recorded below as proposed or needing team approval, is accepted. Anything below that the code does not implement is postponed beyond graduation with the [open decisions](README.md#open-decisions-and-implementation-follow-up).
 
 ## Context
 
@@ -86,7 +88,7 @@ The detector emits its current reading on start and then only changes. A reading
 - **Reading the meeting's media state** (`getUserMedia` tracks). Rejected. It needs a script in the page's own world and shows the browser's capture state, not the participant's Meet toggle.
 - **Inferring unmuted when the button is missing.** Rejected by ADR 002 and ADR 003. Every failure is unknown.
 
-## Proposed, needs team approval
+## Proposed details (accepted 2026-12-23)
 
 1. **Timings.** The 6 s tab timeout (three heartbeats), the 75 s presence window over the 30 s service worker alarm and the 10 s freshness window are prototype values.
 2. **Several Meet calls.** Disagreeing calls are unknown. Agreeing calls use the newest reading.
