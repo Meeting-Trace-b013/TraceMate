@@ -80,12 +80,20 @@ describe('unknown mute notice', () => {
     expect(markup).not.toContain('Stay paused');
     expect(markup.match(/<button/gu)).toHaveLength(1);
     expect(markup).toContain(
-      'recording stays paused until the checks show you are unmuted',
+      'Recording stays paused until the checks show you are unmuted',
     );
     expect(markup).toContain('ends if a check reports mute');
     expect(markup).toContain('if you use Privacy stop');
     // The exact control text stays out of the notice.
     expect(markup).not.toContain('Unmute my audio');
+  });
+
+  it('explains the unknown check without offering an override in a fail-closed session', () => {
+    const markup = html(policy({ unknownOverrideDisabled: true }));
+    expect(markup).toContain('Zoom desktop cannot be read.');
+    expect(markup).toContain('Recording stays paused');
+    expect(markup).not.toContain('record anyway');
+    expect(markup).not.toContain('<button');
   });
 
   it('Strict: a missing meeting-app check is named plainly', () => {

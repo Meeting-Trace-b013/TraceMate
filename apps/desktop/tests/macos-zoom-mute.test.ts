@@ -151,11 +151,28 @@ describe('macOS Zoom helper', () => {
     },
   );
 
-  it('ends a stalled first read after the request deadline', async () => {
+  it('discards a cold-start reading and requires a fresh poll before reporting unmuted', async () => {
     const { detector, helper, events } = setup();
     helper.reply = null;
     const first = detector.start();
-    vi.advanceTimersByTime(299);
+    vi.advanceTimersByTime(540);
+    helper.output('unmuted\n');
+    await first;
+    expect(events).toEqual([expect.objectContaining({ state: 'unknown' })]);
+    expect(helper.killed).toBe(false);
+
+    helper.reply = 'unmuted\n';
+    vi.advanceTimersByTime(1);
+    expect(helper.requests).toEqual(['r', 'r']);
+    expect(events.at(-1)).toMatchObject({ state: 'unmuted' });
+    await detector.stop();
+  });
+
+  it('ends a stalled first read after the startup deadline', async () => {
+    const { detector, helper, events } = setup();
+    helper.reply = null;
+    const first = detector.start();
+    vi.advanceTimersByTime(1_499);
     expect(events).toEqual([]);
     expect(helper.requests).toEqual(['r']);
     vi.advanceTimersByTime(1);

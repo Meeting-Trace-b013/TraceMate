@@ -12,6 +12,8 @@ const changed = {
 export const macOSMuteProtocol: HelperProtocol = {
   id: 'macos-system-mute',
   label: 'macOS microphone',
+  warmupTimeoutMs: 1_500,
+  freshness: { maxAgeMs: 300, reason: 'The macOS microphone reading expired.' },
   replies: {
     muted: { state: 'muted', reason: 'The macOS input is muted.' },
     'volume-zero': { state: 'muted', reason: 'The macOS input volume is 0.' },

@@ -230,25 +230,27 @@ export function UnknownMuteNotice({
         ))}
       </ul>
       <p>
-        Strict mode pauses when a mute check is unknown, and recording stays
-        paused until the checks show you are unmuted. If you are sure you are
-        unmuted, you can record anyway. TraceMate saves that choice on this
-        computer. It ends if a check reports mute, if a new check becomes
-        unknown, or if you use Privacy stop.
+        Recording stays paused until the checks show you are unmuted.
+        {!policy.unknownOverrideDisabled &&
+          ' If you are sure you are unmuted, you can record anyway. TraceMate saves that choice on this computer. It ends if a check reports mute, if a new check becomes unknown, or if you use Privacy stop.'}
       </p>
-      <div className="recorder-section-actions">
-        <Button
-          variant="primary"
-          aria-disabled={pending || undefined}
-          onClick={() => void change('start')}
-        >
-          I’m unmuted, record anyway
-        </Button>
-      </div>
-      {error && (
-        <p className="recorder-problem" role="alert">
-          {error}
-        </p>
+      {!policy.unknownOverrideDisabled && (
+        <>
+          <div className="recorder-section-actions">
+            <Button
+              variant="primary"
+              aria-disabled={pending || undefined}
+              onClick={() => void change('start')}
+            >
+              I’m unmuted, record anyway
+            </Button>
+          </div>
+          {error && (
+            <p className="recorder-problem" role="alert">
+              {error}
+            </p>
+          )}
+        </>
       )}
     </div>
   );
