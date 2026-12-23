@@ -1,5 +1,11 @@
 # Documentation change history
 
+## 2026-12-23 · Seventh contradiction check (DOC-08)
+
+A further pass after #132 that compared API and worker failure codes, the README settings table's defaults and bounds, the desktop journal schema version, account security rules (bcrypt cost 12, 24-hour sessions, passwords of 12 characters to 72 bytes), requirement counts and every route the prose names with the code and the OpenAPI. All agree. Fixed:
+
+- **[DEMO_STORY](DEMO_STORY.md)** said only that the repository implements "the desktop and API foundation". It now says which steps are built and which wait for features not built yet (transcript playback and correction, notifications, the dashboard and project chat).
+
 ## 2026-12-23 · Sixth contradiction check (DOC-07)
 
 A further pass after #131 that compared the contract's enumerated values, IPC channel names, requirement IDs and database tables with the docs. Requirement IDs (53 in the SRS and the matrix), IPC channels, consent states, omission reasons and the speech languages agree. Fixed:
