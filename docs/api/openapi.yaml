@@ -4955,6 +4955,10 @@ components:
       description: no_signal is server-derived after 20 seconds without a heartbeat.
     PauseReason:
       type: string
+      description: >-
+        Why a recorder is paused. `manual` comes only from an older desktop that
+        still had a Pause button; the current desktop never reports it, and a
+        privacy stop reports Idle.
       enum:
         - mute_detected
         - mute_unavailable

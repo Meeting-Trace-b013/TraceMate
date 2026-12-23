@@ -1,5 +1,13 @@
 # Documentation change history
 
+## 2026-12-23 · Sixth contradiction check (DOC-07)
+
+A further pass after #131 that compared the contract's enumerated values, IPC channel names, requirement IDs and database tables with the docs. Requirement IDs (53 in the SRS and the matrix), IPC channels, consent states, omission reasons and the speech languages agree. Fixed:
+
+- **Rerun modes.** The [overview](architecture/overview.md), [SYSTEM_ARCHITECTURE](architecture/SYSTEM_ARCHITECTURE.md), [ADR 030](decisions/030-processing-jobs.md)'s status and the FR-012 evidence row said three reruns; the code and [WORKER_API](api/WORKER_API.md) have four, `include_late_audio` from FIX-04.
+- **[DATABASE_DESIGN](architecture/DATABASE_DESIGN.md).** Six PostgreSQL tables had no row: `meeting_recording_windows`, `policy_documents`, `policy_acceptances`, `account_consents`, `audio_storage_identity` and `task_source_items`. `audit_events` read as existing; no migration creates it, so it is marked planned.
+- **[OpenAPI](api/openapi.yaml).** `PauseReason` explains that `manual` comes only from an older desktop.
+
 ## 0.28.2 · 2026-12-23 · Fifth contradiction check (DOC-06)
 
 A further pass after #130. This one also compared the speech and extraction model chains, the numeric limits and the delivered-work claims with the code. Links, limits and the speech chain agree. Fixed:
