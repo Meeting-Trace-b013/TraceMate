@@ -27,6 +27,6 @@ Date rules, owner matching and evidence checks are testable without a model, and
 
 Task 3.5 supplies review storage and server-side lookup against persisted same-job segment IDs. Task 3.15 owns the extraction persistence handoff, including resolving numbered evidence lines to durable IDs, initializing pending suggestions and coordinating field mappings and warnings. [Review handoff](006-reviewer-permissions.md#task-35-implementation-and-follow-up)
 
-Tasks 3.15 and 3.17 implement that handoff and the duplicate-task suggestions through the worker API, proposed in [ADR 035](035-extraction-publishing-and-duplicates.md). Progress status-change suggestions remain open.
+Tasks 3.15 and 3.17 implement that handoff and the duplicate-task suggestions through the worker API, as [ADR 035](035-extraction-publishing-and-duplicates.md) records (accepted 2026-12-23). Progress status-change suggestions remain open.
 
 [Extraction worker](../../services/extraction-worker/README.md)

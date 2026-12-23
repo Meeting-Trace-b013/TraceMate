@@ -2689,7 +2689,7 @@ leftovers: containers 0, scratch folder False, worker logs 0
 
 ## Partial finalize (Task 3.4)
 
-[ADR 030](decisions/030-processing-jobs.md#partial-finalize-task-34) records the design. Status: **implemented and verified by automated tests and by the PowerShell steps below on one Windows laptop.** Not verified: any real speech or extraction worker (the fake worker does no speech or language work), a desktop screen (none exists and the desktop does not call Finalize), two laptops, macOS and hosted CI (the Actions minutes limit has ended). The `participant_omitted` reason and the other details marked proposed in the ADR await team approval.
+[ADR 030](decisions/030-processing-jobs.md#partial-finalize-task-34) records the design. Status: **implemented and verified by automated tests and by the PowerShell steps below on one Windows laptop.** Not verified: any real speech or extraction worker (the fake worker does no speech or language work), a desktop screen (none exists and the desktop does not call Finalize), two laptops, macOS and hosted CI (the Actions minutes limit has ended). The `participant_omitted` reason and the other details marked proposed in the ADR awaited team approval; the maintainer accepted ADR 030 as implemented on 2026-12-23.
 
 ### Automated checks
 
