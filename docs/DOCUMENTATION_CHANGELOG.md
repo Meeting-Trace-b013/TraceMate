@@ -1,5 +1,14 @@
 # Documentation change history
 
+## 2026-12-23 · Fourteenth contradiction check (DOC-17)
+
+A further pass after #141 that compared every "needs team approval" and "awaits approval" statement outside the ADR bodies with the maintainer's acceptance of 2026-12-23 (DOC-15, DOC-16). The ADR bodies keep their wording under each acceptance note. Fixed:
+
+- **[TRACEABILITY](requirements/TRACEABILITY.md)**: the Task 3.2, Task 3.4 and manifest sealing sections still said the ADR 030 and ADR 027 rules "need team approval"; they now say the maintainer accepted them as implemented on 2026-12-23. The results screen section said no worker publishes a summary; it keeps that as the state of its day and adds that `tm-extract summarize` publishes it now.
+- **[TEST_STRATEGY](TEST_STRATEGY.md)** (partial finalize record), **[thesis chapter 5](thesis/05-implementation.md)** (manifest sealing) and **[ADR 020](decisions/020-extraction-stage.md)** (the ADR 035 handoff) now record the same acceptance.
+
+Still not approved, and left as they are: ADR 009 (speaker overlap thresholds), the remaining notice rules of ADR 025 and the per-topic summary evidence that the matrix calls proposed. They were not in the approved groups.
+
 ## 0.28.5 · 2026-12-23 · Maintainer approval of the Cohere-first speech chain (DOC-16)
 
 **Approval.** On 2026-12-23 the maintainer approved the deviation of [ADR 032](decisions/032-cohere-speech-engine.md): Cohere Transcribe runs before the Groq Whisper and Faster-Whisper chain named on Features pp. 5 and 10. DOC-15 had left it out because it was not part of that approval.
