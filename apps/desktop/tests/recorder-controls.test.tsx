@@ -154,25 +154,25 @@ describe('recorder controls', () => {
   });
 
   it('offers no Pause, Resume or Keep paused: only Smart Mute pauses', () => {
-    const strict = parse(
+    const paused = parse(
       render(
         view('paused', {
           status: 'paused',
           session,
-          pauseReason: 'mute_unavailable',
+          pauseReason: 'mute_detected',
           chunksSaved: 1,
         }),
       ),
     );
-    expect(strict.textContent).toContain('Recording paused');
-    expect(strict.textContent).toContain(
-      'Strict mode is waiting for mute detection.',
+    expect(paused.textContent).toContain('Recording paused');
+    expect(paused.textContent).toContain(
+      'Smart Mute found your microphone muted.',
     );
-    expect(mainButton(strict).textContent).toBe('Privacy stop');
-    expect(buttonNamed(strict, 'Open folder')).toBeDefined();
+    expect(mainButton(paused).textContent).toBe('Privacy stop');
+    expect(buttonNamed(paused, 'Open folder')).toBeDefined();
     for (const label of ['Pause', 'Resume', 'Keep paused'])
-      expect(buttonNamed(strict, label)).toBeUndefined();
-    expect(strict.querySelector('.recorder-hint')).toBeNull();
+      expect(buttonNamed(paused, label)).toBeUndefined();
+    expect(paused.querySelector('.recorder-hint')).toBeNull();
   });
 
   it('after a Privacy stop offers Record again and says nothing restarts by itself', () => {
@@ -545,10 +545,8 @@ describe('recorder console (FE-07)', () => {
 
   it('names the checks behind a Smart Mute pause', () => {
     const policy = {
-      mode: 'default',
       consent: 'granted',
       manual: 'active',
-      override: null,
       checking: false,
       decidedAt: 1,
       checks: [

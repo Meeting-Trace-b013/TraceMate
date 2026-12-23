@@ -10,7 +10,7 @@
 import type {
   ConferenceApp,
   MeetingRosterEntry,
-  MuteMode,
+  StoredMuteMode,
   PauseReason,
   ProjectRoleKey,
   RosterConsent,
@@ -68,7 +68,7 @@ export interface LiveStatusRow {
   online: boolean;
   recorder: RecorderStatusKey;
   pauseReason: LivePauseReason | null;
-  muteMode: MuteMode | null;
+  muteMode: StoredMuteMode | null;
   counts: LiveStatusCounts | null;
   countsStale: boolean;
   lastHeartbeatAt: string | null;

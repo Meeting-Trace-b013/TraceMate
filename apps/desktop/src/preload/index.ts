@@ -51,7 +51,6 @@ import {
   openMicrophoneSettingsChannel,
   requestMicrophoneAccessChannel,
   getRecordingPolicyChannel,
-  recordingOverrideChannel,
   recordingPolicyChangedChannel,
   getRecorderStateChannel,
   startRecordingChannel,
@@ -182,8 +181,6 @@ const bridge: DesktopBridge = {
   reviewItem: (itemId, input) =>
     ipcRenderer.invoke(reviewItemChannel, itemId, input),
   getRecordingPolicy: () => ipcRenderer.invoke(getRecordingPolicyChannel),
-  requestUnknownOverride: (sessionId, action) =>
-    ipcRenderer.invoke(recordingOverrideChannel, sessionId, action),
   onRecordingPolicyChanged: (listener) => {
     if (typeof listener !== 'function') {
       throw new TypeError('A listener function is required.');

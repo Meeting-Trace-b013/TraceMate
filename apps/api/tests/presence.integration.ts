@@ -336,7 +336,7 @@ describe('recorder presence HTTP API (FR-019)', { timeout: 60_000 }, () => {
     const idle: RecordingHeartbeat = {
       status: 'idle',
       pauseReason: null,
-      muteMode: 'strict',
+      muteMode: 'default',
       chunksSaved: 0,
       chunksUploaded: 0,
       chunksWaiting: 0,
@@ -388,6 +388,8 @@ describe('recorder presence HTTP API (FR-019)', { timeout: 60_000 }, () => {
       ['a server-derived status', { ...recording, status: 'no_signal' }],
       ['an unknown status', { ...recording, status: 'sleeping' }],
       ['an unknown mute mode', { ...recording, muteMode: 'loose' }],
+      // ADR 042 retired Strict: a heartbeat reports only Default.
+      ['the retired Strict mode', { ...recording, muteMode: 'strict' }],
       ['a missing field', { ...recording, chunksWaiting: undefined }],
       ['a negative count', { ...recording, chunksSaved: -1 }],
       ['a fractional count', { ...recording, chunksUploaded: 1.5 }],

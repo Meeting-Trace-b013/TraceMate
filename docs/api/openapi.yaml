@@ -3331,7 +3331,7 @@ components:
           type: integer
           const: 1
         muteMode:
-          '$ref': '#/components/schemas/MuteMode'
+          '$ref': '#/components/schemas/StoredMuteMode'
         continuesSessionId:
           description: >-
             The participant's earlier session in this meeting when this one was
@@ -3376,7 +3376,7 @@ components:
           type: integer
           const: 1
         muteMode:
-          '$ref': '#/components/schemas/MuteMode'
+          '$ref': '#/components/schemas/StoredMuteMode'
     RecordingFinalize:
       type: object
       additionalProperties: false
@@ -4922,6 +4922,16 @@ components:
           description: Optional for compatibility. New memberships always start as Member.
     MuteMode:
       type: string
+      description: >-
+        Smart Mute has one mode (ADR 042): a detected mute pauses, and an
+        unknown check keeps recording and is shown to the participant.
+      enum:
+        - default
+    StoredMuteMode:
+      type: string
+      description: >-
+        A mode as stored. strict comes only from recordings and heartbeats made
+        before ADR 042 retired Strict, and stays readable and uploadable.
       enum:
         - default
         - strict
@@ -5016,7 +5026,7 @@ components:
             - type: 'null'
         muteMode:
           oneOf:
-            - '$ref': '#/components/schemas/MuteMode'
+            - '$ref': '#/components/schemas/StoredMuteMode'
             - type: 'null'
         lastHeartbeatAt:
           oneOf:

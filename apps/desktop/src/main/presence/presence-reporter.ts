@@ -17,7 +17,6 @@
  */
 import {
   recorderHeartbeatIntervalMs,
-  type MuteMode,
   type PauseReason,
   type RecordingHeartbeat,
 } from '@tracemate/contracts';
@@ -25,6 +24,9 @@ import type { RecorderSnapshot, RecordingPauseReason } from '../../recorder';
 import type { UploadScopeInput, UploadStatus } from '../../upload';
 import type { UploadAccount } from '../account-service';
 import type { ApiTransport } from '../api-client';
+
+/** Default is the only Smart Mute mode (ADR 042). */
+const liveMuteMode = 'default' satisfies RecordingHeartbeat['muteMode'];
 
 /** One request may take at most this long, well under the report interval. */
 export const presenceRequestTimeoutMs = 3_000;
@@ -59,8 +61,6 @@ export interface PresenceReporterOptions {
     subscribe(listener: (snapshot: RecorderSnapshot) => void): () => void;
   };
   uploads: { status(scope: UploadScopeInput): Promise<UploadStatus> };
-  /** The Smart Mute mode from TRACEMATE_RECORDER_MUTE_MODE. */
-  muteMode: MuteMode;
   intervalMs?: number;
   timeoutMs?: number;
   /** A monotonic clock in milliseconds. */
@@ -143,7 +143,6 @@ export function createPresenceReporter({
   account,
   recorder,
   uploads,
-  muteMode,
   intervalMs = recorderHeartbeatIntervalMs,
   timeoutMs = presenceRequestTimeoutMs,
   now = () => performance.now(),
@@ -217,7 +216,7 @@ export function createPresenceReporter({
     const counts = await readCounts(target);
     return {
       ...shape,
-      muteMode,
+      muteMode: liveMuteMode,
       chunksSaved: counts.saved,
       chunksUploaded: counts.uploaded,
       chunksWaiting: counts.waiting,
@@ -375,7 +374,7 @@ export function createPresenceReporter({
       const report: RecordingHeartbeat = {
         status: 'idle',
         pauseReason: null,
-        muteMode,
+        muteMode: liveMuteMode,
         chunksSaved: counts?.saved ?? 0,
         chunksUploaded: counts?.uploaded ?? 0,
         chunksWaiting: counts?.waiting ?? 0,

@@ -9,7 +9,7 @@ import { useRecordingPolicy } from '../hooks/useRecordingPolicy';
 import { useReportRecorderPhase } from '../shell/recording-activity';
 import { BrowserExtensionPanel } from './BrowserExtensionPanel';
 import { MicrophonePanel } from './MicrophonePanel';
-import { microphoneSetup, muteModeCopy } from './recorder-copy';
+import { microphoneSetup } from './recorder-copy';
 import { RecorderClocks } from './RecorderClocks';
 import { RecorderControls } from './RecorderControls';
 import { SmartMutePanel } from './SmartMutePanel';
@@ -332,11 +332,6 @@ export function RecordingPanel({
     >
       <div ref={headRef} className="recorder-panel-head">
         <h2>Local recording</h2>
-        {policy && (
-          <p className="recorder-panel-mode">
-            Smart Mute: {muteModeCopy[policy.mode].label}
-          </p>
-        )}
       </div>
 
       <div ref={stickyRef} className="recorder-sticky">
@@ -370,27 +365,7 @@ export function RecordingPanel({
       <SmartMutePanel
         policy={policy}
         sessionActive={sessionActive}
-        notice={
-          sessionActive && (
-            <UnknownMuteNotice
-              policy={policy}
-              sessionId={snapshot.session?.sessionId ?? null}
-              onOverride={(action) =>
-                window.traceMate?.requestUnknownOverride(
-                  snapshot.session?.sessionId ?? '',
-                  action,
-                ) ??
-                Promise.resolve({
-                  ok: false as const,
-                  error: {
-                    kind: 'configuration' as const,
-                    message: 'TraceMate could not change this setting.',
-                  },
-                })
-              }
-            />
-          )
-        }
+        notice={sessionActive && <UnknownMuteNotice policy={policy} />}
       />
 
       <UploadStatusSection

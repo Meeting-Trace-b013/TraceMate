@@ -76,8 +76,12 @@ function isPauseReason(value: unknown): value is PauseReason {
   return pauseReasons.includes(value as PauseReason);
 }
 
+/**
+ * Heartbeats report the live mode, and Default is the only one (ADR 042). A
+ * desktop still reporting the retired Strict mode is refused.
+ */
 function isMuteMode(value: unknown): value is MuteMode {
-  return value === 'default' || value === 'strict';
+  return value === 'default';
 }
 
 function isCount(value: unknown): value is number {

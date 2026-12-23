@@ -40,6 +40,8 @@ export function readRecordingSession(value: unknown) {
     typeof clockUncertaintyMs !== 'number' ||
     !Number.isSafeInteger(clockUncertaintyMs) ||
     clockUncertaintyMs < 0 ||
+    // `strict` stays accepted so a recording made before ADR 042 retired
+    // Strict still uploads with the mode it was recorded in.
     (muteMode !== 'default' && muteMode !== 'strict')
   )
     return { kind: 'invalid' } as const;

@@ -100,16 +100,20 @@ interface DevelopmentZoomOptions extends Omit<
   platform: NodeJS.Platform;
   developmentRenderer: boolean;
   optIn: string | undefined;
-  muteMode: string;
   conferenceApp: ConferenceApp | null;
   mainDirectory: string;
 }
 
+/**
+ * The macOS Zoom check runs only in an explicit development session: macOS,
+ * the dev renderer, TRACEMATE_DEV_ZOOM_AX=1 and Zoom as the meeting app. A
+ * Zoom mute pauses recording; an unknown reading keeps it running and is
+ * disclosed (ADR 042). Production builds never contain the helper (ADR 002).
+ */
 export function developmentZoomDetectors({
   platform,
   developmentRenderer,
   optIn,
-  muteMode,
   conferenceApp,
   mainDirectory,
   ...options
@@ -118,7 +122,6 @@ export function developmentZoomDetectors({
     platform !== 'darwin' ||
     !developmentRenderer ||
     optIn !== '1' ||
-    muteMode !== 'strict' ||
     conferenceApp !== 'zoom'
   )
     return [];

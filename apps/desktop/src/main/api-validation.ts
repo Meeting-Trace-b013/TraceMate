@@ -319,6 +319,7 @@ export function isRecorderPresence(value: unknown): value is RecorderPresence {
   return (
     isOneOf(['idle', 'recording', 'paused', 'no_signal'] as const, status) &&
     reasonOk &&
+    // `strict` is a stored mode from before ADR 042 retired it.
     (value.muteMode === null ||
       isOneOf(['default', 'strict'] as const, value.muteMode)) &&
     isCount(value.chunksSaved) &&

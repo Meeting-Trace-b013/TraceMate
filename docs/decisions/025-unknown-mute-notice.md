@@ -1,5 +1,7 @@
 # ADR 025 · Unknown mute notice and participant override
 
+> **Superseded in part by [ADR 042](042-default-mute-only.md) (2026-12-23).** The participant override, its IPC channel, preload method and journal writes are removed, because without Strict an unknown check never pauses. The notice remains as a polite status saying recording continues and naming each unreadable check. The `recording_overrides` table stays readable for older journals. The text below records the decision as it was made.
+
 **Status** Implemented for Task 2.14 on 2026-12-09. [ADR 034](034-leader-orchestrated-recording.md) amends it on 2026-12-15 ([below](#amended-by-adr-034)). The rules within the accepted [ADR 003](003-unknown-mute.md) policy are implementation choices. The rules in [Proposed, needs team approval](#proposed-needs-team-approval) are not yet agreed. [FR-022](../requirements/SRS.md#fr-022), [FR-024](../requirements/SRS.md#fr-024), [FR-025](../requirements/SRS.md#fr-025), [NFR-001](../requirements/SRS.md#nfr-001) and [NFR-003](../requirements/SRS.md#nfr-003) apply. The functional source is Features section 4.4 (Mute detection and privacy).
 
 ## Behavior

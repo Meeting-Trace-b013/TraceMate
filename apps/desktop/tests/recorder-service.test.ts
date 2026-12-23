@@ -47,9 +47,6 @@ const identity = {
   participantId,
 };
 const platforms = ['darwin', 'win32'] as const;
-const platformModes = platforms.flatMap((platform) =>
-  (['default', 'strict'] as const).map((mode) => ({ platform, mode })),
-);
 const clock = Date.parse('2026-12-08T10:00:00.000Z');
 const digest = (data: Uint8Array) =>
   createHash('sha256').update(data).digest('hex');
@@ -407,33 +404,6 @@ describe('recorder service', () => {
     },
   );
 
-  it('keeps Strict paused without a detector when a retry verifies consent', async () => {
-    const { recorder, fetch, grant, reset } = await setupRecovery(() =>
-      createRecordingPolicyController({ detectors: [], mode: 'strict' }),
-    );
-    fetch
-      .mockImplementationOnce(reset)
-      .mockResolvedValueOnce(Response.json(grant));
-    await vi.advanceTimersByTimeAsync(1_001);
-    expect(recorder.snapshot()).toMatchObject({
-      status: 'paused',
-      pauseReason: 'mute_unavailable',
-      reconnecting: false,
-      captureGeneration: null,
-    });
-    expect(recorder.append(sessionId, 1, tone(1_600, 660))).toBe(false);
-    await recorder.stop('user');
-    using db = new DatabaseSync(
-      join(root, 'recordings', 'v1', 'journal.sqlite'),
-      { readOnly: true },
-    );
-    expect(
-      db
-        .prepare('SELECT event, reason FROM recording_events ORDER BY sequence')
-        .all(),
-    ).toEqual([{ event: 'pause', reason: 'mute_unavailable' }]);
-  });
-
   it.each(platforms)(
     'keeps capture paused when %s reports mute during authorization recovery',
     async (platform) => {
@@ -441,7 +411,6 @@ describe('recorder service', () => {
       const { recorder, fetch, grant, reset, authorization } =
         await setupRecovery((input) =>
           createRecordingPolicyController({
-            mode: 'default',
             detectors: input
               ? systemDetectors(platform, helper, input.deviceId)
               : [],
@@ -487,7 +456,6 @@ describe('recorder service', () => {
     const { recorder, fetch, grant, reset } = await setupRecovery(() =>
       createRecordingPolicyController({
         detectors: [detector],
-        mode: 'default',
       }),
     );
     const retry = deferred<Response>();
@@ -947,7 +915,6 @@ describe('recorder service', () => {
       createPolicy: () =>
         createRecordingPolicyController({
           detectors: [conference],
-          mode: 'default',
           resumeSettleMs: 0,
         }),
     });
@@ -1069,7 +1036,6 @@ describe('recorder service', () => {
         createPolicy: () =>
           createRecordingPolicyController({
             detectors: [conference],
-            mode: 'default',
             resumeSettleMs: 0,
           }),
       });
@@ -1109,7 +1075,6 @@ describe('recorder service', () => {
       createPolicy: () =>
         createRecordingPolicyController({
           detectors: [conference],
-          mode: 'default',
           resumeSettleMs: 0,
         }),
     });
@@ -1129,9 +1094,9 @@ describe('recorder service', () => {
     await recorder.stop('user');
   });
 
-  it.each(platformModes)(
-    'uses $platform mute readings before first capture and across journaled $mode pauses',
-    async ({ platform, mode }) => {
+  it.each(platforms)(
+    'uses %s mute readings before first capture and across journaled pauses',
+    async (platform) => {
       vi.useFakeTimers();
       const helper = new FakeMuteHelper();
       helper.reply = 'muted\n';
@@ -1148,7 +1113,6 @@ describe('recorder service', () => {
         authorization: { refresh: renewals, currentIdentity: () => identity },
         createPolicy: (input) =>
           createRecordingPolicyController({
-            mode,
             detectors: input
               ? [
                   ...systemDetectors(platform, helper, input.deviceId),
@@ -1281,7 +1245,6 @@ describe('recorder service', () => {
       const { recorder, gate, openSession } = setup({
         createPolicy: (input) =>
           createRecordingPolicyController({
-            mode: 'default',
             detectors: input
               ? systemDetectors(platform, helper, input.deviceId)
               : [],
@@ -1299,62 +1262,55 @@ describe('recorder service', () => {
     },
   );
 
-  it.each(['default', 'strict'] as const)(
-    'applies %s Smart Mute decisions to capture without overriding the participant or withdrawal',
-    async (mode) => {
-      const detector = createScriptedDetector({
-        id: 'meeting',
-        kind: 'desktop-meeting-app',
-      });
-      const { recorder, gate } = setup({
-        createPolicy: () =>
-          createRecordingPolicyController({
-            mode,
-            detectors: [detector],
-            resumeSettleMs: 5,
-          }),
-      });
-      await recorder.start({ participantId, deviceId: 'default' });
-      expect(recorder.snapshot().status).toBe(
-        mode === 'strict' ? 'paused' : 'recording',
-      );
-      detector.report('unmuted');
-      await vi.waitFor(() =>
-        expect(recorder.snapshot().status).toBe('recording'),
-      );
-      const generation = recorder.snapshot().captureGeneration!;
-      detector.report('muted');
-      expect(recorder.snapshot()).toMatchObject({
-        status: 'paused',
-        pauseReason: 'mute_detected',
-      });
-      expect(recorder.append(sessionId, generation, tone(1_600, 400))).toBe(
-        false,
-      );
-      detector.report('unmuted');
-      await vi.waitFor(() =>
-        expect(recorder.snapshot().captureGeneration).toBe(generation + 1),
-      );
-      detector.unavailable();
-      expect(recorder.snapshot().status).toBe(
-        mode === 'strict' ? 'paused' : 'recording',
-      );
-      detector.report('muted');
-      gate.clear();
-      detector.report('unmuted');
-      await vi.waitFor(() =>
-        expect(recorder.snapshot()).toMatchObject({
-          status: 'idle',
-          stopReason: 'authorization-lost',
+  it('applies Smart Mute decisions to capture without overriding the participant or withdrawal', async () => {
+    const detector = createScriptedDetector({
+      id: 'meeting',
+      kind: 'desktop-meeting-app',
+    });
+    const { recorder, gate } = setup({
+      createPolicy: () =>
+        createRecordingPolicyController({
+          detectors: [detector],
+          resumeSettleMs: 5,
         }),
-      );
-      expect(detector.running).toBe(false);
-    },
-  );
+    });
+    await recorder.start({ participantId, deviceId: 'default' });
+    // The check has not reported yet: unknown keeps recording (ADR 042).
+    expect(recorder.snapshot().status).toBe('recording');
+    detector.report('unmuted');
+    await vi.waitFor(() =>
+      expect(recorder.snapshot().status).toBe('recording'),
+    );
+    const generation = recorder.snapshot().captureGeneration!;
+    detector.report('muted');
+    expect(recorder.snapshot()).toMatchObject({
+      status: 'paused',
+      pauseReason: 'mute_detected',
+    });
+    expect(recorder.append(sessionId, generation, tone(1_600, 400))).toBe(
+      false,
+    );
+    detector.report('unmuted');
+    await vi.waitFor(() =>
+      expect(recorder.snapshot().captureGeneration).toBe(generation + 1),
+    );
+    detector.unavailable();
+    expect(recorder.snapshot().status).toBe('recording');
+    detector.report('muted');
+    gate.clear();
+    detector.report('unmuted');
+    await vi.waitFor(() =>
+      expect(recorder.snapshot()).toMatchObject({
+        status: 'idle',
+        stopReason: 'authorization-lost',
+      }),
+    );
+    expect(detector.running).toBe(false);
+  });
 
-  it.each(platformModes)(
-    'pauses $platform $mode capture on volume 0 and rebinds after invalidation only on a new Start',
-    async ({ platform, mode }) => {
+  it.each(platforms)(
+    'pauses %s capture on volume 0 and rebinds after invalidation only on a new Start',
+    async (platform) => {
       vi.useFakeTimers();
       const helper = new FakeMuteHelper();
       helper.reply = 'volume-zero\n';
@@ -1379,7 +1335,6 @@ describe('recorder service', () => {
         authorization: { refresh: renewals, currentIdentity: () => identity },
         createPolicy: (input) =>
           createRecordingPolicyController({
-            mode,
             detectors: input
               ? [
                   ...systemDetectors(platform, selectHelper(), input.deviceId),
@@ -1414,11 +1369,11 @@ describe('recorder service', () => {
       helper.reply = 'device-changed\n';
       await vi.advanceTimersByTimeAsync(150);
       expect(helper.killed).toBe(true);
-      expect(recorder.snapshot()).toMatchObject(
-        mode === 'strict'
-          ? { status: 'paused', pauseReason: 'mute_unavailable' }
-          : { status: 'recording', captureGeneration: 2 },
-      );
+      // An invalid reading is unknown: recording continues (ADR 042).
+      expect(recorder.snapshot()).toMatchObject({
+        status: 'recording',
+        captureGeneration: 2,
+      });
       await vi.advanceTimersByTimeAsync(1_000);
       expect(helper.requests).toHaveLength(3);
       expect(selectHelper).toHaveBeenCalledOnce();
@@ -1446,15 +1401,10 @@ describe('recorder service', () => {
       expect(recorder.snapshot().captureGeneration).toBe(2);
       nextHelper.emit('close');
       await vi.advanceTimersByTimeAsync(150);
-      expect(recorder.snapshot()).toMatchObject(
-        mode === 'strict'
-          ? {
-              status: 'paused',
-              pauseReason: 'mute_unavailable',
-              captureGeneration: null,
-            }
-          : { status: 'recording', captureGeneration: 2 },
-      );
+      expect(recorder.snapshot()).toMatchObject({
+        status: 'recording',
+        captureGeneration: 2,
+      });
       expect(selectHelper).toHaveBeenCalledTimes(2);
       expect(nextHelper.requests).toHaveLength(3);
       await recorder.stop('user');

@@ -1,5 +1,7 @@
 # FE-07 · Live recording
 
+> **Superseded in part by [ADR 042](../decisions/042-default-mute-only.md) (2026-12-23).** Smart Mute now has one mode, with no mode label and no override: an unknown check keeps recording and the notice names it. The Strict screens and steps below record the design as it was reviewed.
+
 **Base** `f28948c` on `origin/dev`, including the [FE-06 merge](https://github.com/Meeting-Trace-b013/TraceMate/pull/63). **Scope** The presentation of [FR-009](../requirements/SRS.md#fr-009), [FR-019](../requirements/SRS.md#fr-019), [FR-024](../requirements/SRS.md#fr-024) and [FR-025](../requirements/SRS.md#fr-025) in the participant's **Local recording** step and the leader's **Live status** page. Recording, consent, Smart Mute, persistence and upload behavior are unchanged ([FR-007](../requirements/SRS.md#fr-007), [FR-008](../requirements/SRS.md#fr-008), [FR-010](../requirements/SRS.md#fr-010), [FR-021](../requirements/SRS.md#fr-021) to [FR-023](../requirements/SRS.md#fr-023)).
 
 ## Participant recorder

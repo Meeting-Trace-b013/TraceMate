@@ -37,11 +37,9 @@ function check(
 
 function policy(checks: MuteCheckStatus[]): RecordingPolicySnapshot {
   return {
-    mode: 'strict',
     consent: 'granted',
     manual: 'active',
     checks,
-    override: null,
     checking: false,
     decidedAt: 1,
     decision: {

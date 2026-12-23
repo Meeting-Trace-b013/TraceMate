@@ -80,6 +80,7 @@ describe('meeting panel view (FR-039)', () => {
           recorderPresence: presence({
             status: 'paused',
             pauseReason: 'mute_detected',
+            // A heartbeat stored before ADR 042 retired Strict.
             muteMode: 'strict',
           }),
         }),
@@ -106,12 +107,13 @@ describe('meeting panel view (FR-039)', () => {
       'No permission',
       'Recording',
       'Paused · Muted',
-      'Strict mode',
       'Not reported yet',
       'Saved 9 · uploaded 7 · waiting 2',
       'Leader',
     ])
       expect(words).toContain(label);
+    // One Smart Mute behaviour, so the panel names no mode (ADR 042).
+    expect(words).not.toMatch(/Strict|Default mode/u);
     expect(words).toContain(
       '3 of 5 joined. Recording consent: 3 consented, 1 no consent, 1 withdrawn.',
     );

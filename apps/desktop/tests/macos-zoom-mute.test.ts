@@ -292,12 +292,12 @@ describe('macOS Zoom development gate', () => {
     platform: 'darwin',
     developmentRenderer: true,
     optIn: '1',
-    muteMode: 'strict',
     conferenceApp: 'zoom',
     mainDirectory: '/development',
     microphoneAllowed: () => true,
   } as const;
 
+  // The gate never reads a mute mode: Default is the only one (ADR 042).
   it('adds one desktop meeting check for an explicit macOS Zoom development session', () => {
     expect(developmentZoomDetectors(eligible)).toEqual([
       expect.objectContaining({
@@ -310,8 +310,9 @@ describe('macOS Zoom development gate', () => {
   it.each([
     { developmentRenderer: false },
     { optIn: undefined },
-    { muteMode: 'default' },
+    { optIn: 'true' },
     { platform: 'win32' as const },
+    { platform: 'linux' as const },
     { conferenceApp: 'teams' as const },
     { conferenceApp: null },
   ])('does not register the detector with %j', (change) => {

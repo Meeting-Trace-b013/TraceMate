@@ -44,7 +44,6 @@ function fakeRecorder() {
     clockPending: vi.fn(() => null),
     confirmCapture: vi.fn(),
     policySnapshot: vi.fn(),
-    applyOverride: vi.fn(),
     suspendAuthorization: vi.fn(),
     prepareAuthorizationRetry: vi.fn(),
     forgetLastSession: vi.fn(),

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   createRecordingPolicyController,
   defaultResumeSettleMs,
+  defaultUnknownNoticeDelayMs,
   type RecordingPolicyController,
 } from '../src/main/mute/policy-controller';
 import {
@@ -26,7 +27,6 @@ interface Setup {
 }
 
 async function setup(
-  mode: 'default' | 'strict' = 'default',
   zoomOptions: { failStart?: boolean } = {},
 ): Promise<Setup> {
   const mic = createScriptedDetector({
@@ -43,7 +43,6 @@ async function setup(
   });
   const controller = createRecordingPolicyController({
     detectors: [mic, zoom],
-    mode,
     now,
   });
   const events: RecordingPolicySnapshot[] = [];
@@ -53,8 +52,8 @@ async function setup(
 }
 
 /** Consent granted and both checks unmuted: recording. */
-async function recording(mode: 'default' | 'strict' = 'default') {
-  const result = await setup(mode);
+async function recording() {
+  const result = await setup();
   result.mic.report('unmuted');
   result.zoom.report('unmuted', 'Mute');
   result.controller.setConsent('granted');
@@ -88,16 +87,17 @@ describe('recording policy controller', () => {
   });
 
   it('starts every detector and treats checks with no reading as unknown', async () => {
-    const { controller, mic, zoom } = await setup('strict');
+    const { controller, mic, zoom } = await setup();
     expect([mic.running, zoom.running]).toEqual([true, true]);
     controller.setConsent('granted');
     const snapshot = controller.snapshot();
-    expect(snapshot.checks.map((c) => c.observation.basis)).toEqual([
-      'awaiting',
-      'awaiting',
+    expect(snapshot.checks.map((c) => c.observation)).toMatchObject([
+      { state: 'unknown', basis: 'awaiting' },
+      { state: 'unknown', basis: 'awaiting' },
     ]);
-    expect(snapshot.decision.state).toBe('paused');
-    expect(snapshot.decision.pauseReason).toBe('mute_unavailable');
+    // Unknown keeps recording and is disclosed (ADR 042).
+    expect(snapshot.decision.state).toBe('recording');
+    expect(snapshot.decision.allowedUnknown).toEqual(['os-mic', 'zoom']);
   });
 
   it('pauses at once when a check reports muted', async () => {
@@ -174,7 +174,7 @@ describe('recording policy controller', () => {
   });
 
   it('turns a detector that fails to start into unknown', async () => {
-    const { controller, mic } = await setup('default', { failStart: true });
+    const { controller, mic } = await setup({ failStart: true });
     mic.report('unmuted');
     controller.setConsent('granted');
     const zoomCheck = controller.snapshot().checks[1];
@@ -184,24 +184,34 @@ describe('recording policy controller', () => {
     });
     expect(controller.snapshot().decision.state).toBe('recording');
     expect(controller.snapshot().decision.allowedUnknown).toEqual(['zoom']);
-
-    controller.setMode('strict');
-    expect(controller.snapshot().decision.state).toBe('paused');
-    expect(controller.snapshot().decision.pauseReason).toBe('mute_unavailable');
   });
 
-  it('pauses in Strict at once when a running detector errors', async () => {
-    const { controller, zoom } = await recording('strict');
+  it('keeps recording and discloses the check when a running detector errors', async () => {
+    const { controller, zoom } = await recording();
     zoom.fail();
-    expect(controller.snapshot().decision.state).toBe('paused');
+    expect(controller.snapshot().decision.state).toBe('recording');
+    expect(controller.snapshot().decision.allowedUnknown).toEqual(['zoom']);
     expect(controller.snapshot().checks[1]?.observation.basis).toBe('error');
   });
 
-  it('treats a malformed report as unknown', async () => {
-    const { controller, zoom } = await recording('strict');
+  it('treats a malformed report as unknown, never as unmuted', async () => {
+    const { controller, zoom } = await recording();
     zoom.emitRaw({ type: 'observation', state: 'unmuted', observedAt: clock });
-    expect(controller.snapshot().checks[1]?.observation.basis).toBe('invalid');
-    expect(controller.snapshot().decision.state).toBe('paused');
+    expect(controller.snapshot().checks[1]?.observation).toMatchObject({
+      state: 'unknown',
+      basis: 'invalid',
+    });
+    expect(controller.snapshot().checks[1]?.verdict).toBe('allow-unknown');
+  });
+
+  it('still pauses on a mute reported beside an unknown check', async () => {
+    const { controller, mic, zoom } = await recording();
+    zoom.unavailable('Zoom is closed.');
+    mic.report('muted');
+    expect(controller.snapshot().decision).toMatchObject({
+      state: 'paused',
+      pauseReason: 'mute_detected',
+    });
   });
 
   it('ignores an older reading that arrives after a newer one', async () => {
@@ -215,16 +225,6 @@ describe('recording policy controller', () => {
     });
     await advance(1_000);
     expect(controller.snapshot().decision.state).toBe('paused');
-  });
-
-  it('applies a mode switch immediately', async () => {
-    const { controller, zoom } = await recording();
-    zoom.unavailable('Zoom is closed.');
-    expect(controller.snapshot().decision.state).toBe('recording');
-    controller.setMode('strict');
-    expect(controller.snapshot().decision.state).toBe('paused');
-    controller.setMode('default');
-    expect(controller.snapshot().decision.state).toBe('recording');
   });
 
   it('stops detectors, marks checks stopped and ignores later events', async () => {
@@ -271,15 +271,53 @@ describe('recording policy controller', () => {
     expect(() =>
       createRecordingPolicyController({
         detectors: [one, two],
-        mode: 'default',
       }),
     ).toThrow(/twice/u);
     const bad = createScriptedDetector({
       id: 'Bad Id',
       kind: 'digital-silence',
     });
-    expect(() =>
-      createRecordingPolicyController({ detectors: [bad], mode: 'default' }),
-    ).toThrow(/invalid/u);
+    expect(() => createRecordingPolicyController({ detectors: [bad] })).toThrow(
+      /invalid/u,
+    );
+  });
+});
+
+describe('startup: still checking versus unknown after checking', () => {
+  it('shows "checking" until every check reports or the grace ends', async () => {
+    const { controller, mic } = await setup();
+    controller.setConsent('granted');
+    expect(controller.snapshot()).toMatchObject({
+      checking: true,
+      decision: { state: 'recording' },
+    });
+
+    mic.report('unmuted');
+    expect(controller.snapshot().checking).toBe(true); // zoom still awaiting
+    await advance(defaultUnknownNoticeDelayMs - 1);
+    expect(controller.snapshot().checking).toBe(true);
+    await advance(1);
+    expect(controller.snapshot().checking).toBe(false);
+    expect(controller.snapshot().decision.allowedUnknown).toEqual(['zoom']);
+  });
+
+  it('stops checking as soon as every check has reported', async () => {
+    const { controller, mic, zoom } = await setup();
+    mic.report('unmuted');
+    zoom.unavailable('Zoom is not running');
+    expect(controller.snapshot().checking).toBe(false);
+  });
+
+  it('a normal start that reports quickly never leaves a check unknown', async () => {
+    const { controller, mic, zoom } = await setup();
+    controller.setConsent('granted');
+    mic.report('unmuted');
+    zoom.report('unmuted', 'Mute');
+    await advance(300);
+    expect(controller.snapshot().decision).toMatchObject({
+      state: 'recording',
+      allowedUnknown: [],
+    });
+    expect(controller.snapshot().checking).toBe(false);
   });
 });

@@ -48,7 +48,6 @@ async function runFixture() {
     createPolicy: () =>
       createRecordingPolicyController({
         detectors: [detector],
-        mode: 'default',
       }),
     store,
     authorization: {

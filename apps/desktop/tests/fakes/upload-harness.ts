@@ -320,6 +320,7 @@ export interface RecordOptions {
   openedAt?: string;
   firstSequence?: number;
   finish?: boolean;
+  /** `strict` reproduces a journal from before ADR 042 retired Strict. */
   muteMode?: 'default' | 'strict';
   /** False: the session carries no grant, like one from before schema v8. */
   grant?: boolean;
@@ -392,7 +393,6 @@ export async function createHarness(): Promise<Harness> {
         journal: () => store.uploadJournal(),
         accounts,
         transport: api.transport,
-        fallbackMuteMode: 'default',
         random: () => 0.5,
         newKey: () => randomUUID(),
         onStatus: (status) => statuses.push(status),

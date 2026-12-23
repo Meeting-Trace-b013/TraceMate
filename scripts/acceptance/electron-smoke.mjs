@@ -103,7 +103,6 @@ async function smoke(origin, directory) {
   const env = {
     ...process.env,
     TRACEMATE_API_URL: origin,
-    TRACEMATE_RECORDER_MUTE_MODE: 'default',
     TRACEMATE_RECORDER_CHUNK_MS: '1000',
   };
   delete env.ELECTRON_RUN_AS_NODE;

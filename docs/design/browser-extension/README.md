@@ -1,5 +1,7 @@
 # Google Meet browser check evidence (Task 2.15)
 
+> **Superseded in part by [ADR 042](../../decisions/042-default-mute-only.md) (2026-12-23).** Smart Mute now has one mode, with no mode label and no override: an unknown check keeps recording and the notice names it. The Strict screens and steps below record the design as it was reviewed.
+
 Captured on 2026-12-10 on Windows 10 Pro 22H2 (build 19045.6466) at 125% display scale, in the built Electron 45.6.0 app with the dark theme. The window was 900 × 640 (887 × 578 content) or the 360 × 440 minimum (347 × 378 content). Full-page images show the whole scrolled panel. The app used an isolated user data folder, Chromium's fake audio input and the local API with a synthetic account, project and meeting. Chrome 158 and Edge 158 loaded the unpacked extension and opened a local page with the Google Meet microphone button structure. No live Google Meet call was used. The images contain no token, audio or real names.
 
 The baseline was `origin/dev` at `6cbf8a2`. A Google Meet participant in Strict saw only the generic "Meeting app check is not available" notice and recording could not resume without the override.

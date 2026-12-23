@@ -1,11 +1,7 @@
 import { lstat, open } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import type { MuteMode } from '@tracemate/contracts';
-import type {
-  MuteObservationBasis,
-  OverrideEndReason,
-} from '../../recording-policy';
+import type { StoredMuteMode } from '@tracemate/contracts';
 import {
   maxChunkBytes,
   type InterruptedRecording,
@@ -42,8 +38,12 @@ export interface RecordingSessionInput extends RecordingIdentity {
   id: string;
   openedAt: string;
   chunkDurationMs: number;
-  /** The mute mode in force, for the API recording session (Task 3.6). */
-  muteMode?: MuteMode;
+  /**
+   * The mute mode in force, for the API recording session (Task 3.6). The
+   * recorder writes only `default` (ADR 042); `strict` is a journal from
+   * before then.
+   */
+  muteMode?: StoredMuteMode;
   /**
    * The grant that opened the consent window this session began in (ADR 037).
    * The API session opens with the first local session's.
@@ -80,8 +80,6 @@ interface SavedChunkFile {
 export interface RecordingSessionWriter {
   writeChunk(input: ChunkInput, bytes: Uint8Array): Promise<SavedChunkFile>;
   recordBoundary(event: RecordingBoundary): void;
-  /** Journals one edge of the participant's Strict unknown override. */
-  recordOverride(event: RecordingOverrideEdge): void;
   /** Journals server clock samples. A repeated offset is ignored. */
   recordClockSamples(samples: readonly JournaledClockSample[]): void;
   /**
@@ -100,17 +98,6 @@ export interface RecordingBoundary {
   reason: RecordingPauseReason;
   elapsedMs: number;
   capturedSamples: number;
-  occurredAt: string;
-}
-
-/** One override edge. Detector IDs and bases only, never control text. */
-export interface RecordingOverrideEdge {
-  event: 'start' | 'end';
-  mode: MuteMode;
-  checks: readonly { detectorId: string; basis: MuteObservationBasis }[];
-  coversMissingMeetingApp: boolean;
-  endReason: OverrideEndReason | null;
-  elapsedMs: number;
   occurredAt: string;
 }
 
@@ -399,7 +386,6 @@ export function createRecordingStore({
       let busy = false;
       let finished = false;
       let eventSequence = 0;
-      let overrideSequence = 0;
       return {
         async writeChunk(chunk, bytes) {
           if (busy || finished)
@@ -430,34 +416,6 @@ export function createRecordingStore({
             checkpointElapsed(db, sessionId, event.elapsedMs);
           });
           eventSequence += 1;
-        },
-        recordOverride(event) {
-          if (finished) throw new Error('Recording session is closed.');
-          recordingTransaction(db, () => {
-            db.prepare(
-              `INSERT INTO recording_overrides
-                 (session_id, sequence, event, mode, checks, covers_missing_meeting_app, end_reason, elapsed_ms, occurred_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            ).run(
-              sessionId,
-              overrideSequence,
-              event.event,
-              event.mode,
-              // Rebuilt field by field so nothing else can reach the journal.
-              JSON.stringify(
-                event.checks.map((check) => ({
-                  detectorId: check.detectorId,
-                  basis: check.basis,
-                })),
-              ),
-              event.coversMissingMeetingApp ? 1 : 0,
-              event.endReason,
-              event.elapsedMs,
-              event.occurredAt,
-            );
-            checkpointElapsed(db, sessionId, event.elapsedMs);
-          });
-          overrideSequence += 1;
         },
         recordClockSamples(samples) {
           if (finished) throw new Error('Recording session is closed.');

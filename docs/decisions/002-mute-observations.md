@@ -1,5 +1,7 @@
 # Smart Mute Detection
 
+> **Superseded in part by [ADR 042](042-default-mute-only.md) (2026-12-23).** Smart Mute has one mode, Default: a detected mute pauses and an unknown check keeps recording and is disclosed. The Zoom checks no longer require Strict, `TRACEMATE_RECORDER_MUTE_MODE` no longer exists, and macOS Zoom sessions have no override to disable because the override is gone. Where this record says Default and Strict "must satisfy their separate policies", only Default applies. The text below records the decision as it was made.
+
 **Status** Accepted for the functional baseline. Implementation details and results are tracked separately.
 
 The [approved Features specification, p. 4](../requirements/TraceMate-Features-2026-11-30.pdf#page=4) requires Smart Mute alongside manual controls.
@@ -29,7 +31,7 @@ Each cell tracks one required combination for FR-023. **Planned** means the adap
 | Zoom Web            | Planned        | Planned      | Planned      | Planned     |
 | Discord Web         | Planned        | Planned      | Planned      | Planned     |
 
-Use the [platform test protocol](../TEST_STRATEGY.md#smart-mute-platform-verification). Default and Strict must satisfy their [separate mute policies](003-unknown-mute.md) on each required combination.
+Use the [platform test protocol](../TEST_STRATEGY.md#smart-mute-platform-verification). Each required combination must satisfy the [mute policy](003-unknown-mute.md) as amended by [ADR 042](042-default-mute-only.md): a detected mute pauses and an unknown check keeps recording with the notice.
 
 **Google Meet (Task 2.15).** The extension and its desktop check exist for all four browser cells. On Windows 10 the unpacked extension ran in Chrome 158.0.8127.108 and Edge 158.0.4370.61 against a synthetic Meet page with the real desktop app, in Default and Strict, in English and Arabic. No live Google Meet call and no macOS browser has been run, so no cell is **Verified**. [ADR 026](026-browser-extension-link.md) · [Run and procedure](../TEST_STRATEGY.md#browser-extension-task-215)
 
@@ -91,7 +93,7 @@ Main polls at 150 ms intervals with one request outstanding. The macOS Zoom and 
 
 The Phase 2 read-only search of the closed Zoom **Meeting** menu found no self-mic state item with the toolbar hidden, either with Zoom active or in the background. The prototype uses the meeting toolbar only. On the tested version, enabling **Keep meeting controls visible** restored the `audio` button and kept it exposed in the background. In Zoom Workplace, open **Settings → Meetings & webinars → In-meeting and in-webinar experience → Controls**. [Zoom settings reference](https://support.zoom.com/hc/en/article?id=zm_kb&sysparm_article=KB0060612)
 
-To opt in on macOS, launch the desktop dev server with `TRACEMATE_DEV_ZOOM_AX=1 TRACEMATE_RECORDER_MUTE_MODE=strict npm run dev -w @tracemate/desktop` and select Zoom for the test participant. The AX caller needs macOS Accessibility approval. The helper does not request that approval in the background. Development signing or rebuilding can change the attributed identity and require a fresh grant. The helper is excluded from production builds and the detector also checks that the renderer is a development renderer. Strict macOS sessions with Zoom selected require all checks to pass and do not offer an unknown-state override. Production acceptance requires [ADR 034](034-leader-orchestrated-recording.md#recording-modes), recording privacy and consent evidence, a way to distinguish the intended desktop call from another Zoom call or Zoom Web, and per-version platform coverage. Arabic and menu-based detection have no verified mapping. [Scoped tests](../../apps/desktop/tests/macos-zoom-mute.test.ts)
+To opt in on macOS, launch the desktop dev server with `TRACEMATE_DEV_ZOOM_AX=1 npm run dev -w @tracemate/desktop` and select Zoom for the test participant. The AX caller needs macOS Accessibility approval. The helper does not request that approval in the background. Development signing or rebuilding can change the attributed identity and require a fresh grant. The helper is excluded from production builds and the detector also checks that the renderer is a development renderer. Since [ADR 042](042-default-mute-only.md) the check runs in every session with Zoom selected; an unknown reading keeps recording with the notice. Production acceptance requires [ADR 034](034-leader-orchestrated-recording.md#recording-modes), recording privacy and consent evidence, a way to distinguish the intended desktop call from another Zoom call or Zoom Web, and per-version platform coverage. Arabic and menu-based detection have no verified mapping. [Scoped tests](../../apps/desktop/tests/macos-zoom-mute.test.ts)
 
 ## Zoom Desktop accessibility prototype (Windows)
 
@@ -123,9 +125,9 @@ A second match is `ambiguous`. No match is `unrecognized`, and so are **Mute All
 
 On 2026-12-23, on the same configuration, the helper read `unmuted` while the meeting was minimized and while a screen was shared. With the meeting minimized, one Alt+A mute was read after 83 ms and the unmute after 82 ms. In one run of about three seconds with the window moving, 10 of 25 reads failed at the 120 ms budget. A later run had no failures, so the one-second hold is covered by automated tests only. In a three-second drag, Zoom's answers took up to 880 ms. In a faster 3.5-second drag, the detector without `moving` went unknown for about 0.9 seconds, and the one with it stayed `unmuted` throughout.
 
-With the participants panel open, **Mute All** was never matched. The trial build predates the `starting` reply. The dev app run below used the final helper. The dev app ran in Strict mode with a real meeting and Zoom selected. Muting in Zoom paused the recording and showed `Unmute my audio`, unmuting resumed it, and ending the Zoom meeting turned the check unknown and paused the recording.
+With the participants panel open, **Mute All** was never matched. The trial build predates the `starting` reply. The dev app run below used the final helper. The dev app ran in Strict mode, since retired by [ADR 042](042-default-mute-only.md), with a real meeting and Zoom selected. Muting in Zoom paused the recording and showed `Unmute my audio`, unmuting resumed it, and ending the Zoom meeting turned the check unknown and paused the recording.
 
-**Opt in and limits.** In PowerShell, run `$env:TRACEMATE_DEV_ZOOM_MSAA='1'; $env:TRACEMATE_RECORDER_MUTE_MODE='strict'; npm run dev`, and select Zoom for the test participant. Only the dev server compiles the helper, and only with that variable set. The detector also requires `win32`, a development renderer, Strict mode and Zoom. Production builds don't include the helper. Several limits apply:
+**Opt in and limits.** In PowerShell, run `$env:TRACEMATE_DEV_ZOOM_MSAA='1'; npm run dev`, and select Zoom for the test participant. Only the dev server compiles the helper, and only with that variable set. The detector also requires `win32`, a development renderer and Zoom; it runs in every session ([ADR 042](042-default-mute-only.md)). Production builds don't include the helper. Several limits apply:
 
 - Only the English labels above are mapped. Arabic and other UI languages have no verified mapping.
 - The toolbar must stay visible, or the check reports `missing-control`. The tester turned on Zoom's setting that keeps meeting controls visible. It wasn't under the macOS menu path above on this Windows build, and its actual path wasn't recorded.

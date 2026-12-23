@@ -114,11 +114,9 @@ function capture(
 
 const policy = (over: Partial<RecordingPolicySnapshot> = {}) =>
   ({
-    mode: 'default',
     consent: 'granted',
     manual: 'active',
     checks: [],
-    override: null,
     checking: false,
     decidedAt: 1,
     decision: {
@@ -153,7 +151,6 @@ describe('recording panel (FE-07)', () => {
         return () => lost.delete(listener);
       },
     ),
-    requestUnknownOverride: vi.fn(),
     copyExtensionPairingCode: vi.fn(),
   };
 
@@ -512,15 +509,17 @@ describe('recording panel (FE-07)', () => {
     expect(phases.at(-1)).toBe('idle');
   });
 
-  it('shows the Smart Mute mode before a session and the checks during one', () => {
-    mocks.policy = policy({ mode: 'strict' });
+  it('explains Smart Mute before a session and shows the checks during one', () => {
+    mocks.policy = policy();
     render();
-    expect(container.querySelector('.recorder-panel-mode')?.textContent).toBe(
-      'Smart Mute: Strict',
-    );
+    // One Smart Mute behaviour, so no mode is named (ADR 042).
+    expect(container.querySelector('.recorder-panel-mode')).toBeNull();
     const section = container.querySelector<HTMLElement>('.smart-mute')!;
-    expect(section.dataset.mode).toBe('strict');
-    expect(section.textContent).toContain('Strict mode');
+    expect(section.dataset.mode).toBeUndefined();
+    expect(section.textContent).not.toMatch(/Strict|Default mode/u);
+    expect(section.textContent).toContain(
+      'If a check cannot tell, recording continues',
+    );
     expect(section.textContent).toContain('The checks run while you record.');
     expect(section.textContent).toContain(
       'Smart Mute never restarts a recording you ended with Privacy stop.',
@@ -528,7 +527,6 @@ describe('recording panel (FE-07)', () => {
     expect(section.querySelector('.smart-mute-summary')).toBeNull();
 
     mocks.policy = policy({
-      mode: 'strict',
       checks: [
         {
           detectorId: 'system-microphone',

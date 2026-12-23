@@ -278,7 +278,16 @@ export interface MeetingRosterPage {
   nextCursor: string | null;
 }
 
-export type MuteMode = 'default' | 'strict';
+/**
+ * Smart Mute has one mode (ADR 042): a detected mute pauses, and an unknown
+ * check keeps recording and is disclosed. Desktops send only this value.
+ */
+export type MuteMode = 'default';
+/**
+ * A mode as stored. `strict` comes only from recordings and heartbeats made
+ * before ADR 042 retired Strict; it stays readable and uploadable.
+ */
+export type StoredMuteMode = MuteMode | 'strict';
 export type PauseReason =
   | 'mute_detected'
   | 'mute_unavailable'
@@ -301,7 +310,7 @@ export type RecordingHeartbeat = RecordingChunkCounts &
 
 export type RecorderPresence = RecordingChunkCounts &
   RecorderState<'idle' | 'recording' | 'no_signal'> & {
-    muteMode: MuteMode | null;
+    muteMode: StoredMuteMode | null;
     lastHeartbeatAt: UtcTimestamp | null;
   };
 
@@ -320,7 +329,7 @@ export interface RecordingSession {
   mediaType: 'audio/flac';
   sampleRateHz: 16000;
   channelCount: 1;
-  muteMode: MuteMode;
+  muteMode: StoredMuteMode;
   status: 'open' | 'finalized' | 'quarantined';
   expectedChunkCount: number | null;
   captureGaps: CaptureGap[];

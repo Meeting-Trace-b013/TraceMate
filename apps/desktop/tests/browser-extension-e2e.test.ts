@@ -96,7 +96,6 @@ describe('browser extension to recording decision, end to end', () => {
       kind: 'system-microphone',
     });
     const controller = createRecordingPolicyController({
-      mode: 'strict',
       consent: 'granted',
       detectors: [mic, createBrowserExtensionDetector({ tracker })],
       resumeSettleMs: 5,
@@ -135,6 +134,11 @@ describe('browser extension to recording decision, end to end', () => {
   const decision = (
     controller: Awaited<ReturnType<typeof setup>>['controller'],
   ) => controller.snapshot().decision;
+  const meetCheck = (
+    controller: Awaited<ReturnType<typeof setup>>['controller'],
+  ) =>
+    controller.snapshot().checks.find((c) => c.detectorId === browserDetectorId)
+      ?.observation;
 
   it('pairs, follows Meet mute changes and refuses forged and replayed reports', async () => {
     const {
@@ -146,10 +150,11 @@ describe('browser extension to recording decision, end to end', () => {
       tokenPath,
     } = await setup();
 
-    // Strict starts paused: no extension is connected yet.
+    // No extension is connected yet: the Meet check is unknown, so recording
+    // continues and the check is disclosed (ADR 042).
     expect(decision(controller)).toMatchObject({
-      state: 'paused',
-      pauseReason: 'mute_unavailable',
+      state: 'recording',
+      allowedUnknown: [browserDetectorId],
     });
 
     // The participant pastes the desktop's pairing code into the popup.
@@ -168,14 +173,18 @@ describe('browser extension to recording decision, end to end', () => {
       meeting: 'none',
     });
 
-    // The content script reports unmuted: Strict resumes.
+    // The content script reports unmuted: the check becomes known.
     await forwarder.handle(
       { type: 'meeting-reading', reading: reading('unmuted') },
       meetTab,
     );
     await vi.waitFor(() =>
-      expect(decision(controller).state).toBe('recording'),
+      expect(decision(controller)).toMatchObject({
+        state: 'recording',
+        allowedUnknown: [],
+      }),
     );
+    expect(meetCheck(controller)?.state).toBe('unmuted');
     const unmutedBody = bodies.at(-1)!;
 
     // Muted in Meet: the pause applies as soon as the report arrives.
@@ -232,7 +241,7 @@ describe('browser extension to recording decision, end to end', () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(decision(controller).pauseReason).toBe('mute_detected');
 
-    // The tab closes: unknown, and Strict stays paused.
+    // The tab closes: unknown, so recording continues and is disclosed.
     await forwarder.handle(
       { type: 'meeting-reading', reading: reading('unmuted') },
       meetTab,
@@ -242,9 +251,10 @@ describe('browser extension to recording decision, end to end', () => {
     );
     await forwarder.tabRemoved(42);
     expect(decision(controller)).toMatchObject({
-      state: 'paused',
-      pauseReason: 'mute_unavailable',
+      state: 'recording',
+      allowedUnknown: [browserDetectorId],
     });
+    expect(meetCheck(controller)?.state).toBe('unknown');
     expect(tracker.status().meeting).toBe('none');
 
     // A wrong pairing code is refused and changes nothing.
@@ -260,7 +270,8 @@ describe('browser extension to recording decision, end to end', () => {
       meetTab,
     );
     await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(decision(controller).state).toBe('paused');
+    // The refused report never reaches the check.
+    expect(meetCheck(controller)?.state).toBe('unknown');
   });
 
   it('keeps the token stable across restarts of the link', async () => {

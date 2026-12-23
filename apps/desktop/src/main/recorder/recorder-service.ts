@@ -1,10 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { encodeFlac } from '@tracemate/shared';
 import type { DesktopError, DesktopResult } from '../../bridge';
-import type {
-  OverrideAction,
-  RecordingPolicySnapshot,
-} from '../../recording-policy';
+import type { RecordingPolicySnapshot } from '../../recording-policy';
 import {
   idleRecorderSnapshot,
   maxAudioBatchSamples,
@@ -22,8 +19,6 @@ import {
 } from '../../recorder';
 import {
   createRecordingPolicyController,
-  type IntentResult,
-  type OverrideEvent,
   type RecordingPolicyController,
 } from '../mute/policy-controller';
 import type { SyncedClockSample } from '../clock/clock-sync';
@@ -139,8 +134,6 @@ export const maxJournaledClockSamples = 2_000;
 export interface RecorderService {
   snapshot(accountId?: string | null): RecorderSnapshot;
   policySnapshot(): RecordingPolicySnapshot;
-  /** Strict unknown override (Task 2.14). Null when the session is not open. */
-  applyOverride(sessionId: string, action: OverrideAction): IntentResult | null;
   suspendAuthorization(identity: RecordingIdentity): boolean;
   prepareAuthorizationRetry(identity: RecordingIdentity): () => void;
   forgetLastSession(): void;
@@ -261,8 +254,6 @@ interface ActiveSession {
   writer: RecordingSessionWriter;
   policy: RecordingPolicyController;
   unsubscribePolicy: () => void;
-  /** Kept until the policy has stopped, so the session-end edge is journaled. */
-  unsubscribeOverrides: () => void;
   chunker: Chunker | null;
   chunkDurationMs: number;
   openedAt: number;
@@ -315,8 +306,7 @@ export function createRecorderService({
   now = () => Date.now(),
   newSessionId = () => randomUUID(),
   encode = encodeRecordingChunk,
-  createPolicy = () =>
-    createRecordingPolicyController({ detectors: [], mode: 'default' }),
+  createPolicy = () => createRecordingPolicyController({ detectors: [] }),
   onPolicyChanged,
   deliveryLatencyMs = 100,
   clock,
@@ -663,28 +653,6 @@ export function createRecorderService({
     }
   }
 
-  /**
-   * Journals one override edge. The record keeps detector IDs and observation
-   * bases only: no control text, reasons or audio (FR-025, NFR-003). A failed
-   * write stops the session like a failed pause or resume record.
-   */
-  function journalOverride(active: ActiveSession, event: OverrideEvent): void {
-    try {
-      active.writer.recordOverride({
-        event: event.type,
-        mode: event.mode,
-        checks: event.checks,
-        coversMissingMeetingApp: event.coversMissingMeetingApp,
-        endReason: event.reason,
-        elapsedMs: elapsed(active),
-        occurredAt: new Date(now()).toISOString(),
-      });
-    } catch (error) {
-      active.error ??= describeStorageFailure(error);
-      void stop('storage-failed', active.id);
-    }
-  }
-
   function resumeCapture(
     active: ActiveSession,
     reason: RecordingPauseReason,
@@ -779,8 +747,6 @@ export function createRecorderService({
     active.unsubscribePolicy();
     active.unsubscribeClock();
     const policyStopped = active.policy.stop();
-    // Stopping the policy ends any override synchronously and journals it.
-    active.unsubscribeOverrides();
     policySnapshot = active.policy.snapshot();
     onPolicyChanged?.(policySnapshot);
     emit();
@@ -914,7 +880,8 @@ export function createRecorderService({
         id,
         openedAt: new Date(openedWallTime).toISOString(),
         chunkDurationMs: durationMs,
-        muteMode: policy.snapshot().mode,
+        // Default is the only Smart Mute mode (ADR 042).
+        muteMode: 'default',
         consentId: authorization.consentId?.(input.participantId) ?? null,
       });
     } catch (error) {
@@ -934,9 +901,6 @@ export function createRecorderService({
         applyPolicy(active, next);
         onPolicyChanged?.(policySnapshot);
       }),
-      unsubscribeOverrides: policy.subscribeOverrides((event) =>
-        journalOverride(active, event),
-      ),
       chunker: null,
       chunkDurationMs: durationMs,
       openedAt,
@@ -1029,16 +993,6 @@ export function createRecorderService({
   return {
     snapshot,
     policySnapshot: () => policySnapshot,
-    applyOverride(sessionId, action) {
-      if (
-        session?.id !== sessionId ||
-        (status !== 'recording' && status !== 'paused')
-      )
-        return null;
-      return action === 'start'
-        ? session.policy.startOverride()
-        : session.policy.endOverride();
-    },
     suspendAuthorization(identity) {
       const active = session;
       if (

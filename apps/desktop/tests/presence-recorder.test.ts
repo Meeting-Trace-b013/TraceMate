@@ -67,7 +67,6 @@ async function recordWhileReporting(failure: Failure, seconds = 12) {
         waiting: saved.length,
       }),
     },
-    muteMode: 'default',
     now: () => Date.now(),
   });
   reporter.start(scope);

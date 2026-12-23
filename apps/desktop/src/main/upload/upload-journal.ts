@@ -10,7 +10,7 @@
 import { open, lstat } from 'node:fs/promises';
 import { join, resolve, sep } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
-import type { MuteMode } from '@tracemate/contracts';
+import type { StoredMuteMode } from '@tracemate/contracts';
 import { sha256 } from '../recorder/chunk-store';
 import { recordingTransaction } from '../recorder/recording-database';
 import type { UploadReason, UploadSealState } from '../../upload';
@@ -37,7 +37,7 @@ export interface UploadSessionRow {
   anchorSessionId: string;
   startedAt: string;
   clockUncertaintyMs: number;
-  muteMode: MuteMode;
+  muteMode: StoredMuteMode;
   apiSessionId: string | null;
   openedAt: string | null;
   blockedReason: UploadReason | null;
@@ -116,7 +116,7 @@ export function createUploadJournal(
       anchorSessionId: text(row.anchor_session_id),
       startedAt: text(row.started_at),
       clockUncertaintyMs: Number(row.clock_uncertainty_ms),
-      muteMode: text(row.mute_mode) as MuteMode,
+      muteMode: text(row.mute_mode) as StoredMuteMode,
       apiSessionId:
         row.api_session_id === null ? null : text(row.api_session_id),
       openedAt: row.opened_at === null ? null : text(row.opened_at),
@@ -471,7 +471,7 @@ export function createUploadJournal(
       id: string;
       startedAt: string;
       clockUncertaintyMs: number;
-      muteMode: MuteMode | null;
+      muteMode: StoredMuteMode | null;
       /** The grant the session began under. Null for an older session. */
       consentId: string | null;
     } | null {
@@ -490,7 +490,9 @@ export function createUploadJournal(
             startedAt: text(row.started_at),
             clockUncertaintyMs: Number(row.clock_uncertainty_ms),
             muteMode:
-              row.mute_mode === null ? null : (text(row.mute_mode) as MuteMode),
+              row.mute_mode === null
+                ? null
+                : (text(row.mute_mode) as StoredMuteMode),
             consentId: row.consent_id === null ? null : text(row.consent_id),
           }
         : null;
