@@ -561,7 +561,7 @@ export interface CreateMeetingInput {
 export type MeetingTransitionTarget = MeetingTransition['status'];
 
 /**
- * A change made in Settings → Privacy & Recording (ADR 037, FEAT-03). A grant
+ * A change made in Settings → Privacy & recording (ADR 037, FEAT-03). A grant
  * names the notice version that was shown. The request ID is reused for
  * retries of the same change (Idempotency-Key).
  */
@@ -666,7 +666,7 @@ export interface AccountBridge {
     meetingId: string,
     conferenceApp: ConferenceApp,
   ): Promise<DesktopResult<OwnParticipant>>;
-  /** Settings → Privacy & Recording: the account's recording consent. */
+  /** Settings → Privacy & recording: the account's recording consent. */
   getRecordingConsent(): Promise<DesktopResult<RecordingConsentView>>;
   /**
    * Gives or withdraws the account's recording consent. A withdrawal turns the

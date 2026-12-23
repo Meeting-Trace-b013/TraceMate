@@ -196,7 +196,7 @@ describe('meeting and consent HTTP API', () => {
     request<OwnParticipant>('PUT', `${path}/participants/me`, token, {
       conferenceApp,
     });
-  /** Settings → Privacy & Recording, for the whole account (ADR 037). */
+  /** Settings → Privacy & recording, for the whole account (ADR 037). */
   const changeConsent = (
     token: string,
     body:
@@ -1065,9 +1065,9 @@ describe('meeting and consent HTTP API', () => {
           .select({ roleKey: projectMembers.roleKey })
           .from(projectMembers),
       ).toEqual([{ roleKey: 'leader' }]);
-      // recording-v1 for meetings, recording-v2 to recording-v4 for the
-      // account (ADR 037, DOC-02, DOC-03).
-      expect(await db.select().from(consentNotices)).toHaveLength(4);
+      // recording-v1 for meetings, recording-v2 to recording-v5 for the
+      // account (ADR 037, DOC-02, DOC-03, DOC-22).
+      expect(await db.select().from(consentNotices)).toHaveLength(5);
       expect(await db.select().from(consentRecords)).toEqual([]);
     } finally {
       await legacyApp?.close();

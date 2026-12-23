@@ -401,7 +401,7 @@ export function isOwnParticipant(value: unknown): value is OwnParticipant {
     : consentId === null;
 }
 
-/** Settings → Privacy & Recording (ADR 037). */
+/** Settings → Privacy & recording (ADR 037). */
 export function isRecordingConsentStatus(
   value: unknown,
 ): value is RecordingConsentStatus {

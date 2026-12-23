@@ -264,7 +264,7 @@ function isTransitionTarget(value: unknown): value is MeetingTransitionTarget {
   return value === 'in_progress' || value === 'ended';
 }
 
-/** A change made in Settings → Privacy & Recording (ADR 037). */
+/** A change made in Settings → Privacy & recording (ADR 037). */
 export function readRecordingConsentInput(
   value: unknown,
 ): RecordingConsentInput | undefined {

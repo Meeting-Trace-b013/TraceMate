@@ -272,7 +272,7 @@ paths:
         - Consent
       summary: Get the account's recording consent
       description: >-
-        Return the account's recording consent as Settings → Privacy & Recording
+        Return the account's recording consent as Settings → Privacy & recording
         shows it (ADR 037): the state, the active notice version and when the
         latest answer was given. Only `consented` lets a device record. Never
         cached.

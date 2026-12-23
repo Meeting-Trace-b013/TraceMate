@@ -90,7 +90,12 @@ describe('agreement prompt for an existing account (ADR 037)', () => {
     await render();
 
     expect(query('.workspace')).toBeNull();
-    expect(query('h1')?.textContent).toContain('Review the Terms');
+    expect(query('h1')?.textContent).toBe(
+      'Review the Terms, the Privacy Policy and your recording choice',
+    );
+    expect(query('.auth-heading p')?.textContent).toBe(
+      'TraceMate needs your answer to the Terms of Service, the Privacy Policy and the recording consent. Read them and answer once. TraceMate asks again only if a text changes.',
+    );
     expect(document.activeElement).toBe(query('h1'));
     for (const key of ['terms', 'privacy', 'recording']) {
       expect(tickbox(key).checked).toBe(false);
@@ -153,6 +158,33 @@ describe('agreement prompt for an existing account (ADR 037)', () => {
     expect(query('input[data-agreement="terms"]')).toBeNull();
     expect(query('input[data-agreement="recording"]')).toBeNull();
     expect(container.textContent).not.toContain('You will not be recorded');
+    // The heading names only the changed text (DOC-22).
+    expect(query('h1')?.textContent).toBe('Review the Privacy Policy');
+    expect(query('.auth-heading p')?.textContent).toBe(
+      'TraceMate needs your answer to the Privacy Policy. Read it and answer once. TraceMate asks again only if a text changes.',
+    );
+  });
+
+  it('names the Terms and the recording choice when only those changed (DOC-22)', async () => {
+    bridge.getAgreements.mockResolvedValue(
+      ok({
+        terms: { version: 'terms-v2', accepted: false },
+        privacy: { version: 'privacy-v1', accepted: true },
+        recording: { version: 'recording-v3', state: 'out_of_date' },
+        pending: ['terms', 'recording'],
+      }),
+    );
+    await render();
+
+    expect(query('h1')?.textContent).toBe(
+      'Review the Terms and your recording choice',
+    );
+    expect(query('.auth-heading p')?.textContent).toBe(
+      'TraceMate needs your answer to the Terms of Service and the recording consent. Read them and answer once. TraceMate asks again only if a text changes.',
+    );
+    expect(tickbox('terms')).not.toBeNull();
+    expect(tickbox('recording')).not.toBeNull();
+    expect(query('input[data-agreement="privacy"]')).toBeNull();
   });
 
   it('keeps the prompt and shows the reason when saving fails', async () => {

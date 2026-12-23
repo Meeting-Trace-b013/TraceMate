@@ -1,14 +1,14 @@
 # TraceMate recording consent
 
-**Notice version `recording-v4` · Approved by the maintainer on 2026-12-23 (DOC-03) · not legal advice.** See the [README](README.md).
+**Notice version `recording-v5` · Approved by the maintainer on 2026-12-23 (DOC-22) · not legal advice.** See the [README](README.md).
 
-This is the text shown next to the "I agree to recording" box at registration and in **Settings → Privacy & Recording**. It replaces `recording-v3`, the same text with its placeholder unfilled, and `recording-v2` (approved on 2026-12-16), which named roles and powers that have since changed. `recording-v1` described a choice made again in every meeting. Each text is stored word for word, and a change makes a new version.
+This is the text shown next to the "I agree to recording" box at registration and in **Settings → Privacy & recording**. It replaces `recording-v4` (approved on 2026-12-23, DOC-03), which named the page **Privacy & Recording** and is otherwise the same, `recording-v3`, the same text with its placeholder unfilled, and `recording-v2` (approved on 2026-12-16), which named roles and powers that have since changed. `recording-v1` described a choice made again in every meeting. Each text is stored word for word, and a change makes a new version.
 
 ## The text shown to the person
 
 **Recording and AI processing**
 
-Recording is what TraceMate is for, so you need to agree to the following to create an account. You can change your mind at any time in **Settings → Privacy & Recording**. If you withdraw, you keep your account and can still attend meetings, read results and work on tasks, and you are not recorded.
+Recording is what TraceMate is for, so you need to agree to the following to create an account. You can change your mind at any time in **Settings → Privacy & recording**. If you withdraw, you keep your account and can still attend meetings, read results and work on tasks, and you are not recorded.
 
 If you agree:
 

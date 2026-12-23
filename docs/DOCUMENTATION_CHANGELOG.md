@@ -1,5 +1,17 @@
 # Documentation change history
 
+## 2026-12-23 · Terms terms-v4, recording notice recording-v5 and the final contradiction check (DOC-22)
+
+**Approval.** On 2026-12-23 the maintainer asked for the two items DOC-21 left open, in one final PR with a further contradiction check.
+
+- **[Terms of Service](legal/terms-of-service.md) `terms-v4` and [recording notice](legal/recording-consent.md) `recording-v5`.** The only change from `terms-v3` and `recording-v4` is the Settings page name, now **Privacy & recording** as the app writes it. Migration `0026_policy_label` stores both word for word, and `currentPolicyVersions` names them. Every account is asked once at its next sign-in to accept the Terms and confirm recording consent; until it does, the account is not recorded. Its Privacy Policy acceptance (`privacy-v4`) is kept. A new API test covers an account that accepted `terms-v3`, `privacy-v4` and `recording-v4`.
+- **Agreement prompt.** Its heading and introduction now name only the texts still to answer, for example "Review the Privacy Policy" when only that changed, instead of always "Review the Terms and your recording choice". Desktop tests cover all three, one, and the Terms with recording.
+- **Docs.** The [legal README](legal/README.md), [ADR 037](decisions/037-account-recording-consent.md) and [DATABASE_DESIGN](architecture/DATABASE_DESIGN.md) name the new versions. Code comments and the [OpenAPI](api/openapi.yaml) description use the page's name.
+- **[DEMO_STORY](DEMO_STORY.md)** said the meeting panel shows each laptop's mute mode. Since [ADR 042](decisions/042-default-mute-only.md) it shows none. The meeting-panel row of [TEST_STRATEGY](TEST_STRATEGY.md#meeting-panel-feat-07) said the same and now says the panel names no mode.
+- **[TEST_STRATEGY](TEST_STRATEGY.md)** gains a note at the top, beside the Smart Mute and roles notes: run logs that press Enable, Start, Pause, Resume, Stop or Keep paused on a participant's recorder predate [FR-040](requirements/SRS.md#fr-040). Today the Host's **Start recording** starts every consented, joined laptop, and the participant has **Privacy stop**, **Record again** and **Try again**.
+
+The requirements baseline stays 0.28.6: no requirement wording changed.
+
 ## 0.28.6 · 2026-12-23 · Fifteenth contradiction check (DOC-21)
 
 A further pass after #144 that compared the docs with `privacy-v4`: retention statements outside the legal texts, the policy versions named in the test protocols and guides, the agreement gate, and the Settings page name. The retention statements are requirements and designs (FR-034, FR-035, ADR 007, the archival row of SYSTEM_ARCHITECTURE), not claims that deletion runs. The earlier PowerShell recipes that call the retired consent route are covered by the [TEST_STRATEGY note](TEST_STRATEGY.md) on them. Fixed:
