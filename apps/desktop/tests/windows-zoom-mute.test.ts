@@ -4,7 +4,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { MuteMode } from '@tracemate/contracts';
 import type { MuteDetectorEvent } from '../src/main/mute/detector';
+import {
+  createRecordingPolicyController,
+  defaultResumeSettleMs,
+  type RecordingPolicyController,
+} from '../src/main/mute/policy-controller';
 import {
   createWindowsZoomMuteDetector,
   developmentWindowsZoomDetectors,
@@ -536,13 +542,14 @@ describe('Windows Zoom development gate', () => {
     platform: 'win32',
     developmentRenderer: true,
     optIn: '1',
-    muteMode: 'strict',
     conferenceApp: 'zoom',
     mainDirectory: 'C:\\development',
     microphoneAllowed: () => true,
   } as const;
 
-  it('adds one desktop meeting check for an explicit Windows Zoom development session', () => {
+  // The gate no longer reads the mute mode: Default and Strict sessions get
+  // the same check, and the policy applies each mode's rule to it.
+  it('adds one desktop meeting check for an explicit Windows Zoom development session in any mode', () => {
     expect(developmentWindowsZoomDetectors(eligible)).toEqual([
       expect.objectContaining({
         id: 'windows-zoom-mute',
@@ -555,7 +562,6 @@ describe('Windows Zoom development gate', () => {
     { developmentRenderer: false },
     { optIn: undefined },
     { optIn: 'true' },
-    { muteMode: 'default' },
     { platform: 'darwin' as const },
     { platform: 'linux' as const },
     { conferenceApp: 'teams' as const },
@@ -566,5 +572,92 @@ describe('Windows Zoom development gate', () => {
     expect(developmentWindowsZoomDetectors({ ...eligible, ...change })).toEqual(
       [],
     );
+  });
+});
+
+describe('Windows Zoom check under each mute mode', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  async function session(mode: MuteMode) {
+    const { detector, helper } = setup();
+    const policy = createRecordingPolicyController({
+      detectors: [detector],
+      mode,
+      consent: 'granted',
+      unknownNoticeDelayMs: 0,
+    });
+    await policy.start();
+    // The first reply and the resume settle period.
+    vi.advanceTimersByTime(defaultResumeSettleMs + 150);
+    return { policy, helper };
+  }
+
+  function zoomCheck(policy: RecordingPolicyController) {
+    return policy
+      .snapshot()
+      .checks.find((check) => check.detectorId === 'windows-zoom-mute');
+  }
+
+  it.each(['default', 'strict'] as const)(
+    'in %s, records while Zoom is unmuted, pauses on a Zoom mute and resumes on unmute',
+    async (mode) => {
+      const { policy, helper } = await session(mode);
+      expect(policy.snapshot().decision.state).toBe('recording');
+      expect(zoomCheck(policy)).toMatchObject({
+        label: 'Zoom Desktop',
+        verdict: 'pass',
+        observation: { state: 'unmuted', controlText: 'Mute my audio' },
+      });
+
+      helper.reply = 'muted\n';
+      vi.advanceTimersByTime(150);
+      expect(policy.snapshot().decision).toMatchObject({
+        state: 'paused',
+        pauseReason: 'mute_detected',
+        blockers: [{ kind: 'muted', detectorId: 'windows-zoom-mute' }],
+      });
+      expect(zoomCheck(policy)).toMatchObject({
+        verdict: 'block',
+        observation: { state: 'muted', controlText: 'Unmute my audio' },
+      });
+
+      helper.reply = 'unmuted\n';
+      vi.advanceTimersByTime(150);
+      // A resume waits for the settle period, so a flapping control stays paused.
+      expect(policy.snapshot().decision.state).toBe('paused');
+      vi.advanceTimersByTime(defaultResumeSettleMs);
+      expect(policy.snapshot().decision.state).toBe('recording');
+      await policy.stop();
+    },
+  );
+
+  it('in default, keeps recording through an unknown Zoom reading and discloses it', async () => {
+    const { policy, helper } = await session('default');
+    helper.reply = 'missing-control\n';
+    vi.advanceTimersByTime(150);
+    expect(policy.snapshot().decision).toMatchObject({
+      state: 'recording',
+      blockers: [],
+      allowedUnknown: ['windows-zoom-mute'],
+    });
+    expect(zoomCheck(policy)).toMatchObject({
+      verdict: 'allow-unknown',
+      observation: { state: 'unknown', controlText: null },
+    });
+    await policy.stop();
+  });
+
+  it('in strict, pauses on an unknown Zoom reading', async () => {
+    const { policy, helper } = await session('strict');
+    helper.reply = 'missing-control\n';
+    vi.advanceTimersByTime(150);
+    expect(policy.snapshot().decision).toMatchObject({
+      state: 'paused',
+      pauseReason: 'mute_unavailable',
+      blockers: [{ kind: 'unknown', detectorId: 'windows-zoom-mute' }],
+      allowedUnknown: [],
+    });
+    await policy.stop();
   });
 });

@@ -502,7 +502,6 @@ async function launch(): Promise<void> {
                 developmentRenderer:
                   import.meta.env.DEV && rendererDevUrl !== undefined,
                 optIn: process.env.TRACEMATE_DEV_ZOOM_MSAA,
-                muteMode,
                 conferenceApp,
                 mainDirectory: __dirname,
                 microphoneAllowed: () =>
