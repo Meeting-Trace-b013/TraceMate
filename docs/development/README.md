@@ -8,7 +8,7 @@ For a desktop smoke check, start `npm run dev:desktop` before the API and confir
 
 The Microphone panel lists inputs and shows a live level after access is granted. Follow the [manual microphone check](../TEST_STRATEGY.md#microphone-picker-manual-check) on real hardware.
 
-If the desktop still shows **Backend unavailable** after the API starts, open `http://127.0.0.1:3000/api/v1/health` in a browser. A response with `"status": "ok"` confirms the API is reachable at the default local address. If you configured a different API port, use that port in the URL.
+If the desktop still shows **Server unavailable** after the API starts, open `http://127.0.0.1:3000/api/v1/health` in a browser. A response with `"status": "ok"` confirms the API is reachable at the default local address. If you configured a different API port, use that port in the URL.
 
 Use `npm ci` when reproducing CI with the checked-in npm lockfile.
 

@@ -1,5 +1,14 @@
 # Documentation change history
 
+## 2026-12-23 · Eighth contradiction check (DOC-09)
+
+A further pass after #133 that compared every "Migration NNNN adds X" claim with that migration's SQL, the task statuses and extraction types with the contracts, and the button and status labels the guides name with the desktop's own text. The migrations and enumerations agree. Fixed:
+
+- **[LOCAL_TESTING](development/LOCAL_TESTING.md)** told the Host to select **Start group recording** and **Stop group recording**. The buttons were renamed **Start recording** and **Stop recording** on 2026-12-22 (FR-005). Its last step said to finalize in the "leader window"; it now names **Finalize & process** and the Host, who alone finalizes (ADR 040).
+- **[TEST_STRATEGY](TEST_STRATEGY.md#automatic-start-recording-fr-040)**: the FR-040 two-laptop check used the old **Start group recording** label.
+- **[Development README](development/README.md)** named a **Backend unavailable** status. The desktop shows **Server unavailable**.
+- **[TWO_LAPTOP_ACCEPTANCE](development/TWO_LAPTOP_ACCEPTANCE.md)**: the physical script still granted consent at Join and used Start, Pause, Resume and Stop, with no note. It gains a Superseded note that says how to rerun it with account consent, the Host's start and Privacy stop, and points to the current FR-040 check. The script's wording is kept as a record.
+
 ## 2026-12-23 · Seventh contradiction check (DOC-08)
 
 A further pass after #132 that compared API and worker failure codes, the README settings table's defaults and bounds, the desktop journal schema version, account security rules (bcrypt cost 12, 24-hour sessions, passwords of 12 characters to 72 bytes), requirement counts and every route the prose names with the code and the OpenAPI. All agree. Fixed:
