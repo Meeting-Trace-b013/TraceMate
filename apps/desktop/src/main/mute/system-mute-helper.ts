@@ -18,6 +18,10 @@ export type HelperReply =
       state: 'muted' | 'unmuted' | 'unknown';
       reason: string;
       controlText?: string;
+      /** The app was briefly too busy to read. See `holdMs`. */
+      transient?: true;
+      /** Lets a known reading stand this long from its request instead. */
+      holdMs?: number;
     }
   /** The binding is no longer valid. The check stays unknown for the run. */
   | { invalidate: string };
@@ -42,6 +46,19 @@ export interface HelperProtocol {
   warmupTimeoutMs?: number;
   /** A known observation expires this long after its request began. */
   freshness?: { maxAgeMs: number; reason: string };
+  /**
+   * When set, a slow read reports unknown but keeps the helper and its binding.
+   * The late reply is discarded and polling continues. A helper silent for
+   * this long after the request is ended. Without it, one slow read ends the
+   * check for the run.
+   */
+  slowReadLimitMs?: number;
+  /**
+   * How long after its request a known reading may stand while the app is too
+   * busy to answer. Only transient and late replies are bridged. Every other
+   * reply applies at once. Defaults to the freshness limit.
+   */
+  holdMs?: number;
 }
 
 export interface HelperDetectorOptions {
@@ -135,22 +152,49 @@ export function createHelperMuteDetector(
     let deadline: number | null = null;
     let requestStartedAt = 0;
     let validUntil: number | null = null;
+    let knownAt = 0;
     let reply = '';
     let starting = true;
+    let late = false;
+    const slowReadLimitMs = protocol.slowReadLimitMs;
     const freshness = protocol.freshness;
     const helperFailed = () => {
       if (run.child === child) stopObserving(run, reasons.stopped);
     };
     const permissionLost = () => stopObserving(run, reasons.permission);
-    const expired = () => stopObserving(run, reasons.timeout);
+    const forgetReading = () => {
+      clearTimeout(run.expiryTimer);
+      validUntil = null;
+    };
+    const expired = () => {
+      const remaining =
+        slowReadLimitMs === undefined
+          ? 0
+          : requestStartedAt + slowReadLimitMs - monotonicNow();
+      if (late || remaining <= 0) {
+        stopObserving(run, reasons.timeout);
+        return;
+      }
+      late = true;
+      clearTimeout(run.timer);
+      run.timer = setTimeout(expired, remaining);
+      // A held reading stands until its own expiry timer.
+      if (validUntil === null) report(run, 'unknown', reasons.timeout);
+    };
     const stale = () => {
-      if (freshness) stopObserving(run, freshness.reason);
+      if (!freshness) return;
+      if (slowReadLimitMs === undefined) {
+        stopObserving(run, freshness.reason);
+        return;
+      }
+      forgetReading();
+      report(run, 'unknown', freshness.reason);
     };
 
     function poll(): void {
       if (validUntil !== null && monotonicNow() >= validUntil) {
         stale();
-        return;
+        if (run.child !== child) return;
       }
       if (!microphoneAllowed()) {
         permissionLost();
@@ -181,11 +225,11 @@ export function createHelperMuteDetector(
       const receivedAt = monotonicNow();
       if (validUntil !== null && receivedAt >= validUntil) {
         stale();
-        return;
+        if (run.child !== child) return;
       }
-      if (receivedAt >= deadline) {
+      if (!late && receivedAt >= deadline) {
         expired();
-        return;
+        if (run.child !== child) return;
       }
       reply += data;
       if (!reply.includes('\n')) return;
@@ -211,19 +255,41 @@ export function createHelperMuteDetector(
       }
       const wasStarting = starting;
       starting = false;
-      clearTimeout(run.expiryTimer);
-      validUntil = null;
+      const wasLate = late;
+      late = false;
+      if (
+        (wasLate && outcome.state !== 'muted') ||
+        (outcome.transient && validUntil !== null)
+      ) {
+        // Too old to use, or no reading at all. A held reading still expires.
+        if (outcome.holdMs !== undefined && validUntil !== null) {
+          validUntil = Math.max(validUntil, knownAt + outcome.holdMs);
+          clearTimeout(run.expiryTimer);
+          run.expiryTimer = setTimeout(stale, validUntil - receivedAt);
+        }
+        run.timer = setTimeout(poll, pollMs);
+        return;
+      }
+      forgetReading();
+      if (wasLate) {
+        // A late mute still pauses. The next request refreshes it.
+        report(run, outcome.state, outcome.reason, outcome.controlText);
+        if (run.child === child) run.timer = setTimeout(poll, pollMs);
+        return;
+      }
       if (freshness && outcome.state !== 'unknown') {
-        validUntil = requestStartedAt + freshness.maxAgeMs;
-        if (receivedAt >= validUntil) {
-          validUntil = null;
+        knownAt = requestStartedAt;
+        validUntil = knownAt + (protocol.holdMs ?? freshness.maxAgeMs);
+        if (receivedAt >= requestStartedAt + freshness.maxAgeMs) {
           if (wasStarting && warmupTimeoutMs !== undefined) {
             // Process initialization shares the first request's clock. Keep the
             // binding, but require a fresh read before admitting any audio.
+            forgetReading();
             report(run, 'unknown', freshness.reason);
             if (run.child === child) run.timer = setTimeout(poll, 0);
           } else {
             stale();
+            if (run.child === child) run.timer = setTimeout(poll, pollMs);
           }
           return;
         }

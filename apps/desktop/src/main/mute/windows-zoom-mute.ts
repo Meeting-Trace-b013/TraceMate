@@ -49,7 +49,8 @@ export const windowsZoomProtocol: HelperProtocol = {
     },
     minimized: {
       state: 'unknown',
-      reason: 'The Zoom meeting window is minimized.',
+      reason:
+        'The Zoom meeting window is minimized. Restore it so TraceMate can read your microphone state.',
     },
     ambiguous: {
       state: 'unknown',
@@ -75,9 +76,17 @@ export const windowsZoomProtocol: HelperProtocol = {
       reason:
         'The Zoom microphone control did not expose a recognized English state.',
     },
+    // Zoom is too busy to answer because its window is being dragged or resized.
+    moving: {
+      state: 'unknown',
+      reason: 'The Zoom window is being moved.',
+      transient: true,
+      holdMs: 3_000,
+    },
     'read-failed': {
       state: 'unknown',
       reason: 'Windows could not read the Zoom microphone control.',
+      transient: true,
     },
   },
   reasons: {
@@ -92,6 +101,12 @@ export const windowsZoomProtocol: HelperProtocol = {
   // would already be stale, so the helper answers the first request with
   // `starting` and binds in the background. Later requests use 300 ms.
   startupTimeoutMs: 5_000,
+  // Zoom rebuilds its toolbar when the meeting window is restored, resized or
+  // gains a panel, and that read can outlast the 300 ms freshness limit.
+  slowReadLimitMs: 5_000,
+  // Zoom also answers late when it is briefly busy. Holding the last reading for
+  // one second keeps that from pausing the recording.
+  holdMs: 1_000,
 };
 
 export function createWindowsZoomMuteDetector(
