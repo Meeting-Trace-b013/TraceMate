@@ -23,9 +23,9 @@ import {
  * rows stay, so every acceptance still names the exact words that were shown.
  */
 export const currentPolicyVersions: PolicyVersions = {
-  termsVersion: 'terms-v1',
-  privacyVersion: 'privacy-v1',
-  recordingVersion: 'recording-v2',
+  termsVersion: 'terms-v2',
+  privacyVersion: 'privacy-v2',
+  recordingVersion: 'recording-v3',
 };
 
 /** A database handle or a transaction. */

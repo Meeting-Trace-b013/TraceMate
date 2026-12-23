@@ -803,11 +803,13 @@ describe('PostgreSQL persistence', () => {
       const users = await client.query('SELECT email FROM users');
       expect(users.rows).toEqual([{ email: 'earlier@example.test' }]);
       const documents = await client.query(
-        'SELECT kind, version, char_length(text) > 1000 AS long FROM policy_documents ORDER BY kind',
+        'SELECT kind, version, char_length(text) > 1000 AS long FROM policy_documents ORDER BY kind, version',
       );
       expect(documents.rows).toEqual([
         { kind: 'privacy', version: 'privacy-v1', long: true },
+        { kind: 'privacy', version: 'privacy-v2', long: true },
         { kind: 'terms', version: 'terms-v1', long: true },
+        { kind: 'terms', version: 'terms-v2', long: true },
       ]);
       const notices = await client.query(
         'SELECT version FROM consent_notices ORDER BY version',
@@ -815,6 +817,7 @@ describe('PostgreSQL persistence', () => {
       expect(notices.rows.map((row) => row.version)).toEqual([
         'recording-v1',
         'recording-v2',
+        'recording-v3',
       ]);
       for (const table of ['policy_acceptances', 'account_consents'])
         expect((await client.query(`SELECT 1 FROM ${table}`)).rowCount).toBe(0);

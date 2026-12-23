@@ -1,6 +1,6 @@
 # TraceMate Privacy Policy
 
-**WORDING APPROVED on 2026-12-16 by the maintainer · placeholders not yet filled · not legal advice.** Replace every `[PLACEHOLDER]` before FEAT-01 seeds this text. See the [README](README.md).
+**`privacy-v2` · DRAFT, awaiting the maintainer's approval (DOC-02) · placeholders not yet filled · not legal advice.** It replaces `privacy-v1`, approved on 2026-12-16. See the [README](README.md).
 
 _Last updated: [DATE OF APPROVAL]_
 
@@ -10,24 +10,24 @@ _Last updated: [DATE OF APPROVAL]_
 
 ## 2. What we collect
 
-| What                                                                                                                            | When                                                                        | Why                                                                                        |
-| ------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| Your email address, display name and a hashed password                                                                          | You register                                                                | To identify you and let you sign in. We never store your password itself.                  |
-| Which projects you belong to and your role in each                                                                              | You are added to a project                                                  | To decide what you can see and do.                                                         |
-| Which meetings you joined and when                                                                                              | You join a meeting                                                          | To show the team who attended and to link what you said to you.                            |
-| **Audio of your own microphone** (16 kHz mono FLAC)                                                                             | Only while **your recording consent is on** and a meeting is being recorded | To produce the transcript, summary and suggestions.                                        |
-| Whether your recorder is running, paused (and why, for example muted) or has no signal, and how much has uploaded               | While you are in a meeting being recorded                                   | So the leader can see the meeting is being captured. It contains no audio.                 |
-| Whether your microphone is muted, as seen by your operating system, your meeting application or the TraceMate browser extension | While recording                                                             | To pause recording while you are muted ("Smart Mute"). We keep the state, not the content. |
-| Your recording consent decisions, with the version and the time                                                                 | You accept or withdraw                                                      | To prove what you agreed to and when.                                                      |
-| Transcripts, summaries and the tasks and decisions suggested from them                                                          | After a meeting is processed                                                | To give your team the results.                                                             |
-| Technical logs without audio, transcripts or passwords                                                                          | Always                                                                      | To keep the service working and secure.                                                    |
+| What                                                                                                                            | When                                                                        | Why                                                                                                                                                    |
+| ------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Your email address, display name and a hashed password                                                                          | You register                                                                | To identify you and let you sign in. We never store your password itself.                                                                              |
+| Which projects you belong to and your role in each                                                                              | You are added to a project                                                  | To decide what you can see and do.                                                                                                                     |
+| Which meetings you joined and when                                                                                              | You join a meeting                                                          | To show the team who attended and to link what you said to you.                                                                                        |
+| **Audio of your own microphone** (16 kHz mono FLAC)                                                                             | Only while **your recording consent is on** and a meeting is being recorded | To produce the transcript, summary and suggestions.                                                                                                    |
+| Whether your recorder is running, paused (and why, for example muted) or has no signal, and how much has uploaded               | While you are in a meeting being recorded                                   | So the meeting's Host and the project's Leader and Co-Leaders can see the meeting is being captured. It contains no audio.                             |
+| Whether your microphone is muted, as seen by your operating system, your meeting application or the TraceMate browser extension | While recording                                                             | To pause recording while you are muted ("Smart Mute"). If TraceMate cannot tell, it keeps recording and tells you. We keep the state, not the content. |
+| Your recording consent decisions, with the version and the time                                                                 | You accept or withdraw                                                      | To prove what you agreed to and when.                                                                                                                  |
+| Transcripts, summaries and the tasks and decisions suggested from them                                                          | After a meeting is processed                                                | To give your team the results.                                                                                                                         |
+| Technical logs without audio, transcripts or passwords                                                                          | Always                                                                      | To keep the service working and secure.                                                                                                                |
 
 We do **not** collect other people's microphones, video, screens or the content of your other applications.
 
 ## 3. Who can see it
 
 - **Your project's members** can read the transcripts, summaries and approved items of the project's meetings. A transcript names who said each line.
-- **Owners and leaders** can also see, for a meeting, who has agreed to recording, each person's recorder status and whose audio is missing from a transcript and why.
+- **The meeting's Host and the project's Leader and Co-Leaders** can also see, for a meeting, who has agreed to recording, each person's recorder status and whose audio is missing from a transcript and why.
 - **Nobody outside the project** can read the project's data. Members of other projects cannot.
 - **Our server administrator** (the person who runs the computer) can technically reach the stored data and backups. [OPERATOR NAME] limits this to what is needed to run and repair the service.
 

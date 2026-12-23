@@ -228,6 +228,7 @@ describe('policy acceptance and account recording consent (ADR 037, FEAT-01)', (
     expect(notices.rows.map((row) => row.version)).toEqual([
       'recording-v1',
       'recording-v2',
+      'recording-v3',
     ]);
     await expect(
       db.query("UPDATE policy_documents SET text = 'changed'"),
@@ -340,6 +341,42 @@ describe('policy acceptance and account recording consent (ADR 037, FEAT-01)', (
     expect((await status(again.token)).body).toMatchObject({ pending: [] });
     expect(await count('policy_acceptances', old.id)).toBe(2);
     expect(await count('account_consents', old.id)).toBe(1);
+  });
+
+  it('asks an account that agreed to the earlier texts again and keeps its earlier answers (DOC-02)', async () => {
+    const old = await existing('earlier-versions');
+    await db.query(
+      `INSERT INTO policy_acceptances (user_id, kind, version)
+       VALUES ($1, 'terms', 'terms-v1'), ($1, 'privacy', 'privacy-v1')`,
+      [old.id],
+    );
+    await db.query(
+      `INSERT INTO account_consents (user_id, event_number, decision, notice_version)
+       VALUES ($1, 1, 'granted', 'recording-v2')`,
+      [old.id],
+    );
+    expect((await status(old.token)).body).toMatchObject({
+      terms: { version: 'terms-v2', accepted: false },
+      privacy: { version: 'privacy-v2', accepted: false },
+      recording: { version: 'recording-v3', state: 'out_of_date' },
+      pending: ['terms', 'privacy', 'recording'],
+    });
+    const answered = await answer(old.token);
+    expect(answered.status).toBe(200);
+    expect(answered.body).toMatchObject({
+      recording: { state: 'consented' },
+      pending: [],
+    });
+    // The earlier acceptances and grant stay, beside the new ones.
+    expect(await count('policy_acceptances', old.id)).toBe(4);
+    expect(
+      (
+        await db.query(
+          'SELECT notice_version FROM account_consents WHERE user_id = $1 ORDER BY event_number',
+          [old.id],
+        )
+      ).rows.map((row) => row.notice_version),
+    ).toEqual(['recording-v2', 'recording-v3']);
   });
 
   it('lets an existing account decline recording and keeps it from being asked again', async () => {
