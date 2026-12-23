@@ -1,5 +1,13 @@
 # Documentation change history
 
+## 2026-12-23 · Fourth contradiction check (DOC-05)
+
+A further pass after #129 that also compared the ADR register with each ADR, implementation-status claims with the code, repository paths with the tree, and the documented authorization of each API operation with its route gate. Fixed:
+
+- **[ADR register](decisions/README.md).** Twelve rows now name the ADRs that their own banners say amend them (037, 039, 040 or 042).
+- **Implementation status.** The [README](../README.md) said AI processing was planned and most API operations were targets; it now lists what is built and what is not. [CONTRACT_NOTES](api/CONTRACT_NOTES.md) called the transcript and summary reads unimplemented although it documents them further down. [ADR 034](decisions/034-leader-orchestrated-recording.md) said nothing in it was implemented; it now names the delivered steps. TRACEABILITY's ADR 034 and ADR 037 introductions no longer call every new behavior Planned, its ADR 040 evidence table separates the implemented task routes from the planned chat and names the panel audience, and its Task 2.5 sentence is dated. [ADR 036](decisions/036-worker-job-loop.md)'s note that results were not built is marked superseded.
+- **[GIT_WORKFLOW](development/GIT_WORKFLOW.md)** gives the full paths of the desktop packaging files.
+
 ## 2026-12-23 · Third contradiction check (DOC-04)
 
 A further pass after #128 over every Markdown file, the OpenAPI descriptions and the code. Links, anchors, timing constants, environment variables, npm scripts, requirement statuses and the capability table agree. Fixed:
