@@ -1,5 +1,13 @@
 # Documentation change history
 
+## 2026-12-23 · Twelfth contradiction check (DOC-13)
+
+A further pass after #137 that compared the identifiers in each server table row with the migrations, the OpenAPI enums with the contracts' unions, the README layout and the scripts README with the tree, and the "proposed" and "planned" labels in the API and architecture docs with the code. The identifiers, enums and layout agree. Fixed:
+
+- **[CONTRACT_NOTES](api/CONTRACT_NOTES.md#recorder-presence)** said the Leader and Co-Leader read `GET /meetings/{meetingId}/participants` and that the desktop polls it for the live status panel. The route is for the current Meeting Host only (ADR 040, as the OpenAPI says), the desktop uses it for Finalize & process and the Host handover, and since FEAT-07 the meeting panel reads the roster instead. It also still called the display name "proposed for team approval".
+- **CONTRACT_NOTES** labelled partial finalize (Task 3.4) and processing the available audio (FIX-04) "proposed details", and called the coverage gap rule and the rerun mode rules "proposed". All are implemented ([ADR 030](decisions/030-processing-jobs.md)).
+- **[DATABASE_DESIGN](architecture/DATABASE_DESIGN.md)** said no route writes `transcript_segments`; the worker writes them through `PUT /jobs/{jobId}/stages/synchronizing/lines`. It also called the speech worker "proposed".
+
 ## 2026-12-23 · Eleventh contradiction check (DOC-12)
 
 A further pass after #136 that compared the server table list in [DATABASE_DESIGN](architecture/DATABASE_DESIGN.md) with the Drizzle schema and migrations, the desktop journal section with the journal's tables, the CONTRACT_NOTES "Who" column with the OpenAPI `x-authorization`, every repository path the docs name in backticks with the tree, and the GitHub PR and issue templates with the current rules. Fixed:
