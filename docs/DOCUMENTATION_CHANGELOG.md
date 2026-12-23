@@ -1,5 +1,14 @@
 # Documentation change history
 
+## 0.28.3 · 2026-12-23 · Thirteenth contradiction check (DOC-14)
+
+A further pass after #138 that compared the "proposed" and "planned" labels in the [decision register](decisions/README.md), the ADRs and the SRS with each ADR's own status and the code. The register's "Proposed … approval not recorded" entries are kept: its legend uses Proposed for a decision whose approval is not recorded, apart from delivery. Fixed:
+
+- **[Decision register](decisions/README.md)**: ADR 034's row still said "implementation planned in delivery steps 1–10"; its status records steps 1–5 and 8 delivered and step 6 replaced by account consent. ADR 040's row said FR-040 was "only partly delivered"; ADR 040 and the matrix record it implemented on 2026-12-22.
+- **[ADR 040](decisions/040-meeting-host-authorization.md#maintainer-review-of-2026-12-22)** said FR-039 "stays partly implemented"; the FEAT-07 meeting panel implements it, as the matrix says.
+- **[SRS](requirements/SRS.md) (0.28.3)**: the operating context called the API "proposed" and named only JSON, FLAC uploads and polling; it is implemented and also serves the server-sent-events signals of ADR 038. It listed ADR 003's mode-switching rule as still open, which no longer applies with one Smart Mute mode (ADR 042).
+- **Versions.** The SRS, the traceability matrix and the thesis README move to 0.28.3. This patch also covers the thesis wording of DOC-11, which changed no scope.
+
 ## 2026-12-23 · Twelfth contradiction check (DOC-13)
 
 A further pass after #137 that compared the identifiers in each server table row with the migrations, the OpenAPI enums with the contracts' unions, the README layout and the scripts README with the tree, and the "proposed" and "planned" labels in the API and architecture docs with the code. The identifiers, enums and layout agree. Fixed:
