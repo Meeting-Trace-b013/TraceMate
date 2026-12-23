@@ -1,8 +1,8 @@
 # TraceMate recording consent
 
-**Notice version `recording-v3` · DRAFT, awaiting the maintainer's approval (DOC-02) · placeholders not yet filled · not legal advice.** See the [README](README.md).
+**Notice version `recording-v4` · Approved by the maintainer on 2026-12-23 (DOC-03) · not legal advice.** See the [README](README.md).
 
-This is the text shown next to the "I agree to recording" box at registration and in **Settings → Privacy & Recording**. It replaces `recording-v2` (approved on 2026-12-16), which named roles and powers that have since changed. `recording-v1` described a choice made again in every meeting. Each text is stored word for word, and a change makes a new version.
+This is the text shown next to the "I agree to recording" box at registration and in **Settings → Privacy & Recording**. It replaces `recording-v3`, the same text with its placeholder unfilled, and `recording-v2` (approved on 2026-12-16), which named roles and powers that have since changed. `recording-v1` described a choice made again in every meeting. Each text is stored word for word, and a change makes a new version.
 
 ## The text shown to the person
 
@@ -21,7 +21,7 @@ If you agree:
 **If you withdraw**
 
 - TraceMate stops recording you **at that moment**, also during a meeting that is running.
-- Audio recorded **before** you withdrew is **kept and used** to make that meeting's transcript and summary. It is not deleted when you withdraw. To ask for it to be deleted, write to [CONTACT EMAIL].
+- Audio recorded **before** you withdrew is **kept and used** to make that meeting's transcript and summary. It is not deleted when you withdraw. To ask for it to be deleted, write to tracemate2@gmail.com.
 - During a meeting that is running, its Host and your project's Leader and Co-Leaders can see on their meeting panel that you withdrew.
 - You can agree again later. If a meeting is running, recording continues in the same meeting recording, and the time in between is not recorded.
 
