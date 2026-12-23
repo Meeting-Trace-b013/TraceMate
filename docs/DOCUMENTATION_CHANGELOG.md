@@ -1,5 +1,12 @@
 # Documentation change history
 
+## 2026-12-23 · Ninth contradiction check (DOC-10)
+
+A further pass after #134 that compared the worker commands and flags named in the docs and scripts with the Python CLIs, the browser extension's manifest with ADR 026, the runtime versions with the config files, each requirement's delivery status with the matrix legend, the FE design notes with the desktop and the error envelopes with the OpenAPI and the API. The commands, manifest, versions and statuses agree. Fixed:
+
+- **[FE-07](design/FE-07-LIVE-RECORDING.md)**'s Superseded note covered only Strict mode. The page also describes **Enable microphone**, Start, Pause, Resume and a withdraw button in the recorder, which the account consent of ADR 037 and the Host's group start (FR-040) removed. The note now says so, and that withdrawal lives in Settings → Privacy & recording.
+- **[Health reference](api/health.md)** and the **[OpenAPI](api/openapi.yaml)** description said the stable error `code` belongs to the draft or proposed endpoints. Every implemented route except health returns `APIError` with a `code`. Only the health endpoint's envelope has `error` and `message` alone.
+
 ## 2026-12-23 · Eighth contradiction check (DOC-09)
 
 A further pass after #133 that compared every "Migration NNNN adds X" claim with that migration's SQL, the task statuses and extraction types with the contracts, and the button and status labels the guides name with the desktop's own text. The migrations and enumerations agree. Fixed:
