@@ -88,7 +88,7 @@ describe('macOS system mute helper transport', () => {
     await starting;
     expect(events.at(-1)).toMatchObject({ state: 'muted' });
     helper.reply = 'unmuted\n';
-    vi.advanceTimersByTime(150);
+    vi.advanceTimersByTime(1);
     expect(helper.requests).toEqual(['r', 'r']);
     expect(events.at(-1)).toMatchObject({ state: 'unmuted' });
     await detector.stop();
@@ -190,18 +190,24 @@ describe('macOS system mute helper transport', () => {
     },
   );
 
-  it('rejects a stale response delivered before a delayed timeout handler can run', async () => {
+  it('discards a cold-start response and requires a fresh CoreAudio reading', async () => {
     let monotonicTime = 0;
     const { detector, helper, events } = setup({
       monotonicNow: () => monotonicTime,
     });
     helper.reply = null;
     const first = detector.start();
-    monotonicTime = 300;
+    monotonicTime = 412;
     helper.output('unmuted\n');
     await first;
     expect(events).toEqual([expect.objectContaining({ state: 'unknown' })]);
-    expect(helper.killed).toBe(true);
+    expect(helper.killed).toBe(false);
+
+    helper.reply = 'unmuted\n';
+    vi.advanceTimersByTime(1);
+    expect(helper.requests).toEqual(['r', 'r']);
+    expect(events.at(-1)).toMatchObject({ state: 'unmuted' });
+    await detector.stop();
     await detector.stop();
   });
 
@@ -209,7 +215,9 @@ describe('macOS system mute helper transport', () => {
     const { detector, helper, events } = setup();
     await detector.start();
     helper.reply = null;
-    vi.advanceTimersByTime(450);
+    vi.advanceTimersByTime(299);
+    expect(events.at(-1)).toMatchObject({ state: 'unmuted' });
+    vi.advanceTimersByTime(1);
     expect(events.map((event) => 'state' in event && event.state)).toEqual([
       'unmuted',
       'unknown',

@@ -25,7 +25,10 @@ interface Setup {
   overrides: OverrideEvent[];
 }
 
-async function setup(mode: 'default' | 'strict' = 'strict'): Promise<Setup> {
+async function setup(
+  mode: 'default' | 'strict' = 'strict',
+  disableUnknownOverride = false,
+): Promise<Setup> {
   const mic = createScriptedDetector({
     id: 'os-mic',
     kind: 'system-microphone',
@@ -40,6 +43,7 @@ async function setup(mode: 'default' | 'strict' = 'strict'): Promise<Setup> {
     detectors: [mic, zoom],
     mode,
     consent: 'granted',
+    disableUnknownOverride,
     now,
   });
   const overrides: OverrideEvent[] = [];
@@ -67,6 +71,29 @@ beforeEach(() => {
 });
 
 afterEach(() => vi.useRealTimers());
+
+it('keeps a fail-closed session paused when either required check is unknown', async () => {
+  const { controller, mic, zoom, overrides } = await setup('strict', true);
+  mic.report('unmuted');
+  zoom.unavailable('Zoom could not be read');
+  await advance(500);
+
+  expect(controller.startOverride().accepted).toBe(false);
+  expect(controller.snapshot()).toMatchObject({
+    unknownOverrideDisabled: true,
+    decision: { state: 'paused', pauseReason: 'mute_unavailable' },
+  });
+
+  zoom.report('unmuted');
+  await advance(500);
+  expect(controller.snapshot().decision.state).toBe('recording');
+
+  mic.unavailable('CoreAudio reading expired');
+  expect(controller.startOverride().accepted).toBe(false);
+  expect(controller.snapshot().decision.state).toBe('paused');
+  expect(overrides).toEqual([]);
+  await controller.stop();
+});
 
 describe('startup: still checking versus unknown after checking', () => {
   it('shows "checking" and refuses an override until a reading arrives or the grace ends', async () => {

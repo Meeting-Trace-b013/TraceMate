@@ -11,6 +11,7 @@ const zoomProtocol: HelperProtocol = {
   id: 'macos-zoom-mute',
   kind: 'desktop-meeting-app',
   label: 'Zoom Desktop',
+  warmupTimeoutMs: 1_500,
   freshness: { maxAgeMs: 300, reason: 'The Zoom mute reading expired.' },
   replies: {
     muted: {
