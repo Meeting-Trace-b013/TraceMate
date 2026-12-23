@@ -809,6 +809,7 @@ describe('PostgreSQL persistence', () => {
         { kind: 'privacy', version: 'privacy-v1', long: true },
         { kind: 'privacy', version: 'privacy-v2', long: true },
         { kind: 'privacy', version: 'privacy-v3', long: true },
+        { kind: 'privacy', version: 'privacy-v4', long: true },
         { kind: 'terms', version: 'terms-v1', long: true },
         { kind: 'terms', version: 'terms-v2', long: true },
         { kind: 'terms', version: 'terms-v3', long: true },

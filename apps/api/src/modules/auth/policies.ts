@@ -24,7 +24,7 @@ import {
  */
 export const currentPolicyVersions: PolicyVersions = {
   termsVersion: 'terms-v3',
-  privacyVersion: 'privacy-v3',
+  privacyVersion: 'privacy-v4',
   recordingVersion: 'recording-v4',
 };
 

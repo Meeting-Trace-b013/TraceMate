@@ -358,7 +358,7 @@ describe('policy acceptance and account recording consent (ADR 037, FEAT-01)', (
     );
     expect((await status(old.token)).body).toMatchObject({
       terms: { version: 'terms-v3', accepted: false },
-      privacy: { version: 'privacy-v3', accepted: false },
+      privacy: { version: 'privacy-v4', accepted: false },
       recording: { version: 'recording-v4', state: 'out_of_date' },
       pending: ['terms', 'privacy', 'recording'],
     });
@@ -394,7 +394,7 @@ describe('policy acceptance and account recording consent (ADR 037, FEAT-01)', (
     );
     expect((await status(old.token)).body).toMatchObject({
       terms: { version: 'terms-v3', accepted: false },
-      privacy: { version: 'privacy-v3', accepted: false },
+      privacy: { version: 'privacy-v4', accepted: false },
       recording: { version: 'recording-v4', state: 'out_of_date' },
       pending: ['terms', 'privacy', 'recording'],
     });
@@ -414,6 +414,35 @@ describe('policy acceptance and account recording consent (ADR 037, FEAT-01)', (
         )
       ).rows.map((row) => row.notice_version),
     ).toEqual(['recording-v3', 'recording-v4']);
+  });
+
+  it('asks an account that agreed to privacy-v3 for the Privacy Policy alone (DOC-20)', async () => {
+    const old = await existing('privacy-v3');
+    await db.query(
+      `INSERT INTO policy_acceptances (user_id, kind, version)
+       VALUES ($1, 'terms', 'terms-v3'), ($1, 'privacy', 'privacy-v3')`,
+      [old.id],
+    );
+    await db.query(
+      `INSERT INTO account_consents (user_id, event_number, decision, notice_version)
+       VALUES ($1, 1, 'granted', 'recording-v4')`,
+      [old.id],
+    );
+    expect((await status(old.token)).body).toMatchObject({
+      terms: { version: 'terms-v3', accepted: true },
+      privacy: { version: 'privacy-v4', accepted: false },
+      recording: { version: 'recording-v4', state: 'consented' },
+      pending: ['privacy'],
+    });
+    const answered = await answer(old.token);
+    expect(answered.status).toBe(200);
+    expect(answered.body).toMatchObject({
+      recording: { state: 'consented' },
+      pending: [],
+    });
+    // Only the new Privacy Policy acceptance is added; consent is unchanged.
+    expect(await count('policy_acceptances', old.id)).toBe(3);
+    expect(await count('account_consents', old.id)).toBe(1);
   });
 
   it('lets an existing account decline recording and keeps it from being asked again', async () => {

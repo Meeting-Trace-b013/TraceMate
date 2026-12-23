@@ -1,5 +1,13 @@
 # Documentation change history
 
+## 2026-12-23 · Privacy Policy privacy-v4: automatic deletion not running yet (DOC-20)
+
+**Approval.** On 2026-12-23 the maintainer approved the wording of `privacy-v4`, after a check found that `privacy-v3` section 5 described the retention timers without saying plainly that the deletion tooling ([FR-034](requirements/SRS.md#fr-034), [FR-035](requirements/SRS.md#fr-035)) is not built.
+
+- **[Privacy Policy](legal/privacy-policy.md) `privacy-v4`.** Section 5 opens with "Automatic deletion is not running yet": audio stays on the computer and the server until deleted on request, and the 3, 7 and 30 day defaults apply once automatic deletion starts, with a new policy version first. Evidence clips, which are not built, are no longer named. Section 6 names **Settings → Privacy & recording** as the app does. The Terms (`terms-v3`) and the recording notice (`recording-v4`) are unchanged.
+- **Code.** Migration `0025_policy_v4` stores the text word for word (the legal drift test compares it with the file), and `currentPolicyVersions` names `privacy-v4`. Every account is asked to accept the new Privacy Policy at its next sign-in; its other acceptances and its consent are kept. A new API test covers an account that accepted `privacy-v3`.
+- **Docs.** The [legal README](legal/README.md), [ADR 037](decisions/037-account-recording-consent.md) and [DATABASE_DESIGN](architecture/DATABASE_DESIGN.md) name the new version.
+
 ## 2026-12-23 · Maintainer approval of ADR 009, ADR 025 and per-topic summary evidence (DOC-18)
 
 **Approval.** On 2026-12-23 the maintainer accepted as implemented the three built items that DOC-17 left without a recorded approval.
