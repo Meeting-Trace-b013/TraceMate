@@ -8,6 +8,6 @@ Radford and colleagues studied speech recognition trained on large quantities of
 
 ### Connecting summaries to evidence
 
-Zhong and colleagues’ QMSum frames a meeting summary as an answer to a particular query. Their locate-then-summarize approach first identifies relevant portions of a meeting. TraceMate asks a narrower practical question when proposing a task: which utterance supports the proposed commitment, owner or date? The planned data model preserves links to segments so a reviewer can answer that question. QMSum evaluates query-focused summarization. Assignment correctness and approval behavior need separate checks in TraceMate. [Zhong et al., NAACL 2021](https://arxiv.org/abs/2104.05938)
+Zhong and colleagues’ QMSum frames a meeting summary as an answer to a particular query. Their locate-then-summarize approach first identifies relevant portions of a meeting. TraceMate asks a narrower practical question when proposing a task: which utterance supports the proposed commitment, owner or date? TraceMate's data model keeps each proposal's links to the transcript segments it cites so a reviewer can answer that question. QMSum evaluates query-focused summarization. Assignment correctness and approval behavior need separate checks in TraceMate. [Zhong et al., NAACL 2021](https://arxiv.org/abs/2104.05938)
 
 **To extend.** Add primary studies on multi-device synchronization, overlapping speech and human review of action items. For each, record the data, setting and limitations before comparing a method with a project result.

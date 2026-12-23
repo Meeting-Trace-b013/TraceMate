@@ -8,7 +8,7 @@
 | [2. Literature review](02-literature-review.md)   | Three primary sources reviewed                      |
 | [3. Requirements](03-requirements.md)             | Scenarios and acceptance model drafted              |
 | [4. System design](04-system-design.md)           | Accepted topology and proposed data flow documented |
-| [5. Implementation](05-implementation.md)         | Foundation described from code                      |
+| [5. Implementation](05-implementation.md)         | Implementation described from code                  |
 | [6. Evaluation](06-evaluation.md)                 | Protocol available, experimental results pending    |
 | [7. Conclusion and future work](07-conclusion.md) | Experimental conclusions pending                    |
 

@@ -1,5 +1,13 @@
 # Documentation change history
 
+## 2026-12-23 · Tenth contradiction check (DOC-11)
+
+A further pass after #135 that compared every requirement and ADR link's text with its target, each ADR's own status with the [decision register](decisions/README.md), the UI text that the current guides quote with the desktop and extension copy, and the thesis chapters with the delivery status in the [SRS](requirements/SRS.md). The links, statuses and quoted text agree. Fixed in the [thesis](thesis/README.md):
+
+- Chapters [1](thesis/01-introduction.md) and [7](thesis/07-conclusion.md) still called the system a "desktop/API foundation" whose only demonstration was a "checked desktop-to-API connection", with an "intended" review screen. They now state what is built (capture, upload, processing, review and the task board) and what is not (transcript playback and correction, notifications, the dashboard and project chat). The chapter 5 editorial state in the README now reads "Implementation described from code".
+- Chapters [2](thesis/02-literature-review.md) and [3](thesis/03-requirements.md) called the review workflow and the evidence links "planned". Both are implemented (FR-015, FR-029).
+- Chapter [6](thesis/06-evaluation.md)'s ADR 037 row said the roster and Start Recording "are Planned". It keeps that as the state of its day and adds that both are now implemented (FR-039, FR-040) and the consent notifications postponed (FR-042).
+
 ## 2026-12-23 · Ninth contradiction check (DOC-10)
 
 A further pass after #134 that compared the worker commands and flags named in the docs and scripts with the Python CLIs, the browser extension's manifest with ADR 026, the runtime versions with the config files, each requirement's delivery status with the matrix legend, the FE design notes with the desktop and the error envelopes with the OpenAPI and the API. The commands, manifest, versions and statuses agree. Fixed:
