@@ -2,7 +2,7 @@
 
 > **Superseded in part by [ADR 042](042-default-mute-only.md) (2026-12-23).** The participant override, its IPC channel, preload method and journal writes are removed, because without Strict an unknown check never pauses. The notice remains as a polite status saying recording continues and naming each unreadable check. The `recording_overrides` table stays readable for older journals. The text below records the decision as it was made.
 
-**Status** Implemented for Task 2.14 on 2026-12-09. [ADR 034](034-leader-orchestrated-recording.md) amends it on 2026-12-15 ([below](#amended-by-adr-034)). The rules within the accepted [ADR 003](003-unknown-mute.md) policy are implementation choices. The rules in [Proposed, needs team approval](#proposed-needs-team-approval) are not yet agreed. [FR-022](../requirements/SRS.md#fr-022), [FR-024](../requirements/SRS.md#fr-024), [FR-025](../requirements/SRS.md#fr-025), [NFR-001](../requirements/SRS.md#nfr-001) and [NFR-003](../requirements/SRS.md#nfr-003) apply. The functional source is Features section 4.4 (Mute detection and privacy).
+**Status** Implemented for Task 2.14 on 2026-12-09. [ADR 034](034-leader-orchestrated-recording.md) amends it on 2026-12-15 ([below](#amended-by-adr-034)). The rules within the accepted [ADR 003](003-unknown-mute.md) policy are implementation choices. The rules in [Proposed details](#proposed-details-accepted-2026-12-23) were accepted as implemented on 2026-12-23 (DOC-18) for the notice that remains; the override rules among them are removed by ADR 042, and server-side audit of overrides (item 5) is not built and is postponed beyond graduation. [FR-022](../requirements/SRS.md#fr-022), [FR-024](../requirements/SRS.md#fr-024), [FR-025](../requirements/SRS.md#fr-025), [NFR-001](../requirements/SRS.md#nfr-001) and [NFR-003](../requirements/SRS.md#nfr-003) apply. The functional source is Features section 4.4 (Mute detection and privacy).
 
 ## Behavior
 
@@ -61,7 +61,7 @@ The override is not uploaded. No documented contract carries it ([contract notes
 
 The notice reads the policy snapshot that main already broadcasts. In Strict it lists each unknown check with its label, basis and short reason, says that recording is paused and what ends an override, and offers **I'm unmuted, record anyway** and **Stay paused** (a manual Pause). While an override is active, a persistent status block states "Override on", lists the covered checks and offers **End override**. In Default it discloses the unknown but allowed checks. The notice never shows the exact control text. It uses the existing notice tokens, a left-edge bar and bold lead text so meaning does not depend on colour, logical CSS properties for right-to-left safety, `role="alert"` for the Strict pause, `role="status"` for the others and focus management that follows only the participant's own action. The app has no localization layer today, so the copy is English only. Arabic copy and layout verification belong with the localization work.
 
-## Proposed, needs team approval
+## Proposed details (accepted 2026-12-23)
 
 1. **Override scope and end rules** above, including that a new unknown check ends the override instead of being absorbed into it.
 2. **The 3,000 ms "still checking" grace period.** It affects only the notice. Strict stays paused throughout.
