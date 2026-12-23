@@ -40,11 +40,11 @@ This starts the backend, builds the desktop app and opens two windows:
 
 1. Register a different account in each window (first run only). Accept the terms, the privacy policy and recording consent.
 2. In the leader window, create a project and add the member's email under **Members**.
-3. Create a meeting and select **Start meeting**.
+3. In the leader window, create a meeting and select **Start meeting**. The leader is now its Host.
 4. In both windows, open the meeting, choose a meeting app and select **Join meeting**.
-5. In the Host window, select **Start group recording**. Both windows start recording by themselves.
-6. Select **Stop group recording**, then **End meeting** in the Host window. **Privacy stop** stops one window on its own until **Record again**.
-7. When the uploads finish, open Finalize in the leader window and start processing.
+5. In the Host window, select **Start recording**. Both windows start recording by themselves.
+6. Select **Stop recording**, then **End meeting** in the Host window. **Privacy stop** stops one window on its own until **Record again**.
+7. When the uploads finish, select **Finalize & process** for the meeting in the Host window and start processing. Only the current Host finalizes ([ADR 040](../decisions/040-meeting-host-authorization.md)).
 
 ## Commands
 

@@ -4381,7 +4381,7 @@ Not checked: two laptops, the Host offline, a blocked OS microphone permission (
 ### Manual check with two laptops
 
 1. Laptop A signs in as the Host, laptop B as a Member with account consent. Start the meeting on A and join on both. **Expect:** neither records, and B's room says it is waiting for the Host.
-2. On A, select **Start group recording** once. **Expect:** both laptops start recording within a few seconds, B with no click, on the microphone it used last or the system default. A's panel shows both as Recording.
+2. On A, select **Start recording** once. **Expect:** both laptops start recording within a few seconds, B with no click, on the microphone it used last or the system default. A's panel shows both as Recording.
 3. On B, select **Privacy stop** and speak a marker. **Expect:** B stops, shows **Record again**, and the marker is not in B's audio. A's panel shows B as Idle.
 4. On A, stop and start group recording again. Quit and reopen TraceMate on B and open the meeting. **Expect:** B still does not record and offers **Record again**.
 5. On B, select **Record again**. **Expect:** B records again within a few seconds.
