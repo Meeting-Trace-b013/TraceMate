@@ -1,0 +1,212 @@
+/* Review page (FR-015): pending suggestions grouped by meeting. A card reads
+   top to bottom: type and warnings, what was suggested, the evidence, then
+   the decision. */
+
+.review-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+}
+
+.review-meeting {
+  display: grid;
+  gap: var(--space-2);
+  min-inline-size: 0;
+}
+
+.review-meeting + .review-meeting {
+  margin-block-start: var(--space-5);
+}
+
+.review-meeting-title {
+  margin: 0;
+  color: var(--text-primary);
+  font: var(--weight-semibold) var(--type-control) var(--font-ui);
+  overflow-wrap: anywhere;
+}
+
+.review-cards {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  min-inline-size: 0;
+}
+
+.review-card {
+  display: grid;
+  gap: var(--space-2);
+  min-inline-size: 0;
+  padding: var(--space-3) var(--space-4);
+  border: var(--border-width) solid var(--border-subtle);
+  border-inline-start: 3px solid var(--border-subtle);
+  border-radius: var(--radius-surface);
+  background: var(--surface-panel);
+}
+
+/* A warning bar beside the warning badges, which say the same in words. */
+.review-card[data-warning] {
+  border-inline-start-color: var(--status-warning);
+}
+
+.review-title {
+  margin: 0;
+  color: var(--text-primary);
+  font: var(--weight-semibold) var(--type-control) var(--font-ui);
+  overflow-wrap: anywhere;
+  unicode-bidi: plaintext;
+}
+
+.review-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+  gap: var(--space-2) var(--space-4);
+  margin: 0;
+}
+
+.review-facts dt {
+  color: var(--text-muted);
+  font: var(--weight-medium) var(--type-meta) var(--font-ui);
+}
+
+.review-facts dd {
+  margin: 0;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.review-repeat {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-inline-start: 3px solid var(--status-warning);
+  border-radius: var(--radius-control);
+  background: var(--surface-inset);
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.review-evidence {
+  display: grid;
+  gap: var(--space-1);
+  min-inline-size: 0;
+}
+
+.review-evidence-label {
+  margin: 0;
+  color: var(--text-muted);
+  font: var(--weight-medium) var(--type-meta) var(--font-ui);
+}
+
+.review-evidence-lines,
+.review-evidence-options {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  min-inline-size: 0;
+}
+
+.review-evidence-lines > li {
+  display: grid;
+  gap: 0.125rem;
+  padding-inline-start: var(--space-3);
+  border-inline-start: 2px solid var(--border-control);
+}
+
+.review-evidence-meta {
+  color: var(--text-muted);
+  font: var(--weight-medium) var(--type-meta) var(--font-ui);
+}
+
+.review-time {
+  font-variant-numeric: tabular-nums;
+}
+
+.review-evidence-text {
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+  unicode-bidi: plaintext;
+  quotes: none;
+}
+
+.review-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding-block-start: var(--space-1);
+}
+
+.review-actions .task-meta {
+  flex-basis: 100%;
+}
+
+/* Edit dialog: transcript lines to cite. */
+.review-evidence-picker {
+  display: grid;
+  gap: var(--space-2);
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.review-evidence-picker legend {
+  padding: 0;
+}
+
+.review-evidence-options {
+  max-block-size: 18rem;
+  overflow-y: auto;
+  padding: var(--space-1);
+  border: var(--border-width) solid var(--border-subtle);
+  border-radius: var(--radius-control);
+  background: var(--surface-inset);
+}
+
+.review-evidence-option {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.125rem var(--space-2);
+  padding: var(--space-2);
+  border-radius: var(--radius-control);
+  cursor: pointer;
+}
+
+.review-evidence-option:hover {
+  background: var(--surface-raised);
+}
+
+.review-evidence-option:has(input:checked) {
+  background: var(--surface-selected);
+}
+
+.review-evidence-option:has(input:focus-visible) {
+  outline: var(--focus-width) solid var(--focus-ring);
+  outline-offset: calc(var(--focus-width) * -1);
+}
+
+.review-evidence-option input {
+  grid-row: 1 / span 2;
+  margin-block-start: 0.1875rem;
+}
+
+.review-evidence-option .review-evidence-meta,
+.review-evidence-option .review-evidence-text {
+  grid-column: 2;
+}
+
+/* The repeat choice: a label with its consequence below it. */
+.task-status-choice:has(.review-choice-help) {
+  padding-block: var(--space-2);
+}
+
+.review-choice-help {
+  display: block;
+  color: var(--text-muted);
+  font: var(--weight-normal) var(--type-meta) var(--font-ui);
+}

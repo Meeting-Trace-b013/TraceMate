@@ -154,6 +154,34 @@
   -webkit-line-clamp: 2;
 }
 
+.workspace-nav-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+/* The number of suggestions waiting for review (FR-015). */
+.workspace-nav-count {
+  min-inline-size: 1.5rem;
+  padding: 0 var(--space-1);
+  border-radius: 999px;
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  font: var(--weight-semibold) var(--type-meta) var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.workspace-visually-hidden {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 .workspace-nav-detail {
   color: var(--text-muted);
   font: var(--weight-normal) var(--type-meta) var(--font-ui);

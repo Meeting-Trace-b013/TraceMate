@@ -19,10 +19,12 @@ import { MembersPage } from '../pages/MembersPage';
 import { ProjectSettingsPage } from '../pages/ProjectSettingsPage';
 import { MeetingsPage } from '../pages/MeetingsPage';
 import { TasksPage } from '../pages/TasksPage';
+import { ReviewPage } from '../pages/ReviewPage';
 import { PrivacyPage } from '../pages/PrivacyPage';
 import { ProjectsPage } from '../pages/ProjectsPage';
 import { runProjectRequest } from '../projects/project-requests';
 import { useRealtime } from '../realtime/useRealtime';
+import { useReviewAccess } from '../review/useReviewAccess';
 import {
   Button,
   Dialog,
@@ -48,7 +50,10 @@ export type Screen =
       back?: { summary: ProjectSummary; meeting: Meeting };
     }
   | { name: 'meetings'; summary: ProjectSummary; created?: boolean }
-  | { name: 'members' | 'project-settings' | 'tasks'; summary: ProjectSummary }
+  | {
+      name: 'members' | 'project-settings' | 'tasks' | 'review';
+      summary: ProjectSummary;
+    }
   | {
       name: 'join' | 'finalize' | 'results';
       summary: ProjectSummary;
@@ -116,9 +121,11 @@ export function Workspace({
       ? 'Members'
       : screen.name === 'tasks'
         ? 'Tasks'
-        : screen.name === 'project-settings'
-          ? 'Settings'
-          : null;
+        : screen.name === 'review'
+          ? 'Review'
+          : screen.name === 'project-settings'
+            ? 'Settings'
+            : null;
   const meeting = 'meeting' in screen ? screen.meeting : null;
   const meetingLabel =
     'meeting' in screen ? meetingScreenLabels[screen.name] : null;
@@ -128,6 +135,12 @@ export function Workspace({
   // Which page is open. A role read again below keeps the same page.
   const page = `${screen.name}:${projectId ?? ''}:${meetingId ?? ''}`;
   const [roleCheck, setRoleCheck] = useState(0);
+  const review = useReviewAccess(controller, summary);
+  // A reviewer whose access ends leaves the Review page.
+  useEffect(() => {
+    if (screen.name === 'review' && !review.shown)
+      setScreen({ name: 'meetings', summary: screen.summary });
+  }, [review.shown, screen]);
   const recheckRole = useCallback(() => setRoleCheck((count) => count + 1), []);
   // Shown on the project list after a project that was open stops being yours.
   const [notice, setNotice] = useState<string | null>(null);
@@ -326,6 +339,27 @@ export function Workspace({
                 >
                   Tasks
                 </NavItem>
+                {review.shown && (
+                  <NavItem
+                    icon="eye"
+                    current={screen.name === 'review'}
+                    onSelect={() => navigate({ name: 'review', summary })}
+                  >
+                    <span className="workspace-nav-row">
+                      Review
+                      {review.count !== null && review.count > 0 && (
+                        <span className="workspace-nav-count">
+                          {review.count}
+                          {review.more ? '+' : ''}
+                          <span className="workspace-visually-hidden">
+                            {' '}
+                            waiting
+                          </span>
+                        </span>
+                      )}
+                    </span>
+                  </NavItem>
+                )}
                 <NavItem
                   icon="members"
                   current={screen.name === 'members'}
@@ -532,6 +566,17 @@ export function Workspace({
               controller={controller}
               summary={screen.summary}
               user={user}
+            />
+          )}
+          {screen.name === 'review' && (
+            <ReviewPage
+              key={screen.summary.project.id}
+              controller={controller}
+              summary={screen.summary}
+              onQueueChanged={review.refresh}
+              onOpenTasks={() =>
+                navigate({ name: 'tasks', summary: screen.summary })
+              }
             />
           )}
           {screen.name === 'members' && (

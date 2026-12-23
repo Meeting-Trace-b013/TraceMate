@@ -11,7 +11,13 @@ export function ProjectListFeedback({
   nextCursor,
   children,
 }: {
-  label: 'projects' | 'members' | 'meetings' | 'participants' | 'tasks';
+  label:
+    | 'projects'
+    | 'members'
+    | 'meetings'
+    | 'participants'
+    | 'tasks'
+    | 'suggestions';
   loaded: boolean;
   pending: 'refresh' | 'more' | null;
   failure: { error: DesktopError; action: 'refresh' | 'more' } | null;
