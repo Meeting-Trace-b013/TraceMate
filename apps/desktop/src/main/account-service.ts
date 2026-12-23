@@ -60,7 +60,7 @@ import { apiOriginMessage } from './backend-health';
 import type { SessionVault } from './session-vault';
 import type { TransportDiagnostic } from './transport-diagnostic';
 
-/** Settings → Privacy & Recording on the server (ADR 037). */
+/** Settings → Privacy & recording on the server (ADR 037). */
 const recordingConsentPath = '/api/v1/users/me/recording-consent';
 
 /** The account operations main performs for the renderer. */

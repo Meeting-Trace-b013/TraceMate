@@ -1,6 +1,6 @@
 # TraceMate Terms of Service
 
-**`terms-v3` · Approved by the maintainer on 2026-12-23 (DOC-03) · not legal advice.** It replaces `terms-v2`, the same text with its placeholders unfilled, and `terms-v1`, approved on 2026-12-16. See the [README](README.md).
+**`terms-v4` · Approved by the maintainer on 2026-12-23 (DOC-22) · not legal advice.** It replaces `terms-v3` (approved on 2026-12-23, DOC-03), which named the Settings page **Privacy & Recording**; the app names it **Privacy & recording**, and nothing else changed. `terms-v2` was the same text with its placeholders unfilled, and `terms-v1` was approved on 2026-12-16. See the [README](README.md).
 
 _Last updated: 23 December 2026_
 
@@ -23,7 +23,7 @@ Your account belongs to one or more projects. In each project you have one role:
 ## 4. Recording
 
 - TraceMate records **only your own microphone**, only on your own computer, and only when **your recording consent is on** and the meeting's Host has started its group recording.
-- You give or withdraw recording consent separately from these terms, in **Settings → Privacy & Recording**. You agree to recording consent when you create your account because recording is what TraceMate is for. If you withdraw it, you keep your account, and you can still attend meetings, read results and work on tasks without being recorded.
+- You give or withdraw recording consent separately from these terms, in **Settings → Privacy & recording**. You agree to recording consent when you create your account because recording is what TraceMate is for. If you withdraw it, you keep your account, and you can still attend meetings, read results and work on tasks without being recorded.
 - Withdrawing consent stops recording from that moment. The Recording Consent text explains what happens to audio recorded before that moment.
 - You use TraceMate alongside a meeting application such as Zoom, Teams, Meet or Discord. TraceMate is not a bot in that meeting and does not record other people's microphones. **You** are responsible for telling the other people in your meeting that the team uses TraceMate and for following the rules of your school, your employer and the places where the meeting's participants are.
 

@@ -813,6 +813,7 @@ describe('PostgreSQL persistence', () => {
         { kind: 'terms', version: 'terms-v1', long: true },
         { kind: 'terms', version: 'terms-v2', long: true },
         { kind: 'terms', version: 'terms-v3', long: true },
+        { kind: 'terms', version: 'terms-v4', long: true },
       ]);
       const notices = await client.query(
         'SELECT version FROM consent_notices ORDER BY version',
@@ -822,6 +823,7 @@ describe('PostgreSQL persistence', () => {
         'recording-v2',
         'recording-v3',
         'recording-v4',
+        'recording-v5',
       ]);
       for (const table of ['policy_acceptances', 'account_consents'])
         expect((await client.query(`SELECT 1 FROM ${table}`)).rowCount).toBe(0);

@@ -255,7 +255,7 @@ describe(
     const legacyWithdraw = (participantId: string) =>
       legacyDecision(db(), participantId, 'withdrawn');
 
-    /** Settings → Privacy & Recording, for the whole account (ADR 037). */
+    /** Settings → Privacy & recording, for the whole account (ADR 037). */
     const changeConsent = (
       person: Person,
       decision: 'granted' | 'withdrawn',

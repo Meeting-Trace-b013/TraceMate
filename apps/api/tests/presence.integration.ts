@@ -142,7 +142,7 @@ describe('recorder presence HTTP API (FR-019)', { timeout: 60_000 }, () => {
   }
 
   /** A live meeting with an owner, a leader, two members and a reviewer. */
-  /** A withdrawal in Settings → Privacy & Recording (ADR 037). */
+  /** A withdrawal in Settings → Privacy & recording (ADR 037). */
   const withdraw = (user: { token: string }) =>
     request(
       'POST',

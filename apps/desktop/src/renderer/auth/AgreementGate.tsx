@@ -26,6 +26,46 @@ type GateState =
 const unavailable =
   'TraceMate could not check the Terms and Privacy Policy. Try again.';
 
+const order: readonly AgreementKey[] = ['terms', 'privacy', 'recording'];
+
+/** How the heading names each pending text. */
+const headingName: Record<AgreementKey, string> = {
+  terms: 'the Terms',
+  privacy: 'the Privacy Policy',
+  recording: 'your recording choice',
+};
+
+/** How the introduction names each pending text. */
+const introName: Record<AgreementKey, string> = {
+  terms: 'the Terms of Service',
+  privacy: 'the Privacy Policy',
+  recording: 'the recording consent',
+};
+
+/** "a", "a and b", "a, b and c". */
+function list(items: readonly string[]): string {
+  if (items.length <= 1) return items.join('');
+  return `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
+}
+
+/**
+ * The heading and introduction name only the texts this account still has to
+ * answer, so a person asked again for one changed text is not told to review
+ * all three (DOC-22).
+ */
+export function agreementCopy(pending: readonly AgreementKey[]): {
+  heading: string;
+  intro: string;
+} {
+  const keys = order.filter((key) => pending.includes(key));
+  return {
+    heading: `Review ${list(keys.map((key) => headingName[key]))}`,
+    intro: `TraceMate needs your answer to ${list(
+      keys.map((key) => introName[key]),
+    )}. Read ${keys.length === 1 ? 'it' : 'them'} and answer once. TraceMate asks again only if a text changes.`,
+  };
+}
+
 const requiredMissing: Partial<Record<AgreementKey, string>> = {
   terms: 'Accept the Terms of Service to continue.',
   privacy: 'Accept the Privacy Policy to continue.',
@@ -171,13 +211,9 @@ export function AgreementGate({
           <section className="auth" aria-labelledby="agreement-title">
             <header className="auth-heading">
               <h1 id="agreement-title" tabIndex={-1} ref={focusOnMount}>
-                Review the Terms and your recording choice
+                {agreementCopy(state.status.pending).heading}
               </h1>
-              <p>
-                TraceMate has Terms of Service, a Privacy Policy and a recording
-                consent. Read them and answer once. TraceMate asks again only if
-                a text changes.
-              </p>
+              <p>{agreementCopy(state.status.pending).intro}</p>
             </header>
             <form
               className="auth-form"

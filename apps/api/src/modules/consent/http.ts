@@ -27,7 +27,7 @@ function invalidInput(reply: FastifyReply) {
 }
 
 /**
- * Settings → Privacy & Recording (ADR 037). The account reads and changes its
+ * Settings → Privacy & recording (ADR 037). The account reads and changes its
  * own recording consent. A change reaches the account's other devices and the
  * leaders' Live status at once through the realtime stream (ADR 038).
  */

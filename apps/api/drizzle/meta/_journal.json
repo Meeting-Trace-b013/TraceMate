@@ -183,6 +183,13 @@
       "when": 1798060000000,
       "tag": "0025_policy_v4",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1798070000000,
+      "tag": "0026_policy_label",
+      "breakpoints": true
     }
   ]
 }
