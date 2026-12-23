@@ -49,7 +49,7 @@ A lost lease, from any call or from the background heartbeat, stops the job quie
 
 ## Consequences
 
-- A queued job now runs end to end on a development stack: the desktop shows the stages and reaches "Processing complete". The Results screen still shows no transcript or summary, because the read routes and summary publishing of ADR 033 are not built.
+- A queued job now runs end to end on a development stack: the desktop shows the stages and reaches "Processing complete". The Results screen still shows no transcript or summary, because the read routes and summary publishing of ADR 033 are not built. (Superseded: both were built later under [ADR 033](033-results-persistence.md), and the Results screen shows the transcript and summary.)
 - A succeeded job always has a sealed transcript (R3 for the transcript). The summary half of R3 waits for summary publishing.
 - A worker that dies after transcribing costs a second transcription when the job resumes (W7). Storing transcript text in checkpoints was rejected because checkpoints are small and must not hold text in bulk.
 - Running the worker next to the Docker stack needs a container on the stack's network, because port 3001 is never published ([speech worker README](../../services/speech-worker/README.md#run-processing-jobs-task-311)).
