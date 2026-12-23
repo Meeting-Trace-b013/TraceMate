@@ -14,7 +14,8 @@ export interface ProjectAudience {
   meetingId?: string;
   /**
    * Only the meeting panel's readers receive a meeting-sensitive signal: the
-   * current active Host and the project's active Leader (FR-039).
+   * current active Host and the project's active Leader and Co-Leaders
+   * (FR-039).
    */
   panel?: boolean;
   /**
@@ -79,7 +80,7 @@ export const noEvents: EventPublisher = {
 
 /**
  * Topics whose audience is the meeting panel's readers: the current Meeting
- * Host and the project Leader (ADR 040, FR-039).
+ * Host and the project Leader and Co-Leaders (ADR 040, FR-039).
  */
 export const panelTopics = ['attendance', 'meeting-consent'] as const;
 
@@ -88,7 +89,7 @@ export function createEventPublisher(
   hub: EventHub,
   log: Pick<FastifyBaseLogger, 'warn'>,
 ): EventPublisher {
-  /** The active Host and the active Leader of one meeting's project. */
+  /** The active Host and the active Leader and Co-Leaders of one meeting's project. */
   async function panelReaders(
     projectId: string,
     meetingId: string,
@@ -212,7 +213,7 @@ export function createEventPublisher(
     },
     meetingHost(projectId, meetingId, hostUserId) {
       guarded(async () => {
-        // The Leader keeps the panel, so only the previous Host's merged
+        // The Leader and Co-Leaders keep the panel, so only the previous Host's merged
         // copies are dropped.
         const keep = new Set([
           hostUserId,

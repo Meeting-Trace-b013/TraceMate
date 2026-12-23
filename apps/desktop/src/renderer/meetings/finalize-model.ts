@@ -9,7 +9,7 @@ import type {
 } from '@tracemate/contracts';
 
 /**
- * Finalize & process eligibility for the leader's screen (Task 3.21). This is
+ * Finalize & process eligibility for the Host's screen (Task 3.21). This is
  * a preview of the server's rules in ADR 030: the server rechecks coverage,
  * consent and role under the meeting lock, and its answer always wins.
  */
@@ -43,7 +43,7 @@ export type Readiness =
   | { kind: 'unavailable' };
 
 /**
- * What the leader chose for one outstanding participant (FIX-04). Waiting for
+ * What the Host chose for one outstanding participant (FIX-04). Waiting for
  * the remaining uploads is the default, so it is never stored.
  */
 export type ParticipantChoice = 'wait' | 'available' | 'omit';

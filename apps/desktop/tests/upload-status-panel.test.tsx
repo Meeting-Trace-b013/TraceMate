@@ -234,8 +234,12 @@ describe('richer upload status (Task 3.8)', () => {
     ['blocked', 'signed_out', /Sign in with the same account/u],
     ['blocked', 'consent_withdrawn', /Your choice is respected/u],
     ['blocked', 'timing_rejected', /clock to update automatically/u],
-    ['blocked', 'session_conflict', /Ask your project leader/u],
-    ['blocked', 'consent_reference_missing', /Ask your project leader/u],
+    ['blocked', 'session_conflict', /Ask the meeting Host or project Leader/u],
+    [
+      'blocked',
+      'consent_reference_missing',
+      /Ask the meeting Host or project Leader/u,
+    ],
     ['failed', 'file_missing', /Do not move or delete files/u],
   ] as const)('%s with %s shows its next step', (phase, reason, step) => {
     const markup = html(status({ phase, reason, failed: 1 }));
@@ -517,7 +521,7 @@ describe('closing a recording (manifest sealing)', () => {
     const alert = host.querySelector('.upload-seal [role="alert"]');
     expect(alert?.textContent).toContain('Could not close');
     expect(alert?.textContent).toMatch(
-      /Next step: Tell your project leader\.$/u,
+      /Next step: Tell the meeting Host or project Leader\.$/u,
     );
     expect(alert?.textContent).not.toMatch(/\d/u);
     expect(

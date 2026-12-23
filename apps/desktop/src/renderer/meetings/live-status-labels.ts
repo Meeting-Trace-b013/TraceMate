@@ -35,12 +35,12 @@ export interface PauseReasonCopy {
   label: string;
   /** The bucket word in the summary line, after a count. */
   summary: string;
-  /** What it means and what the leader can do, for the tooltip and legend. */
+  /** What it means and what the Host can do, for the tooltip and legend. */
   hint: string;
 }
 
 /**
- * Why a participant is paused, in the leader's words (Task 3.9, Features p. 3).
+ * Why a participant is paused, in the panel's words (Task 3.9, Features p. 3).
  * Typed as a record of every `PauseReason`, so a new wire value does not
  * compile until it has words here. The wording stays within what the code
  * carries: `mute_detected` does not say which check fired, and
@@ -87,7 +87,7 @@ export function pauseReasonText(reason: LivePauseReason): PauseReasonCopy {
   return reason === 'other' ? otherPauseReason : pauseReasonCopy[reason];
 }
 
-/** One word per member, as ADR 037 "States the leader sees" defines. */
+/** One word per member, as ADR 037 "States the leader sees" defines (the panel's readers since ADR 040). */
 export const consentLabels: Record<RosterConsent, string> = {
   consented: 'Consented',
   no_consent: 'No consent',
@@ -156,7 +156,7 @@ export const waitingUploadsNote =
   'From the latest heartbeats, not a final count. Confirming that every recording is in comes with finalization.';
 
 /**
- * How the leader's table marks a row (FE-07). Consent comes first: a
+ * How the panel's table marks a row (FE-07). Consent comes first: a
  * participant without consent in this meeting cannot be recorded, whatever
  * their laptop last reported. Joining copies the account's consent
  * (ADR 037), so a pending row is an account that has not agreed. Otherwise the server's recorder status decides:
