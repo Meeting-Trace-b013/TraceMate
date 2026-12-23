@@ -1,5 +1,11 @@
 # Documentation change history
 
+## 2026-12-23 · Eleventh contradiction check (DOC-12)
+
+A further pass after #136 that compared the server table list in [DATABASE_DESIGN](architecture/DATABASE_DESIGN.md) with the Drizzle schema and migrations, the desktop journal section with the journal's tables, the CONTRACT_NOTES "Who" column with the OpenAPI `x-authorization`, every repository path the docs name in backticks with the tree, and the GitHub PR and issue templates with the current rules. Fixed:
+
+- **[DATABASE_DESIGN](architecture/DATABASE_DESIGN.md#tables-and-keys)**: the tables-and-keys list had no row for `job_input_sessions` (migration 0007, extended by 0013) or `app_presence` (migration 0019), which were described only in prose. Both now have rows with their keys from the migrations. All 33 tables of the schema are now in the list; `audit_events`, which has no table yet, stays listed as Planned.
+
 ## 2026-12-23 · Tenth contradiction check (DOC-11)
 
 A further pass after #135 that compared every requirement and ADR link's text with its target, each ADR's own status with the [decision register](decisions/README.md), the UI text that the current guides quote with the desktop and extension copy, and the thesis chapters with the delivery status in the [SRS](requirements/SRS.md). The links, statuses and quoted text agree. Fixed in the [thesis](thesis/README.md):
