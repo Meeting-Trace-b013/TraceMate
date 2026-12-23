@@ -1,5 +1,13 @@
 # Documentation change history
 
+## 0.28.5 · 2026-12-23 · Maintainer approval of the Cohere-first speech chain (DOC-16)
+
+**Approval.** On 2026-12-23 the maintainer approved the deviation of [ADR 032](decisions/032-cohere-speech-engine.md): Cohere Transcribe runs before the Groq Whisper and Faster-Whisper chain named on Features pp. 5 and 10. DOC-15 had left it out because it was not part of that approval.
+
+- **[SRS](requirements/SRS.md) (0.28.5).** The approved deviations section now records the maintainer's approval beside the AI owner's. [FR-027](requirements/SRS.md#fr-027) is unchanged.
+- **[ADR 032](decisions/032-cohere-speech-engine.md)** and its row in the [decision register](decisions/README.md) record the approval.
+- **Versions.** The SRS, the traceability matrix and the thesis README move to 0.28.5.
+
 ## 0.28.4 · 2026-12-23 · Maintainer approval of implemented decisions (DOC-15)
 
 **Approval.** On 2026-12-23 the maintainer accepted, in the DOC-15 review, every decision that was implemented but still recorded as Proposed or "approval not recorded", and postponed the open questions beyond graduation.

@@ -1,6 +1,6 @@
 # ADR 032 · Cohere Transcribe as the first speech engine
 
-**Status** Proposed for Task 3.1 on 2026-12-13. Accepted on 2026-12-15 with `cohere-transcribe-2.0` as the first engine of the default chain, after the [Task 2.17 benchmark](#task-217-benchmark); the approval is recorded in the Task 2.17 pull request. It adds an engine to the speech stage of [ADR 013](013-speech-stage.md) and uses the measurement in [ADR 031](031-speech-language-approach.md). [FR-027](../requirements/SRS.md#fr-027), [FR-013](../requirements/SRS.md#fr-013), [NFR-008](../requirements/SRS.md#nfr-008) and the provider consent rule ([ADR 030, D7](030-processing-jobs.md#provider-consent-d7)) apply.
+**Status** Proposed for Task 3.1 on 2026-12-13. Accepted on 2026-12-15 with `cohere-transcribe-2.0` as the first engine of the default chain, after the [Task 2.17 benchmark](#task-217-benchmark); the approval is recorded in the Task 2.17 pull request. The maintainer approved the resulting deviation from the Features engine order on 2026-12-23 (DOC-16). It adds an engine to the speech stage of [ADR 013](013-speech-stage.md) and uses the measurement in [ADR 031](031-speech-language-approach.md). [FR-027](../requirements/SRS.md#fr-027), [FR-013](../requirements/SRS.md#fr-013), [NFR-008](../requirements/SRS.md#nfr-008) and the provider consent rule ([ADR 030, D7](030-processing-jobs.md#provider-consent-d7)) apply.
 
 ## Decision
 
