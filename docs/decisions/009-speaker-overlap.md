@@ -1,6 +1,6 @@
 # ADR 009 · Overlapping speech
 
-**Status** Implemented in the speech worker for Tasks 3.13 and 3.14 on 2026-12-14. Not Verified: the thresholds come from the prototype and have not been measured with two laptops in one room (Task 3.18). Team approval is not recorded.
+**Status** Implemented in the speech worker for Tasks 3.13 and 3.14 on 2026-12-14. Not Verified: the thresholds come from the prototype and have not been measured with two laptops in one room (Task 3.18). Team approval was not recorded until the maintainer accepted it as implemented on 2026-12-23 (DOC-18); the thresholds still need measuring.
 
 ## Problem
 

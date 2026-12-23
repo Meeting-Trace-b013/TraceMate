@@ -1,5 +1,14 @@
 # Documentation change history
 
+## 2026-12-23 · Maintainer approval of ADR 009, ADR 025 and per-topic summary evidence (DOC-18)
+
+**Approval.** On 2026-12-23 the maintainer accepted as implemented the three built items that DOC-17 left without a recorded approval.
+
+- **[ADR 009](decisions/009-speaker-overlap.md)** (overlap and echo handling) is accepted as implemented. Its thresholds still come from the prototype and are not Verified until measured with two laptops.
+- **[ADR 025](decisions/025-unknown-mute-notice.md)**: the notice that remains is accepted as implemented. Its "Proposed details" heading now carries the date, and the link from ADR 034 is updated. The override rules among them were removed by ADR 042. Server-side audit of overrides is not built and is postponed beyond graduation.
+- **Per-topic summary evidence** in `MeetingSummary` is accepted as implemented, as recorded in the [matrix](requirements/TRACEABILITY.md#meeting-results-screen-unassigned).
+- **Also updated:** the [decision register](decisions/README.md) rows for 009 and 025, and [thesis chapter 5](thesis/05-implementation.md) on the notice.
+
 ## 2026-12-23 · Fourteenth contradiction check (DOC-17)
 
 A further pass after #141 that compared every "needs team approval" and "awaits approval" statement outside the ADR bodies with the maintainer's acceptance of 2026-12-23 (DOC-15, DOC-16). The ADR bodies keep their wording under each acceptance note. Fixed:
