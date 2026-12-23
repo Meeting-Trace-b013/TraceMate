@@ -4,6 +4,8 @@
 
 **Status** Proposed for Task 2.9 on 2026-12-08. The Task 2.9 brief specifies the behavior here. Team acceptance follows review of the Task 2.9 PR. [FR-009](../requirements/SRS.md#fr-009), [FR-021](../requirements/SRS.md#fr-021) and [NFR-001](../requirements/SRS.md#nfr-001) apply. [ADR 001](001-participant-recording.md) limits capture to the participant's own microphone, [ADR 016](016-microphone-access.md) grants audio-only access, and [ADR 018](018-audio-chunk-intake.md) sets the API's chunk checks.
 
+**Accepted as implemented on 2026-12-23 by the maintainer (DOC-15).** The behavior the code implements, including choices recorded below as proposed or needing team approval, is accepted. Anything below that the code does not implement is postponed beyond graduation with the [open decisions](README.md#open-decisions-and-implementation-follow-up).
+
 ## Problem
 
 The desktop could meter the chosen microphone, but it could not record. The recorder must turn that input into short, independent 16 kHz mono FLAC files that the API intake accepts. It must also keep the timing that later alignment needs. It must never capture or save audio before the participant agrees to recording for the meeting.

@@ -1,6 +1,6 @@
 # ADR 042 · Smart Mute: Default mode only
 
-**Status** Decided on 2026-12-23 (DOC-02) and implemented in the same task. It is a deviation from [Features p. 4](../requirements/TraceMate-Features-2026-11-30.pdf#page=4), which also offers a Strict mode; maintainer approval of the deviation is not recorded. It supersedes [ADR 034 D7](034-leader-orchestrated-recording.md#recording-modes) (Strict and Compatibility), the Strict mode of [ADR 003](003-unknown-mute.md), the participant override of [ADR 025](025-unknown-mute-notice.md) and the Strict-only rules of [ADR 002](002-mute-observations.md). [FR-006](../requirements/SRS.md#fr-006), [FR-019](../requirements/SRS.md#fr-019), [FR-023](../requirements/SRS.md#fr-023) and [FR-024](../requirements/SRS.md#fr-024) apply.
+**Status** Decided on 2026-12-23 (DOC-02) and implemented in the same task. It is a deviation from [Features p. 4](../requirements/TraceMate-Features-2026-11-30.pdf#page=4), which also offers a Strict mode. The maintainer asked for it ("remove the whole strict mode thing… only maintain the default mode") and approved the deviation on 2026-12-23 (DOC-15). It supersedes [ADR 034 D7](034-leader-orchestrated-recording.md#recording-modes) (Strict and Compatibility), the Strict mode of [ADR 003](003-unknown-mute.md), the participant override of [ADR 025](025-unknown-mute-notice.md) and the Strict-only rules of [ADR 002](002-mute-observations.md). [FR-006](../requirements/SRS.md#fr-006), [FR-019](../requirements/SRS.md#fr-019), [FR-023](../requirements/SRS.md#fr-023) and [FR-024](../requirements/SRS.md#fr-024) apply.
 
 ## Context
 
@@ -34,4 +34,4 @@ Strict was a privacy safeguard: it recorded only when every check confirmed the 
 - Fewer gaps in recordings, and no participant action is needed when a check is unavailable.
 - Audio a participant meant to keep out of the meeting can be recorded in the cases listed above.
 - A desktop from before this decision that still reports `strict` in its heartbeat is refused (400) until it is updated. Its recordings still upload.
-- The Features deviation needs the same maintainer approval as the other SRS deviations.
+- The Features deviation is approved by the maintainer (2026-12-23, DOC-15), like the other SRS deviations.

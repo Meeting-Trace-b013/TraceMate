@@ -2,6 +2,8 @@
 
 **Status** Proposed for team review. Task 2.10 implements the journal covered by [FR-022](../requirements/SRS.md#fr-022) and [ADR 004](004-local-recovery.md).
 
+**Accepted as implemented on 2026-12-23 by the maintainer (DOC-15).** The behavior the code implements, including choices recorded below as proposed or needing team approval, is accepted. Anything below that the code does not implement is postponed beyond graduation with the [open decisions](README.md#open-decisions-and-implementation-follow-up).
+
 ## SQLite runtime and ownership
 
 Use Electron main's built-in `node:sqlite` on the locked Electron 45.6.0 runtime, which embeds Node 24.23.0. The synchronous database calls perform short indexed statements and transactions. File reads and writes use asynchronous filesystem APIs. The Electron install supplies SQLite. An external native binding would add ABI rebuilds and ASAR unpacking, and a WebAssembly binding would add a runtime asset and a separate durability path. The existing build uses electron-vite. The Task 2.10 package smoke bundles its output into `resources/app.asar` and launches the platform Electron binary. [Node 24 SQLite API](https://nodejs.org/docs/latest-v24.x/api/sqlite.html), [Electron release](https://releases.electronjs.org/release/v45.6.0), [Electron packaging](https://www.electronjs.org/docs/latest/tutorial/application-distribution)

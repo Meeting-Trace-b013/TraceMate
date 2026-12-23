@@ -36,7 +36,7 @@ Task 2.12 settles these timing and initial-state details as implementation choic
 - A change that stops recording applies at once. A change that would resume recording from an observation waits 250 ms for the inputs to settle, and any blocking change in that window cancels it. This keeps resume under the Features target of about half a second and keeps recording paused while a control flaps. Participant intents and consent changes apply at once.
 - A mode switch is evaluated at once.
 
-**Proposed, needs team approval.** The documents leave these rules open. Task 2.12 implements the documented default for each and changes nothing else:
+**Proposed; postponed beyond graduation by the maintainer on 2026-12-23 (DOC-15).** The documents leave these rules open, and the implemented default below stays in force until a later decision. Task 2.12 implements the documented default for each and changes nothing else:
 
 1. **Unknown non-conferencing checks in Default.** The SRS and Features cover an unavailable conferencing check. Task 2.12 applies the general rule (unknown continues in Default) to the system-microphone and digital-silence checks as well. The alternative is to pause on those checks in both modes.
 2. **Stale observations.** The shared policy controller applies no maximum age. A detector that stops reporting keeps its last reading unless it reports that its source is unavailable. Platform-wide freshness rules still need team agreement.

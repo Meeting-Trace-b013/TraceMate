@@ -64,7 +64,7 @@ Consent, Smart Mute, manual Pause, Resume and Stop, the upload queue and IPC are
 
 ### Implementation review (second pass)
 
-A code review on 13 December 2026 traced every way out of the meeting room during capture: the sidebar's Projects and Meetings items, both breadcrumbs, the current-meeting item (no action), sign-out and account switching (confirmation), and session expiry or revocation (stops capture, unchanged). Each path goes through the shell's single guarded navigation or sign-out function. The shell adds no IPC and renders server and account text only as text. The ADR 024 note remains **proposed** and needs team approval. The review fixed three issues:
+A code review on 13 December 2026 traced every way out of the meeting room during capture: the sidebar's Projects and Meetings items, both breadcrumbs, the current-meeting item (no action), sign-out and account switching (confirmation), and session expiry or revocation (stops capture, unchanged). Each path goes through the shell's single guarded navigation or sign-out function. The shell adds no IPC and renders server and account text only as text. The ADR 024 note was **proposed** and needed team approval until the maintainer accepted ADR 024 as implemented on 2026-12-23. The review fixed three issues:
 
 | Issue                                                                         | Fix                                                                                         |
 | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |

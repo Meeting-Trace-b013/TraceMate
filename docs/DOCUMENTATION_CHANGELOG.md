@@ -1,5 +1,22 @@
 # Documentation change history
 
+## 0.28.4 · 2026-12-23 · Maintainer approval of implemented decisions (DOC-15)
+
+**Approval.** On 2026-12-23 the maintainer accepted, in the DOC-15 review, every decision that was implemented but still recorded as Proposed or "approval not recorded", and postponed the open questions beyond graduation.
+
+- **Accepted as implemented:**
+  - [ADRs](decisions/README.md) 008, 016, 017, 021, 022, 023, 024 and 031: the foundation decisions;
+  - ADRs 026, 027, 028, 029, 030, 035, 036, 038 and 041: built, but the design was never approved, including their "Proposed, needs team approval" details as the code implements them;
+  - [ADR 042](decisions/042-default-mute-only.md): Default-only Smart Mute and its Features deviation, which the maintainer asked for.
+  - Each ADR gains a dated acceptance note under its status line. Its "Proposed details" headings now carry the acceptance date, and the links to them are updated.
+  - Anything those ADRs propose that the code does not implement is postponed.
+- **Postponed beyond graduation:** the [open decisions](decisions/README.md#open-decisions-and-implementation-follow-up) table and [ADR 003](decisions/003-unknown-mute.md#policy-evaluation-task-212)'s open mute rules. The table covers mute edge cases, exceptional privacy and storage, review edge cases, and deployment and measurement thresholds. The code keeps its current behavior for each.
+- **[SRS](requirements/SRS.md) (0.28.4).**
+  - **Deviations approved:** the Strict-mode deviation (ADR 042) and the per-reader summary language deviation (ADR 041) are now recorded as approved by the maintainer.
+  - **Not covered:** the Cohere-first speech chain deviation (ADR 032) still records that maintainer approval is not recorded, because it was not part of this approval.
+- **Also updated:** [CONTRACT_NOTES](api/CONTRACT_NOTES.md), [ADR 030](decisions/030-processing-jobs.md) D6, [FE-03](design/FE-03-SHELL.md) and the [matrix](requirements/TRACEABILITY.md) display-name note.
+- **Versions:** the SRS, the traceability matrix and the thesis README move to 0.28.4.
+
 ## 0.28.3 · 2026-12-23 · Thirteenth contradiction check (DOC-14)
 
 A further pass after #138 that compared the "proposed" and "planned" labels in the [decision register](decisions/README.md), the ADRs and the SRS with each ADR's own status and the code. The register's "Proposed … approval not recorded" entries are kept: its legend uses Proposed for a decision whose approval is not recorded, apart from delivery. Fixed:

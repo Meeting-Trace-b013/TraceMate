@@ -2,6 +2,8 @@
 
 **Status** Proposed for Task 2.7 on 2026-12-06. The Task 2.7 brief requires the JWT to stay out of the renderer and asks for this decision because the requirements do not say whether a session survives a restart. Team acceptance follows review of the Task 2.7 PR. [FR-003](../requirements/SRS.md#fr-003), [NFR-001](../requirements/SRS.md#nfr-001), [NFR-003](../requirements/SRS.md#nfr-003) and [ADR 012](012-account-sessions.md) apply.
 
+**Accepted as implemented on 2026-12-23 by the maintainer (DOC-15).** The behavior the code implements, including choices recorded below as proposed or needing team approval, is accepted. Anything below that the code does not implement is postponed beyond graduation with the [open decisions](README.md#open-decisions-and-implementation-follow-up).
+
 ## Problem
 
 The account API issues a 24-hour bearer JWT ([ADR 012](012-account-sessions.md)). The desktop must attach it to API requests. A renderer that holds the token could leak it to a compromised page, an extension or a log. Asking members to sign in on every launch is safe but tedious during a long meeting week.

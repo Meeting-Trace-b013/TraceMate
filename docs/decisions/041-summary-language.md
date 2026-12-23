@@ -1,6 +1,8 @@
 # ADR 041 · Summary language per reader
 
-**Status** Proposed on 2026-12-23. Team approval is not recorded. L1 to L7 are implemented (migration 0022, task number unassigned) with automated checks on synthetic data ([evidence](../TEST_STRATEGY.md#summary-language-per-reader-unassigned-2026-12-23)). No real model or real meeting has run through it yet. It amends [ADR 033](033-results-persistence.md), which stored one summary per job.
+**Status** Proposed on 2026-12-23. Team approval was not recorded until the maintainer accepted it on 2026-12-23 (below). L1 to L7 are implemented (migration 0022, task number unassigned) with automated checks on synthetic data ([evidence](../TEST_STRATEGY.md#summary-language-per-reader-unassigned-2026-12-23)). No real model or real meeting has run through it yet. It amends [ADR 033](033-results-persistence.md), which stored one summary per job.
+
+**Accepted as implemented on 2026-12-23 by the maintainer (DOC-15).** The behavior the code implements, including choices recorded below as proposed or needing team approval, is accepted. Anything below that the code does not implement is postponed beyond graduation with the [open decisions](README.md#open-decisions-and-implementation-follow-up).
 
 ## Context
 

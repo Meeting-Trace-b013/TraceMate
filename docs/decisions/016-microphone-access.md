@@ -2,6 +2,8 @@
 
 **Status** Proposed for Task 2.8 on 2026-12-06. [ADR 034](034-leader-orchestrated-recording.md) amends it on 2026-12-15 ([below](#amended-by-adr-034)). The Task 2.8 brief specifies the narrowest grant described here. Team acceptance follows review of the Task 2.8 PR. [FR-006](../requirements/SRS.md#fr-006), [FR-009](../requirements/SRS.md#fr-009), [FR-038](../requirements/SRS.md#fr-038) and [NFR-001](../requirements/SRS.md#nfr-001) apply. [ADR 001](001-participant-recording.md) limits capture to the participant's own microphone.
 
+**Accepted as implemented on 2026-12-23 by the maintainer (DOC-15).** The behavior the code implements, including choices recorded below as proposed or needing team approval, is accepted. Anything below that the code does not implement is postponed beyond graduation with the [open decisions](README.md#open-decisions-and-implementation-follow-up).
+
 ## Problem
 
 Electron previously denied every permission, so the renderer could not open a microphone. The recorder needs the participant's chosen input. Capture must still exclude video, screen content and other devices.
