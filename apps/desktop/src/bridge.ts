@@ -20,6 +20,9 @@ import type {
   ProcessingJob,
   ProjectRoleKey,
   RecordingConsentStatus,
+  ReviewQueuePage,
+  ReviewResult,
+  ReviewWrite,
   SummaryLanguageTag,
   Task,
   TaskChangePage,
@@ -83,6 +86,7 @@ export interface DesktopBridge
     FinalizeBridge,
     ResultsBridge,
     TasksBridge,
+    ReviewsBridge,
     BrowserExtensionBridge {
   checkBackend(): Promise<BackendHealth>;
   getMicrophoneAccess(): Promise<MicrophoneAccess>;
@@ -317,6 +321,28 @@ export interface TasksBridge {
     taskId: string,
     cursor: string | null,
   ): Promise<DesktopResult<TaskChangePage>>;
+}
+
+export const listReviewQueueChannel = 'tracemate:list-review-queue';
+export const reviewItemChannel = 'tracemate:review-item';
+
+/** An edit, approval or rejection of one suggestion, sent once per key (FR-015). */
+export type ReviewItemInput = ReviewWrite & { requestId: string };
+
+/**
+ * The project's pending AI suggestions (FR-015). The Leader, Co-Leaders and
+ * Members with a review grant read and decide them; the server checks every
+ * request, so a Member without a grant is refused.
+ */
+export interface ReviewsBridge {
+  listReviewQueue(
+    projectId: string,
+    cursor: string | null,
+  ): Promise<DesktopResult<ReviewQueuePage>>;
+  reviewItem(
+    itemId: string,
+    input: ReviewItemInput,
+  ): Promise<DesktopResult<ReviewResult>>;
 }
 
 export const getBrowserExtensionChannel = 'tracemate:get-browser-extension';

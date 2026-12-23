@@ -1,4 +1,8 @@
-import type { AcceptAgreements, PolicyVersions } from '@tracemate/contracts';
+import type {
+  AcceptAgreements,
+  JsonValue,
+  PolicyVersions,
+} from '@tracemate/contracts';
 import {
   createProjectChannel,
   getProjectChannel,
@@ -49,6 +53,9 @@ import {
   type TaskListInput,
   updateTaskChannel,
   type UpdateTaskInput,
+  listReviewQueueChannel,
+  reviewItemChannel,
+  type ReviewItemInput,
   type RecordingConsentInput,
   type RegisterInput,
   type SignInInput,
@@ -434,6 +441,107 @@ function readTaskListInput(value: unknown): TaskListInput | undefined {
     };
 }
 
+/** Review limits (FR-015): an AI title may be up to 500 characters. */
+export const maxReviewTitleLength = 500;
+export const maxReviewReasonLength = 1000;
+export const maxReviewEvidence = 50;
+const maxDetailsLength = 16_384;
+
+/** JSON a reviewer sends back: finite numbers, nested at most 16 deep. */
+function isJsonValue(value: unknown, depth = 0): value is JsonValue {
+  if (depth > 16) return false;
+  if (value === null || typeof value === 'boolean') return true;
+  if (typeof value === 'string') return !/[\0\p{Surrogate}]/u.test(value);
+  if (typeof value === 'number') return Number.isFinite(value);
+  if (Array.isArray(value))
+    return value.every((entry) => isJsonValue(entry, depth + 1));
+  return (
+    isRecord(value) &&
+    Object.entries(value).every(
+      ([key, entry]) =>
+        !/[\0\p{Surrogate}]/u.test(key) && isJsonValue(entry, depth + 1),
+    )
+  );
+}
+
+/**
+ * An item's details as a reviewer edits them. The task fields the API turns
+ * into a task follow the task rules; other keys came from the item and are
+ * sent back unchanged.
+ */
+function isReviewDetails(value: unknown): value is Record<string, JsonValue> {
+  if (
+    !isRecord(value) ||
+    !isJsonValue(value) ||
+    JSON.stringify(value).length > maxDetailsLength
+  )
+    return false;
+  const known = readTaskFields(
+    Object.fromEntries(
+      Object.entries(value).filter(([key]) => optionalTaskKeys.includes(key)),
+    ),
+  );
+  return known !== undefined;
+}
+
+function isEvidenceList(value: unknown): value is string[] {
+  return (
+    Array.isArray(value) &&
+    value.length <= maxReviewEvidence &&
+    value.every(isEntityId) &&
+    new Set(value.map((id: string) => id.toLowerCase())).size === value.length
+  );
+}
+
+export function readReviewItemInput(
+  value: unknown,
+): ReviewItemInput | undefined {
+  if (
+    !isRecord(value) ||
+    typeof value.expectedRevision !== 'number' ||
+    !Number.isSafeInteger(value.expectedRevision) ||
+    value.expectedRevision < 1 ||
+    typeof value.requestId !== 'string' ||
+    !requestId.test(value.requestId) ||
+    ('reason' in value && !isTaskText(value.reason, maxReviewReasonLength))
+  )
+    return;
+  const common = ['action', 'expectedRevision', 'reason', 'requestId'];
+  const base = {
+    expectedRevision: value.expectedRevision,
+    requestId: value.requestId,
+    ...(typeof value.reason === 'string' ? { reason: value.reason } : {}),
+  };
+  if (value.action === 'reject')
+    return hasOnly(value, common) ? { action: 'reject', ...base } : undefined;
+  if (value.action === 'approve') {
+    if (!hasOnly(value, [...common, 'duplicate'])) return;
+    const { duplicate } = value;
+    if (duplicate === undefined) return { action: 'approve', ...base };
+    return duplicate === 'link' || duplicate === 'separate'
+      ? { action: 'approve', ...base, duplicate }
+      : undefined;
+  }
+  if (
+    value.action !== 'edit' ||
+    !hasOnly(value, [...common, 'title', 'details', 'evidenceSegmentIds']) ||
+    !isTaskText(value.title, maxReviewTitleLength) ||
+    /[\t\n\r]/u.test(value.title) ||
+    !isReviewDetails(value.details)
+  )
+    return;
+  const edit = {
+    action: 'edit' as const,
+    ...base,
+    title: value.title,
+    details: value.details,
+  };
+  if (!('evidenceSegmentIds' in value)) return edit;
+  return isEvidenceList(value.evidenceSegmentIds)
+    ? { ...edit, evidenceSegmentIds: value.evidenceSegmentIds }
+    : undefined;
+}
+
 function invalidInput(): DesktopResult<never> {
   return {
     ok: false,
@@ -584,6 +692,19 @@ export function createAccountHandlers(
       const [taskId, cursor] = args;
       return args.length === 2 && isEntityId(taskId) && isCursor(cursor)
         ? service.listTaskHistory(taskId, cursor)
+        : invalidInput();
+    },
+    [listReviewQueueChannel]: async (...args) => {
+      const [projectId, cursor] = args;
+      return args.length === 2 && isEntityId(projectId) && isCursor(cursor)
+        ? service.listReviewQueue(projectId, cursor)
+        : invalidInput();
+    },
+    [reviewItemChannel]: async (...args) => {
+      const [itemId, value] = args;
+      const input = readReviewItemInput(value);
+      return args.length === 2 && isEntityId(itemId) && input
+        ? service.reviewItem(itemId, input)
         : invalidInput();
     },
     [getRecordingConsentChannel]: () => service.getRecordingConsent(),

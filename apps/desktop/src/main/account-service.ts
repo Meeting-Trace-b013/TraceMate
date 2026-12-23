@@ -20,6 +20,7 @@ import type {
   MeetingResults,
   ResultPart,
   ResultsBridge,
+  ReviewsBridge,
   TasksBridge,
   DesktopResult,
   FinalizeOverview,
@@ -49,6 +50,8 @@ import {
   isSummaryLanguage,
   isTask,
   isTaskChangePageOf,
+  isReviewQueuePage,
+  isReviewResultFor,
   isTaskOf,
   isTaskPageOf,
   isTranscriptSegmentPageFor,
@@ -64,7 +67,8 @@ const recordingConsentPath = '/api/v1/users/me/recording-consent';
 export type AccountService = AccountBridge &
   FinalizeBridge &
   ResultsBridge &
-  TasksBridge;
+  TasksBridge &
+  ReviewsBridge;
 
 export interface RecordingAccount {
   userId: string;
@@ -172,6 +176,10 @@ function invalidResponse<T>(): DesktopResult<T> {
 
 function taskPath(taskId: string): string {
   return `/api/v1/tasks/${encodeURIComponent(taskId)}`;
+}
+
+function itemPath(itemId: string): string {
+  return `/api/v1/extracted-items/${encodeURIComponent(itemId)}`;
 }
 
 function jobPath(jobId: string): string {
@@ -1165,6 +1173,28 @@ export function createAccountService({
           path: `${taskPath(taskId)}/history${cursorQuery(cursor)}`,
         },
         isTaskChangePageOf(taskId),
+      );
+    },
+
+    listReviewQueue(projectId, cursor) {
+      return projectRequest(
+        {
+          method: 'GET',
+          path: `${projectPath(projectId)}/review-queue${cursorQuery(cursor)}`,
+        },
+        isReviewQueuePage,
+      );
+    },
+
+    reviewItem(itemId, { requestId, ...body }) {
+      return projectRequest(
+        {
+          method: 'POST',
+          path: `${itemPath(itemId)}/reviews`,
+          body,
+          idempotencyKey: requestId,
+        },
+        isReviewResultFor(itemId),
       );
     },
 

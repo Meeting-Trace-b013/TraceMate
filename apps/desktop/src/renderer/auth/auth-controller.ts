@@ -3,6 +3,7 @@ import type {
   AccountBridge,
   DesktopResult,
   FinalizeBridge,
+  ReviewsBridge,
   TasksBridge,
   ResultsBridge,
   RegisterInput,
@@ -25,7 +26,8 @@ export interface AuthTimers {
 export type ControlledBridge = AccountBridge &
   FinalizeBridge &
   ResultsBridge &
-  TasksBridge;
+  TasksBridge &
+  ReviewsBridge;
 
 export interface AuthController {
   getState(): AuthState;

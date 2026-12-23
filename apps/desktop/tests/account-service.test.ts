@@ -1120,6 +1120,187 @@ describe('tasks (FR-016, FR-030)', () => {
   });
 });
 
+describe('review queue and reviews (FR-015)', () => {
+  const itemId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+  const jobId = 'abababab-abab-4bab-8bab-abababababab';
+  const lineId = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
+  const otherLine = 'f0f0f0f0-f0f0-4f0f-8f0f-f0f0f0f0f0f0';
+  const reviewId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+  const taskId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+  const item = (overrides: Record<string, unknown> = {}) => ({
+    id: itemId,
+    meetingId,
+    processingJobId: jobId,
+    typeKey: 'task',
+    title: 'مراجعة the survey',
+    details: { ownerMention: 'Sara', deadline: '2026-12-24' },
+    revision: 1,
+    duplicateOfTaskId: null,
+    original: {
+      title: 'مراجعة the survey',
+      details: { ownerMention: 'Sara', deadline: '2026-12-24' },
+      evidenceSegmentIds: [lineId],
+    },
+    reviewStatus: 'pending',
+    evidenceSegmentIds: [lineId],
+    warnings: ['unclear_owner'],
+    ...overrides,
+  });
+  const line = {
+    segmentId: lineId,
+    speakerName: 'Sara Ahmed',
+    startMs: 61_000,
+    text: 'I will review the survey by Friday.',
+  };
+  const entry = (overrides: Record<string, unknown> = {}) => ({
+    item: item(),
+    meetingTitle: 'Weekly sync',
+    evidence: [line],
+    ...overrides,
+  });
+  const queuePath = `GET /api/v1/projects/${projectId}/review-queue`;
+  const reviewPath = `POST /api/v1/extracted-items/${itemId}/reviews`;
+
+  it('reads the queue and refuses an entry the server should not send', async () => {
+    const { accounts } = await signedIn({
+      [queuePath]: ok({ items: [entry()], nextCursor: 'next' }),
+      [`${queuePath}?cursor=a%2Fb`]: ok({ items: [], nextCursor: null }),
+    });
+    expect(await accounts.listReviewQueue(projectId, null)).toEqual({
+      ok: true,
+      value: { items: [entry()], nextCursor: 'next' },
+    });
+    expect(await accounts.listReviewQueue(projectId, 'a/b')).toMatchObject({
+      ok: true,
+    });
+
+    for (const bad of [
+      entry({ item: item({ reviewStatus: 'approved' }) }),
+      entry({ item: item({ typeKey: 'idea' }) }),
+      entry({ item: item({ revision: 0 }) }),
+      entry({ item: item({ warnings: ['unclear_owner', 'unclear_owner'] }) }),
+      // A pending item without evidence must say so, and one with evidence must not.
+      entry({ item: item({ evidenceSegmentIds: [] }), evidence: [] }),
+      entry({ item: item({ warnings: ['missing_evidence'] }) }),
+      entry({ item: item({ details: { score: Number.POSITIVE_INFINITY } }) }),
+      entry({ item: item({ duplicateOfTaskId: 'not-a-uuid' }) }),
+      entry({ evidence: [{ ...line, segmentId: otherLine }] }),
+      entry({ evidence: [line, line] }),
+      entry({ evidence: [{ ...line, startMs: -1 }] }),
+      entry({ meetingTitle: null }),
+    ]) {
+      const other = await signedIn({
+        [queuePath]: ok({ items: [bad], nextCursor: null }),
+      });
+      const result = await other.accounts.listReviewQueue(projectId, null);
+      expect(!result.ok && result.error.kind).toBe('invalid-response');
+    }
+
+    const denied = await signedIn({ [queuePath]: apiError(403, 'forbidden') });
+    const refused = await denied.accounts.listReviewQueue(projectId, null);
+    expect(!refused.ok && refused.error.kind).toBe('forbidden');
+  });
+
+  it('sends a review with its key and checks the answer is for that item', async () => {
+    const approvedItem = item({ reviewStatus: 'approved', revision: 2 });
+    const review = {
+      id: reviewId,
+      extractedItemId: itemId,
+      reviewerId: userId,
+      action: 'approve',
+      resultingRevision: 2,
+      recordedAt: '2026-12-23T10:00:00.000Z',
+      reason: null,
+    };
+    const task = {
+      id: taskId,
+      projectId,
+      sourceItemId: itemId,
+      sourceMeetingId: meetingId,
+      evidenceSegmentIds: [lineId],
+      title: 'مراجعة the survey',
+      description: null,
+      assigneeId: null,
+      dueAt: null,
+      status: 'todo',
+      priority: null,
+      overdue: false,
+      revision: 1,
+    };
+    const { accounts, requests } = await signedIn({
+      [reviewPath]: ok({ review, item: approvedItem, task }, 201),
+    });
+    expect(
+      await accounts.reviewItem(itemId, {
+        action: 'approve',
+        expectedRevision: 1,
+        duplicate: 'separate',
+        requestId: 'review-1',
+      }),
+    ).toEqual({ ok: true, value: { review, item: approvedItem, task } });
+    expect(
+      requests.map(({ method, path, body, idempotencyKey }) => [
+        method,
+        path,
+        body,
+        idempotencyKey,
+      ]),
+    ).toContainEqual([
+      'POST',
+      `/api/v1/extracted-items/${itemId}/reviews`,
+      { action: 'approve', expectedRevision: 1, duplicate: 'separate' },
+      'review-1',
+    ]);
+
+    for (const bad of [
+      {
+        review: { ...review, extractedItemId: reviewId },
+        item: approvedItem,
+        task,
+      },
+      {
+        review,
+        item: item({ id: reviewId, reviewStatus: 'approved', revision: 2 }),
+        task,
+      },
+      { review, item: approvedItem, task: { ...task, status: 'started' } },
+      // The item must be at the review's revision and in the state it set.
+      { review, item: item({ reviewStatus: 'approved', revision: 3 }), task },
+      { review, item: item({ revision: 2 }), task },
+      { review: { ...review, action: 'merge' }, item: approvedItem, task },
+    ]) {
+      const other = await signedIn({ [reviewPath]: ok(bad, 201) });
+      const result = await other.accounts.reviewItem(itemId, {
+        action: 'approve',
+        expectedRevision: 1,
+        requestId: 'review-2',
+      });
+      expect(!result.ok && result.error.kind).toBe('invalid-response');
+    }
+
+    const stale = await signedIn({
+      [reviewPath]: {
+        kind: 'error',
+        status: 409,
+        error: {
+          error: 'Conflict',
+          message: 'The extracted item revision changed.',
+          code: 'revision_conflict',
+        },
+      },
+    });
+    const conflict = await stale.accounts.reviewItem(itemId, {
+      action: 'reject',
+      expectedRevision: 1,
+      requestId: 'review-3',
+    });
+    expect(!conflict.ok && conflict.error).toMatchObject({
+      kind: 'conflict',
+      code: 'revision_conflict',
+    });
+  });
+});
+
 describe('describeFailure', () => {
   it('maps transport and HTTP failures to actionable kinds', () => {
     expect(describeFailure({ kind: 'configuration' }).kind).toBe(

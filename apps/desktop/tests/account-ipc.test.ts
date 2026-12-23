@@ -5,6 +5,7 @@ import {
   createAccountHandlers,
   readCreateMeetingInput,
   readCreateTaskInput,
+  readReviewItemInput,
   readUpdateTaskInput,
   readRecordingConsentInput,
   readRequestProcessingInput,
@@ -71,6 +72,8 @@ const accountChannels = [
   bridgeModule.createTaskChannel,
   bridgeModule.updateTaskChannel,
   bridgeModule.listTaskHistoryChannel,
+  bridgeModule.listReviewQueueChannel,
+  bridgeModule.reviewItemChannel,
 ];
 
 function fakeService(): AccountService &
@@ -115,6 +118,8 @@ function fakeService(): AccountService &
     createTask: vi.fn(async () => result),
     updateTask: vi.fn(async () => result),
     listTaskHistory: vi.fn(async () => result),
+    listReviewQueue: vi.fn(async () => result),
+    reviewItem: vi.fn(async () => result),
   } as never;
 }
 
@@ -903,6 +908,143 @@ describe('task IPC (FR-016, FR-030)', () => {
     expect(
       readUpdateTaskInput({ ...key, expectedRevision: 3, status: 'done' }),
     ).toEqual({ ...key, expectedRevision: 3, status: 'done' });
+  });
+});
+
+describe('review IPC (FR-015)', () => {
+  const itemId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+  const lineId = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
+  const key = { requestId: 'review-1', expectedRevision: 2 };
+
+  it('passes the queue read and each review action to the service', async () => {
+    const service = fakeService();
+    const handlers = createAccountHandlers(service);
+    const call = (channel: string, ...args: unknown[]) =>
+      (handlers[channel] as IpcHandler)(...args);
+    const edit = {
+      ...key,
+      action: 'edit',
+      title: 'مراجعة the survey',
+      details: {
+        assigneeId: userId,
+        dueAt: '2026-12-24T21:59:59.999Z',
+        priority: 'high',
+        description: null,
+        ownerMention: 'Sara',
+        deadline: '2026-12-24',
+        confidence: 0.8,
+        checkFlags: ['owner'],
+      },
+      evidenceSegmentIds: [lineId],
+    };
+    const valid = [
+      edit,
+      { ...edit, evidenceSegmentIds: [] },
+      { ...key, action: 'edit', title: 'A decision', details: {} },
+      { ...key, action: 'approve' },
+      { ...key, action: 'approve', duplicate: 'link', reason: 'Same task.' },
+      { ...key, action: 'approve', duplicate: 'separate' },
+      { ...key, action: 'reject', reason: 'Not discussed.' },
+      { ...key, action: 'reject' },
+    ];
+
+    await call(bridgeModule.listReviewQueueChannel, projectId, null);
+    await call(bridgeModule.listReviewQueueChannel, projectId, 'opaque');
+    for (const input of valid)
+      await call(bridgeModule.reviewItemChannel, itemId, input);
+
+    expect(service.listReviewQueue).toHaveBeenNthCalledWith(1, projectId, null);
+    expect(service.listReviewQueue).toHaveBeenNthCalledWith(
+      2,
+      projectId,
+      'opaque',
+    );
+    valid.forEach((input, index) =>
+      expect(service.reviewItem).toHaveBeenNthCalledWith(
+        index + 1,
+        itemId,
+        input,
+      ),
+    );
+  });
+
+  it('refuses review requests the API would refuse, before the service', async () => {
+    const service = fakeService();
+    const handlers = createAccountHandlers(service);
+    const call = (channel: string, ...args: unknown[]) =>
+      (handlers[channel] as IpcHandler)(...args);
+    const edit = { ...key, action: 'edit', title: 'A task', details: {} };
+    const deep: Record<string, unknown> = {};
+    let level = deep;
+    for (let depth = 0; depth < 20; depth += 1) {
+      const next: Record<string, unknown> = {};
+      level.next = next;
+      level = next;
+    }
+
+    for (const bad of [
+      null,
+      { ...key, action: 'archive' },
+      { ...key, action: 'approve', duplicate: 'merge' },
+      { ...key, action: 'approve', title: 'Extra' },
+      { ...key, action: 'reject', duplicate: 'link' },
+      { ...key, action: 'reject', reason: '' },
+      { ...key, action: 'reject', reason: ' padded ' },
+      { ...key, action: 'reject', reason: 'x'.repeat(1001) },
+      { action: 'reject', requestId: 'review-1' },
+      { ...key, expectedRevision: 0, action: 'reject' },
+      { ...key, requestId: '', action: 'reject' },
+      { ...edit, title: '' },
+      { ...edit, title: 'Two\nlines' },
+      { ...edit, title: 'x'.repeat(501) },
+      { ...edit, title: 'Bell\u0007' },
+      { ...edit, details: null },
+      { ...edit, details: [] },
+      { ...edit, details: { assigneeId: 'not-a-uuid' } },
+      { ...edit, details: { dueAt: '2026-12-24' } },
+      { ...edit, details: { priority: 'urgent' } },
+      { ...edit, details: { description: ' ' } },
+      { ...edit, details: { score: Number.NaN } },
+      { ...edit, details: { note: 'x'.repeat(17_000) } },
+      { ...edit, details: deep },
+      { ...edit, evidenceSegmentIds: ['not-a-uuid'] },
+      { ...edit, evidenceSegmentIds: [lineId, lineId.toUpperCase()] },
+      {
+        ...edit,
+        evidenceSegmentIds: Array.from(
+          { length: 51 },
+          (_, index) =>
+            `ffffffff-ffff-4fff-8fff-${String(index).padStart(12, '0')}`,
+        ),
+      },
+      { ...edit, extra: true },
+    ])
+      expect(await call(bridgeModule.reviewItemChannel, itemId, bad)).toEqual(
+        invalid,
+      );
+    expect(
+      await call(bridgeModule.reviewItemChannel, '../x', {
+        ...key,
+        action: 'reject',
+      }),
+    ).toEqual(invalid);
+    expect(
+      await call(bridgeModule.reviewItemChannel, itemId, edit, 'extra'),
+    ).toEqual(invalid);
+    expect(
+      await call(bridgeModule.listReviewQueueChannel, projectId, ''),
+    ).toEqual(invalid);
+    expect(await call(bridgeModule.listReviewQueueChannel, 'x', null)).toEqual(
+      invalid,
+    );
+    expect(await call(bridgeModule.listReviewQueueChannel, projectId)).toEqual(
+      invalid,
+    );
+    expect(service.listReviewQueue).not.toHaveBeenCalled();
+    expect(service.reviewItem).not.toHaveBeenCalled();
+    expect(
+      readReviewItemInput({ ...edit, title: 'x'.repeat(500) }),
+    ).toMatchObject({ title: 'x'.repeat(500) });
   });
 });
 

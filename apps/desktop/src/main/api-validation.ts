@@ -4,6 +4,10 @@ import type {
   APIError,
   AuthSession,
   ConferenceApp,
+  ExtractedItem,
+  ExtractionTypeKey,
+  ItemWarning,
+  JsonValue,
   Meeting,
   MeetingPage,
   MeetingParticipant,
@@ -28,6 +32,11 @@ import type {
   RecorderPresence,
   RecordingConsentState,
   RecordingConsentStatus,
+  Review,
+  ReviewEvidenceLine,
+  ReviewQueueItem,
+  ReviewQueuePage,
+  ReviewResult,
   SummaryLanguagePreference,
   SummaryLanguageTag,
   Task,
@@ -802,4 +811,147 @@ export function isTaskChangeOf(taskId: string) {
 export function isTaskChangePageOf(taskId: string) {
   const isItem = isTaskChangeOf(taskId);
   return (value: unknown): value is TaskChangePage => isPage(value, isItem);
+}
+
+export const extractionTypes = [
+  'task',
+  'decision',
+  'agreement',
+  'problem',
+  'question',
+  'progress',
+] as const satisfies readonly ExtractionTypeKey[];
+const itemWarnings = [
+  'missing_evidence',
+  'unclear_owner',
+] as const satisfies readonly ItemWarning[];
+
+/** JSON as the API stores it, nested at most 64 deep as its parser allows. */
+function isJson(value: unknown, depth = 0): value is JsonValue {
+  if (depth > 64) return false;
+  if (value === null || typeof value === 'boolean' || isString(value))
+    return true;
+  if (typeof value === 'number') return Number.isFinite(value);
+  if (Array.isArray(value))
+    return value.every((entry) => isJson(entry, depth + 1));
+  return (
+    isObject(value) &&
+    Object.values(value).every((entry) => isJson(entry, depth + 1))
+  );
+}
+
+function isDetails(value: unknown): value is ExtractedItem['details'] {
+  return isObject(value) && isJson(value);
+}
+
+function isIdList(value: unknown): value is string[] {
+  return (
+    Array.isArray(value) &&
+    value.every(isEntityId) &&
+    new Set(value.map((id: string) => id.toLowerCase())).size === value.length
+  );
+}
+
+/**
+ * An extracted item (FR-014, FR-015). Approval needs evidence, so an approved
+ * item always cites a line, and a pending one without evidence says so.
+ */
+export function isExtractedItem(value: unknown): value is ExtractedItem {
+  if (
+    !isObject(value) ||
+    !isEntityId(value.id) ||
+    !isEntityId(value.meetingId) ||
+    !isEntityId(value.processingJobId) ||
+    !isOneOf(extractionTypes, value.typeKey) ||
+    !isText(value.title) ||
+    !isDetails(value.details) ||
+    !isRevision(value.revision) ||
+    !(
+      value.duplicateOfTaskId === undefined ||
+      isNullableEntityId(value.duplicateOfTaskId)
+    ) ||
+    !isObject(value.original) ||
+    !isString(value.original.title) ||
+    !isDetails(value.original.details) ||
+    !isIdList(value.original.evidenceSegmentIds) ||
+    !isIdList(value.evidenceSegmentIds) ||
+    !Array.isArray(value.warnings) ||
+    !value.warnings.every((warning) => isOneOf(itemWarnings, warning)) ||
+    new Set(value.warnings).size !== value.warnings.length
+  )
+    return false;
+  const cited = value.evidenceSegmentIds.length > 0;
+  const flagged = value.warnings.includes('missing_evidence');
+  if (value.reviewStatus === 'rejected') return true;
+  if (value.reviewStatus === 'approved') return cited;
+  return value.reviewStatus === 'pending' && cited !== flagged;
+}
+
+function isEvidenceLine(value: unknown): value is ReviewEvidenceLine {
+  return (
+    isObject(value) &&
+    isEntityId(value.segmentId) &&
+    isString(value.speakerName) &&
+    isCount(value.startMs) &&
+    isString(value.text)
+  );
+}
+
+/** A pending suggestion whose shown evidence lines are its own, each once. */
+function isReviewQueueItem(value: unknown): value is ReviewQueueItem {
+  if (
+    !isObject(value) ||
+    !isExtractedItem(value.item) ||
+    value.item.reviewStatus !== 'pending' ||
+    !isString(value.meetingTitle) ||
+    !Array.isArray(value.evidence) ||
+    !value.evidence.every(isEvidenceLine)
+  )
+    return false;
+  const cited = new Set(
+    value.item.evidenceSegmentIds.map((id) => id.toLowerCase()),
+  );
+  const shown = value.evidence.map((line) => line.segmentId.toLowerCase());
+  return (
+    shown.every((id) => cited.has(id)) && new Set(shown).size === shown.length
+  );
+}
+
+export function isReviewQueuePage(value: unknown): value is ReviewQueuePage {
+  return isPage(value, isReviewQueueItem);
+}
+
+/**
+ * The answer to a review of one item: the review, the item at its new
+ * revision and, for an approved task, the task it created or joined.
+ */
+export function isReviewResultFor(itemId: string) {
+  return (value: unknown): value is ReviewResult => {
+    if (!isObject(value) || !isObject(value.review)) return false;
+    const review = value.review;
+    const item = value.item;
+    if (
+      !isEntityId(review.id) ||
+      !isEntityId(review.extractedItemId) ||
+      !sameId(review.extractedItemId, itemId) ||
+      !isEntityId(review.reviewerId) ||
+      !isOneOf(['edit', 'approve', 'reject'] as const, review.action) ||
+      !isRevision(review.resultingRevision) ||
+      !isTimestamp(review.recordedAt) ||
+      !(review.reason === null || isString(review.reason)) ||
+      !isExtractedItem(item) ||
+      !sameId(item.id, itemId) ||
+      item.revision !== review.resultingRevision
+    )
+      return false;
+    const status = {
+      edit: 'pending',
+      approve: 'approved',
+      reject: 'rejected',
+    }[(review as Pick<Review, 'action'>).action];
+    return (
+      item.reviewStatus === status &&
+      (value.task === null || isTask(value.task))
+    );
+  };
 }

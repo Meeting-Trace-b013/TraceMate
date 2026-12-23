@@ -114,6 +114,8 @@ Migration `0021_task_history` and the `tasks` module implement the task routes o
 
 The member list (`GET /projects/{projectId}/members`) now gives each member's `canReview`, so the desktop can show the Review page to a Member with a grant. The server still checks every request.
 
+The desktop Review page sends `POST /api/v1/extracted-items/{itemId}/reviews` with the item's current revision and one idempotency key per body, reused on a retry. An edit replaces `details` whole, so the desktop sends the item's details with the changed task fields merged in. The AI's resolved `deadline` never becomes `dueAt` by itself ([ADR 035](../decisions/035-extraction-publishing-and-duplicates.md)): the edit dialog only pre-fills that date, and saving it stores the end of that day in the reviewer's own time zone, as the Tasks page does.
+
 ## Recorder presence
 
 `PUT /api/v1/meetings/{meetingId}/participants/me/recording-presence` implements Task 3.3 and [FR-019](../requirements/SRS.md#fr-019). The desktop reports every 5 seconds and at once when its status or pause reason changes. The body has exactly `status` (`idle`, `recording`, `paused`), `pauseReason`, `muteMode`, `chunksSaved`, `chunksUploaded` and `chunksWaiting`. A paused report needs one of the five pause reasons and any other status must send `null`. An extra field, such as raw mute button text, a device name or a client time, returns `400 invalid_input`. The route names no participant, so a caller can only write their own attendance.
