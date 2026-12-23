@@ -49,7 +49,8 @@ export const windowsZoomProtocol: HelperProtocol = {
     },
     minimized: {
       state: 'unknown',
-      reason: 'The Zoom meeting window is minimized.',
+      reason:
+        'The Zoom meeting window is minimized. Restore it so TraceMate can read your microphone state.',
     },
     ambiguous: {
       state: 'unknown',
@@ -92,6 +93,9 @@ export const windowsZoomProtocol: HelperProtocol = {
   // would already be stale, so the helper answers the first request with
   // `starting` and binds in the background. Later requests use 300 ms.
   startupTimeoutMs: 5_000,
+  // Zoom rebuilds its toolbar when the meeting window is restored, resized or
+  // gains a panel, and that read can outlast the 300 ms freshness limit.
+  slowReadLimitMs: 5_000,
 };
 
 export function createWindowsZoomMuteDetector(

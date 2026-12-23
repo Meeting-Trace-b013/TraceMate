@@ -4190,7 +4190,7 @@ For every cell, capture the OS and app or browser versions, extension version wh
 - the shared conformance suite, the verified labels and polling 150 ms after each reply
 - each unknown code, and `disconnected` showing **Join audio**
 - the 5-second first deadline, with `starting` accepted at 4,999 ms, and the 300 ms deadline after it
-- expired and late readings, and a known first reading older than 300 ms being discarded
+- expired and late readings being discarded while the same helper keeps polling, an ended binding in a late reply, and a helper silent for five seconds being ended
 - `binding-changed` and `app-terminated` ending the check, and `app-closed` polling on
 - lost microphone permission, helper exit, stop cleanup and malformed replies
 - the gate table: only `win32`, a development renderer, `TRACEMATE_DEV_ZOOM_MSAA=1`, Strict and Zoom register the check

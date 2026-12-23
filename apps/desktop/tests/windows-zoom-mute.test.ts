@@ -224,7 +224,7 @@ describe('Windows Zoom helper', () => {
       state: 'unknown',
       reason: expect.stringContaining('did not respond'),
     });
-    expect(helper.killed).toBe(true);
+    expect(helper.killed).toBe(false);
     await detector.stop();
   });
 
@@ -257,7 +257,10 @@ describe('Windows Zoom helper', () => {
         reason: 'The Zoom mute reading expired.',
       }),
     ]);
-    expect(helper.killed).toBe(true);
+    expect(helper.killed).toBe(false);
+    vi.advanceTimersByTime(150);
+    helper.output('unmuted\n');
+    expect(events.at(-1)).toMatchObject({ state: 'unmuted' });
     await detector.stop();
   });
 
@@ -275,7 +278,7 @@ describe('Windows Zoom helper', () => {
     await detector.stop();
   });
 
-  it('expires an unrefreshed reading before the next request deadline and ignores late replies', async () => {
+  it('expires an unrefreshed reading before the next request deadline, then recovers with a fresh reply', async () => {
     const { detector, helper, events } = setup();
     await detector.start();
     helper.reply = null;
@@ -287,24 +290,76 @@ describe('Windows Zoom helper', () => {
       state: 'unknown',
       reason: expect.stringContaining('expired'),
     });
+    // The request sent at 150 ms is still inside its own 300 ms limit.
+    helper.output('muted\n');
+    expect(events.at(-1)).toMatchObject({ state: 'muted' });
+    expect(helper.killed).toBe(false);
+    await detector.stop();
+  });
+
+  it('discards a reply later than 300 ms and keeps polling the same helper', async () => {
+    const { detector, helper, launch, events } = setup();
+    await detector.start();
+    helper.reply = null;
+    vi.advanceTimersByTime(450);
+    expect(events.at(-1)).toMatchObject({
+      state: 'unknown',
+      reason: expect.stringContaining('did not respond'),
+    });
+    vi.advanceTimersByTime(1_000);
+    const before = events.length;
     helper.output('unmuted\n');
-    expect(events).toHaveLength(2);
+    expect(events).toHaveLength(before);
+    expect(helper.requests).toHaveLength(2);
+    helper.reply = 'muted\n';
+    vi.advanceTimersByTime(150);
+    expect(helper.requests).toHaveLength(3);
+    expect(events.at(-1)).toMatchObject({ state: 'muted' });
+    expect(launch).toHaveBeenCalledTimes(1);
+    await detector.stop();
+  });
+
+  it('honours an ended binding in a late reply', async () => {
+    const { detector, helper, events } = setup();
+    await detector.start();
+    helper.reply = null;
+    vi.advanceTimersByTime(1_000);
+    helper.output('binding-changed\n');
+    expect(events.at(-1)).toMatchObject({
+      state: 'unknown',
+      reason: 'The observed Zoom meeting window changed.',
+    });
     expect(helper.killed).toBe(true);
     await detector.stop();
   });
 
-  it('rejects a reply after freshness expired even before the expiration timer runs', async () => {
+  it('ends a helper that stays silent for five seconds', async () => {
+    const { detector, helper, events } = setup();
+    await detector.start();
+    helper.reply = null;
+    vi.advanceTimersByTime(150 + 4_999);
+    expect(helper.killed).toBe(false);
+    vi.advanceTimersByTime(1);
+    expect(helper.killed).toBe(true);
+    expect(events.at(-1)).toMatchObject({ state: 'unknown' });
+    await detector.stop();
+  });
+
+  it('reports an expired reading before accepting the next one when the expiration timer is late', async () => {
     const { detector, helper, events, jumpMonotonicClock } = setup();
     await detector.start();
     helper.reply = null;
     vi.advanceTimersByTime(150);
     jumpMonotonicClock(150);
     helper.output('unmuted\n');
-    expect(events.at(-1)).toMatchObject({
-      state: 'unknown',
-      reason: expect.stringContaining('expired'),
-    });
-    expect(helper.killed).toBe(true);
+    expect(events.slice(-2)).toEqual([
+      expect.objectContaining({
+        state: 'unknown',
+        reason: expect.stringContaining('expired'),
+      }),
+      expect.objectContaining({ state: 'unmuted' }),
+    ]);
+    expect(helper.killed).toBe(false);
     await detector.stop();
   });
 
