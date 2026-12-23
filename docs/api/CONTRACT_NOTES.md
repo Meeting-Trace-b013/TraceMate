@@ -137,7 +137,7 @@ The server stamps each report with its own receive time. A report received earli
 
 ## Meeting panel (FEAT-07)
 
-`GET /api/v1/meetings/{meetingId}/roster` and `PUT /api/v1/meetings/{meetingId}/participants/me/microphone` implement [FR-039](../requirements/SRS.md#fr-039). The roster is the panel beside the live meeting room, for the current Host, the project Leader and, from FEAT-08, the Co-Leader ([ADR 040](../decisions/040-meeting-host-authorization.md#meeting-panel-as-delivered-feat-07-2026-12-22)).
+`GET /api/v1/meetings/{meetingId}/roster` and `PUT /api/v1/meetings/{meetingId}/participants/me/microphone` implement [FR-039](../requirements/SRS.md#fr-039). The roster is the panel beside the live meeting room, for the current Host, the project Leader and, from FEAT-08, every Co-Leader ([ADR 040](../decisions/040-meeting-host-authorization.md#meeting-panel-as-delivered-feat-07-2026-12-22)).
 
 Each `MeetingRosterEntry` is one active project member, joined or not: `userId`, `displayName`, `projectRole`, `isHost`, `participantId`, `joinedAt` and `conferenceApp` (all three `null` when not joined), `consent`, `microphone`, `recorderPresence` (`null` when not joined or never reported) and `online` (FEAT-08). `consent` is the account's consent in the panel's words: `consented` with current consent and policies, `withdrawn` after a withdrawal, otherwise `no_consent`. `microphone` is `ready`, `no_permission`, `no_device` or `unknown`. Entries are in user ID order, 50 to a page, with an opaque `cursor` bound to the project and meeting. The roster never carries an email.
 
@@ -147,7 +147,7 @@ Each `MeetingRosterEntry` is one active project member, joined or not: `userId`,
 | Malformed meeting ID or cursor        | `400 invalid_input`              |
 | Not an active project member          | `404 meeting_not_found`          |
 | A Member who is not the Host          | `403 meeting_panel_forbidden`    |
-| The Host, the Leader or the Co-Leader | `200` with a `MeetingRosterPage` |
+| The Host, the Leader or any Co-Leader | `200` with a `MeetingRosterPage` |
 
 The microphone report takes exactly `{ "microphone": "ready" | "no_permission" | "no_device" }` from the caller's own desktop. It answers `404 participant_not_found` before the caller joins and `409 meeting_not_live` once the meeting is not live. The server stamps its own receive time, so a late report never overwrites a newer one. A report older than `microphoneStaleAfterMs` (45 s) reads `unknown`, and the desktop reports every `microphoneReportIntervalMs` (15 s) and when a device is plugged in or out. Only a changed word sends the `attendance` signal. The desktop derives the word from the OS microphone permission and whether an input device exists. It never opens the microphone for it and sends no device name.
 
