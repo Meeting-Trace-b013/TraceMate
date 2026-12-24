@@ -18,12 +18,28 @@ On one read recording, called on the whole file outside the stage, Cohere had th
 
 [Cohere's documentation](https://docs.cohere.com/docs/transcribe) states, for the Arabic model (the engine treats `cohere-transcribe-2.0` the same way):
 
-- **No timestamps.** The answer is text only. One request per five-minute window would give one transcript line for up to five minutes, which breaks line timing for [FR-013](../requirements/SRS.md#fr-013) and the track merge of Task 3.13. The engine therefore declares `timestamps = False`. For such an engine the stage joins neighbouring speech regions of the window into chunks of at most 30 seconds of window audio (`TEXT_ONLY_CHUNK_S`) and sends one request per chunk. Each chunk becomes one line from the start of its first region to the end of its last on the track. Chunks with less than 0.5 s of speech or an RMS level below 0.002 (about -54 dBFS) are not sent. Windows, checkpoints and fallback stay per window: if any chunk request fails, the whole window moves to the next engine.
+- **No segment times.** At first the engine read the text only. [Lines and long silences](#lines-and-long-silences-fr-013-2026-12-24) changes this for `cohere-transcribe-2.0`. One request per five-minute window would give one transcript line for up to five minutes, which breaks line timing for [FR-013](../requirements/SRS.md#fr-013) and the track merge of Task 3.13. The engine therefore declares `timestamps = False`. For such an engine the stage joins neighbouring speech regions of the window into chunks of at most 30 seconds of window audio (`TEXT_ONLY_CHUNK_S`) and sends one request per chunk. Each chunk becomes one line from the start of its first region to the end of its last on the track. Chunks with less than 0.5 s of speech or an RMS level below 0.002 (about -54 dBFS) are not sent. Windows, checkpoints and fallback stay per window: if any chunk request fails, the whole window moves to the next engine.
 - **Language is required.** Every request carries the language of its window: `ar` or `en`, and `ar` when the window has none. With `--language ar` every chunk is sent as Arabic, and the model handles English terms inside Arabic. With `--language mixed` or `auto`, the local detector labels each speech region and the stage already splits windows where the label changes, so a chunk never mixes languages and English chunks are sent as `en`. The detector needs the `local` extra (Faster-Whisper). Without it the stage warns and every chunk is sent as Arabic. Which mode scores better with Cohere is not measured.
 - **No prompt or vocabulary.** The engine declares `prompts = False`, so the stage sends no style prompt and the vocabulary has no effect. The hallucination and repetition guards still run. The low-confidence silence guard has no data, because Cohere returns no confidence. Instead the engine removes noise output by its shape (`clean_text_only` in `guards.py`): tokens containing `@@` markers, tags in angle brackets such as `<hesitation>`, tokens with no letters or digits (emoji, music notes, symbols), and words of four or more letters that are mostly one unit of up to three letters repeated (`ياااا`, `ويويوي`). Numbers are kept.
 - **Size.** 25 MB per request. A 30-second FLAC chunk is about 1 MB.
 - **Dropped connections.** A network error or a 5xx answer resends the same chunk after 5 and then 15 seconds before the engine cools down for 30 seconds. On a real 28-minute meeting track (Task 3.12), one dropped connection without this resend moved the rest of the window to Groq.
 - **Rate limits.** Trial keys allow 20 requests a minute and 1,000 a month ([rate limits](https://docs.cohere.com/docs/rate-limits)) and are for evaluation. A 429 without `Retry-After` waits 15 seconds and retries twice before the engine cools down and the window falls back to Groq. A 401, 403 or 498 cools down every Cohere engine. Chunked requests use about 2 to 3 requests per minute of speech per participant, plus occasional repetition retries.
+
+## Lines and long silences (FR-013, 2026-12-24)
+
+**Status** Implemented with synthetic and scripted tests. One request to the real API on 2026-12-24, with a synthetic clip (an Arabic and English sentence, 20 s of silence, an English sentence), returned a time for every word. The stage split it into two lines that began within 0.02 s of the true times. Word times on real meeting speech are not measured.
+
+**Problem.** The stage removes silence before transcription, so a 30-second chunk could join sentences that were minutes apart on the track. Such a chunk became one line that began at its first sentence, and the transcript is ordered by line start. The later sentences then showed before everything other participants had said in between. Chunk offsets, uploads and clocks were correct. A Whisper segment could cross a removed silence in the same way.
+
+**Decision.** A line never holds speech from both sides of a silence longer than 1 second between two speech regions (`MAX_LINE_SILENCE_S`). Regions carry about 250 ms of padding on each side, so this is about 1.5 seconds without speech.
+
+- **Models with word times.** Cohere documents them for Transcribe 2 and newer. The engine asks with `response_format=verbose_json` and `timestamp_granularities[]=word`. Requests stay as long as before, so the model keeps its context and the request count does not change. The line takes its first and last word's times and is split at each long silence.
+- **Models without word times** (`cohere-transcribe-arabic-07-2026`, `cohere-transcribe-03-2026`). Chunks are not joined across a long silence. This sends about four times as many requests (15 instead of 4 per minute of speech on 19 minutes of meeting audio) with less context each.
+- **Missing or unusable word times.** The text is kept. A chunk that holds a long silence is sent again, one request per side.
+- **Whisper engines.** Their segments are split by the same rule from their word times. A segment that comes without word times stays as it is.
+- **Text.** The split cuts the engine's own text by the share of letters before each cut, so punctuation stays and no word is dropped.
+
+Meetings that were already processed keep their old lines until they are processed again.
 
 ## Alternatives
 
@@ -31,7 +47,7 @@ On one read recording, called on the whole file outside the stage, Cohere had th
 - **Cohere text aligned to Whisper word times.** Keeps longer context, but needs a second engine call for every window and an alignment step.
 - **One request per speech region.** The first version of this engine. On the Task 2.18 recording it scored 38.7% WER (Arabic words 35.6%, English words 41.9%), against 29.7% for the whole file, and produced noise lines on short or quiet regions, because the model had little context.
 - **`cohere-transcribe-arabic-07-2026` first.** The Arabic fine-tune, proposed first on 2026-12-13. In the Task 2.17 benchmark it wrote English words and sentences in Arabic letters (`One, two, three` as `وان تو ثري`), which gave 18.7% English-word WER against 9.7% for `cohere-transcribe-2.0`.
-- **Word timestamps from `cohere-transcribe-2.0`.** Cohere documents word timestamps for this model. The engine still reads only the text and sends 30-second chunks. Using the timestamps would give exact line times but is not built or measured.
+- **Word timestamps from `cohere-transcribe-2.0`.** Cohere documents word timestamps for this model. Not used at first. Since 2026-12-24 the engine asks for them ([below](#lines-and-long-silences-fr-013-2026-12-24)).
 - **ElevenLabs `scribe_v3` first.** Word timestamps and the best English, but formal-Arabic rewriting of the dialect.
 
 ## Task 2.17 benchmark

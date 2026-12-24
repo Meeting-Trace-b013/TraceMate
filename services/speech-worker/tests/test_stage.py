@@ -3,10 +3,10 @@ import pytest
 
 from tests.helpers import FixedVad, result, synthetic_track
 from tracemate_speech.audio import SAMPLE_RATE
-from tracemate_speech.engines.base import EngineUnavailable
+from tracemate_speech.engines.base import EngineResult, EngineSegment, EngineUnavailable, Word
 from tracemate_speech.engines.scripted import PlaceholderTranscriber, ScriptedTranscriber, always_unavailable
 from tracemate_speech.guards import STYLE_PROMPT
-from tracemate_speech.stage import AllEnginesUnavailable, SpeechSettings, SpeechStage, plan_windows
+from tracemate_speech.stage import AllEnginesUnavailable, SpeechSettings, SpeechStage, plan_windows, split_at_silences
 from tracemate_speech.vad import EnergyVad
 
 S = SAMPLE_RATE
@@ -76,6 +76,68 @@ def test_segments_land_on_the_track_timeline():
     assert out.segments[0].confidence == pytest.approx(0.905, abs=0.001)
     assert out.windows == 1 and out.regions == 2 and out.speech_s == pytest.approx(5.0)
     assert engine.calls[0]["seconds"] == pytest.approx(5.6)
+
+
+def spoken(text, *words):
+    """A segment from its first to its last word."""
+    return EngineSegment(words[0][1], words[-1][2], text, words=tuple(Word(*w) for w in words))
+
+
+def test_a_whisper_segment_is_split_where_the_window_left_out_a_long_silence():
+    """FR-013: Whisper may return two sentences as one segment. 27 s of listening lies between them."""
+    segment = spoken(
+        "I agree. The demo, then?",
+        ("I", 0.2, 0.4),
+        ("agree", 0.4, 1.0),
+        ("The", 3.8, 4.0),
+        ("demo", 4, 4.4),
+        ("then", 4.4, 5),
+    )
+    engine = ScriptedTranscriber("groq:x", lambda *_: EngineResult((segment,), "en"))
+    stage = SpeechStage([engine], FixedVad([seconds(10, 13), seconds(40, 42)]))
+    out = stage.run(np.zeros(60 * S, dtype=np.float32), SpeechSettings("en"))
+    assert [(round(s.start_s, 2), round(s.end_s, 2), s.text) for s in out.segments] == [
+        (10.2, 11.0, "I agree."),
+        (40.2, 41.4, "The demo, then?"),
+    ]
+    assert [[w.text for w in s.words] for s in out.segments] == [["I", "agree"], ["The", "demo", "then"]]
+
+
+def window_of(*regions):
+    return plan_windows([seconds(*r) for r in regions], ["ar"] * len(regions), 300, 0.6)[0]
+
+
+def test_a_short_silence_does_not_split_a_segment():
+    window = window_of((0, 2), (3, 5))  # exactly the limit
+    segment = spoken("one two", ("one", 0.5, 1.0), ("two", 3.0, 3.5))
+    assert [p.text for p in split_at_silences(segment, window)] == ["one two"]
+
+
+def test_a_segment_that_starts_in_the_removed_silence_belongs_to_its_words():
+    window = window_of((0, 2), (30, 32))  # the second region is at 2.6-4.6 s of the window
+    segment = EngineSegment(2.1, 3.5, "late words", words=(Word("late", 2.1, 3.2), Word("words", 3.2, 3.5)))
+    (part,) = split_at_silences(segment, window)
+    assert window.to_track_time(part.start_s) == pytest.approx(30.0)  # not 2.0, before the silence
+    assert part.text == "late words"
+
+
+@pytest.mark.parametrize(
+    ("text", "words", "parts"),
+    [
+        ("10% done - ok, next", ["10", "%", "done", "ok"], ["10% done - ok,", "next"]),  # tokens differ
+        ("نعم، تمام. الـ API جاهز", ["نعم", "تمام", "الـ", "API"], ["نعم، تمام. الـ API", "جاهز"]),
+    ],
+)
+def test_splitting_keeps_every_token_of_the_text(text, words, parts):
+    window = window_of((0, 2), (30, 32))
+    times = [(w, 0.4 * i, 0.4 * i + 0.3) for i, w in enumerate(words)] + [(parts[1], 3.0, 3.5)]
+    out = split_at_silences(spoken(text, *times), window)
+    assert [p.text for p in out] == parts and " ".join(p.text for p in out) == text
+
+
+def test_a_segment_without_word_times_is_left_as_it_is():
+    segment = EngineSegment(0.0, 4.0, "no words")
+    assert split_at_silences(segment, window_of((0, 2), (30, 32))) == [segment]
 
 
 def test_fixed_arabic_mode_sends_language_and_style_prompt():

@@ -1,5 +1,14 @@
 # Documentation change history
 
+## 2026-12-24 · Transcript lines no longer cross a long silence (FR-013)
+
+One line could hold sentences spoken minutes apart, so later sentences showed before what others said in between. The speech stage now splits lines at a silence longer than 1 s.
+
+- **[ADR 032](decisions/032-cohere-speech-engine.md#lines-and-long-silences-fr-013-2026-12-24)** records the cause, the rule and the word times now requested from Cohere.
+- The **[speech worker README](../services/speech-worker/README.md#cohere-transcribe-first-engine)** and **[TRACEABILITY](requirements/TRACEABILITY.md)** follow.
+
+The requirements baseline stays 0.28.6: no requirement wording changed.
+
 ## 2026-12-24 · Summaries are checked for their language (FR-028)
 
 A model could answer in English when asked for the Arabic summary, and the worker stored it as Arabic. The worker now checks each reply and asks again.

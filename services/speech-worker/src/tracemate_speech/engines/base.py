@@ -54,8 +54,10 @@ class EngineUnavailable(Exception):
 
 class Transcriber(Protocol):
     """Optional class attributes, read with getattr and True when missing:
-    timestamps: False when the engine returns text without times; the stage then sends one
-        speech region per request and uses the region's times (ADR 032).
+    timestamps: False when the engine returns no segment times; the stage then sends short chunks
+        of neighbouring speech regions (ADR 032).
+    words: only read when timestamps is False, and False when missing. True when the answer has a
+        time for every word, so a chunk may hold a long silence and its line is split there.
     prompts: False when the engine takes no prompt; the stage then never sends one."""
 
     name: str  # e.g. "groq:whisper-large-v3"
