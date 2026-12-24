@@ -291,6 +291,12 @@ describe('sign-in screen (FE-04)', () => {
     const alert = query('[role="alert"]');
     expect(alert?.textContent).toBe('The email or password is incorrect.');
     expect(query('form')?.getAttribute('aria-describedby')).toBe(alert?.id);
+    // FE-08: the message sits right under the action it is about.
+    expect(
+      alert &&
+        submitButton().compareDocumentPosition(alert) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
     expect(input('email').value).toBe('mona@example.test');
     expect(input('password').value).toBe('');
     expect(document.activeElement).toBe(input('password'));
@@ -525,6 +531,8 @@ describe('sign-in screen (FE-04)', () => {
     expect(query('form')).toBeNull();
     expect(query('.workspace')).toBeNull();
     expect(query('.auth-brand')?.textContent).toContain('TraceMate');
+    // FE-08: the account screens show the wordmark alone.
+    expect(query('.auth-brand .brand-mark')).toBeNull();
 
     await act(() => restore.resolve({ status: 'signed-in', session }));
     expect(query('.workspace')).not.toBeNull();

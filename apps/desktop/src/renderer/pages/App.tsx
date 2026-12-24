@@ -1,5 +1,6 @@
 import '../auth/auth.css';
 import { AgreementGate } from '../auth/AgreementGate';
+import { AuthLine } from '../auth/AuthLine';
 import { useAuth } from '../hooks/useAuth';
 import { TraceMateBrand } from '../shell/TraceMateBrand';
 import { Workspace } from '../shell/Workspace';
@@ -22,13 +23,14 @@ export function App() {
   // Sign-in, session restore and sign-out stay outside the workspace shell.
   return (
     <main className="auth-screen">
+      <header className="auth-brand">
+        <TraceMateBrand mark={false} />
+        {import.meta.env.DEV && (
+          <span className="environment">Development</span>
+        )}
+      </header>
+      <AuthLine />
       <div className="auth-column">
-        <header className="auth-brand">
-          <TraceMateBrand />
-          {import.meta.env.DEV && (
-            <span className="environment">Development</span>
-          )}
-        </header>
         {state.status === 'signed-out' ? (
           <SignInPage controller={controller} notice={state.notice} />
         ) : state.status === 'signing-out' ? (

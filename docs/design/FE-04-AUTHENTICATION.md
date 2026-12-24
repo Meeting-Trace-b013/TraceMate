@@ -1,5 +1,7 @@
 # FE-04 · Authentication redesign
 
+> **Superseded in part ([FE-08](FE-08-SIGN-IN.md), 2026-12-24).** The behavior below still holds: fields, labels, validation, focus moves, the busy button, messages, the server footer, restore and the session-ended notice. The look does not. The account screens now use a light mapping of the tokens and the bundled Figtree typeface. The wordmark has no mark and sits above a decorative line across the window. The column is centred, with larger fields and an ink submit button and no divider. A form error is centred text under the button rather than a tinted alert above it. The contrast figures and captures here describe the dark FE-04 design; FE-08 records the current ones.
+
 **Branch** `feature/fe-04-authentication` from `dev` at `fdd7460` (after [#58](https://github.com/Meeting-Trace-b013/TraceMate/pull/58), which adopted the temporary local verification policy) · 13 December 2026 · Implemented and verified in Electron on macOS. **Desktop tier: renderer visual.** Windows Electron verification is **Deferred** under that policy. Screen-reader passes have not run.
 
 ## Scope
