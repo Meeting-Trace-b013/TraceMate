@@ -242,6 +242,8 @@ The upload queue now seals each participant's API recording session ([FR-011](SR
 
 **Implemented, not Verified on two physical devices.** A remote recorder no longer loses its final chunk when the leader ends the meeting ([FR-010](SRS.md#fr-010), [FR-011](SRS.md#fr-011), [FR-022](SRS.md#fr-022)). The own-attendance read returns `meetingEndedAt`. Completed chunks are written once a check that began after them finds the meeting live. At the end, waiting audio is cut at the end minus the clock bound ([FR-026](SRS.md#fr-026)), so no audio after the end is written. An unknown end leaves coverage incomplete. Withdrawal is never treated as a meeting end ([FR-008](SRS.md#fr-008)). [ADR 024](../decisions/024-recording-lifecycle.md#meeting-end-and-the-final-chunk-fix-03), [evidence and open checks](../TEST_STRATEGY.md#remote-stop-at-meeting-end-fix-03)
 
+**Host stop (FR-040, 2026-12-24).** Implemented, not Verified on two physical devices. The same cut now applies when the Host stops the group recording and the meeting goes on ([ADR 024](../decisions/024-recording-lifecycle.md#host-stop-and-the-final-chunk-fr-040-2026-12-24), [checks](../TEST_STRATEGY.md#host-stop-and-the-final-chunk-fr-040)).
+
 ## FIX-01 · Member display names
 
 **Implemented, not Verified on two physical devices.** The member list, adding a member and changing a role return each member's display name, and the Members page, its role dialog and its controls show names instead of account IDs ([FR-004](SRS.md#fr-004)). The authorization rules are unchanged and no email is returned ([NFR-002](SRS.md#nfr-002)). Arabic, long and duplicate names are covered: a duplicate name shows the role and join date. [Evidence](../TEST_STRATEGY.md#acceptance-fixes-fix-01-fix-02-and-fix-04)

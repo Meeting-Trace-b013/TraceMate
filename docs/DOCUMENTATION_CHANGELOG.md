@@ -1,5 +1,15 @@
 # Documentation change history
 
+## 2026-12-24 · The final chunk survives the Host's stop (FR-040)
+
+When the Host stopped the group recording and the meeting went on, the API refused each participant's last chunk. The desktop now cuts it at the stop, as it does at a meeting end.
+
+- **[ADR 024](decisions/024-recording-lifecycle.md#host-stop-and-the-final-chunk-fr-040-2026-12-24)** records the cause and the rule.
+- **[OpenAPI](api/openapi.yaml)** and the **[contract notes](api/CONTRACT_NOTES.md)** add `recordingStoppedAt` to own attendance.
+- **[TEST_STRATEGY](TEST_STRATEGY.md#host-stop-and-the-final-chunk-fr-040)** and **[TRACEABILITY](requirements/TRACEABILITY.md)** follow.
+
+The requirements baseline stays 0.28.6: no requirement wording changed.
+
 ## 2026-12-24 · Summaries are checked for their language (FR-028)
 
 A model could answer in English when asked for the Arabic summary, and the worker stored it as Arabic. The worker now checks each reply and asks again.

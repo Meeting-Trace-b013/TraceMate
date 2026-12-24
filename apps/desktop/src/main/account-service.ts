@@ -531,6 +531,7 @@ export function createAccountService({
           meetingStatus,
           meetingEndedAt,
           recordingStartedAt,
+          recordingStoppedAt,
           participant,
         } = value as Partial<OwnAttendance>;
         return (
@@ -540,6 +541,7 @@ export function createAccountService({
           isOptionalMeetingEnd(meetingEndedAt) &&
           recordingStartedAt !== undefined &&
           isOptionalMeetingEnd(recordingStartedAt) &&
+          isOptionalMeetingEnd(recordingStoppedAt) &&
           (participant === null ||
             (isOwnParticipant(participant) &&
               participant.meetingId === meetingId.toLowerCase()))

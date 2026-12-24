@@ -142,6 +142,11 @@ export async function getOwnAttendance(
       meetingStatus: meetings.status,
       recordingStartedAt: meetings.recordingStartedAt,
       meetingEndedAt: meetings.endedAt,
+      recordingStoppedAt: sql<Date | null>`(
+        select max(${meetingRecordingWindows.stoppedAt})
+        from ${meetingRecordingWindows}
+        where ${meetingRecordingWindows.meetingId} = ${meetings.id}
+      )`.mapWith(meetingRecordingWindows.stoppedAt),
       participant: participants,
       displayName: users.displayName,
       presence: recorderPresence,
@@ -166,6 +171,7 @@ export async function getOwnAttendance(
     meetingStatus: row.meetingStatus,
     recordingStartedAt: row.recordingStartedAt?.toISOString() ?? null,
     meetingEndedAt: row.meetingEndedAt?.toISOString() ?? null,
+    recordingStoppedAt: row.recordingStoppedAt?.toISOString() ?? null,
     participant:
       row.participant && row.displayName !== null
         ? {

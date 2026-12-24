@@ -82,9 +82,10 @@ export interface RecorderServiceOptions {
 }
 
 /**
- * What the server says about the meeting end, for audio still waiting when
- * capture stops (FIX-03). `live` comes from a check that began after capture
- * stopped, so everything waiting was captured before any end.
+ * What the server says about the meeting end, or the Host's earlier stop of
+ * the group recording, for audio still waiting when capture stops (FIX-03).
+ * `live` comes from a check that began after capture stopped, so everything
+ * waiting was captured before any end.
  */
 export type MeetingEndResolution =
   { kind: 'ended'; endedAt: string } | { kind: 'live' } | { kind: 'unknown' };

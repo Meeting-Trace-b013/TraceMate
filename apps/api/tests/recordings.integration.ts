@@ -20,6 +20,7 @@ import type {
   AuthSession,
   Meeting,
   MeetingParticipant,
+  OwnAttendance,
   OwnParticipant,
   MeetingRecordingCoverage,
   RecordingSession,
@@ -674,6 +675,60 @@ describe.skipIf(!audioVolumeSupported)(
       ).toMatchObject({
         status: 403,
         body: { code: 'group_recording_inactive' },
+      });
+    });
+
+    it('reports the Host’s stop at the exact point where it stops accepting audio (FR-040)', async () => {
+      const ready = await setReady();
+      const { token } = ready.owner;
+      const path = '/meetings/' + ready.meeting.id;
+      const record = (recording: boolean) =>
+        request<Meeting>('PUT', path + '/recording', token, { recording });
+      const own = async () =>
+        (await request<OwnAttendance>('GET', path + '/participants/me', token))
+          .body;
+      expect((await own()).recordingStoppedAt).toBeNull();
+      expect((await record(false)).status).toBe(200);
+      const stopped = await own();
+      expect(stopped).toMatchObject({
+        meetingStatus: 'in_progress',
+        recordingStartedAt: null,
+        recordingStoppedAt: expect.any(String),
+      });
+      const lastOffset =
+        Date.parse(stopped.recordingStoppedAt!) -
+        Date.parse(ready.input.startedAt) -
+        100;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(
+        await upload(ready.session.id, 0, token, flac, {
+          'x-chunk-start-ms': String(lastOffset + 2),
+        }),
+      ).toMatchObject({
+        status: 422,
+        body: { code: 'invalid_recording_timing' },
+      });
+      expect(
+        (
+          await upload(ready.session.id, 0, token, flac, {
+            'x-chunk-start-ms': String(lastOffset),
+          })
+        ).status,
+      ).toBe(201);
+
+      // A new window keeps the earlier stop readable until its own stop.
+      expect((await record(true)).status).toBe(200);
+      const again = await own();
+      expect(again.recordingStoppedAt).toBe(stopped.recordingStoppedAt);
+      expect(Date.parse(again.recordingStartedAt!)).toBeGreaterThan(
+        Date.parse(stopped.recordingStoppedAt!),
+      );
+      const ended = await request<Meeting>('PATCH', path, token, {
+        status: 'ended',
+      });
+      expect(await own()).toMatchObject({
+        meetingEndedAt: ended.body.endedAt,
+        recordingStoppedAt: ended.body.endedAt,
       });
     });
 

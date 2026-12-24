@@ -7,17 +7,23 @@ import type {
 } from '../src/main/recorder/consent-gate';
 import {
   meetingEndSource,
+  userStopEndSource,
   type ReadAttendance,
 } from '../src/main/recorder/meeting-end';
 import { meetingId, ownParticipant, participantId } from './fakes/api';
 
+const windowStart = '2026-01-01T00:00:00.000Z';
+const stoppedAt = '2026-12-15T13:05:20.100Z';
 const endedAt = '2026-12-15T13:05:24.503Z';
 const loss = (
   reason: LossReason,
   meetingEndedAt: string | null = null,
+  recordingStoppedAt: string | null = null,
 ): AuthorizationLoss => ({
   reason,
   scope: { meetingId, participantId },
+  recordingStartedAt: windowStart,
+  recordingStoppedAt,
   meetingEndedAt,
 });
 const attendance = (
@@ -132,5 +138,84 @@ describe('meeting end after a lost lease (FIX-03)', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('the Host stops the group recording (FR-040)', () => {
+  const live = (
+    recordingStartedAt: string | null,
+    recordingStoppedAt?: string | null,
+  ): DesktopResult<OwnAttendance> => ({
+    ok: true,
+    value: {
+      meetingStatus: 'in_progress',
+      meetingEndedAt: null,
+      recordingStartedAt,
+      ...(recordingStoppedAt === undefined ? {} : { recordingStoppedAt }),
+      participant: ownParticipant({ consentState: 'granted' }),
+    },
+  });
+
+  it('uses the stop the poll reported, without another request', async () => {
+    const read = vi.fn<ReadAttendance>();
+    const lost = loss('group_recording_stopped', null, stoppedAt);
+    expect(await meetingEndSource(lost, read)!()).toEqual({
+      kind: 'ended',
+      endedAt: stoppedAt,
+    });
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it('cannot place a cut without the stop, or with the stop of an earlier window', async () => {
+    for (const stop of [null, 'not a time', '2025-12-31T23:59:00.000Z']) {
+      const lost = loss('group_recording_stopped', null, stop);
+      expect(await meetingEndSource(lost, vi.fn())!()).toEqual({
+        kind: 'unknown',
+      });
+    }
+  });
+
+  it('uses the Host’s stop when the meeting ended after it', async () => {
+    const lost = loss('meeting_ended', endedAt, stoppedAt);
+    expect(await meetingEndSource(lost, vi.fn())!()).toEqual({
+      kind: 'ended',
+      endedAt: stoppedAt,
+    });
+  });
+
+  it('finds the stop after an uncertain loss, also when a new window is open', async () => {
+    for (const answer of [
+      live(null, stoppedAt),
+      live('2026-12-15T13:05:21.000Z', stoppedAt),
+    ]) {
+      const source = meetingEndSource(
+        loss('lease_expired'),
+        async () => answer,
+      );
+      expect(await source!()).toEqual({ kind: 'ended', endedAt: stoppedAt });
+    }
+  });
+
+  it('asks once when the app’s own window stops the recorder', async () => {
+    const window = { meetingId, startedAt: windowStart };
+    const stopped = vi.fn<ReadAttendance>(async () => live(null, stoppedAt));
+    expect(await userStopEndSource(window, stopped)!()).toEqual({
+      kind: 'ended',
+      endedAt: stoppedAt,
+    });
+    // Left the room or used Privacy stop while the Host still records. The
+    // earlier window's stop must not cut this one's audio.
+    const going = async () => live(windowStart, '2025-12-31T23:59:00.000Z');
+    expect(await userStopEndSource(window, going)!()).toEqual({ kind: 'live' });
+    const older = async () => live(null);
+    expect(await userStopEndSource(window, older)!()).toEqual({
+      kind: 'unknown',
+    });
+    const down = vi.fn<ReadAttendance>(async () => offline);
+    expect(await userStopEndSource(window, down)!()).toEqual({
+      kind: 'unknown',
+    });
+    expect(down).toHaveBeenCalledOnce();
+    expect(userStopEndSource(null, down)).toBeUndefined();
   });
 });

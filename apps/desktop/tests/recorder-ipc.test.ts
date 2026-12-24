@@ -244,6 +244,25 @@ describe('recorder sender validation', () => {
     expect(recorder.append).toHaveBeenCalledOnce();
   });
 
+  it('looks up where the Host’s recording ended only for a stop from the window', async () => {
+    const recorder = { stop: vi.fn(), snapshot: () => idleRecorderSnapshot };
+    const end = async () => ({ kind: 'live' as const });
+    const stop = createRecorderHandlers(
+      recorder as unknown as RecorderService,
+      undefined,
+      () => end,
+    )[bridgeModule.stopRecordingChannel]!;
+    await stop({ sessionId, reason: 'user' });
+    expect(recorder.stop).toHaveBeenLastCalledWith(
+      'user',
+      sessionId,
+      undefined,
+      end,
+    );
+    await stop({ sessionId, reason: 'device-lost', captureGeneration: 1 });
+    expect(recorder.stop).toHaveBeenLastCalledWith('device-lost', sessionId, 1);
+  });
+
   it('refuses subframes and other documents before reaching the recorder', () => {
     const { recorder, listeners } = setup();
     const main = { url: rendererUrl };

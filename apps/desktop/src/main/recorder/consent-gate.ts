@@ -92,10 +92,24 @@ interface Lease {
   } | null;
 }
 
+/** The group recording window a lease records under (ADR 040). */
+export interface RecordingWindow {
+  meetingId: string;
+  /** Null until a check has seen the Host's recording on. */
+  startedAt: string | null;
+}
+
 /** Why the lease ended, for the recorder's end of capture (FIX-03). */
 export interface AuthorizationLoss {
   reason: LossReason;
   scope: RecordingScope;
+  /** The start of the recording window the lease was held under. */
+  recordingStartedAt: string | null;
+  /**
+   * The latest stop of a recording window the server reported with this loss.
+   * Null when the loss carried none, and for a server that does not send it.
+   */
+  recordingStoppedAt: string | null;
   /**
    * The server's meeting end when the loss is a meeting end that carried one.
    * Null for every other loss, and for a server that does not send it.
@@ -225,12 +239,23 @@ export function createRecordingAuthorization(
     target: Lease,
     reason: LossReason,
     message: string,
-    meetingEndedAt: string | null = null,
+    {
+      meetingEndedAt = null,
+      recordingStoppedAt = null,
+    }: Partial<
+      Pick<AuthorizationLoss, 'meetingEndedAt' | 'recordingStoppedAt'>
+    > = {},
   ): DesktopResult<never> {
     if (lease === target) {
       clear();
       report(target, 'lost', reason);
-      onLost(message, { reason, scope: target.scope, meetingEndedAt });
+      onLost(message, {
+        reason,
+        scope: target.scope,
+        recordingStartedAt: target.recordingStartedAt,
+        recordingStoppedAt,
+        meetingEndedAt,
+      });
     }
     return refusal(message);
   }
@@ -366,14 +391,21 @@ export function createRecordingAuthorization(
       report(target, 'reconnecting', reason);
       return refusal(message);
     }
-    const { participant, meetingStatus, meetingEndedAt, recordingStartedAt } =
-      result.value;
+    const {
+      participant,
+      meetingStatus,
+      meetingEndedAt,
+      recordingStartedAt,
+      recordingStoppedAt = null,
+    } = result.value;
     if (meetingStatus !== 'in_progress') {
       return lose(
         target,
         meetingStatus === 'ended' ? 'meeting_ended' : 'meeting_not_live',
         meetingEndedMessage,
-        meetingStatus === 'ended' ? (meetingEndedAt ?? null) : null,
+        meetingStatus === 'ended'
+          ? { meetingEndedAt: meetingEndedAt ?? null, recordingStoppedAt }
+          : {},
       );
     }
     if (
@@ -411,6 +443,7 @@ export function createRecordingAuthorization(
         target,
         'group_recording_stopped',
         'The Host’s recording is off or its recording window changed.',
+        { recordingStoppedAt },
       );
     target.recordingStartedAt = recordingStartedAt;
     const verifiedAt = now();
@@ -567,6 +600,12 @@ export function createRecordingAuthorization(
       return currentIdentity(participantId) ? (lease?.consentId ?? null) : null;
     },
     valid: () => currentIdentity() !== null,
+    /** The window the current lease records under. Read it before `disable`. */
+    recordingWindow: (): RecordingWindow | null =>
+      lease && {
+        meetingId: lease.scope.meetingId,
+        startedAt: lease.recordingStartedAt,
+      },
     /**
      * This desktop ended the meeting itself and has the server's end, so the
      * lease ends now instead of at the next poll (FIX-03).
@@ -574,7 +613,9 @@ export function createRecordingAuthorization(
     meetingEnded(meetingId: string, endedAt: string): boolean {
       const target = lease;
       if (target?.scope.meetingId !== meetingId.toLowerCase()) return false;
-      lose(target, 'meeting_ended', meetingEndedMessage, endedAt);
+      lose(target, 'meeting_ended', meetingEndedMessage, {
+        meetingEndedAt: endedAt,
+      });
       return true;
     },
     revokeConsent(decision: 'declined' | 'withdrawn'): void {
