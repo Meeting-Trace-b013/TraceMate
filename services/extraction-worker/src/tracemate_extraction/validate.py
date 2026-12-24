@@ -12,13 +12,13 @@ The model proposes; this code decides what is kept and flags what a reviewer mus
                 no date (deadline_vague), words the code cannot read give no date
                 (deadline_unresolved), and words not found in the cited lines are flagged
                 (deadline_not_in_evidence). A date before the meeting is flagged deadline_in_past.
-    duplicates  same type, same owner and nearly the same title are merged with all their
-                evidence. Items for different owners are never merged.
+    duplicates  same type, same owner and the same important words are merged with all their
+                evidence. Another number, word or owner keeps both items.
 """
 
 from __future__ import annotations
 
-import difflib
+import re
 from dataclasses import dataclass, field
 from datetime import date
 
@@ -27,7 +27,8 @@ from .meeting import ITEM_TYPES, Meeting
 from .text import normalize
 
 SEVERITIES = ("low", "medium", "high")
-DUPLICATE_TITLE_RATIO = 0.85
+# Words that do not change which work a title names. Prepositions such as "from" stay important.
+_FILLER_WORDS = frozenset({"a", "an", "the", "of", "please", "ال", "بتاع", "بتاعه"})
 
 FLAGS = (
     "no_evidence",
@@ -161,9 +162,22 @@ def match_member(name: str | None, members: list[str]) -> str | None:
 
 
 # ---------- duplicates ----------
+def _title_words(title: str) -> list[str]:
+    """The words that say what the work is, in order: no filler words, Arabic "ال" or English plural "s"."""
+    words = []
+    for word in re.split(r"[\s/-]+", normalize(title)):
+        if not word or word in _FILLER_WORDS:
+            continue
+        word = re.sub(r"^و?ال(?=\w{3})", "", word)
+        if re.fullmatch(r"[a-z]{3,}s", word) and not word.endswith("ss"):
+            word = word[:-1]
+        words.append(word)
+    return words
+
+
 def _same_title(a: str, b: str) -> bool:
-    na, nb = normalize(a), normalize(b)
-    return na == nb or difflib.SequenceMatcher(None, na, nb).ratio() >= DUPLICATE_TITLE_RATIO
+    """True only when every important word and number is the same. When unsure, both items stay."""
+    return normalize(a) == normalize(b) or _title_words(a) == _title_words(b) != []
 
 
 def merge_duplicates(drafts: list[Draft]) -> list[Draft]:

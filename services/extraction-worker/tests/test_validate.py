@@ -1,3 +1,5 @@
+import pytest
+
 from tests.helpers import MANIFEST, meeting
 from tracemate_extraction.meeting import load_manifest
 from tracemate_extraction.validate import Draft, check, check_all, check_labels, drafts_from, match_member
@@ -140,3 +142,32 @@ def test_label_problems_are_reported():
     assert len(problems) == 7
     assert any("Mona" in p for p in problems)
     assert any("before the meeting" in p for p in problems)
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        ("Write chapter 3 of the report", "Write chapter 4 of the report"),
+        ("Fix the login page", "Fix the logout page"),
+        ("Move the files from staging to production", "Move the files from production to staging"),
+        ("اكتب الفصل ٣ من التقرير", "اكتب الفصل ٤ من التقرير"),
+        ("تصليح شاشة الدفع", "تصليح شاشة الرفع"),  # payment and upload: one letter apart
+    ],
+)
+def test_different_work_for_the_same_owner_stays_apart(first, second):
+    drafts = [Draft("task", first, owner="Lina", evidence=[1]), Draft("task", second, owner="Lina", evidence=[2])]
+    assert [i.title for i in check_all(drafts, meeting(LINES))] == [first, second]
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        ("Write chapter 3 of the report", "write chapter ٣ of report."),
+        ("Write the tests", "Write test"),
+        ("اكتب الفصل 3 من التقرير", "اكتب فصل ٣ من التقرير"),
+        ("تصليح شاشة الـ login", "تصليح الشاشة login"),
+    ],
+)
+def test_the_same_work_said_twice_is_merged(first, second):
+    drafts = [Draft("task", first, owner="Lina", evidence=[1]), Draft("task", second, owner="Lina", evidence=[2])]
+    assert [(i.title, i.evidence_lines) for i in check_all(drafts, meeting(LINES))] == [(first, [1, 2])]
