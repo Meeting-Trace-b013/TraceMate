@@ -574,6 +574,44 @@ describe('reviews over HTTP and PostgreSQL', { timeout: 30_000 }, () => {
     expect(nothing.json().code).toBe('no_duplicate_suggestion');
   });
 
+  it('publishes a task with the deadline sent in the approval', async () => {
+    const f = await fixture();
+    const evidence = await f.segment();
+    const details = { deadline: '2035-04-05', deadlineText: 'by Thursday' };
+    const dueAt = '2035-04-05T20:59:59.999Z';
+    const id = await f.item({ details, evidenceSegmentIds: [evidence] });
+
+    for (const bad of [
+      { ...approve, dueAt: '2035-04-05' },
+      { ...approve, dueAt, duplicate: 'link' as const },
+    ])
+      expect((await post(id, f.reviewer.token, bad)).statusCode).toBe(400);
+
+    const approved = await post(id, f.reviewer.token, { ...approve, dueAt });
+    expect(approved.statusCode).toBe(201);
+    expect(approved.json()).toMatchObject({
+      item: { reviewStatus: 'approved', details: { ...details, dueAt } },
+      task: { sourceItemId: id, dueAt },
+    });
+
+    // Without it the server guesses no instant from the day (ADR 035).
+    const plain = await f.item({ details, evidenceSegmentIds: [evidence] });
+    expect(
+      (await post(plain, f.reviewer.token, approve)).json().task.dueAt,
+    ).toBeNull();
+
+    const decision = await f.item({
+      typeKey: 'decision',
+      evidenceSegmentIds: [evidence],
+    });
+    const refused = await post(decision, f.reviewer.token, {
+      ...approve,
+      dueAt,
+    });
+    expect(refused.statusCode).toBe(422);
+    expect(refused.json().code).toBe('invalid_task_deadline');
+  });
+
   it('enforces authentication and project role on history, writes and replay', async () => {
     const f = await fixture();
     const id = await f.item();

@@ -27,6 +27,7 @@ import {
 } from '../tasks/task-model';
 import { Button, Dialog, FormField, Input, LoadingState, Select } from '../ui';
 import {
+  approvalDeadline,
   maxEvidenceLines,
   maxReasonLength,
   maxSuggestionTitleLength,
@@ -308,6 +309,7 @@ export function DuplicateDialog({
             action: 'approve',
             expectedRevision: item.revision,
             duplicate: choice,
+            ...(choice === 'separate' ? approvalDeadline(item) : {}),
           });
         }}
       >
@@ -511,7 +513,8 @@ export function EditSuggestionDialog({
       fields.description = description || null;
     if (form.assigneeId !== initial.assigneeId)
       fields.assigneeId = form.assigneeId || null;
-    if (form.deadline !== initial.deadline)
+    // Clearing the offered day is saved, so approving does not bring it back.
+    if (form.deadline !== initial.deadline || (offeredDay && !form.deadline))
       fields.dueAt = form.deadline ? deadlineFromDate(form.deadline) : null;
     if (form.priority !== initial.priority)
       fields.priority = form.priority || null;

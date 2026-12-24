@@ -315,7 +315,20 @@ export function writeReview(
         );
 
       const title = input.action === 'edit' ? input.title : current.title;
-      const details = input.action === 'edit' ? input.details : current.details;
+      const approvedDueAt =
+        input.action === 'approve' ? input.dueAt : undefined;
+      if (approvedDueAt !== undefined && current.typeKey !== 'task')
+        return failure(
+          422,
+          'invalid_task_deadline',
+          'Only a task can be approved with a deadline.',
+        );
+      const details =
+        input.action === 'edit'
+          ? input.details
+          : approvedDueAt === undefined
+            ? current.details
+            : { ...current.details, dueAt: approvedDueAt };
       const taskDetails =
         input.action !== 'reject' && current.typeKey === 'task'
           ? await checkTaskDetails(tx, access.projectId, details)

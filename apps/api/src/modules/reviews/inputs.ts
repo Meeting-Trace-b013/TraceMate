@@ -1,4 +1,5 @@
 import type { JsonValue, ReviewWrite } from '@tracemate/contracts';
+import { utcTimestamp } from '../meetings/inputs.js';
 import { isUuid } from '../projects/authorization.js';
 
 function hasUnsupportedCharacters(value: string) {
@@ -71,12 +72,27 @@ export function readReviewWrite(value: unknown): ReviewWrite | undefined {
   if (action === 'approve') {
     const { duplicate } = value;
     if (
-      !Object.keys(value).every((key) => [...common, 'duplicate'].includes(key))
+      !Object.keys(value).every((key) =>
+        [...common, 'duplicate', 'dueAt'].includes(key),
+      )
     )
       return;
-    if (duplicate === undefined) return { action, ...base };
-    if (duplicate !== 'link' && duplicate !== 'separate') return;
-    return { action, ...base, duplicate };
+    if (
+      duplicate !== undefined &&
+      duplicate !== 'link' &&
+      duplicate !== 'separate'
+    )
+      return;
+    const dueAt =
+      value.dueAt === undefined ? undefined : utcTimestamp(value.dueAt);
+    // A linked item creates no task, so it has no deadline to set.
+    if (value.dueAt !== undefined && (!dueAt || duplicate === 'link')) return;
+    return {
+      action,
+      ...base,
+      ...(duplicate === undefined ? {} : { duplicate }),
+      ...(dueAt === undefined ? {} : { dueAt }),
+    };
   }
   if (
     action !== 'edit' ||

@@ -22,6 +22,7 @@ import {
   type ReviewOutcome,
 } from '../review/ReviewDialogs';
 import {
+  approvalDeadline,
   canApprove,
   formatDay,
   groupByMeeting,
@@ -417,15 +418,17 @@ function SuggestionCard({
                 <time dateTime={task.dueAt}>{formatDeadline(task.dueAt)}</time>
               ) : task.suggestedDate ? (
                 <>
-                  None yet{' '}
+                  <time dateTime={task.suggestedDate}>
+                    {formatDay(task.suggestedDate)}
+                  </time>{' '}
                   <span className="task-meta">
-                    (the meeting said {formatDay(task.suggestedDate)}
+                    (from the meeting
                     {task.deadlineText && (
                       <>
                         , “<bdi dir="auto">{task.deadlineText}</bdi>”
                       </>
                     )}
-                    ; Edit sets it)
+                    )
                   </span>
                 </>
               ) : (
@@ -509,6 +512,7 @@ function SuggestionCard({
               : void send({
                   action: 'approve',
                   expectedRevision: item.revision,
+                  ...approvalDeadline(item),
                 })
           }
         >

@@ -1,5 +1,15 @@
 # Documentation change history
 
+## 2026-12-24 · Approval keeps the meeting's deadline (FR-016)
+
+Approving a task suggestion directly dropped the date the AI resolved from the meeting. The approval now carries it as `dueAt`, in the reviewer's time zone.
+
+- **[ADR 035](decisions/035-extraction-publishing-and-duplicates.md#the-deadline-at-approval)** gains the approval rule and narrows its open time-zone question.
+- **[OpenAPI](api/openapi.yaml)** and the **[contract notes](api/CONTRACT_NOTES.md)** describe the optional `dueAt` of an approval. The **[thesis implementation chapter](thesis/05-implementation.md)** said the date became a deadline only when a reviewer saved it.
+- **[TEST_STRATEGY](TEST_STRATEGY.md)** names the new Review page and API tests.
+
+The requirements baseline stays 0.28.6: no requirement wording changed.
+
 ## 2026-12-24 · Light workspace (FE-09)
 
 **Approval.** On 2026-12-24 a project member asked for the rest of the new design to be applied after FE-08 merged, for the policy tables to be included, and for the docs that then contradict it to be fixed. Maintainer approval is the pull request's to record.

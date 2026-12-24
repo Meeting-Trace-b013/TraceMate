@@ -691,6 +691,12 @@ export type ReviewWrite = {
        * adds the item to that task, `separate` creates a new task.
        */
       duplicate?: 'link' | 'separate';
+      /**
+       * The deadline of the new task, for a task item only (ADR 035). The
+       * client resolves the meeting's day in the reviewer's time zone. It
+       * cannot go with `link`, which creates no task.
+       */
+      dueAt?: UtcTimestamp;
     }
   | { action: 'reject' }
 );

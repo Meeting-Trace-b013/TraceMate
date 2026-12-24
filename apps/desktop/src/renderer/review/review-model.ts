@@ -7,7 +7,7 @@ import type {
   ReviewQueueItem,
   TaskPriority,
 } from '@tracemate/contracts';
-import { taskPriorities } from '../tasks/task-model';
+import { deadlineFromDate, taskPriorities } from '../tasks/task-model';
 
 /** The six extraction types (FR-014), as a reviewer reads them. */
 export const typeLabels: Record<ExtractionTypeKey, string> = {
@@ -67,7 +67,10 @@ export interface TaskSuggestion {
   /** The deadline the approved task will get (a UTC instant). */
   dueAt: string | null;
   priority: TaskPriority | null;
-  /** The day the model resolved from the meeting, not yet a deadline (ADR 035). */
+  /**
+   * The day the model resolved from the meeting. Approving makes it the
+   * deadline (ADR 035). Null once a reviewer cleared it.
+   */
   suggestedDate: string | null;
   /** The words the speaker used, such as "by Friday". */
   deadlineText: string | null;
@@ -88,10 +91,24 @@ export function taskSuggestion(item: ExtractedItem): TaskSuggestion {
     assigneeId: text(details.assigneeId)?.toLowerCase() ?? null,
     dueAt,
     priority: priority ?? null,
-    suggestedDate: calendarDate(details.deadline),
+    // The worker never sets dueAt, so a null is a reviewer's "no deadline".
+    suggestedDate:
+      details.dueAt === null ? null : calendarDate(details.deadline),
     deadlineText: text(details.deadlineText),
     ownerMention: text(details.ownerMention),
   };
+}
+
+/**
+ * The deadline an approval sends: the end of the meeting's day in the
+ * reviewer's time zone, as Edit saves it. Nothing when the item has its own.
+ */
+export function approvalDeadline(item: ExtractedItem): { dueAt?: string } {
+  if (item.typeKey !== 'task') return {};
+  const { dueAt, suggestedDate } = taskSuggestion(item);
+  const resolved =
+    !dueAt && suggestedDate ? deadlineFromDate(suggestedDate) : null;
+  return resolved ? { dueAt: resolved } : {};
 }
 
 /** A problem's severity, when the model gave one. */
