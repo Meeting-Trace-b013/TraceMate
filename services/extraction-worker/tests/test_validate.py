@@ -85,6 +85,12 @@ def test_deadline_flags():
     assert "deadline_in_past" in past.flags
 
 
+def test_a_clock_time_alone_is_flagged_for_review():
+    m = meeting([("Lina", "I will send it by 3 pm.")])
+    item = check(Draft("task", "Send the file", owner="Lina", deadline_text="by 3 pm", evidence=[1]), m)
+    assert (item.deadline, item.flags) == (None, ["deadline_unresolved"])
+
+
 def test_repeats_merge_only_for_the_same_type_and_owner():
     drafts = [
         Draft("task", "Review the pull request", owner="Lina", evidence=[1]),
@@ -171,3 +177,73 @@ def test_different_work_for_the_same_owner_stays_apart(first, second):
 def test_the_same_work_said_twice_is_merged(first, second):
     drafts = [Draft("task", first, owner="Lina", evidence=[1]), Draft("task", second, owner="Lina", evidence=[2])]
     assert [(i.title, i.evidence_lines) for i in check_all(drafts, meeting(LINES))] == [(first, [1, 2])]
+
+
+# ---------- a deadline that changes during the meeting (Monday 2026-12-07) ----------
+CHANGED = [
+    ("Sara", "Lina, write the tests by Thursday."),
+    ("Lina", "By Thursday, fine."),
+    ("Sara", "Sorry, make the tests Sunday."),
+    ("Lina", "Then I will finish the tests next week."),
+    ("Sara", "Not Tuesday, the tests are due Wednesday."),
+    ("Sara", "OK, keep Thursday for the tests."),
+]
+
+
+def task_due(words, *evidence):
+    return Draft("task", "Write the tests", owner="Lina", deadline_text=words, evidence=list(evidence))
+
+
+@pytest.mark.parametrize(
+    ("drafts", "deadline", "words", "flags"),
+    [
+        # The later one wins, also when the model lists it first
+        ([task_due("by Thursday", 1), task_due("Sunday", 3)], "2026-12-13", "Sunday", ["deadline_changed"]),
+        ([task_due("Sunday", 3), task_due("by Thursday", 1)], "2026-12-13", "Sunday", ["deadline_changed"]),
+        # The line with the deadline words decides, not another cited line
+        ([task_due("by Thursday", 1, 5), task_due("Sunday", 3)], "2026-12-13", "Sunday", ["deadline_changed"]),
+        # A line that is not in the transcript cannot decide
+        (
+            [task_due("by Thursday", 1, 99), task_due("Sunday", 3)],
+            "2026-12-13",
+            "Sunday",
+            ["evidence_lines_dropped", "deadline_changed"],
+        ),
+        # The same day in other words is not a change
+        ([task_due("by Thursday", 1), task_due("Thursday", 2)], "2026-12-10", "Thursday", []),
+        # Changed, then changed back
+        (
+            [task_due("by Thursday", 1), task_due("Thursday", 6), task_due("Sunday", 3)],
+            "2026-12-10",
+            "Thursday",
+            ["deadline_changed"],
+        ),
+        # Only one of them has a deadline
+        ([task_due(None, 1), task_due("Sunday", 3)], "2026-12-13", "Sunday", []),
+        ([task_due("Sunday", 3), task_due(None, 4)], "2026-12-13", "Sunday", []),
+        # The later one is not clear: no date
+        (
+            [task_due("by Thursday", 1), task_due("next week", 4)],
+            None,
+            "next week",
+            ["deadline_changed", "deadline_vague"],
+        ),
+        # Changed twice
+        (
+            [task_due("Wednesday", 5), task_due("by Thursday", 1), task_due("Sunday", 3)],
+            "2026-12-09",
+            "Wednesday",
+            ["deadline_changed"],
+        ),
+    ],
+)
+def test_a_deadline_changed_later_in_the_meeting(drafts, deadline, words, flags):
+    [item] = check_all(drafts, meeting(CHANGED))
+    assert (item.deadline, item.deadline_text, item.flags) == (deadline, words, flags)
+    assert set(item.evidence_lines) == {n for d in drafts for n in d.evidence if n != 99}
+
+
+def test_a_deadline_corrected_in_the_same_line():
+    m = meeting([("Sara", "Lina, the tests by Thursday, no wait, by Sunday.")])
+    [item] = check_all([task_due("by Sunday", 1), task_due("by Thursday", 1)], m)
+    assert (item.deadline, item.flags) == ("2026-12-13", ["deadline_changed"])
