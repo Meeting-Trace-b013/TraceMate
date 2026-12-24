@@ -37,6 +37,7 @@ import {
   priorityLabels,
   type MemberNames,
 } from '../tasks/task-model';
+import { PageStrip } from '../shell/PageStrip';
 import { Badge, Button, EmptyState, PageHeader, StatusIndicator } from '../ui';
 import '../tasks/tasks.css';
 import '../review/review.css';
@@ -208,6 +209,11 @@ export function ReviewPage({
     onAccessLost: accessLost,
   };
 
+  function refresh(): void {
+    setDecided(new Set());
+    queue.load('refresh');
+  }
+
   return (
     <>
       <PageHeader
@@ -219,14 +225,22 @@ export function ReviewPage({
             variant="ghost"
             icon="refresh"
             loading={queue.pending === 'refresh'}
-            onClick={() => {
-              setDecided(new Set());
-              queue.load('refresh');
-            }}
+            onClick={refresh}
           >
             Refresh
           </Button>
         }
+      />
+      <PageStrip
+        actions={[
+          {
+            icon: 'refresh',
+            label: 'Refresh',
+            loading: queue.pending === 'refresh',
+            onSelect: refresh,
+          },
+          { icon: 'check', label: 'Open Tasks', onSelect: onOpenTasks },
+        ]}
       />
       <section className="project-section" aria-labelledby="review-title">
         {notice && (
@@ -370,10 +384,7 @@ function SuggestionCard({
   const titleId = `review-item-${item.id}`;
 
   return (
-    <li
-      className="review-card"
-      data-warning={item.warnings.length > 0 || undefined}
-    >
+    <li className="review-card">
       <p className="task-badges">
         <Badge>{typeLabels[item.typeKey]}</Badge>
         {item.warnings.map((warning) => (

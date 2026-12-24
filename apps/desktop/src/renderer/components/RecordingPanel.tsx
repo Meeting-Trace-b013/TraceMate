@@ -7,6 +7,7 @@ import { useMicrophonePicker } from '../hooks/useMicrophonePicker';
 import { useRecorder } from '../hooks/useRecorder';
 import { useRecordingPolicy } from '../hooks/useRecordingPolicy';
 import { useReportRecorderPhase } from '../shell/recording-activity';
+import { WaveLine } from '../ui';
 import { BrowserExtensionPanel } from './BrowserExtensionPanel';
 import { MicrophonePanel } from './MicrophonePanel';
 import { microphoneSetup } from './recorder-copy';
@@ -54,6 +55,13 @@ const MicrophonePreview = memo(function MicrophonePreview({
   }, [status, onStatusChange]);
   return (
     <MicrophonePanel picker={picker} locked={locked}>
+      {/* Verified capture only, and only as loud as this microphone. */}
+      {recording && !locked && status === 'live' && (
+        <WaveLine
+          className="microphone-wave"
+          level={picker.state.reading.level}
+        />
+      )}
       {recording && !locked && (
         <p className="recorder-note">
           If you choose another microphone, TraceMate saves what it recorded and

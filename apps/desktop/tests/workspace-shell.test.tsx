@@ -216,6 +216,69 @@ describe('application shell', () => {
     expect(currentNav()).toEqual(['Projects']);
   });
 
+  it('slides the tab with a hidden copy that adds no second destination (FE-09)', async () => {
+    await start();
+    await click('Graduation project');
+    const copy = query<HTMLElement>('.workspace-nav-rail')!;
+    expect(copy.getAttribute('aria-hidden')).toBe('true');
+    expect(copy.querySelectorAll('button, [id], [aria-current]')).toHaveLength(
+      0,
+    );
+    const names = (scope: ParentNode, selector: string) =>
+      [...scope.querySelectorAll(selector)].map((item) => item.textContent);
+    // Both copies list the same rows, so labels line up under the tab.
+    expect(names(copy, '.workspace-nav-item')).toEqual(
+      names(query('.workspace-nav-rows')!, 'button'),
+    );
+    expect(sidebar().querySelectorAll('[aria-current="page"]')).toHaveLength(1);
+    expect(query<HTMLElement>('.workspace-nav-tab')!.hidden).toBe(false);
+  });
+
+  it('closes the sidebar to its icons and keeps every name (FE-09)', async () => {
+    await start();
+    const workspace = query<HTMLElement>('.workspace')!;
+    expect(workspace.dataset.sidebar).toBe('open');
+    const toggle = query<HTMLButtonElement>('.workspace-side-toggle')!;
+    expect(toggle.getAttribute('aria-label')).toBe('Close the sidebar');
+    await act(async () => toggle.click());
+    expect(workspace.dataset.sidebar).toBe('closed');
+    expect(toggle.getAttribute('aria-label')).toBe('Open the sidebar');
+    expect(button('Projects', sidebar()).textContent).toBe('Projects');
+    await act(async () => toggle.click());
+    expect(workspace.dataset.sidebar).toBe('open');
+  });
+
+  it('offers the open page’s actions in the strip and guards its way back (FE-09)', async () => {
+    const fake = await start();
+    const strip = () =>
+      [
+        ...container.querySelectorAll<HTMLButtonElement>(
+          '.workspace-strip button',
+        ),
+      ].map((item) => item.getAttribute('aria-label'));
+    const press = (label: string) =>
+      act(async () =>
+        query<HTMLButtonElement>(
+          `.workspace-strip button[aria-label="${label}"]`,
+        )!.click(),
+      );
+    expect(strip()).toEqual(['New project', 'Refresh']);
+    await press('Refresh');
+    expect(fake.listProjects).toHaveBeenCalledTimes(2);
+
+    await click('Graduation project');
+    expect(strip()).toEqual(['New meeting', 'Refresh', 'All projects']);
+
+    await click('Join');
+    expect(strip()).toEqual(['Refresh', 'All meetings']);
+    await act(async () => recorder.set?.('recording'));
+    await press('All meetings');
+    expect(query('dialog[open]')?.textContent).toContain(
+      'Recording is still on',
+    );
+    expect(heading()).toBe('Weekly sync');
+  });
+
   it('shows the member panel in the live room to the Host and widens the shell (FR-039)', async () => {
     const width = () =>
       query<HTMLElement>('.workspace-content')?.getAttribute('data-width');

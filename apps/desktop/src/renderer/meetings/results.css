@@ -80,7 +80,7 @@
   display: grid;
   gap: var(--space-1);
   padding-inline-start: var(--space-3);
-  border-inline-start: 2px solid var(--border-subtle);
+  border-inline-start: 2px solid var(--wave-side);
 }
 
 .results-points .results-point-title {
@@ -99,9 +99,9 @@
   min-block-size: 1.5rem;
   min-inline-size: 1.5rem;
   padding: 0 var(--space-2);
-  border: var(--border-width) solid var(--border-control);
-  border-radius: var(--radius-control);
-  background: transparent;
+  border: 0;
+  border-radius: 999px;
+  background: var(--surface-raised);
   color: var(--action-primary);
   font: var(--weight-medium) var(--type-meta) var(--font-ui);
   font-variant-numeric: tabular-nums;
@@ -110,7 +110,7 @@
 }
 
 .results-evidence-link:hover {
-  background: var(--surface-raised);
+  background: var(--surface-selected);
   color: var(--action-hover);
 }
 
@@ -139,7 +139,7 @@
   overflow: hidden;
   border: var(--border-width) solid var(--border-subtle);
   border-radius: var(--radius-surface);
-  background: var(--surface-panel);
+  background: var(--surface-canvas);
   list-style: none;
 }
 

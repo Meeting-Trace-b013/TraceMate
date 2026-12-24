@@ -21,6 +21,7 @@ import {
 } from '../projects/project-requests';
 import { useProjectList } from '../projects/useProjectList';
 import { useRealtime } from '../realtime/useRealtime';
+import { PageStrip } from '../shell/PageStrip';
 import {
   Button,
   Dialog,
@@ -134,6 +135,28 @@ export function MembersPage({
             )}
           </>
         }
+      />
+      <PageStrip
+        actions={[
+          ...(invite
+            ? [
+                {
+                  icon: 'plus' as const,
+                  label: 'Add member',
+                  primary: true,
+                  disabled: !!pending,
+                  onSelect: () => openOperation({ type: 'add' }),
+                },
+              ]
+            : []),
+          {
+            icon: 'refresh',
+            label: 'Refresh',
+            loading: pending === 'refresh',
+            disabled: pending === 'more',
+            onSelect: () => load('refresh'),
+          },
+        ]}
       />
       <section className="project-section" aria-labelledby="members-title">
         <ProjectListFeedback

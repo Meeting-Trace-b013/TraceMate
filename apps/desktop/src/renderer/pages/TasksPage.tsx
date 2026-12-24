@@ -32,6 +32,7 @@ import {
   taskStatuses,
   type MemberNames,
 } from '../tasks/task-model';
+import { PageStrip } from '../shell/PageStrip';
 import {
   Badge,
   Button,
@@ -178,6 +179,11 @@ export function TasksPage({
     setOpen(null);
   }, []);
 
+  function openNew(): void {
+    setNotice(null);
+    setOpen({ type: 'new' });
+  }
+
   const card = (task: Task) => (
     <TaskCard
       key={task.id}
@@ -218,16 +224,34 @@ export function TasksPage({
                 variant="primary"
                 icon="plus"
                 disabled={!members.page}
-                onClick={() => {
-                  setNotice(null);
-                  setOpen({ type: 'new' });
-                }}
+                onClick={openNew}
               >
                 New task
               </Button>
             )}
           </>
         }
+      />
+      <PageStrip
+        actions={[
+          ...(manager
+            ? [
+                {
+                  icon: 'plus' as const,
+                  label: 'New task',
+                  primary: true,
+                  disabled: !members.page,
+                  onSelect: openNew,
+                },
+              ]
+            : []),
+          {
+            icon: 'refresh',
+            label: 'Refresh',
+            loading: tasks.pending === 'refresh',
+            onSelect: () => tasks.load('refresh'),
+          },
+        ]}
       />
       <div className="task-toolbar">
         <div className="task-filters">

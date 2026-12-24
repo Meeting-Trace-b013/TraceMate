@@ -11,3 +11,4 @@ export {
 } from './Feedback';
 export { Icon, type IconName } from './Icon';
 export { Tooltip } from './Tooltip';
+export { WaveLine } from './WaveLine';

@@ -23,10 +23,10 @@
   max-inline-size: 100%;
   min-block-size: var(--control-height);
   min-inline-size: 0;
-  padding: var(--space-1) var(--space-3);
-  border: var(--border-width) solid var(--button-border, var(--border-control));
-  border-radius: var(--radius-control);
-  background: var(--button-bg, var(--surface-panel));
+  padding: var(--space-1) var(--space-4);
+  border: var(--border-width) solid var(--button-border, transparent);
+  border-radius: var(--radius-button);
+  background: var(--button-bg, var(--surface-raised));
   color: var(--button-text, var(--text-primary));
   font: var(--weight-semibold) var(--type-control) var(--font-ui);
   transition: background-color var(--motion-fast) var(--motion-ease);
@@ -42,21 +42,29 @@
 
 .tm-button[data-variant='ghost'] {
   --button-bg: transparent;
-  --button-border: transparent;
+  --button-hover: var(--surface-raised);
+
+  padding-inline: var(--space-3);
 }
 
 .tm-button[data-variant='danger'] {
+  --button-bg: transparent;
   --button-border: var(--status-danger);
   --button-text: var(--status-danger);
 }
 
 .tm-button:hover:not(:disabled, [aria-disabled='true']) {
-  background: var(--button-hover, var(--surface-raised));
+  background: var(--button-hover, var(--surface-selected));
 }
 
 .tm-button:active:not(:disabled, [aria-disabled='true']),
 .tm-button[aria-pressed='true']:not(:disabled, [aria-disabled='true']) {
   background: var(--button-pressed, var(--surface-selected));
+}
+
+/* A chosen toggle keeps an outline, so it does not rest on the fill alone. */
+.tm-button[aria-pressed='true']:not(:disabled, [aria-disabled='true']) {
+  border-color: var(--action-primary);
 }
 
 .tm-button:disabled,
@@ -120,17 +128,16 @@
   inline-size: 100%;
   max-inline-size: 100%;
   min-block-size: var(--control-height);
-  padding: var(--space-1) var(--space-2);
+  padding: var(--space-1) var(--space-3);
   border: var(--border-width) solid var(--border-control);
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-field);
   background: var(--surface-inset);
   color: var(--text-primary);
-  color-scheme: dark;
   font: var(--weight-normal) var(--type-body) var(--font-ui);
 }
 
 textarea.tm-textarea {
-  padding: var(--space-2);
+  padding: var(--space-2) var(--space-3);
   resize: vertical;
 }
 
@@ -246,10 +253,10 @@ input.tm-input::placeholder {
 
 .tm-badge {
   display: inline-block;
-  padding: var(--space-1) var(--space-2);
+  padding: 0.1875rem 0.625rem;
   border: var(--border-width) solid var(--border-subtle);
-  border-radius: var(--radius-control);
-  background: var(--surface-panel);
+  border-radius: 999px;
+  background: var(--surface-canvas);
 }
 
 .tm-page-header {
@@ -258,10 +265,24 @@ input.tm-input::placeholder {
   align-items: end;
   justify-content: space-between;
   gap: var(--space-3) var(--space-5);
+  min-inline-size: 0;
 }
 
 .tm-page-heading {
+  flex: 1 1 18rem;
   min-inline-size: 0;
+}
+
+/* The flat line under a page title (FE-09). Decoration only: it ripples once
+   when the page opens, then rests. */
+.tm-page-line {
+  display: block;
+  flex: 0 0 100%;
+  inline-size: 100%;
+  block-size: 2rem;
+  margin-block: calc(-1 * var(--space-1)) calc(-1 * var(--space-2));
+  overflow: visible;
+  pointer-events: none;
 }
 
 .tm-page-heading h1 {
@@ -282,6 +303,31 @@ input.tm-input::placeholder {
   flex-wrap: wrap;
   gap: var(--space-2);
   min-inline-size: 0;
+}
+
+.tm-wave path {
+  stroke-linejoin: round;
+}
+
+.tm-wave path[data-voice='2'] {
+  stroke-opacity: 0.45;
+}
+
+.tm-wave .tm-wave-rose {
+  stroke: var(--wave-rose);
+  stroke-opacity: 0.6;
+}
+
+.tm-wave [data-wave='core'] {
+  stop-color: var(--wave-core);
+}
+
+.tm-wave [data-wave='side'] {
+  stop-color: var(--wave-side);
+}
+
+.tm-wave [data-wave='rest'] {
+  stop-color: var(--wave-rest);
 }
 
 .tm-feedback,
@@ -323,10 +369,10 @@ input.tm-input::placeholder {
 .tm-dialog {
   inline-size: min(28rem, calc(100% - 2 * var(--space-4)));
   max-block-size: calc(100% - 2 * var(--space-4));
-  padding: var(--space-4);
-  border: var(--border-width) solid var(--border-control);
+  padding: var(--space-5);
+  border: var(--border-width) solid var(--border-subtle);
   border-radius: var(--radius-overlay);
-  background: var(--surface-panel);
+  background: var(--surface-canvas);
   box-shadow: var(--shadow-overlay);
   overflow: auto;
   font: var(--weight-normal) var(--type-body) var(--font-ui);
@@ -370,9 +416,9 @@ input.tm-input::placeholder {
   inline-size: max-content;
   max-inline-size: min(16rem, calc(100vw - 2 * var(--space-3)));
   padding: var(--space-1) var(--space-2);
-  border: var(--border-width) solid var(--border-control);
+  border: var(--border-width) solid var(--border-subtle);
   border-radius: var(--radius-control);
-  background: var(--surface-raised);
+  background: var(--surface-canvas);
   box-shadow: var(--shadow-overlay);
   font: var(--weight-normal) var(--type-meta) var(--font-ui);
 }

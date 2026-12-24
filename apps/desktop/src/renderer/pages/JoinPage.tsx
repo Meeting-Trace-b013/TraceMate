@@ -22,6 +22,7 @@ import { useMicrophoneReadiness } from '../meetings/useMicrophoneReadiness';
 import { ConsentStep, JoinStep, RecordingStep } from '../meetings/MeetingSteps';
 import { meetingUnavailable, useMeetingRoom } from '../meetings/useMeetingRoom';
 import { useRecordingConsent } from '../consent/useRecordingConsent';
+import { PageStrip } from '../shell/PageStrip';
 import {
   Button,
   ErrorState,
@@ -223,6 +224,11 @@ export function JoinPage({
       ) : null
     ) : null;
 
+  function refresh(): void {
+    setMessage(null);
+    void room.refresh();
+  }
+
   return (
     <>
       <PageHeader
@@ -247,10 +253,7 @@ export function JoinPage({
               icon="refresh"
               loading={room.refreshing}
               disabled={load.status === 'loading'}
-              onClick={() => {
-                setMessage(null);
-                void room.refresh();
-              }}
+              onClick={refresh}
             >
               Refresh
             </Button>
@@ -274,6 +277,17 @@ export function JoinPage({
             {lifecycleAction}
           </>
         }
+      />
+      <PageStrip
+        actions={[
+          {
+            icon: 'refresh',
+            label: 'Refresh',
+            loading: room.refreshing,
+            disabled: load.status === 'loading',
+            onSelect: refresh,
+          },
+        ]}
       />
 
       <div className="meeting-layout" data-panel={showPanel || undefined}>

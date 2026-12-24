@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { Spinner } from './Icon';
+import { WaveLine } from './WaveLine';
 
 type Tone = 'neutral' | 'success' | 'warning' | 'danger' | 'recording';
 
@@ -59,6 +60,7 @@ export function PageHeader({
         {description && <p>{description}</p>}
       </div>
       {actions && <div className="tm-page-actions">{actions}</div>}
+      <WaveLine className="tm-page-line" />
     </header>
   );
 }

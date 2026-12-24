@@ -177,7 +177,7 @@ describe('upload status messages', () => {
       'utf8',
     );
     const block = css.slice(css.indexOf('/* Upload status (Task 3.6)'));
-    expect(block).toContain('border-inline-start');
+    expect(block).toContain('margin-block');
     expect(block).not.toMatch(
       /\b(left|right|margin-left|margin-right|padding-left|padding-right|border-left|border-right|text-align:\s*(left|right))\b/u,
     );

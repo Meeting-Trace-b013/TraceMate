@@ -8,6 +8,7 @@ import { ProjectListFeedback } from '../projects/ProjectListFeedback';
 import { runProjectRequest } from '../projects/project-requests';
 import { useProjectList } from '../projects/useProjectList';
 import { useRealtime } from '../realtime/useRealtime';
+import { PageStrip } from '../shell/PageStrip';
 import {
   Button,
   Dialog,
@@ -79,6 +80,23 @@ export function ProjectsPage({
             </Button>
           </>
         }
+      />
+      <PageStrip
+        actions={[
+          {
+            icon: 'plus',
+            label: 'New project',
+            primary: true,
+            onSelect: () => setOpen(true),
+          },
+          {
+            icon: 'refresh',
+            label: 'Refresh',
+            loading: pending === 'refresh',
+            disabled: pending === 'more',
+            onSelect: () => load('refresh'),
+          },
+        ]}
       />
       <section className="project-section" aria-labelledby="projects-title">
         <ProjectListFeedback

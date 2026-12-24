@@ -1,5 +1,5 @@
-/* Live recording workspace (FE-07). Logical properties keep it right-to-left
-   safe. Every state is written in words; the leading bar, dot and colour
+/* Live recording workspace (FE-07, FE-09). Logical properties keep it
+   right-to-left safe. Every state is written in words; the dot and colour
    only repeat it. The recording tone marks verified active capture only. */
 
 .recorder-panel {
@@ -33,9 +33,8 @@
   display: grid;
   min-inline-size: 0;
   gap: var(--space-3);
-  padding: var(--space-4);
+  padding: var(--space-4) var(--space-5);
   border: var(--border-width) solid var(--border-subtle);
-  border-inline-start: 3px solid var(--recorder-tone);
   container-type: inline-size;
   border-radius: var(--radius-surface);
   background: var(--surface-panel);
@@ -153,9 +152,8 @@
   max-inline-size: 40rem;
   margin: 0;
   padding: var(--space-2) var(--space-3);
-  border-inline-start: 2px solid var(--status-warning);
-  border-radius: var(--radius-control);
-  background: var(--surface-inset);
+  border-radius: var(--radius-field);
+  background: var(--tint-warning);
   color: var(--text-primary);
   font: var(--weight-normal) var(--type-body) var(--font-ui);
 }
@@ -387,12 +385,22 @@
   max-inline-size: 28rem;
 }
 
+/* The line while this microphone is being recorded (FE-09). Its height is the
+   level below it, so silence is flat. */
+.microphone-wave {
+  display: block;
+  inline-size: 100%;
+  block-size: 4.5rem;
+  overflow: visible;
+  pointer-events: none;
+}
+
 .level-meter {
   position: relative;
   block-size: 0.5rem;
   overflow: hidden;
-  border-radius: var(--radius-control);
-  background: var(--surface-inset);
+  border-radius: 999px;
+  background: var(--surface-raised);
   box-shadow: inset 0 0 0 var(--border-width) var(--border-subtle);
 }
 
@@ -489,8 +497,9 @@
   display: grid;
   margin: 0;
   padding: 0;
+  overflow: hidden;
   border: var(--border-width) solid var(--border-subtle);
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-field);
   list-style: none;
 }
 
@@ -549,10 +558,8 @@
   gap: var(--space-2);
   max-inline-size: 40rem;
   padding: var(--space-3);
-  border: var(--border-width) solid var(--border-subtle);
-  border-inline-start: 2px solid var(--status-warning);
-  border-radius: var(--radius-control);
-  background: var(--surface-inset);
+  border-radius: var(--radius-field);
+  background: var(--tint-warning);
   font: var(--weight-normal) var(--type-body) var(--font-ui);
 }
 
