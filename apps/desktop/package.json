@@ -13,7 +13,6 @@
     "test:package": "install-electron && node scripts/check-recording-package.mjs"
   },
   "dependencies": {
-    "@fontsource-variable/figtree": "^5.3.1",
     "@tracemate/contracts": "0.1.0",
     "@tracemate/shared": "0.1.0",
     "react": "^19.3.1",

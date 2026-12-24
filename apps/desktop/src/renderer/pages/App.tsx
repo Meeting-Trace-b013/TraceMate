@@ -1,4 +1,3 @@
-import '@fontsource-variable/figtree/wght.css';
 import '../auth/auth.css';
 import { AgreementGate } from '../auth/AgreementGate';
 import { AuthLine } from '../auth/AuthLine';
