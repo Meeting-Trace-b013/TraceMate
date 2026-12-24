@@ -156,7 +156,7 @@ tm-extract stage --api http://127.0.0.1:3001 --job <job id> --worker-id <claim n
 Set `WORKER_API_TOKEN` in the environment or the worker `.env`, never on the command line. The command:
 
 1. Reads the job's checkpoints. A completed stage needs nothing more.
-2. Starts the stage, reads the sealed transcript (`/transcript`) and runs the extractor. The speakers are the members, and the meeting date is the first session's UTC date unless `--meeting-date` is given.
+2. Starts the stage, reads the sealed transcript (`/transcript`) and runs the extractor. The speakers are the members, and the meeting date is the first session's UTC date unless `--meeting-date` is given. `--language` sets the language of the titles. The default `auto` gives a mainly English meeting English titles, by the rule that picks its main summary, and any other meeting Arabic titles that keep the English words (`mixed`).
 3. Saves the checked items as the stage checkpoint, then publishes them (`PUT .../stages/extracting/items`) and completes the stage.
 
 A retry after a crash publishes the saved items without calling a model again. 429, 503 and connection errors are retried up to five times with `Retry-After` or backoff. A lost lease or a refused token stops at once (exit code 3). When no model answers, the job fails with `extraction_unavailable` (exit code 4). The raw model answer (`aiOriginal`) is never sent. The [pipeline tests](tests/test_pipeline.py) use a fake worker API and scripted models.

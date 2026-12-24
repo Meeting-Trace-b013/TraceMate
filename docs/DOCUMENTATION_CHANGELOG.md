@@ -19,6 +19,15 @@ A job resumed after its transcript was saved failed again, because a rerun copie
 
 The requirements baseline stays 0.28.6: no requirement wording changed.
 
+## 2026-12-24 · Suggestion titles follow the meeting's language (FR-014)
+
+English meetings got titles that were half Arabic, because the worker asked for Arabic titles for every meeting.
+
+- **[ADR 020](decisions/020-extraction-stage.md#title-language-2026-12-24)** records the rule, which is Proposed.
+- The **[extraction worker README](../services/extraction-worker/README.md#run-as-a-pipeline-stage)** and **[TEST_STRATEGY](TEST_STRATEGY.md)** follow.
+
+The requirements baseline stays 0.28.6: no requirement wording changed.
+
 ## 2026-12-24 · Approval keeps the meeting's deadline (FR-016)
 
 Approving a task suggestion directly dropped the date the AI resolved from the meeting. The approval now carries it as `dueAt`, in the reviewer's time zone.

@@ -28,7 +28,7 @@ import requests
 from .extract import Extractor
 from .llm import AllModelsUnavailable, ModelChain
 from .meeting import Line, Meeting
-from .summary import summarize
+from .summary import resolve_language, summarize
 
 log = logging.getLogger("tracemate.extraction.pipeline")
 
@@ -136,6 +136,13 @@ def meeting_from(job_id: str, transcript: dict, meeting_date: date, language: st
     return Meeting(id=job_id, meeting_date=meeting_date, members=members, lines=lines, language=language)
 
 
+def title_language(meeting: Meeting) -> str:
+    """English titles for a meeting that is mainly in English, by the rule that picks its main summary.
+    Any other meeting gets Arabic titles that keep the English words as spoken."""
+    main = resolve_language("auto", " ".join(x.text for x in meeting.lines))
+    return "en" if main == "en" else "mixed"
+
+
 def first_session_date(manifest: dict) -> date | None:
     """The UTC date of the earliest recording session, the meeting date when none is given."""
     starts = sorted(s["startedAt"] for s in manifest.get("sessions", []) if s.get("startedAt"))
@@ -152,9 +159,10 @@ def run_extracting_stage(
     job_id: str,
     extractor: Extractor,
     meeting_date: date | None = None,
-    language: str = "mixed",
+    language: str = "auto",
 ) -> StageOutcome:
-    """Run the extracting stage of a claimed job. Raises LeaseLost when the claim is gone."""
+    """Run the extracting stage of a claimed job. ``language`` is the language of the titles: "auto"
+    (the meeting's, see ``title_language``), "ar", "en" or "mixed". Raises LeaseLost when the claim is gone."""
     checkpoints = api.call("GET", api.path(job_id, "checkpoints")) or {}
     saved = (checkpoints.get("stages") or {}).get(STAGE) or {}
     if saved.get("completed"):
@@ -170,6 +178,8 @@ def run_extracting_stage(
         if day is None:
             raise ApiError(0, "meeting_date_unknown", "The manifest has no session start.")
         meeting = meeting_from(job_id, transcript, day, language)
+        if language == "auto":
+            meeting.language = title_language(meeting)
         try:
             result = extractor.run(meeting)
         except AllModelsUnavailable:
