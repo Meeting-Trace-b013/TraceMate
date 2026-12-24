@@ -4,6 +4,8 @@
 
 **Base** `f28948c` on `origin/dev`, including the [FE-06 merge](https://github.com/Meeting-Trace-b013/TraceMate/pull/63). **Scope** The presentation of [FR-009](../requirements/SRS.md#fr-009), [FR-019](../requirements/SRS.md#fr-019), [FR-024](../requirements/SRS.md#fr-024) and [FR-025](../requirements/SRS.md#fr-025) in the participant's **Local recording** step and the leader's **Live status** page. Recording, consent, Smart Mute, persistence and upload behavior are unchanged ([FR-007](../requirements/SRS.md#fr-007), [FR-008](../requirements/SRS.md#fr-008), [FR-010](../requirements/SRS.md#fr-010), [FR-021](../requirements/SRS.md#fr-021) to [FR-023](../requirements/SRS.md#fr-023)).
 
+> **Superseded in part ([FE-09](FE-09-WORKSPACE.md), 2026-12-24).** The states, words, controls, clocks and sticky console hold as later tasks left them. The 3 px leading bar on the console is gone: the dot and the title color repeat the state. The palette is light, and during verified capture a line above the input level follows that microphone's level.
+
 ## Participant recorder
 
 The recorder is one column: a console, then **Microphone**, **Smart Mute**, **Upload** and, for Google Meet, the browser check. Each section is separated by a divider rather than a card.

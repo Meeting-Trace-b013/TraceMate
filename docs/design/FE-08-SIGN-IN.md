@@ -2,6 +2,8 @@
 
 **Branch** `feature/fe-08-sign-in-one-line` from `dev` at `9a2dea4` · 24 December 2026 · Implemented and verified in Electron on Windows 11. **Desktop tier: renderer visual.** macOS Electron verification is **Deferred**. Screen-reader passes have not run.
 
+> **Superseded in part ([FE-09](FE-09-WORKSPACE.md), 2026-12-24).** The sign-in screens keep this design. What no longer holds is every statement that the workspace stays dark with the system typeface. FE-09 makes this light mapping and Figtree the default for the whole app, in `tokens.css`, so `:root:has(.auth-screen)` is gone, the workspace stays light after sign-in, and the policy reader opens on the canvas surface with restyled tables. The line's geometry moved to `ui/voice-path.ts`. The Electron results below describe the app before FE-09.
+
 ## Scope
 
 FE-08 restyles the screens a person sees before the workspace, which [FE-04](FE-04-AUTHENTICATION.md) built: sign-in, registration, session restore, sign-out and the agreement prompt. The maintainer chose the "one line" design on 24 December 2026, from design options reviewed as standalone mockups. The mockups are not part of the repository.
