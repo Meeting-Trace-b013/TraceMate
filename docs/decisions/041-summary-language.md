@@ -20,6 +20,15 @@
 | L6  | Each account saves the language it reads summaries in (`user_preferences`). It applies to all its meetings and devices and changes nothing for other members.                                                                                                                         |
 | L7  | A read uses the first of these that applies: the language asked for, the reader's saved one, the project's setting, the meeting's main language. If the meeting has no summary in that language, the main one is returned. The answer names its language and the languages available. |
 
+## Language check (FR-028, 2026-12-24)
+
+**Status** Proposed. It extends L4. In a trial with Groq and synthetic meetings, `gpt-oss-20b` answered in English when asked for Arabic, and the worker stored that text as the Arabic summary.
+
+- The prompt (`tm-summary-2`) asks for the overview and every entry in the summary's language, even when the transcript is in another one.
+- The worker checks each reply by counting words: at least half must be English for `en`, and at least a quarter Arabic for `ar`, because an Arabic summary keeps names and technical terms in English. The overview, the topics and the next steps are checked apart, and a topic summary or next step of four words or more needs at least one word in the language. An earlier version judged topics and next steps together, and a check in the app showed English next steps under Arabic topics.
+- A reply that fails is asked for once more, naming the parts in the wrong language, then the next model answers. If no model writes in the language, L4 applies: the main summary fails the job, and the second one is left out.
+- Summaries already stored are not checked or changed. A rerun from the start writes them again.
+
 ## Alternatives
 
 - **Translate when a reader asks.** It saves work for meetings nobody switches, but the first reader waits for a model, the API would need model keys, and translated text has no evidence check of its own.

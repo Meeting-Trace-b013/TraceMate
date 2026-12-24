@@ -30,3 +30,11 @@ Task 3.5 supplies review storage and server-side lookup against persisted same-j
 Tasks 3.15 and 3.17 implement that handoff and the duplicate-task suggestions through the worker API, as [ADR 035](035-extraction-publishing-and-duplicates.md) records (accepted 2026-12-23). Progress status-change suggestions remain open.
 
 [Extraction worker](../../services/extraction-worker/README.md)
+
+## Title language (2026-12-24)
+
+**Status** Proposed. `tm-extract stage` asked for titles in Egyptian Arabic with the English words kept, for every meeting. An English meeting got titles such as "إصلاح login page".
+
+A job's titles now follow the meeting's main language, by the letter count that picks its main summary ([ADR 041](041-summary-language.md)). A mainly English meeting gets English titles. Any other meeting keeps the earlier rule. The prompt text is unchanged, so its version stays `tm-extract-3`. Items already stored keep their titles.
+
+Duplicate-task matching compares titles ([ADR 035](035-extraction-publishing-and-duplicates.md)), so the same task raised in an English and in an Arabic meeting is still unlikely to be matched.

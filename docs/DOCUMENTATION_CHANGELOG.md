@@ -1,5 +1,14 @@
 # Documentation change history
 
+## 2026-12-24 · Summaries are checked for their language (FR-028)
+
+A model could answer in English when asked for the Arabic summary, and the worker stored it as Arabic. The worker now checks each reply and asks again.
+
+- **[ADR 041](decisions/041-summary-language.md#language-check-fr-028-2026-12-24)** records the check. The rule is Proposed.
+- The **[extraction worker README](../services/extraction-worker/README.md#summarize-a-meeting)**, **[TRACEABILITY](requirements/TRACEABILITY.md)** and **[TEST_STRATEGY](TEST_STRATEGY.md#summary-language-per-reader-unassigned-2026-12-23)** follow.
+
+The requirements baseline stays 0.28.6: no requirement wording changed.
+
 ## 2026-12-24 · A failed job can be retried from where it stopped (FR-012)
 
 A job resumed after its transcript was saved failed again, because a rerun copied no results, and the app had no way to start one. A rerun now carries the saved results, and the Meeting Host has a **Retry processing** button.
@@ -7,6 +16,15 @@ A job resumed after its transcript was saved failed again, because a rerun copie
 - **[ADR 033](decisions/033-results-persistence.md#rerun-carry-over-fr-012-unassigned)** records the carry-over and migration 0027. **[ADR 006](decisions/006-reviewer-permissions.md#items-of-a-resumed-job)** says which items of a resumed job can be approved. Both rules are Proposed. ADRs 030 and 035 point to them.
 - **[OpenAPI](api/openapi.yaml)**, the **[contract notes](api/CONTRACT_NOTES.md)** and the **[worker API](api/WORKER_API.md)** describe what a rerun copies and the `job_superseded` review refusal.
 - **[DATABASE_DESIGN](architecture/DATABASE_DESIGN.md)**, **[TRACEABILITY](requirements/TRACEABILITY.md)**, **[TEST_STRATEGY](TEST_STRATEGY.md)** and the **[thesis implementation chapter](thesis/05-implementation.md)** follow.
+
+The requirements baseline stays 0.28.6: no requirement wording changed.
+
+## 2026-12-24 · Suggestion titles follow the meeting's language (FR-014)
+
+English meetings got titles that were half Arabic, because the worker asked for Arabic titles for every meeting.
+
+- **[ADR 020](decisions/020-extraction-stage.md#title-language-2026-12-24)** records the rule, which is Proposed.
+- The **[extraction worker README](../services/extraction-worker/README.md#run-as-a-pipeline-stage)** and **[TEST_STRATEGY](TEST_STRATEGY.md)** follow.
 
 The requirements baseline stays 0.28.6: no requirement wording changed.
 

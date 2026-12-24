@@ -265,7 +265,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--worker-id", required=True, help="the worker name used for the claim")
     p.add_argument("--fencing-token", required=True, type=int, help="the fencing token of the claim")
     p.add_argument("--meeting-date", help="local meeting date (default: date of the first recording session)")
-    p.add_argument("--language", default="mixed", choices=LANGUAGES, help="language of the titles")
+    p.add_argument(
+        "--language",
+        default="auto",
+        choices=("auto", *LANGUAGES),
+        help="language of the titles (auto: English for a mainly English meeting, otherwise mixed)",
+    )
     p.add_argument("--chain", help="model specs, best first (default: TM_LLM_CHAIN or the standard chain)")
     p.set_defaults(func=_cmd_stage)
 

@@ -12,6 +12,7 @@ from tracemate_extraction import cli
 from tracemate_extraction.extract import Extractor
 from tracemate_extraction.llm import ModelChain, ModelUnavailable, ScriptedChat
 from tracemate_extraction.pipeline import ApiError, LeaseLost, WorkerApi, run_extracting_stage, run_summarizing_stage
+from tracemate_extraction.prompt import system_prompt
 
 JOB = "11111111-1111-4111-8111-111111111111"
 TOKEN = "t" * 40
@@ -212,6 +213,46 @@ def test_the_stage_command_needs_a_worker_token(monkeypatch, tmp_path, capsys):
     assert "WORKER_API_TOKEN" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize(
+    ("texts", "language", "expected"),
+    [
+        (["I will fix the login page by Monday."], None, "en"),
+        (["هصلح صفحة الدخول يوم الاثنين"], None, "mixed"),
+        (["هخلص الـ API قبل يوم الخميس", "تمام، وأنا هعمل deploy"], None, "mixed"),  # English terms in Arabic speech
+        (["We ship on Thursday, please review the plan.", "تمام"], None, "en"),  # one Arabic word in English speech
+        ([], None, "mixed"),
+        (["I will fix the login page by Monday."], "mixed", "mixed"),  # an explicit choice wins
+        (["هصلح صفحة الدخول يوم الاثنين"], "en", "en"),
+    ],
+)
+def test_titles_follow_the_meeting_language(texts, language, expected):
+    lines = [{"line": i, "speaker": "Sara", "text": text} for i, text in enumerate(texts, 1)]
+    fake = FakeApi(
+        {
+            "GET transcript": [Response(200, {"jobId": JOB, "lines": lines, "withheldLineCount": 0})],
+            "GET manifest": [Response(200, MANIFEST)],
+        }
+    )
+    seen = []
+
+    class Spy(Extractor):
+        def run(self, meeting):
+            seen.append(meeting.language)
+            return super().run(meeting)
+
+    options = {} if language is None else {"language": language}
+    outcome = run_extracting_stage(api(fake), JOB, Spy(chain({"items": []})[0]), **options)
+    assert outcome.status == "published"
+    assert seen == [expected]
+
+
+def test_an_english_meeting_asks_the_model_for_english_titles():
+    fake = FakeApi({"GET manifest": [Response(200, MANIFEST)]})
+    models, model = chain(REPLY)
+    run_extracting_stage(api(fake), JOB, Extractor(models))
+    assert model.calls[0][0] == system_prompt("en")
+
+
 # -- the summarizing stage (ADR 033) ------------------------------------------------------------------
 
 SUMMARY_REPLY = {
@@ -281,6 +322,25 @@ def test_keeps_the_main_summary_when_no_model_answers_for_the_other_language():
     assert (outcome.status, outcome.language, outcome.other_language) == ("published", "en", "")
     assert [b["language"] for b in published_summaries(fake)] == ["en"]
     assert fake.keys()[-1] == "POST stages/summarizing/complete"
+
+
+def test_a_second_summary_in_the_wrong_language_is_not_published():
+    fake = FakeApi()
+    models, model = chain(SUMMARY_REPLY, SUMMARY_REPLY, SUMMARY_REPLY)  # English, also when asked for Arabic
+    outcome = run_summarizing_stage(api(fake), JOB, models)
+    assert (outcome.status, outcome.language, outcome.other_language) == ("published", "en", "")
+    assert [b["language"] for b in published_summaries(fake)] == ["en"]
+    assert len(model.calls) == 3
+    assert fake.keys()[-1] == "POST stages/summarizing/complete"
+
+
+def test_the_job_fails_when_the_main_summary_stays_in_the_wrong_language():
+    fake = FakeApi()
+    models, _ = chain(SUMMARY_REPLY_AR, SUMMARY_REPLY_AR)
+    outcome = run_summarizing_stage(api(fake), JOB, models, language="en")
+    assert outcome.status == "failed"
+    assert fake.calls[-1][2]["code"] == "summary_unavailable"
+    assert published_summaries(fake) == []
 
 
 def test_a_withheld_main_summary_skips_the_other_language():

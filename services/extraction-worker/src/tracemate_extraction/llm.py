@@ -6,7 +6,8 @@ Groq, Gemini (OpenAI-compatible endpoint) and a local Ollama all accept the same
     groq:openai/gpt-oss-120b -> groq:qwen/qwen3.8-27b -> ... -> gemini:gemini-2.5-flash -> ollama:qwen2.5:7b
 
 A model that is rate-limited for longer than ``max_wait_s``, retired, or failing cools down and
-the next one answers. A rejected key (401/403) cools down every model of that provider. Keys never
+the next one answers. A rejected key (401/403) cools down every model of that provider. A caller can
+check each reply: a refused one is asked for once more, then the next model answers. Keys never
 appear in errors or logs.
 """
 
@@ -211,7 +212,9 @@ class ModelChain:
     def names(self) -> list[str]:
         return [m.name for m in self.models]
 
-    def chat_json(self, system: str, user: str) -> ChainReply:
+    def chat_json(self, system: str, user: str, check: Callable[[dict], str | None] | None = None) -> ChainReply:
+        """``check`` returns None for a usable reply, or the correction to send with a second request.
+        A model whose second reply is refused too is passed over for this call only, without a cooldown."""
         reasons: list[str] = []
         for model in self.models:
             now = self._clock()
@@ -219,6 +222,14 @@ class ModelChain:
                 continue
             try:
                 data = model.chat_json(system, user)
+                correction = check(data) if check else None
+                if correction:
+                    log.warning("%s gave a reply that failed its check; asking once more", model.name)
+                    data = model.chat_json(system, f"{user}\n\n{correction}")
+                    if check(data):
+                        log.warning("%s failed the check again; trying the next model", model.name)
+                        reasons.append(f"{model.name}: the reply failed its check twice")
+                        continue
                 return ChainReply(data, getattr(model, "served_model", model.name))
             except ModelUnavailable as e:
                 log.warning("%s unavailable: %s", model.name, e)

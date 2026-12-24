@@ -28,7 +28,7 @@ import requests
 from .extract import Extractor
 from .llm import AllModelsUnavailable, ModelChain
 from .meeting import Line, Meeting
-from .summary import summarize
+from .summary import resolve_language, summarize
 
 log = logging.getLogger("tracemate.extraction.pipeline")
 
@@ -136,6 +136,13 @@ def meeting_from(job_id: str, transcript: dict, meeting_date: date, language: st
     return Meeting(id=job_id, meeting_date=meeting_date, members=members, lines=lines, language=language)
 
 
+def title_language(meeting: Meeting) -> str:
+    """English titles for a meeting that is mainly in English, by the rule that picks its main summary.
+    Any other meeting gets Arabic titles that keep the English words as spoken."""
+    main = resolve_language("auto", " ".join(x.text for x in meeting.lines))
+    return "en" if main == "en" else "mixed"
+
+
 def first_session_date(manifest: dict) -> date | None:
     """The UTC date of the earliest recording session, the meeting date when none is given."""
     starts = sorted(s["startedAt"] for s in manifest.get("sessions", []) if s.get("startedAt"))
@@ -152,9 +159,10 @@ def run_extracting_stage(
     job_id: str,
     extractor: Extractor,
     meeting_date: date | None = None,
-    language: str = "mixed",
+    language: str = "auto",
 ) -> StageOutcome:
-    """Run the extracting stage of a claimed job. Raises LeaseLost when the claim is gone."""
+    """Run the extracting stage of a claimed job. ``language`` is the language of the titles: "auto"
+    (the meeting's, see ``title_language``), "ar", "en" or "mixed". Raises LeaseLost when the claim is gone."""
     checkpoints = api.call("GET", api.path(job_id, "checkpoints")) or {}
     saved = (checkpoints.get("stages") or {}).get(STAGE) or {}
     if saved.get("completed"):
@@ -170,6 +178,8 @@ def run_extracting_stage(
         if day is None:
             raise ApiError(0, "meeting_date_unknown", "The manifest has no session start.")
         meeting = meeting_from(job_id, transcript, day, language)
+        if language == "auto":
+            meeting.language = title_language(meeting)
         try:
             result = extractor.run(meeting)
         except AllModelsUnavailable:
@@ -214,8 +224,9 @@ def run_summarizing_stage(api: WorkerApi, job_id: str, chain: ModelChain, langua
     """Run the summarizing stage of a claimed job (ADR 033, ADR 041): read the sealed transcript,
     write the summary in Arabic and in English with the model chain, publish both and complete the
     stage, which seals them. ``language`` names the main one: "auto" (the meeting's main language,
-    FR-028), "ar" or "en". The main summary is published first. If no model answers for the other
-    language, the job keeps the main summary alone. An empty transcript publishes explicit empty
+    FR-028), "ar" or "en". The main summary is published first. A model that keeps writing in the wrong
+    language counts as not answering. If none answers for the other language, the job keeps the main
+    summary alone. An empty transcript publishes explicit empty
     summaries without calling a model. Raises LeaseLost when the claim is gone."""
     checkpoints = api.call("GET", api.path(job_id, "checkpoints")) or {}
     if ((checkpoints.get("stages") or {}).get(SUMMARY_STAGE) or {}).get("completed"):
@@ -228,7 +239,7 @@ def run_summarizing_stage(api: WorkerApi, job_id: str, chain: ModelChain, langua
     try:
         summary = summarize(meeting, chain, language)
     except AllModelsUnavailable:
-        log.warning("No summary model answered; failing the job.")
+        log.warning("No summary model gave a usable answer; failing the job.")
         api.call(
             "POST",
             api.path(job_id, "fail"),
@@ -247,7 +258,7 @@ def run_summarizing_stage(api: WorkerApi, job_id: str, chain: ModelChain, langua
         try:
             other = summarize(meeting, chain, "en" if summary.language == "ar" else "ar")
         except AllModelsUnavailable:
-            log.warning("No summary model answered for the second language; keeping the main summary alone.")
+            log.warning("No summary model gave a usable answer in the second language; keeping the main summary alone.")
         else:
             result = api.call("PUT", path, other.to_dict() | {"isMain": False})
             other_language = other.language
