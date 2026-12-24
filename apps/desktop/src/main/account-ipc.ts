@@ -31,6 +31,8 @@ import {
   getLatestProcessingJobChannel,
   requestProcessingChannel,
   type RequestProcessingInput,
+  resumeProcessingChannel,
+  type ResumeProcessingInput,
   getMeetingResultsChannel,
   setSummaryLanguageChannel,
   type SummaryLanguageInput,
@@ -734,6 +736,10 @@ export function createAccountHandlers(
       const input = readRequestProcessingInput(value);
       return input ? service.requestProcessing(input) : invalidInput();
     },
+    [resumeProcessingChannel]: async (value) => {
+      const input = readResumeProcessingInput(value);
+      return input ? service.resumeProcessing(input) : invalidInput();
+    },
     [getMeetingResultsChannel]: async (meetingId) =>
       isEntityId(meetingId)
         ? service.getMeetingResults(meetingId)
@@ -820,6 +826,25 @@ export function readRequestProcessingInput(
     meetingId: input.meetingId,
     omitParticipantIds: omitted,
     processAvailableParticipantIds: available,
+    requestId: input.requestId,
+  };
+}
+
+export function readResumeProcessingInput(
+  value: unknown,
+): ResumeProcessingInput | undefined {
+  const input = fields(value, ['meetingId', 'jobId', 'requestId']);
+  if (
+    !input ||
+    !isEntityId(input.meetingId) ||
+    !isEntityId(input.jobId) ||
+    typeof input.requestId !== 'string' ||
+    !requestId.test(input.requestId)
+  )
+    return undefined;
+  return {
+    meetingId: input.meetingId,
+    jobId: input.jobId,
     requestId: input.requestId,
   };
 }

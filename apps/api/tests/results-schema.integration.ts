@@ -1033,6 +1033,83 @@ describe(
       return id;
     }
 
+    it('copies only a sealed pending item of the replaced job, once and unchanged (migration 0027)', async () => {
+      const m = await meeting();
+      const earlier = await sealedJob(m);
+      const pending = await publishItem(db, earlier.jobId, { position: 1 });
+      const decided = await publishItem(db, earlier.jobId, { position: 2 });
+      const rerun = await job(m, {
+        leaseEpoch: 0,
+        previousJobId: earlier.jobId,
+      });
+      const copy = (
+        source: string,
+        values: { position?: number; title?: string; status?: string } = {},
+      ) =>
+        db.query(
+          `INSERT INTO extracted_items (job_id, type_key, title, details, original, warnings, position, source_item_id, review_status)
+         VALUES ($1, 'task', $2, '{}', $3, '{}', $4, $5, $6)`,
+          [
+            rerun,
+            values.title ?? 'Synthetic item',
+            { title: 'Synthetic item', details: {}, evidenceSegmentIds: [] },
+            values.position ?? 1,
+            source,
+            values.status ?? 'pending',
+          ],
+        );
+      const unchanged = refused(
+        'A rerun copies a sealed pending item of the job it replaced unchanged',
+      );
+      await expect(copy(pending)).rejects.toMatchObject(
+        refused('Items need a sealed transcript'),
+      );
+      await line(db, m, rerun, {
+        line: 1,
+        epoch: null,
+        flags: ['overlap'],
+        sourceId: earlier.kept,
+      });
+      await seal(db, rerun, 1);
+      // The source is still staging.
+      await expect(copy(pending)).rejects.toMatchObject(unchanged);
+      await sealItems(db, earlier.jobId);
+      await db.query(
+        `UPDATE extracted_items SET review_status = 'rejected', revision = 2 WHERE id = $1`,
+        [decided],
+      );
+      await expect(copy(decided, { position: 2 })).rejects.toMatchObject(
+        unchanged,
+      );
+      await expect(copy(pending, { title: 'Other' })).rejects.toMatchObject(
+        unchanged,
+      );
+      await expect(copy(pending, { position: 3 })).rejects.toMatchObject(
+        unchanged,
+      );
+      await expect(copy(pending, { status: 'approved' })).rejects.toMatchObject(
+        refused('A published item starts pending at revision 1'),
+      );
+      const other = await sealedJob(await meeting());
+      const foreign = await publishItem(db, other.jobId, { position: 1 });
+      await sealItems(db, other.jobId);
+      await expect(copy(foreign)).rejects.toMatchObject(unchanged);
+
+      await copy(pending);
+      await sealItems(db, rerun);
+      // The earlier copy is not decided any more; the new one is, once sealed.
+      const reject = `UPDATE extracted_items SET review_status = 'rejected', revision = 2 WHERE `;
+      await expect(
+        db.query(`${reject} id = $1`, [pending]),
+      ).rejects.toMatchObject(
+        refused('An item carried to a rerun is reviewed there'),
+      );
+      const { rowCount } = await db.query(`${reject} source_item_id = $1`, [
+        pending,
+      ]);
+      expect(rowCount).toBe(1);
+    });
+
     it('E2: publishes items only for the current claim over a sealed transcript', async () => {
       const m = await meeting();
       const unsealed = await job(m);

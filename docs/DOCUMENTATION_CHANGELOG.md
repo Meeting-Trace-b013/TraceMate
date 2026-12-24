@@ -1,5 +1,15 @@
 # Documentation change history
 
+## 2026-12-24 · A failed job can be retried from where it stopped (FR-012)
+
+A job resumed after its transcript was saved failed again, because a rerun copied no results, and the app had no way to start one. A rerun now carries the saved results, and the Meeting Host has a **Retry processing** button.
+
+- **[ADR 033](decisions/033-results-persistence.md#rerun-carry-over-fr-012-unassigned)** records the carry-over and migration 0027. **[ADR 006](decisions/006-reviewer-permissions.md#items-of-a-resumed-job)** says which items of a resumed job can be approved. Both rules are Proposed. ADRs 030 and 035 point to them.
+- **[OpenAPI](api/openapi.yaml)**, the **[contract notes](api/CONTRACT_NOTES.md)** and the **[worker API](api/WORKER_API.md)** describe what a rerun copies and the `job_superseded` review refusal.
+- **[DATABASE_DESIGN](architecture/DATABASE_DESIGN.md)**, **[TRACEABILITY](requirements/TRACEABILITY.md)**, **[TEST_STRATEGY](TEST_STRATEGY.md)** and the **[thesis implementation chapter](thesis/05-implementation.md)** follow.
+
+The requirements baseline stays 0.28.6: no requirement wording changed.
+
 ## 2026-12-24 · Approval keeps the meeting's deadline (FR-016)
 
 Approving a task suggestion directly dropped the date the AI resolved from the meeting. The approval now carries it as `dueAt`, in the reviewer's time zone.

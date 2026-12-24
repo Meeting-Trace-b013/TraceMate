@@ -9,6 +9,7 @@ import {
   progressFor,
   progressOfCompleted,
   stageWeights,
+  storedStages,
   transition,
   type JobEvent,
   type JobState,
@@ -304,6 +305,26 @@ describe('what a rerun carries over', () => {
     expect(nextStage(['preparing', 'transcribing', 'synchronizing'])).toBe(
       'extracting',
     );
+  });
+});
+
+describe('what a rerun can really copy', () => {
+  const beforeSummary = processingStages.slice(0, 4);
+
+  it('stops at the first stage whose results were not stored', () => {
+    const cut = (transcript: boolean, items: boolean) =>
+      storedStages(beforeSummary, { transcript, items });
+    expect(cut(true, true)).toEqual(beforeSummary);
+    expect(cut(true, false)).toEqual(processingStages.slice(0, 3));
+    expect(cut(false, false)).toEqual(processingStages.slice(0, 2));
+    expect(cut(false, true)).toEqual(processingStages.slice(0, 2));
+  });
+
+  it('never adds a stage', () => {
+    expect(
+      storedStages(['preparing'], { transcript: false, items: false }),
+    ).toEqual(['preparing']);
+    expect(storedStages([], { transcript: true, items: true })).toEqual([]);
   });
 });
 

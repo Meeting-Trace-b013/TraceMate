@@ -106,11 +106,29 @@ Every guard raises SQLSTATE `23000` with a message that names the rule and no pa
 ## Planned, not implemented
 
 - The analysis-only rerun that generates a fresh summary after one was withheld under R13.
-- Rerun carry-over in [`rerun.ts`](../../apps/api/src/modules/processing/rerun.ts) for `analysis_only` and a `resume_from_checkpoint` past `synchronizing`.
 - The desktop end-to-end test with synthetic data, then the reconciliation of PR #78's records.
 - Real worker adapters and a real-meeting acceptance run.
 
 Extracted items over a sealed transcript are published by the routes of [ADR 035](035-extraction-publishing-and-duplicates.md) (Tasks 3.15 and 3.17), which read lines with the same eligibility rule as R11 and R12.
+
+## Rerun carry-over (FR-012, unassigned)
+
+**Proposed**, 2026-12-24. Until now a rerun copied the stage checkpoints and no results. A worker that resumed at `extracting` or later therefore got `409 transcript_not_sealed` and failed again. [`rerun-carry.ts`](../../apps/api/src/modules/processing/rerun-carry.ts) now copies the stored results of the carried stages in the transaction that creates the job:
+
+| Carried stage   | Copied                                                                                                         |
+| --------------- | -------------------------------------------------------------------------------------------------------------- |
+| `synchronizing` | Every transcript line, with corrections, and the transcript seal                                               |
+| `extracting`    | Every **pending** item with the reviewer's edits so far, its evidence mapped to the copied lines, and the seal |
+| `summarizing`   | The sealed summaries with their entries and evidence. None exists when the summary was withheld (R13)          |
+
+- A stage counts as carried only when its result was sealed. A job without a sealed transcript starts again at `synchronizing`, so a job that an earlier release resumed and that failed for this reason can be retried.
+- `analysis_only` carries the transcript only. It answers `409 rerun_requires_transcript` when none was sealed.
+- Lines of a session quarantined later are copied and stay hidden, because every read applies the withdrawal rules. Nothing new is derived from them.
+- **A suggestion is decided once.** An approved or rejected item stays in the replaced job with its task. A pending item moves on: the copy names it in `extracted_items.source_item_id` (unique, migration 0027), and the original can no longer change. Any review of an item in a replaced job answers `409 job_superseded`.
+- The rerun locks the pending items without waiting. While one is being decided it answers `503 processing_busy`, and the same key can be sent again.
+- Approval of a resumed job's items follows [ADR 006](006-reviewer-permissions.md#items-of-a-resumed-job).
+
+The desktop offers **Retry processing** on a failed job, on Finalize & process and on Meeting results, to the current Meeting Host only. It always sends `resume_from_checkpoint`.
 
 ## Transcript publishing (Task 3.11)
 

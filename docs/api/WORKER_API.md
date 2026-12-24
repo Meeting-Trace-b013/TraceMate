@@ -258,12 +258,14 @@ Only lease expiry requeues. A bug a worker can detect belongs in `/fail`. A cras
 
 The meeting's current Host can start a rerun of a **finished** job ([ADR 040](../decisions/040-meeting-host-authorization.md)). A rerun is a **new job** with its own ID that copies the frozen inputs. A worker claims it like any job and learns what to do from `completedStages`, `nextStage` and `rerunMode`:
 
-| Mode                     | Starts at             | Reuses                                |
-| ------------------------ | --------------------- | ------------------------------------- |
-| `resume_from_checkpoint` | The stage that failed | Checkpoints of the stages before it   |
-| `from_start`             | `preparing`           | Nothing                               |
-| `analysis_only`          | `extracting`          | The transcript stages and checkpoints |
-| `include_late_audio`     | `preparing`           | Nothing                               |
+| Mode                     | Starts at             | Reuses                                                 |
+| ------------------------ | --------------------- | ------------------------------------------------------ |
+| `resume_from_checkpoint` | The stage that failed | Checkpoints and stored results of the stages before it |
+| `from_start`             | `preparing`           | Nothing                                                |
+| `analysis_only`          | `extracting`          | The transcript, its stages and checkpoints             |
+| `include_late_audio`     | `preparing`           | Nothing                                                |
+
+The API copies the stored results into the new job before a worker can claim it ([ADR 033](../decisions/033-results-persistence.md#rerun-carry-over-fr-012-unassigned)), so `GET /jobs/{jobId}/transcript` works at once with the new job's ID. A stage whose result was never sealed is not in `completedStages` and runs again.
 
 `include_late_audio` (FIX-04) refreezes the sessions the earlier job processed with missing audio, with every chunk that has arrived since, and copies the other inputs. Its manifest can therefore have more chunks, or fewer missing ranges, than the earlier job's. Read `/checkpoints` to get what the earlier job saved. Rules for the project side are in the [contract notes](CONTRACT_NOTES.md#processing-jobs-and-finalize).
 
@@ -457,5 +459,3 @@ Lines come in line order. Suppressed duplicates are left out (ADR 033 R4). So is
 - The answer has counts only: `topics`, `nextSteps`, `droppedEntries` and `withheld`.
 
 ## Not here yet
-
-- Rerun carry-over of the summary for `analysis_only` reruns ([ADR 033](../decisions/033-results-persistence.md)).

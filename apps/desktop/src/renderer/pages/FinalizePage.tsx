@@ -12,6 +12,7 @@ import type {
   FinalizeOverview,
   ProjectSummary,
 } from '../../bridge';
+import { RetryProcessing } from '../meetings/RetryProcessing';
 import { useMeetingHost } from '../meetings/useMeetingHost';
 import type { AuthController } from '../auth/auth-controller';
 import { useProcessingJob } from '../hooks/useProcessingJob';
@@ -160,6 +161,17 @@ function FinalizeBody({
 
   const job = load.status === 'ready' ? load.overview.latestJob : null;
 
+  function showJob(latestJob: ProcessingJob) {
+    // A read that started before the request may still answer the old job.
+    generation.current += 1;
+    setRefreshing(false);
+    setLoad((previous) =>
+      previous.status === 'ready'
+        ? { ...previous, overview: { ...previous.overview, latestJob } }
+        : previous,
+    );
+  }
+
   return (
     <>
       <PageHeader
@@ -205,6 +217,8 @@ function FinalizeBody({
               initial={load.overview.latestJob}
               names={load.overview.names}
               onResults={onResults && (() => onResults(meeting))}
+              onRetried={showJob}
+              onRefresh={read}
             />
           ) : (
             <CoverageView
@@ -212,12 +226,7 @@ function FinalizeBody({
               meetingId={meeting.id}
               overview={load.overview}
               onRefresh={read}
-              onRequested={(requested) =>
-                setLoad({
-                  status: 'ready',
-                  overview: { ...load.overview, latestJob: requested },
-                })
-              }
+              onRequested={showJob}
             />
           ))}
       </section>
@@ -597,12 +606,16 @@ function ProcessingView({
   initial,
   names,
   onResults,
+  onRetried,
+  onRefresh,
 }: {
   controller: AuthController;
   meetingId: string;
   initial: ProcessingJob;
   names: Readonly<Record<string, string>>;
   onResults?: () => void;
+  onRetried: (job: ProcessingJob) => void;
+  onRefresh: () => Promise<unknown>;
 }) {
   const { job, stale, stopped } = useProcessingJob(
     controller,
@@ -678,9 +691,12 @@ function ProcessingView({
           <p>
             <bdi dir="auto">{job.failure.message}</bdi>
           </p>
-          <p className="finalize-sub">
-            Rerunning is not available on this screen yet.
-          </p>
+          <RetryProcessing
+            controller={controller}
+            job={job}
+            onRetried={onRetried}
+            onOutOfDate={() => void onRefresh()}
+          />
         </div>
       )}
 

@@ -58,6 +58,15 @@ export function jobStatusTone(
   return 'neutral';
 }
 
+/** What a retry of a failed job does, by the stage that failed. */
+export function retryHelp(stage: ProcessingStage | undefined): string {
+  return stage === 'extracting' ||
+    stage === 'summarizing' ||
+    stage === 'validating'
+    ? 'Retrying keeps the saved transcript and continues from the step that failed.'
+    : 'Retrying continues from the step that failed. The recordings are read again, so this can take a while.';
+}
+
 const omissionReasonLabels: Record<string, string> = {
   no_audio: 'no recording received',
   unfinished_session: 'recording not finished',

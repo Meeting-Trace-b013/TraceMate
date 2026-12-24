@@ -338,3 +338,25 @@ export function isLeaseLive(leaseUntil: Date | null, now: Date): boolean {
 export function heartbeatAdviceSeconds(leaseSeconds: number): number {
   return Math.max(1, Math.floor(leaseSeconds / 3));
 }
+
+/**
+ * The carried stages whose results the replaced job really stored. A stage
+ * with no sealed result runs again, with every stage after it: a job that
+ * failed before its transcript was sealed has no lines to copy.
+ */
+export function storedStages(
+  carried: readonly ProcessingStage[],
+  sealed: { transcript: boolean; items: boolean },
+): ProcessingStage[] {
+  const missing: ProcessingStage | undefined = !sealed.transcript
+    ? 'synchronizing'
+    : !sealed.items
+      ? 'extracting'
+      : undefined;
+  return missing
+    ? carried.filter(
+        (stage) =>
+          processingStages.indexOf(stage) < processingStages.indexOf(missing),
+      )
+    : [...carried];
+}

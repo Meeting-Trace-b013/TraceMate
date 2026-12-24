@@ -65,6 +65,7 @@ const accountChannels = [
   bridgeModule.getFinalizeOverviewChannel,
   bridgeModule.getLatestProcessingJobChannel,
   bridgeModule.requestProcessingChannel,
+  bridgeModule.resumeProcessingChannel,
   bridgeModule.getMeetingResultsChannel,
   bridgeModule.setSummaryLanguageChannel,
   bridgeModule.listTranscriptSegmentsChannel,
@@ -111,6 +112,7 @@ function fakeService(): AccountService &
     getFinalizeOverview: vi.fn(async () => result),
     getLatestProcessingJob: vi.fn(async () => result),
     requestProcessing: vi.fn(async () => result),
+    resumeProcessing: vi.fn(async () => result),
     getMeetingResults: vi.fn(async () => result),
     setSummaryLanguage: vi.fn(async () => result),
     listTranscriptSegments: vi.fn(async () => result),
@@ -662,6 +664,25 @@ describe('Finalize & process IPC (Task 3.21)', () => {
     expect(service.requestProcessing).not.toHaveBeenCalled();
   });
 
+  it('passes a valid retry and refuses anything else (ADR 033)', async () => {
+    const service = fakeService();
+    const handlers = createAccountHandlers(service);
+    const resume = handlers[bridgeModule.resumeProcessingChannel] as IpcHandler;
+    const valid = { meetingId, jobId: omitted, requestId: 'retry-1' };
+    await resume(valid);
+    expect(service.resumeProcessing).toHaveBeenCalledWith(valid);
+    for (const bad of [
+      null,
+      { ...valid, meetingId: 'x' },
+      { ...valid, jobId: '../x' },
+      { ...valid, requestId: 'has space' },
+      { ...valid, mode: 'from_start' },
+      { meetingId, jobId: omitted },
+    ])
+      expect(await resume(bad)).toEqual(invalid);
+    expect(service.resumeProcessing).toHaveBeenCalledTimes(1);
+  });
+
   it('accepts exactly 50 distinct omissions and copies the list', () => {
     const ids = Array.from(
       { length: 50 },
@@ -1162,6 +1183,11 @@ describe('preload bridge', () => {
       processAvailableParticipantIds: [],
       requestId: 'finalize-1',
     });
+    await bridge.resumeProcessing({
+      meetingId,
+      jobId: meetingId,
+      requestId: 'retry-1',
+    });
     await bridge.getMeetingResults(meetingId);
     await bridge.setSummaryLanguage({
       meetingId,
@@ -1209,6 +1235,10 @@ describe('preload bridge', () => {
           processAvailableParticipantIds: [],
           requestId: 'finalize-1',
         },
+      ],
+      [
+        bridgeModule.resumeProcessingChannel,
+        { meetingId, jobId: meetingId, requestId: 'retry-1' },
       ],
       [bridgeModule.getMeetingResultsChannel, meetingId],
       [

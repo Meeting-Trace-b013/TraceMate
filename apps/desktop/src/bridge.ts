@@ -164,6 +164,7 @@ export const getFinalizeOverviewChannel = 'tracemate:get-finalize-overview';
 export const getLatestProcessingJobChannel =
   'tracemate:get-latest-processing-job';
 export const requestProcessingChannel = 'tracemate:request-processing';
+export const resumeProcessingChannel = 'tracemate:resume-processing';
 
 /**
  * What the leader's Finalize screen reads (Task 3.21). Everything comes from
@@ -191,6 +192,15 @@ export interface RequestProcessingInput {
   requestId: string;
 }
 
+/** Continues a failed job from the stage that failed (ADR 030, ADR 033). */
+export interface ResumeProcessingInput {
+  meetingId: string;
+  /** The failed job on screen. The server refuses it once it was replaced. */
+  jobId: string;
+  /** Reused for retries of the same request (Idempotency-Key). */
+  requestId: string;
+}
+
 /**
  * Finalize & process (Task 3.21, ADR 030). Leaders and Co-Leaders read coverage
  * and start processing. Any member can read the latest job. The server
@@ -205,6 +215,10 @@ export interface FinalizeBridge {
   ): Promise<DesktopResult<ProcessingJob | null>>;
   requestProcessing(
     input: RequestProcessingInput,
+  ): Promise<DesktopResult<ProcessingJob>>;
+  /** Meeting Host only. Answers the new job that continues the failed one. */
+  resumeProcessing(
+    input: ResumeProcessingInput,
   ): Promise<DesktopResult<ProcessingJob>>;
 }
 

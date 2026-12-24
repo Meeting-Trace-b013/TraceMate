@@ -97,7 +97,7 @@ Progress weights (proposed): preparing 5, transcribing 45, synchronizing 10, ext
 - `from_start`: from `failed` or `succeeded`. No checkpoints. It is **refused with `409 rerun_blocked_by_withdrawal`** when a participant in the frozen inputs has withdrawn since the freeze, because starting over would drop text that was derived before the withdrawal and the withdrawn audio can never be read again. The answer does not say who. The caller can resume or rerun the analysis instead.
 - `analysis_only`: from `failed` or `succeeded` with the transcript complete (preparing, transcribing and synchronizing). It carries those stages and reruns extracting, summarizing and validating. Otherwise `409 rerun_requires_transcript`.
 - The rerun locks the meeting row first (the Finalize order), so a withdrawal cannot slip between the withdrawal check and the new job. A lock held longer than three seconds gives `503 processing_busy` with `Retry-After: 2`.
-- **Published results.** Task 3.5 publishes qualifying approvals from persisted first-run items. A rerun never deletes or edits what an earlier job produced. Review returns `409 rerun_publication_pending` on approval of rerun items while the relationship to earlier approvals and tasks remains open. [ADR 006](006-reviewer-permissions.md#task-35-implementation-and-follow-up)
+- **Published results.** Task 3.5 publishes qualifying approvals from persisted first-run items. A rerun never deletes or edits what an earlier job produced. Review returns `409 rerun_publication_pending` on approval of rerun items while the relationship to earlier approvals and tasks remains open, except for most items of a [resumed job](006-reviewer-permissions.md#items-of-a-resumed-job). [ADR 006](006-reviewer-permissions.md#task-35-implementation-and-follow-up)
 
 The public job gains `previousJobId`, `rerunMode` and `supersededAt` (all nullable), so a client can tell a rerun from the first job.
 
@@ -257,7 +257,7 @@ The speech worker transcribes each run of consecutive chunks separately since FI
 
 ### Late audio only through a rerun
 
-Chunks that arrive after Finalize are stored as usual and change no job. `include_late_audio` is a fourth rerun mode. It refreezes the sessions in `partialInputs` with every chunk they have now, recomputes the missing ranges, and copies all other inputs and the omissions. It starts at `preparing`, like `from_start`, and follows the same rules: newest finished job only, and `rerun_blocked_by_withdrawal` when any input participant withdrew after the freeze, or a partial session is no longer usable. It is `409 rerun_requires_partial_inputs` for a job without partial inputs and `409 no_late_audio` when no chunk arrived. The desktop has no rerun screen, so this is API-only for now.
+Chunks that arrive after Finalize are stored as usual and change no job. `include_late_audio` is a fourth rerun mode. It refreezes the sessions in `partialInputs` with every chunk they have now, recomputes the missing ranges, and copies all other inputs and the omissions. It starts at `preparing`, like `from_start`, and follows the same rules: newest finished job only, and `rerun_blocked_by_withdrawal` when any input participant withdrew after the freeze, or a partial session is no longer usable. It is `409 rerun_requires_partial_inputs` for a job without partial inputs and `409 no_late_audio` when no chunk arrived. The desktop does not offer this mode, so it is API-only for now.
 
 ### Migration 0013
 
@@ -268,7 +268,7 @@ Chunks that arrive after Finalize are stored as usual and change no job. `includ
 - The summary stage's publishing. Task 3.11 runs the speech, synchronizing and extracting stages through the worker API ([ADR 036](036-worker-job-loop.md)) and publishes transcript lines.
 - Publishing the summary through the worker API. The storage and its database rules are in [ADR 033](033-results-persistence.md) (migrations 0010 and 0011). Since 0011 the database refuses a line that is not a rerun copy once its participant has withdrawn or its session is quarantined, which backs D5 without trusting worker timestamps. The transcript route exists since Task 3.11; the summary route is planned.
 - Adding the recordings of a left-out participant that arrive after Finalize to a job ([known limit](#known-limits)).
-- A desktop screen for reruns, including `include_late_audio`.
+- A desktop screen for the other rerun modes, including `include_late_audio`. **Retry processing** covers `resume_from_checkpoint` ([ADR 033](033-results-persistence.md#rerun-carry-over-fr-012-unassigned)).
 
 ## Provider consent (D7)
 

@@ -105,4 +105,4 @@ Added 2026-12-24 (FR-016). Approving a task whose meeting named a day used to cr
 - Approve E1 to E8, the item route limits and the 0.8 threshold.
 - Whether `dueAt` uses the meeting's time zone, not the reviewer's, once one is stored.
 - Whether earlier pending items (not only tasks) should be duplicate candidates.
-- Rerun reconciliation stays as ADR 006 leaves it: approving a rerun item still answers `409 rerun_publication_pending`.
+- Rerun reconciliation stays as ADR 006 leaves it: approving a rerun item answers `409 rerun_publication_pending`, except for most items of a [resumed job](006-reviewer-permissions.md#items-of-a-resumed-job).
