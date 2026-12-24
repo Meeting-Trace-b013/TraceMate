@@ -3,7 +3,7 @@
   background: var(--surface-canvas);
   color: var(--text-primary);
   font: var(--weight-normal) var(--type-body) var(--font-ui);
-  color-scheme: dark;
+  color-scheme: light;
   overflow-wrap: anywhere;
 }
 

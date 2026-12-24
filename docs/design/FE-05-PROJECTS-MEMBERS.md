@@ -1,5 +1,7 @@
 # FE-05 · Projects and members
 
+> **Look superseded by [FE-09](FE-09-WORKSPACE.md) (2026-12-24).** The behavior and structure below hold. The colors, typeface, radii, control sizes and captures are the earlier dark design's.
+
 ## Current project roles
 
 [ADR 039](../decisions/039-project-leadership.md) governs the current Members page. The Leader and Co-Leader can add a registered email as a Member. The Leader alone sees Change role for other project members, can appoint or demote a Co-Leader, and sees a confirmation message before transferring leadership. Project settings and the Delete project confirmation are Leader-only. Realtime membership changes update the roster, the current role and available controls. The screenshots and sections below record the original FE-05 release.

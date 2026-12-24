@@ -1,10 +1,23 @@
-/* FE-03 application shell. Logical properties keep it right-to-left safe.
-   The breakpoint uses rem so that zoom collapses the sidebar as text grows. */
+/* FE-03 application shell with the FE-09 sidebar. Logical properties keep it
+   right-to-left safe. The breakpoint uses rem so that zoom collapses the
+   sidebar as text grows. */
 
 .workspace {
-  --sidebar-size: 15rem;
+  --sidebar-size: 17.25rem;
+  --sidebar-gap: 0.875rem;
+  /* The white strip, its distance from the sidebar's edge, and the padding
+     that puts the open tab against it. The tab overlaps it by a hair, so no
+     line shows between the two at any zoom. */
+  --strip-size: 3.125rem;
+  --strip-inset: 0.375rem;
+  --nav-start: 0.75rem;
+  --nav-end: calc(var(--strip-size) + var(--strip-inset) - 1px);
+
   display: grid;
-  grid-template-columns: var(--sidebar-size) minmax(0, 1fr);
+  grid-template-columns: calc(var(--sidebar-size) + var(--sidebar-gap)) minmax(
+      0,
+      1fr
+    );
   block-size: 100vh;
   min-inline-size: 0;
   background: var(--surface-canvas);
@@ -22,7 +35,7 @@
   white-space: nowrap;
 }
 
-/* Sidebar ---------------------------------------------------------------- */
+/* Sidebar: a dark, floating panel ----------------------------------------- */
 
 .workspace-sidebar {
   position: relative;
@@ -30,54 +43,54 @@
   flex-direction: column;
   min-block-size: 0;
   min-inline-size: 0;
-  border-inline-end: var(--border-width) solid var(--border-subtle);
-  background: var(--surface-panel);
+  background: var(--sidebar-surface);
+  color: var(--sidebar-text);
 }
 
 .workspace-bar {
   display: flex;
+  flex: none;
   align-items: center;
   gap: var(--space-2);
-  min-block-size: 3.5rem;
-  padding: var(--space-3) var(--space-4);
+  min-block-size: 3.75rem;
+  padding: var(--space-2) var(--nav-end) var(--space-2) var(--nav-start);
 }
 
 .workspace-bar .brand {
-  flex: 1 1 auto;
+  flex: 1 1 0;
   flex-wrap: nowrap;
-  gap: var(--space-2);
+  overflow: hidden;
 }
 
 .workspace-bar .brand strong {
-  font-size: 0.9375rem;
-  font-weight: var(--weight-title);
-  letter-spacing: -0.01em;
+  padding-inline-start: 0.625rem;
+  font: 700 1.125rem / 1.5rem var(--font-ui);
 }
 
-.workspace-bar .brand-mark {
-  inline-size: 1.75rem;
-  block-size: 1.75rem;
-  border-radius: var(--radius-control);
-  gap: 2px;
-}
-
-.workspace-bar .brand-mark i {
-  inline-size: 2px;
-  block-size: 6px;
-}
-
-.workspace-bar .brand-mark i:nth-child(2) {
-  block-size: 12px;
-}
-
-.workspace-bar .brand-mark i:nth-child(3) {
-  block-size: 9px;
-}
-
-.workspace-bar .environment {
-  flex: 0 0 auto;
+.workspace-sidebar .environment {
+  justify-self: start;
+  margin-inline-start: var(--space-2);
   padding: 0 var(--space-2);
+  border-color: var(--sidebar-muted);
+  color: var(--sidebar-muted);
   font: var(--weight-medium) var(--type-meta) var(--font-ui);
+}
+
+/* Icon buttons on the dark panel. */
+.workspace-bar .tm-icon-button {
+  --button-text: var(--sidebar-text);
+  --button-hover: var(--sidebar-hover);
+  --button-pressed: var(--sidebar-hover);
+  --icon-size: 1.25rem;
+
+  flex: none;
+  inline-size: 2.75rem;
+  min-block-size: 2.75rem;
+}
+
+.workspace-sidebar :is(.workspace-bar, .workspace-footer) :focus-visible,
+.workspace-nav-item:focus-visible {
+  outline-color: #ffffff;
 }
 
 .workspace-nav-toggle,
@@ -93,138 +106,329 @@
 }
 
 .workspace-navigation {
-  display: grid;
-  align-content: start;
-  gap: var(--space-1);
   flex: 1 1 auto;
   min-block-size: 0;
-  overflow-y: auto;
-  padding: var(--space-2) var(--space-3) var(--space-4);
+  overflow: hidden auto;
+  padding-inline: var(--nav-start) var(--nav-end);
+  scrollbar-width: none;
+}
+
+/* Room at both ends for the tab's curved corners and an enlarged icon. */
+.workspace-nav-track {
+  position: relative;
+  padding-block: var(--space-2) var(--space-4);
 }
 
 .workspace-nav-item {
+  position: relative;
   display: flex;
-  align-items: flex-start;
-  gap: var(--space-2);
+  align-items: center;
+  gap: var(--space-3);
   inline-size: 100%;
-  min-block-size: var(--control-compact);
-  padding: 0.4375rem var(--space-2);
+  min-block-size: 2.625rem;
+  padding: var(--space-1) 0.75rem;
   border: 0;
-  border-radius: var(--radius-control);
+  border-radius: 1.3125rem;
   background: transparent;
-  color: var(--text-secondary);
+  color: var(--sidebar-text);
   font: var(--weight-medium) var(--type-control) var(--font-ui);
   text-align: start;
-  transition: background-color var(--motion-fast) var(--motion-ease);
+  white-space: nowrap;
 }
 
-.workspace-nav-item .tm-icon {
+.workspace-nav-item + .workspace-nav-item {
   margin-block-start: 0.125rem;
 }
 
+.workspace-nav-item .tm-icon {
+  --icon-size: 1.25rem;
+}
+
 .workspace-nav-item:hover:not(:disabled) {
-  background: var(--surface-raised);
-  color: var(--text-primary);
+  background: var(--sidebar-hover);
 }
 
-.workspace-nav-item[aria-current='page'],
-.workspace-nav-item[aria-current='page']:hover:not(:disabled) {
-  background: var(--surface-selected);
-  color: var(--text-primary);
+.workspace-nav-item:focus-visible {
+  outline-offset: calc(-1 * var(--focus-width));
+}
+
+.workspace-nav-item[aria-current='page'] {
   font-weight: var(--weight-semibold);
-}
-
-.workspace-nav-item[data-nested] {
-  padding-inline-start: calc(
-    var(--space-2) + var(--icon-size) + var(--space-2)
-  );
 }
 
 .workspace-nav-label {
   display: grid;
-  gap: 0.125rem;
+  flex: 1 1 0;
   min-inline-size: 0;
 }
 
 .workspace-nav-title {
-  display: -webkit-box;
   overflow: hidden;
-  overflow-wrap: anywhere;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  text-overflow: ellipsis;
 }
 
-.workspace-nav-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
+.workspace-nav-detail {
+  color: var(--sidebar-muted);
+  font: var(--weight-normal) var(--type-meta) var(--font-ui);
+}
+
+.workspace-nav-item .tm-status-indicator {
+  color: var(--sidebar-text);
 }
 
 /* The number of suggestions waiting for review (FR-015). */
 .workspace-nav-count {
-  min-inline-size: 1.5rem;
-  padding: 0 var(--space-1);
+  flex: none;
+  min-inline-size: 1.375rem;
+  margin-inline-end: var(--space-2);
+  padding: 0.1875rem 0.375rem;
   border-radius: 999px;
-  background: var(--surface-raised);
+  background: var(--sidebar-count);
   color: var(--text-primary);
-  font: var(--weight-semibold) var(--type-meta) var(--font-ui);
+  font: 700 var(--type-meta) var(--font-ui);
   font-variant-numeric: tabular-nums;
   text-align: center;
 }
 
-.workspace-visually-hidden {
-  position: absolute;
-  inline-size: 1px;
-  block-size: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-
-.workspace-nav-detail {
-  color: var(--text-muted);
-  font: var(--weight-normal) var(--type-meta) var(--font-ui);
-}
-
 .workspace-project {
+  margin-block-start: var(--space-2);
+  padding-block-start: var(--space-2);
+  border-block-start: var(--border-width) solid var(--sidebar-hover);
+}
+
+.workspace-project-head {
   display: grid;
-  gap: var(--space-1);
-  margin-block-start: var(--space-3);
-  padding-block-start: var(--space-3);
-  border-block-start: var(--border-width) solid var(--border-subtle);
+  grid-template-rows: 1fr;
+  margin-block-end: var(--space-2);
+}
+
+.workspace-project-head > div {
+  min-block-size: 0;
+  overflow: hidden;
 }
 
 .workspace-project p {
   margin: 0;
-  padding-inline: var(--space-2);
+  padding-inline: 0.75rem;
 }
 
 .workspace-project-label,
 .workspace-project-role {
-  color: var(--text-muted);
+  color: var(--sidebar-muted);
   font: var(--weight-normal) var(--type-meta) var(--font-ui);
 }
 
 .workspace-project-name {
-  display: -webkit-box;
   overflow: hidden;
-  overflow-wrap: anywhere;
   font-weight: var(--weight-semibold);
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.workspace-project-role {
-  margin-block-end: var(--space-1);
+/* The sliding tab. The rail has no height, so the tab's two edges are plain
+   distances from the top and each can move at its own speed. */
+.workspace-nav-rail {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline: 0;
+  block-size: 0;
+  pointer-events: none;
 }
+
+.workspace-nav-tab {
+  position: absolute;
+  inset-block: var(--tab-start, 0) var(--tab-end, 0);
+  inset-inline: 0;
+  border-start-start-radius: var(--radius-field);
+  border-end-start-radius: var(--radius-field);
+  background: var(--surface-canvas);
+  transition:
+    top var(--motion-follow),
+    bottom var(--motion-lead);
+}
+
+.workspace-nav-tab[data-move='up'] {
+  transition:
+    top var(--motion-lead),
+    bottom var(--motion-follow);
+}
+
+.workspace-nav-tab[data-move='none'],
+.workspace-nav-tab[data-move='none'] .workspace-nav-copy {
+  transition: none;
+}
+
+/* The two inward curves that join the tab to the strip. */
+.workspace-nav-tab::before,
+.workspace-nav-tab::after {
+  position: absolute;
+  inset-inline-end: 0;
+  inline-size: 1rem;
+  block-size: 1rem;
+  background: radial-gradient(
+    circle at 0 0,
+    transparent 15.5px,
+    var(--surface-canvas) 16px
+  );
+  content: '';
+}
+
+.workspace-nav-tab::before {
+  inset-block-end: 100%;
+}
+
+.workspace-nav-tab::after {
+  inset-block-start: 100%;
+  background-image: radial-gradient(
+    circle at 0 100%,
+    transparent 15.5px,
+    var(--surface-canvas) 16px
+  );
+}
+
+.workspace-nav-tab:dir(rtl)::before,
+.workspace-nav-tab:dir(rtl)::after {
+  transform: scaleX(-1);
+}
+
+.workspace-nav-window {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: inherit;
+}
+
+/* The second copy of the rows stays still while the tab moves over it. */
+.workspace-nav-copy {
+  position: absolute;
+  inset-block-start: calc(-1 * var(--tab-start, 0px));
+  inset-inline: 0;
+  padding-block-start: var(--space-2);
+  color: var(--text-primary);
+  transition: top var(--motion-follow);
+}
+
+.workspace-nav-tab[data-move='up'] .workspace-nav-copy {
+  transition: top var(--motion-lead);
+}
+
+.workspace-nav-copy .workspace-nav-item {
+  color: var(--text-primary);
+  font-weight: var(--weight-semibold);
+}
+
+.workspace-nav-copy
+  :is(
+    .workspace-nav-detail,
+    .workspace-project-label,
+    .workspace-project-role
+  ) {
+  color: var(--text-secondary);
+}
+
+.workspace-nav-copy .tm-status-indicator {
+  color: var(--tm-tone, var(--text-secondary));
+}
+
+/* The tab covers the open row's own outline, so it draws the ring itself. */
+.workspace-nav-track:has([aria-current='page']:focus-visible)
+  .workspace-nav-window {
+  outline: var(--focus-width) solid var(--focus-ring);
+  outline-offset: calc(-2 * var(--focus-width));
+}
+
+.workspace-nav-tip {
+  position: absolute;
+  inset-block-start: var(--tip-middle, 0);
+  inset-inline-start: calc(100% + var(--space-2));
+  z-index: 3;
+  max-inline-size: 16rem;
+  overflow: hidden;
+  padding: var(--space-1) var(--space-3);
+  border-radius: 999px;
+  background: var(--sidebar-surface);
+  color: var(--sidebar-text);
+  font: var(--weight-medium) var(--type-control) var(--font-ui);
+  opacity: 0;
+  pointer-events: none;
+  text-overflow: ellipsis;
+  transform: translateY(-50%);
+  transition: opacity var(--motion-fast) var(--motion-ease);
+  white-space: nowrap;
+}
+
+.workspace-nav-tip[data-shown] {
+  opacity: 1;
+}
+
+/* The strip: the open page's name and its main actions ------------------- */
+
+.workspace-strip {
+  position: absolute;
+  inset-block: var(--strip-inset);
+  inset-inline-end: var(--strip-inset);
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  inline-size: var(--strip-size);
+  overflow: hidden;
+  padding-block: 0.4375rem var(--space-4);
+  border-radius: 1.3125rem;
+  background: var(--surface-canvas);
+  color: var(--text-primary);
+}
+
+.workspace-strip-actions {
+  display: contents;
+}
+
+.workspace-strip .tm-icon-button {
+  flex: none;
+  inline-size: 2.25rem;
+  min-block-size: 2.25rem;
+  border-radius: 50%;
+  animation: workspace-strip-in 340ms var(--motion-ease) backwards;
+}
+
+.workspace-strip .tm-icon-button:nth-child(2) {
+  animation-delay: 50ms;
+}
+
+.workspace-strip > .tm-icon-button {
+  animation-delay: 100ms;
+}
+
+.workspace-strip-name {
+  /* Physical, as logical margins follow the vertical text here. */
+  min-height: 0;
+  margin-top: auto;
+  overflow: hidden;
+  color: var(--text-secondary);
+  font: var(--weight-semibold) var(--type-control) var(--font-ui);
+  white-space: nowrap;
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+}
+
+@keyframes workspace-strip-in {
+  from {
+    opacity: 0;
+    transform: translateY(-0.625rem);
+  }
+}
+
+/* Footer: server and account ---------------------------------------------- */
 
 .workspace-footer {
   display: grid;
+  flex: none;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-1);
-  padding: var(--space-2) var(--space-3) var(--space-3);
-  border-block-start: var(--border-width) solid var(--border-subtle);
+  gap: 0.125rem;
+  padding: var(--space-2) calc(var(--nav-end) + var(--space-2)) var(--space-3)
+    var(--nav-start);
+  border-block-start: var(--border-width) solid var(--sidebar-hover);
 }
 
 /* Disclosure menus ------------------------------------------------------- */
@@ -239,12 +443,13 @@
   justify-content: space-between;
   gap: var(--space-2);
   min-inline-size: 0;
-  min-block-size: var(--control-compact);
-  padding: var(--space-1) var(--space-2);
-  border-radius: var(--radius-control);
-  color: var(--text-secondary);
+  min-block-size: 2.25rem;
+  padding: var(--space-1) 0.75rem;
+  border-radius: 1.125rem;
+  color: var(--sidebar-text);
   cursor: pointer;
   list-style: none;
+  white-space: nowrap;
   transition: background-color var(--motion-fast) var(--motion-ease);
 }
 
@@ -254,17 +459,17 @@
 
 .workspace-menu-trigger:hover,
 .workspace-menu[open] > .workspace-menu-trigger {
-  background: var(--surface-raised);
+  background: var(--sidebar-hover);
 }
 
 .workspace-menu-trigger:focus-visible {
   outline: var(--focus-width) solid var(--focus-ring);
-  outline-offset: var(--focus-offset);
+  outline-offset: calc(-1 * var(--focus-width));
 }
 
 .workspace-menu-trigger > .tm-icon {
   flex: none;
-  color: var(--text-muted);
+  color: var(--sidebar-muted);
   transition: transform var(--motion-fast) var(--motion-ease);
 }
 
@@ -272,8 +477,28 @@
   transform: rotate(180deg);
 }
 
-.workspace-menu-trigger .tm-status-indicator {
+/* The words carry the state; the dot keeps a tone that reads on the dark
+   panel. */
+.workspace-menu-trigger .tm-status-indicator,
+.workspace-bar-status .tm-status-indicator {
   min-inline-size: 0;
+  color: var(--sidebar-text);
+}
+
+.workspace-menu-trigger .tm-status-dot,
+.workspace-bar-status .tm-status-dot {
+  background: var(--sidebar-muted);
+}
+
+.workspace-sidebar [data-tone='success'] > .tm-status-dot {
+  background: #8fd0ab;
+}
+
+.workspace-sidebar
+  :is(.workspace-menu-trigger, .workspace-bar-status)
+  [data-tone='warning']
+  > .tm-status-dot {
+  background: #f0c27a;
 }
 
 .workspace-account-label {
@@ -282,7 +507,6 @@
   align-items: center;
   gap: var(--space-2);
   min-inline-size: 0;
-  color: var(--text-primary);
   font: var(--weight-semibold) var(--type-control) var(--font-ui);
 }
 
@@ -300,16 +524,22 @@
 .workspace-menu-panel {
   position: absolute;
   inset-block-end: calc(100% + var(--space-1));
-  inset-inline: 0;
-  z-index: 2;
+  inset-inline-start: 0;
+  z-index: 4;
   display: grid;
   justify-items: start;
   gap: var(--space-3);
-  padding: var(--space-3);
-  border: var(--border-width) solid var(--border-control);
+  inline-size: 15rem;
+  padding: var(--space-4);
+  border: var(--border-width) solid var(--border-subtle);
   border-radius: var(--radius-surface);
-  background: var(--surface-raised);
+  background: var(--surface-canvas);
   box-shadow: var(--shadow-overlay);
+  color: var(--text-primary);
+}
+
+.workspace-sidebar .workspace-menu-panel :focus-visible {
+  outline-color: var(--focus-ring);
 }
 
 .workspace-menu-panel p {
@@ -336,8 +566,9 @@
 }
 
 .workspace-content {
-  max-inline-size: 52rem;
-  padding: var(--space-5) var(--space-6) var(--space-7);
+  max-inline-size: 58rem;
+  margin-inline: auto;
+  padding: 1.75rem var(--space-6) var(--space-7);
 }
 
 .workspace-content[data-width='wide'] {
@@ -362,7 +593,7 @@
 }
 
 .workspace-content > .tm-page-header + * {
-  margin-block-start: var(--space-5);
+  margin-block-start: var(--space-4);
 }
 
 .workspace-breadcrumbs ol {
@@ -422,28 +653,229 @@
   gap: var(--space-2);
 }
 
+/* Wide windows: the sidebar floats, and it can close to its icons. ------- */
+
+@media (min-width: 45rem) {
+  .workspace {
+    transition: grid-template-columns var(--motion-panel);
+  }
+
+  .workspace-sidebar {
+    z-index: 2;
+    margin-block: var(--sidebar-gap);
+    margin-inline-start: var(--sidebar-gap);
+    border-radius: 1.625rem;
+  }
+
+  .workspace-navigation,
+  .workspace-bar,
+  .workspace-footer {
+    transition: padding var(--motion-panel);
+  }
+
+  /* Labels fade a little after each other as the sidebar opens. */
+  .workspace-sidebar
+    :is(
+      .workspace-nav-label,
+      .workspace-project-head,
+      .brand,
+      .environment,
+      .workspace-menu-trigger bdi,
+      .workspace-menu-trigger > .tm-icon,
+      .workspace-strip
+    ) {
+    transition:
+      opacity 280ms var(--motion-ease),
+      filter 340ms var(--motion-ease),
+      transform var(--motion-panel),
+      grid-template-rows var(--motion-panel),
+      margin var(--motion-panel),
+      visibility 0s;
+  }
+
+  .workspace[data-sidebar='open']
+    .workspace-nav-item:nth-of-type(even)
+    .workspace-nav-label {
+    transition-delay: 50ms;
+  }
+
+  .workspace[data-sidebar='closed'] {
+    --sidebar-size: 4.25rem;
+    --nav-end: var(--nav-start);
+  }
+
+  .workspace[data-sidebar='closed']
+    :is(
+      .workspace-nav-label,
+      .workspace-project-head,
+      .brand,
+      .environment,
+      .workspace-menu-trigger bdi,
+      .workspace-menu-trigger > .tm-icon
+    ) {
+    opacity: 0;
+    filter: blur(5px);
+    pointer-events: none;
+  }
+
+  .workspace[data-sidebar='closed'] .workspace-project-head {
+    grid-template-rows: 0fr;
+    margin: 0;
+  }
+
+  .workspace[data-sidebar='closed'] :is(.brand, .environment) {
+    flex: 0 0 0;
+    inline-size: 0;
+    min-inline-size: 0;
+    margin: 0;
+    padding-inline: 0;
+    border-width: 0;
+  }
+
+  .workspace[data-sidebar='closed'] .environment {
+    display: none;
+  }
+
+  .workspace[data-sidebar='closed'] .workspace-bar {
+    gap: 0;
+  }
+
+  .workspace[data-sidebar='closed'] .workspace-nav-item {
+    overflow: hidden;
+  }
+
+  /* Not an ellipsis of a hidden label: the count sits on its icon. */
+  .workspace[data-sidebar='closed']
+    .workspace-nav-item:has(.workspace-nav-count) {
+    overflow: visible;
+  }
+
+  .workspace[data-sidebar='closed'] .workspace-nav-count {
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline-end: 0;
+    min-inline-size: 1.125rem;
+    margin: 0;
+    padding: 0.0625rem 0.25rem;
+  }
+
+  .workspace[data-sidebar='closed'] .workspace-nav-label {
+    overflow: hidden;
+  }
+
+  .workspace[data-sidebar='closed'] .workspace-nav-tab {
+    border-radius: 1.3125rem;
+  }
+
+  .workspace[data-sidebar='closed'] .workspace-nav-tab::before,
+  .workspace[data-sidebar='closed'] .workspace-nav-tab::after {
+    display: none;
+  }
+
+  .workspace[data-sidebar='closed'] .workspace-footer {
+    padding-inline: var(--nav-start);
+  }
+
+  .workspace[data-sidebar='closed'] .workspace-menu-trigger {
+    justify-content: center;
+    padding-inline: 0;
+  }
+
+  .workspace[data-sidebar='closed']
+    .workspace-menu-trigger
+    :is(bdi, .workspace-account-label bdi) {
+    position: absolute;
+    inline-size: 1px;
+    overflow: hidden;
+  }
+
+  .workspace[data-sidebar='closed'] .workspace-menu-trigger > .tm-icon {
+    display: none;
+  }
+
+  .workspace[data-sidebar='closed'] .workspace-account-label {
+    justify-content: center;
+  }
+
+  .workspace[data-sidebar='closed'] .workspace-menu-trigger .tm-status-dot {
+    inline-size: 0.625rem;
+    block-size: 0.625rem;
+  }
+
+  .workspace[data-sidebar='closed'] .workspace-strip {
+    opacity: 0;
+    transform: translateX(-1.625rem);
+    transition-duration: 200ms;
+    visibility: hidden;
+  }
+}
+
+/* The default 900 by 640 window keeps more room for the page. */
+@media (min-width: 45rem) and (max-width: 64rem) {
+  .workspace[data-sidebar='open'] {
+    --sidebar-size: 15.75rem;
+  }
+
+  .workspace {
+    --sidebar-gap: 0.625rem;
+    --strip-size: 2.75rem;
+  }
+
+  .workspace-content {
+    padding-inline: var(--space-5);
+  }
+}
+
+/* Short windows, such as the default 640 pixels, fit every destination. */
+@media (min-width: 45rem) and (max-height: 44rem) {
+  .workspace-bar {
+    min-block-size: 3.25rem;
+    padding-block: var(--space-1);
+  }
+
+  .workspace-nav-item {
+    min-block-size: 2.25rem;
+  }
+
+  .workspace-nav-item + .workspace-nav-item {
+    margin-block-start: 0;
+  }
+
+  .workspace-nav-track {
+    padding-block-end: var(--space-2);
+  }
+
+  .workspace-project-label {
+    display: none;
+  }
+
+  .workspace-footer {
+    padding-block: var(--space-1) var(--space-2);
+  }
+
+  .workspace-menu-trigger {
+    min-block-size: 2rem;
+  }
+}
+
 /* Compact windows: the sidebar becomes a bar with a disclosure panel. ---- */
 
 @media (max-width: 44.99rem) {
   .workspace {
+    --nav-end: var(--nav-start);
+
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr);
   }
 
   .workspace-sidebar {
     z-index: 3;
-    border-inline-end: 0;
-    border-block-end: var(--border-width) solid var(--border-subtle);
   }
 
   .workspace-bar {
     min-block-size: 3rem;
-    padding-block: var(--space-2);
-    padding-inline: var(--space-4) var(--space-2);
-  }
-
-  .workspace-bar .brand {
-    min-inline-size: 0;
+    padding-block: var(--space-1);
+    padding-inline: var(--space-2);
   }
 
   .workspace-bar-status {
@@ -456,6 +888,12 @@
     display: inline-flex;
   }
 
+  .workspace-side-toggle,
+  .workspace-strip,
+  .workspace-nav-tip {
+    display: none;
+  }
+
   .workspace-panel {
     display: none;
     position: absolute;
@@ -463,8 +901,9 @@
     inset-inline: 0;
     max-block-size: calc(100vh - 3rem);
     overflow-y: auto;
-    border-block-end: var(--border-width) solid var(--border-control);
-    background: var(--surface-panel);
+    border-end-start-radius: var(--radius-overlay);
+    border-end-end-radius: var(--radius-overlay);
+    background: var(--sidebar-surface);
     box-shadow: var(--shadow-overlay);
   }
 
@@ -481,13 +920,50 @@
     overflow: visible;
   }
 
+  .workspace-footer {
+    padding-inline: var(--nav-start);
+  }
+
+  .workspace-nav-tab {
+    border-radius: 1.3125rem;
+  }
+
+  .workspace-nav-tab::before,
+  .workspace-nav-tab::after {
+    display: none;
+  }
+
   .workspace-menu-panel {
     position: static;
+    inline-size: auto;
     margin-block-start: var(--space-1);
     box-shadow: none;
   }
 
   .workspace-content {
     padding: var(--space-4) var(--space-4) var(--space-6);
+  }
+}
+
+/* The slider's own white disappears in forced colours, so the open row is
+   outlined instead. */
+@media (forced-colors: active) {
+  .workspace-nav-rail {
+    display: none;
+  }
+
+  .workspace-nav-item[aria-current='page'] {
+    border: 2px solid Highlight;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .workspace-strip .tm-icon-button {
+    animation: none;
+  }
+
+  .workspace-sidebar * {
+    transition-delay: 0ms !important;
+    transition-duration: 0ms !important;
   }
 }

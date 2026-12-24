@@ -44,6 +44,7 @@ import {
 } from '../meetings/results-model';
 import { runProjectRequest } from '../projects/project-requests';
 import { useRealtime } from '../realtime/useRealtime';
+import { PageStrip } from '../shell/PageStrip';
 import {
   Button,
   EmptyState,
@@ -156,6 +157,17 @@ export function ResultsPage({
             Refresh
           </Button>
         }
+      />
+      <PageStrip
+        actions={[
+          {
+            icon: 'refresh',
+            label: 'Refresh',
+            loading: refreshing && load.status !== 'loading',
+            disabled: load.status === 'loading',
+            onSelect: () => void read(),
+          },
+        ]}
       />
       <section className="results" aria-labelledby="results-title">
         {load.status === 'loading' && (

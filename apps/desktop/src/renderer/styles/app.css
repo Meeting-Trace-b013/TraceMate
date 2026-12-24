@@ -2,7 +2,7 @@
   font-family: var(--font-ui);
   color: var(--text-primary);
   background: var(--surface-canvas);
-  color-scheme: dark;
+  color-scheme: light;
   /* Legacy aliases for the FE-02 semantic tokens (FE-03). */
   --border: var(--border-subtle);
   --muted: var(--text-muted);
@@ -28,33 +28,6 @@ body {
 .brand {
   flex-wrap: wrap;
   min-inline-size: 0;
-}
-
-.brand-mark {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 3px;
-  width: 2.75rem;
-  height: 2.75rem;
-  border: 1px solid var(--action-pressed);
-  border-radius: var(--radius-surface);
-  background: var(--surface-selected);
-}
-
-.brand-mark i {
-  width: 3px;
-  height: 9px;
-  border-radius: 2px;
-  background: var(--action-primary);
-}
-
-.brand-mark i:nth-child(2) {
-  height: 18px;
-}
-
-.brand-mark i:nth-child(3) {
-  height: 13px;
 }
 
 .environment {
@@ -196,7 +169,7 @@ button:disabled {
 select {
   width: 100%;
   border: 1px solid var(--border-control);
-  border-radius: 0.5rem;
+  border-radius: var(--radius-field);
   padding: 0.55rem 0.7rem;
   background: var(--surface-inset);
   color: var(--text-primary);
@@ -235,7 +208,7 @@ button.secondary {
 input[type='text'] {
   width: 100%;
   border: 1px solid var(--border-control);
-  border-radius: 0.5rem;
+  border-radius: var(--radius-field);
   padding: 0.55rem 0.7rem;
   background: var(--surface-inset);
   color: var(--text-primary);
@@ -296,7 +269,7 @@ button.primary:hover:not(:disabled) {
 .empty {
   margin: 1rem 0 0;
   border: 1px dashed var(--border);
-  border-radius: 0.75rem;
+  border-radius: var(--radius-surface);
   padding: 1rem;
   color: var(--muted);
   line-height: 1.5;
@@ -317,7 +290,7 @@ button.primary:hover:not(:disabled) {
   gap: 0.4rem;
   width: 100%;
   border: 1px solid var(--border);
-  border-radius: 0.75rem;
+  border-radius: var(--radius-surface);
   padding: 0.8rem 1rem;
   background: var(--surface-inset);
   text-align: start;
@@ -355,11 +328,9 @@ button.primary:hover:not(:disabled) {
 }
 
 /* Upload status (Task 3.6). Logical properties keep it RTL safe.
-   A bold state word and a leading-edge bar carry meaning, not colour alone. */
+   A bold state word carries the meaning; a tint only repeats it. */
 .upload-status {
   margin-block: 0.85rem 0;
-  padding-inline-start: 0.75rem;
-  border-inline-start: 0.35rem solid var(--border);
 }
 
 .upload-status h3 {
@@ -405,8 +376,9 @@ button.primary:hover:not(:disabled) {
 .upload-message[data-phase='offline'],
 .upload-message[data-phase='retrying'],
 .upload-message[data-urgent='true'] {
-  border-inline-start: 0.35rem solid var(--status-warning);
-  padding-inline-start: 0.5rem;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-control);
+  background: var(--tint-warning);
 }
 
 .item-actions {
@@ -440,9 +412,4 @@ button.primary:hover:not(:disabled) {
 .upload-times dd {
   margin: 0;
   font-variant-numeric: tabular-nums;
-}
-
-.upload-message[data-phase='idle'] {
-  border-inline-start: 0.35rem solid var(--status-success);
-  padding-inline-start: 0.5rem;
 }

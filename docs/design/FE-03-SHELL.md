@@ -2,6 +2,8 @@
 
 **Branch** `feature/fe-03-application-shell` from `dev` at `3a0774e`, merged with `dev` at `f56beb9` and `206c6c6`, merged into `dev` as `b5cb81f` ([#57](https://github.com/Meeting-Trace-b013/TraceMate/pull/57)) · 13 December 2026 · Implemented and verified in Electron on macOS. **Windows verification is outstanding and has not run.** Screen-reader passes are pending.
 
+> **Superseded in part ([FE-09](FE-09-WORKSPACE.md), 2026-12-24).** The behavior below still holds: destinations, `aria-current`, breadcrumbs, focus moves, the compact Navigation panel, the disclosures and the recording guard. The look does not. The sidebar is now a dark floating panel, 276 px wide (252 px up to a 1024 px window), with a sliding white tab. It can close to its icons, holds the wordmark without a mark, truncates names to one line instead of two, and has a strip that repeats the page's actions. The open meeting has an icon. Content is a centred column of at most 58 rem. Captures and sizes here describe FE-03.
+
 ## Starting point
 
 The local `origin/dev` ref contains the merge commit `3a0774e` for [PR #55](https://github.com/Meeting-Trace-b013/TraceMate/pull/55) (FE-02). The first three sessions could not fetch `origin` or reach the GitHub CLI. The fourth session fetched it: PR #55 is merged into `dev`, and `dev` had moved on to `f56beb9` (PR #54, Task 3.4). The branch merges that commit. The only conflict was the documentation changelog, where both entries were kept. This record makes no claim about review approval.

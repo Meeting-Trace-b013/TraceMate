@@ -33,6 +33,8 @@ import {
   StatusIndicator,
   type IconName,
 } from '../ui';
+import { NavSlider } from './NavSlider';
+import { PageStripContext } from './page-strip';
 import { RecordingActivityContext } from './recording-activity';
 import { TraceMateBrand } from './TraceMateBrand';
 import { connectionSummary, WorkspaceConnection } from './WorkspaceConnection';
@@ -69,6 +71,19 @@ const meetingScreenLabels: Record<'join' | 'finalize' | 'results', string> = {
   results: 'Results',
 };
 
+/** The page's short name, written along the sidebar's strip. */
+const pageNames: Record<Screen['name'], string> = {
+  projects: 'Projects',
+  privacy: 'Privacy',
+  meetings: 'Meetings',
+  tasks: 'Tasks',
+  review: 'Review',
+  members: 'Members',
+  'project-settings': 'Settings',
+  ...meetingScreenLabels,
+  finalize: 'Processing',
+};
+
 function sameScreen(a: Screen, b: Screen): boolean {
   if (a.name !== b.name) return false;
   if (a.name === 'projects' || a.name === 'privacy') return true;
@@ -101,7 +116,10 @@ export function Workspace({
   controller: AuthController;
 }) {
   const [screen, setScreen] = useState<Screen>(projectsScreen);
+  // The compact window's menu, and the wide window's sidebar with labels.
   const [navOpen, setNavOpen] = useState(false);
+  const [sideOpen, setSideOpen] = useState(true);
+  const [strip, setStrip] = useState<HTMLElement | null>(null);
   // The meeting room widens while it shows the member panel (FR-039).
   const [panelShown, setPanelShown] = useState(false);
   const [blocked, setBlocked] = useState<'navigate' | 'sign-out' | null>(null);
@@ -260,8 +278,18 @@ export function Workspace({
   const openProject = (project: ProjectSummary) =>
     navigate({ name: 'meetings', summary: project });
 
+  const back = !summary
+    ? null
+    : meeting
+      ? { label: 'All meetings', onSelect: () => openProject(summary) }
+      : { label: 'All projects', onSelect: () => navigate(projectsScreen) };
+
   return (
-    <div className="workspace" data-nav-open={navOpen}>
+    <div
+      className="workspace"
+      data-nav-open={navOpen}
+      data-sidebar={sideOpen ? 'open' : 'closed'}
+    >
       <div
         className="workspace-sidebar"
         onKeyDown={(event) => {
@@ -272,9 +300,14 @@ export function Workspace({
       >
         <div className="workspace-bar">
           <TraceMateBrand />
-          {import.meta.env.DEV && (
-            <span className="environment">Development</span>
-          )}
+          <IconButton
+            className="workspace-side-toggle"
+            label={sideOpen ? 'Close the sidebar' : 'Open the sidebar'}
+            title={sideOpen ? 'Close the sidebar' : 'Open the sidebar'}
+            icon="sidebar"
+            variant="ghost"
+            onClick={() => setSideOpen((open) => !open)}
+          />
           {connection.status === 'unavailable' && (
             <span className="workspace-bar-status">
               <StatusIndicator tone="warning">{server.label}</StatusIndicator>
@@ -293,111 +326,134 @@ export function Workspace({
         </div>
 
         <div id="workspace-panel" className="workspace-panel">
-          <nav className="workspace-navigation" aria-label="Workspace">
-            <NavItem
-              icon="projects"
-              current={screen.name === 'projects'}
-              onSelect={() => navigate(projectsScreen)}
-            >
-              Projects
-            </NavItem>
-            <NavItem
-              icon="microphone"
-              current={screen.name === 'privacy'}
-              onSelect={() => navigate({ name: 'privacy' })}
-            >
-              Privacy & recording
-            </NavItem>
-            {summary && (
-              <div
-                className="workspace-project"
-                role="group"
-                aria-labelledby="workspace-project-name"
-              >
-                <p className="workspace-project-label">Current project</p>
-                <p
-                  id="workspace-project-name"
-                  className="workspace-project-name"
-                  title={summary.project.name}
-                >
-                  <bdi dir="auto">{summary.project.name}</bdi>
-                </p>
-                <p className="workspace-project-role">
-                  {summary.role ? roleLabels[summary.role] : 'Role unavailable'}
-                </p>
+          <NavSlider
+            closed={!sideOpen}
+            rows={(copy) => (
+              <>
                 <NavItem
-                  icon="calendar"
-                  current={screen.name === 'meetings'}
-                  onSelect={() => openProject(summary)}
-                >
-                  Meetings
-                </NavItem>
+                  copy={copy}
+                  icon="projects"
+                  name="Projects"
+                  current={screen.name === 'projects'}
+                  onSelect={() => navigate(projectsScreen)}
+                />
                 <NavItem
-                  icon="check"
-                  current={screen.name === 'tasks'}
-                  onSelect={() => navigate({ name: 'tasks', summary })}
-                >
-                  Tasks
-                </NavItem>
-                {review.shown && (
-                  <NavItem
-                    icon="eye"
-                    current={screen.name === 'review'}
-                    onSelect={() => navigate({ name: 'review', summary })}
-                  >
-                    <span className="workspace-nav-row">
-                      Review
-                      {review.count !== null && review.count > 0 && (
-                        <span className="workspace-nav-count">
-                          {review.count}
-                          {review.more ? '+' : ''}
-                          <span className="workspace-visually-hidden">
-                            {' '}
-                            waiting
-                          </span>
-                        </span>
-                      )}
-                    </span>
-                  </NavItem>
-                )}
-                <NavItem
-                  icon="members"
-                  current={screen.name === 'members'}
-                  onSelect={() => navigate({ name: 'members', summary })}
-                >
-                  Members
-                </NavItem>
-                {summary.role === 'leader' && (
-                  <NavItem
-                    icon="settings"
-                    current={screen.name === 'project-settings'}
-                    onSelect={() =>
-                      navigate({ name: 'project-settings', summary })
+                  copy={copy}
+                  icon="microphone"
+                  name="Privacy & recording"
+                  current={screen.name === 'privacy'}
+                  onSelect={() => navigate({ name: 'privacy' })}
+                />
+                {summary && (
+                  <div
+                    className="workspace-project"
+                    role={copy ? undefined : 'group'}
+                    aria-labelledby={
+                      copy ? undefined : 'workspace-project-name'
                     }
                   >
-                    Settings
-                  </NavItem>
-                )}
-                {meeting && (
-                  <NavItem nested current onSelect={() => setNavOpen(false)}>
-                    <span className="workspace-nav-title" title={meeting.title}>
-                      <bdi dir="auto">{meeting.title}</bdi>
-                    </span>
-                    <span className="workspace-nav-detail">{meetingLabel}</span>
-                    {capturing && (
-                      <StatusIndicator
-                        tone={capturePhaseLabels[recorderPhase].tone}
-                      >
-                        {capturePhaseLabels[recorderPhase].label}
-                      </StatusIndicator>
+                    <div className="workspace-project-head">
+                      <div>
+                        <p className="workspace-project-label">
+                          Current project
+                        </p>
+                        <p
+                          id={copy ? undefined : 'workspace-project-name'}
+                          className="workspace-project-name"
+                          title={summary.project.name}
+                        >
+                          <bdi dir="auto">{summary.project.name}</bdi>
+                        </p>
+                        <p className="workspace-project-role">
+                          {summary.role
+                            ? roleLabels[summary.role]
+                            : 'Role unavailable'}
+                        </p>
+                      </div>
+                    </div>
+                    <NavItem
+                      copy={copy}
+                      icon="calendar"
+                      name="Meetings"
+                      current={screen.name === 'meetings'}
+                      onSelect={() => openProject(summary)}
+                    />
+                    <NavItem
+                      copy={copy}
+                      icon="check"
+                      name="Tasks"
+                      current={screen.name === 'tasks'}
+                      onSelect={() => navigate({ name: 'tasks', summary })}
+                    />
+                    {review.shown && (
+                      <NavItem
+                        copy={copy}
+                        icon="eye"
+                        name="Review"
+                        current={screen.name === 'review'}
+                        onSelect={() => navigate({ name: 'review', summary })}
+                        count={
+                          review.count !== null && review.count > 0
+                            ? `${review.count}${review.more ? '+' : ''}`
+                            : undefined
+                        }
+                      />
                     )}
-                  </NavItem>
+                    <NavItem
+                      copy={copy}
+                      icon="members"
+                      name="Members"
+                      current={screen.name === 'members'}
+                      onSelect={() => navigate({ name: 'members', summary })}
+                    />
+                    {summary.role === 'leader' && (
+                      <NavItem
+                        copy={copy}
+                        icon="settings"
+                        name="Settings"
+                        current={screen.name === 'project-settings'}
+                        onSelect={() =>
+                          navigate({ name: 'project-settings', summary })
+                        }
+                      />
+                    )}
+                    {meeting && (
+                      <NavItem
+                        copy={copy}
+                        icon="wave"
+                        name={meeting.title}
+                        current
+                        onSelect={() => setNavOpen(false)}
+                      >
+                        <span
+                          className="workspace-nav-title"
+                          dir="auto"
+                          title={meeting.title}
+                        >
+                          {meeting.title}
+                        </span>
+                        <span className="workspace-nav-detail">
+                          {meetingLabel}
+                        </span>
+                        {capturing && (
+                          <StatusIndicator
+                            tone={capturePhaseLabels[recorderPhase].tone}
+                          >
+                            {capturePhaseLabels[recorderPhase].label}
+                          </StatusIndicator>
+                        )}
+                      </NavItem>
+                    )}
+                  </div>
                 )}
-              </div>
+              </>
             )}
-          </nav>
+          />
 
           <div className="workspace-footer">
+            {import.meta.env.DEV && (
+              <span className="environment">Development</span>
+            )}
             <WorkspaceConnection connection={connection} onRetry={retry} />
             <WorkspaceMenu
               className="workspace-account"
@@ -422,6 +478,29 @@ export function Workspace({
               <Button onClick={signOut}>Sign out</Button>
             </WorkspaceMenu>
           </div>
+        </div>
+
+        {/* The open page's own actions. Closed and in a narrow window it is
+            hidden, and the page header offers the same actions. */}
+        <div className="workspace-strip">
+          <div
+            ref={setStrip}
+            className="workspace-strip-actions"
+            role="group"
+            aria-label="Page shortcuts"
+          />
+          {back && (
+            <IconButton
+              label={back.label}
+              title={back.label}
+              icon="back"
+              variant="secondary"
+              onClick={back.onSelect}
+            />
+          )}
+          <span className="workspace-strip-name" aria-hidden="true">
+            {pageNames[screen.name]}
+          </span>
         </div>
       </div>
 
@@ -510,101 +589,34 @@ export function Workspace({
               </Button>
             </section>
           )}
-          {screen.name === 'projects' && (
-            <ProjectsPage
-              controller={controller}
-              notice={notice}
-              onOpen={openProject}
-              onCreated={(project) =>
-                navigate({ name: 'meetings', summary: project, created: true })
-              }
-            />
-          )}
-          {screen.name === 'meetings' && (
-            <MeetingsPage
-              key={screen.summary.project.id}
-              controller={controller}
-              summary={screen.summary}
-              created={screen.created}
-              onOpen={(next) =>
-                navigate({
-                  name: 'join',
-                  summary: screen.summary,
-                  meeting: next,
-                })
-              }
-              onFinalize={(next) =>
-                navigate({
-                  name: 'finalize',
-                  summary: screen.summary,
-                  meeting: next,
-                })
-              }
-              onResults={(next) =>
-                navigate({
-                  name: 'results',
-                  summary: screen.summary,
-                  meeting: next,
-                })
-              }
-            />
-          )}
-          {screen.name === 'privacy' && (
-            <PrivacyPage
-              controller={controller}
-              backTo={
-                screen.back && {
-                  title: screen.back.meeting.title,
-                  onSelect: () => navigate({ name: 'join', ...screen.back! }),
-                }
-              }
-            />
-          )}
-          {screen.name === 'tasks' && (
-            <TasksPage
-              key={screen.summary.project.id}
-              controller={controller}
-              summary={screen.summary}
-              user={user}
-            />
-          )}
-          {screen.name === 'review' && (
-            <ReviewPage
-              key={screen.summary.project.id}
-              controller={controller}
-              summary={screen.summary}
-              onQueueChanged={review.refresh}
-              onOpenTasks={() =>
-                navigate({ name: 'tasks', summary: screen.summary })
-              }
-            />
-          )}
-          {screen.name === 'members' && (
-            <MembersPage
-              key={screen.summary.project.id}
-              controller={controller}
-              summary={screen.summary}
-              user={user}
-            />
-          )}
-          {screen.name === 'project-settings' &&
-            screen.summary.role === 'leader' && (
-              <ProjectSettingsPage
-                key={screen.summary.project.id}
-                projectId={screen.summary.project.id}
+          <PageStripContext value={strip}>
+            {screen.name === 'projects' && (
+              <ProjectsPage
                 controller={controller}
-                onDeleted={() => navigate(projectsScreen)}
+                notice={notice}
+                onOpen={openProject}
+                onCreated={(project) =>
+                  navigate({
+                    name: 'meetings',
+                    summary: project,
+                    created: true,
+                  })
+                }
               />
             )}
-          {screen.name === 'join' && (
-            <RecordingActivityContext value={setRecorderPhase}>
-              <JoinPage
-                key={screen.meeting.id}
+            {screen.name === 'meetings' && (
+              <MeetingsPage
+                key={screen.summary.project.id}
                 controller={controller}
-                meeting={screen.meeting}
-                role={screen.summary.role}
-                onPanelChange={setPanelShown}
-                onAccessLost={recheckRole}
+                summary={screen.summary}
+                created={screen.created}
+                onOpen={(next) =>
+                  navigate({
+                    name: 'join',
+                    summary: screen.summary,
+                    meeting: next,
+                  })
+                }
                 onFinalize={(next) =>
                   navigate({
                     name: 'finalize',
@@ -619,46 +631,122 @@ export function Workspace({
                     meeting: next,
                   })
                 }
-                onBack={() => openProject(screen.summary)}
-                onPrivacy={() =>
+              />
+            )}
+            {screen.name === 'privacy' && (
+              <PrivacyPage
+                controller={controller}
+                backTo={
+                  screen.back && {
+                    title: screen.back.meeting.title,
+                    onSelect: () => navigate({ name: 'join', ...screen.back! }),
+                  }
+                }
+              />
+            )}
+            {screen.name === 'tasks' && (
+              <TasksPage
+                key={screen.summary.project.id}
+                controller={controller}
+                summary={screen.summary}
+                user={user}
+              />
+            )}
+            {screen.name === 'review' && (
+              <ReviewPage
+                key={screen.summary.project.id}
+                controller={controller}
+                summary={screen.summary}
+                onQueueChanged={review.refresh}
+                onOpenTasks={() =>
+                  navigate({ name: 'tasks', summary: screen.summary })
+                }
+              />
+            )}
+            {screen.name === 'members' && (
+              <MembersPage
+                key={screen.summary.project.id}
+                controller={controller}
+                summary={screen.summary}
+                user={user}
+              />
+            )}
+            {screen.name === 'project-settings' &&
+              screen.summary.role === 'leader' && (
+                <ProjectSettingsPage
+                  key={screen.summary.project.id}
+                  projectId={screen.summary.project.id}
+                  controller={controller}
+                  onDeleted={() => navigate(projectsScreen)}
+                />
+              )}
+            {screen.name === 'join' && (
+              <RecordingActivityContext value={setRecorderPhase}>
+                <JoinPage
+                  key={screen.meeting.id}
+                  controller={controller}
+                  meeting={screen.meeting}
+                  role={screen.summary.role}
+                  onPanelChange={setPanelShown}
+                  onAccessLost={recheckRole}
+                  onFinalize={(next) =>
+                    navigate({
+                      name: 'finalize',
+                      summary: screen.summary,
+                      meeting: next,
+                    })
+                  }
+                  onResults={(next) =>
+                    navigate({
+                      name: 'results',
+                      summary: screen.summary,
+                      meeting: next,
+                    })
+                  }
+                  onBack={() => openProject(screen.summary)}
+                  onPrivacy={() =>
+                    navigate({
+                      name: 'privacy',
+                      back: {
+                        summary: screen.summary,
+                        meeting: screen.meeting,
+                      },
+                    })
+                  }
+                />
+              </RecordingActivityContext>
+            )}
+            {screen.name === 'finalize' && (
+              <FinalizePage
+                key={screen.meeting.id}
+                controller={controller}
+                summary={screen.summary}
+                meeting={screen.meeting}
+                onResults={(next) =>
                   navigate({
-                    name: 'privacy',
-                    back: { summary: screen.summary, meeting: screen.meeting },
+                    name: 'results',
+                    summary: screen.summary,
+                    meeting: next,
                   })
                 }
               />
-            </RecordingActivityContext>
-          )}
-          {screen.name === 'finalize' && (
-            <FinalizePage
-              key={screen.meeting.id}
-              controller={controller}
-              summary={screen.summary}
-              meeting={screen.meeting}
-              onResults={(next) =>
-                navigate({
-                  name: 'results',
-                  summary: screen.summary,
-                  meeting: next,
-                })
-              }
-            />
-          )}
-          {screen.name === 'results' && (
-            <ResultsPage
-              key={screen.meeting.id}
-              controller={controller}
-              summary={screen.summary}
-              meeting={screen.meeting}
-              onFinalize={(next) =>
-                navigate({
-                  name: 'finalize',
-                  summary: screen.summary,
-                  meeting: next,
-                })
-              }
-            />
-          )}
+            )}
+            {screen.name === 'results' && (
+              <ResultsPage
+                key={screen.meeting.id}
+                controller={controller}
+                summary={screen.summary}
+                meeting={screen.meeting}
+                onFinalize={(next) =>
+                  navigate({
+                    name: 'finalize',
+                    summary: screen.summary,
+                    meeting: next,
+                  })
+                }
+              />
+            )}
+          </PageStripContext>
         </div>
       </main>
 
@@ -698,29 +786,50 @@ export function Workspace({
   );
 }
 
+/**
+ * One destination. `copy` draws the same row as plain text for the sliding
+ * tab, which is hidden from assistive technology and cannot be focused.
+ */
 function NavItem({
   icon,
+  name,
   current,
-  nested = false,
+  copy,
+  count,
   onSelect,
   children,
 }: {
-  icon?: IconName;
+  icon: IconName;
+  name: string;
   current: boolean;
-  nested?: boolean;
+  copy: boolean;
+  /** How many items wait there, such as suggestions to review (FR-015). */
+  count?: string;
   onSelect: () => void;
-  children: ReactNode;
+  children?: ReactNode;
 }) {
+  const content = (
+    <>
+      <Icon name={icon} />
+      <span className="workspace-nav-label">{children ?? name}</span>
+      {count && (
+        <span className="workspace-nav-count">
+          {count}
+          <span className="workspace-visually-hidden"> waiting</span>
+        </span>
+      )}
+    </>
+  );
+  if (copy) return <span className="workspace-nav-item">{content}</span>;
   return (
     <button
       type="button"
       className="workspace-nav-item"
-      data-nested={nested || undefined}
+      data-name={name}
       aria-current={current ? 'page' : undefined}
       onClick={onSelect}
     >
-      {icon && <Icon name={icon} />}
-      <span className="workspace-nav-label">{children}</span>
+      {content}
     </button>
   );
 }

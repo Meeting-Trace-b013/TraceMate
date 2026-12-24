@@ -1,14 +1,7 @@
-/** The account screens show the wordmark alone (FE-08). */
-export function TraceMateBrand({ mark = true }: { mark?: boolean }) {
+/** The wordmark, with no picture mark beside it (FE-08, FE-09). */
+export function TraceMateBrand() {
   return (
     <div className="brand">
-      {mark && (
-        <span className="brand-mark" aria-hidden="true">
-          <i />
-          <i />
-          <i />
-        </span>
-      )}
       <strong translate="no">TraceMate</strong>
     </div>
   );

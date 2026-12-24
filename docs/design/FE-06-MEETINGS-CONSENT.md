@@ -8,6 +8,8 @@
 
 **Amended on 2026-12-22.** **New meeting** no longer schedules. Its dialog takes only a title and starts the meeting at once, with its creator as Host, so the date and time fields described under **Scheduling** are removed. A meeting scheduled earlier still starts from its room ([test strategy](../TEST_STRATEGY.md#start-a-meeting-at-once-fr-005-2026-12-22)).
 
+> **Look superseded by [FE-09](FE-09-WORKSPACE.md) (2026-12-24).** The behavior and structure below hold. The colors, typeface, radii, control sizes and captures are the earlier dark design's.
+
 ## Desktop workflows
 
 - **Meeting list.** Rows show the title, a plain state and the time that matters for that state: **Starts** or **Was due** for scheduled meetings, **Started** for live ones and the end time for ended ones. Live meetings come first (latest start first), then scheduled (soonest first), then ended (most recent first). The API pages by ID, so the order applies to the loaded rows. Every row opens its meeting. Live rows keep **Join** and, for owners and leaders, **Live status**. Titles wrap in full inside an isolated `bdi`, so Arabic-first titles keep their start.

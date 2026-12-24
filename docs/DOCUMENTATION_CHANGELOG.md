@@ -1,5 +1,16 @@
 # Documentation change history
 
+## 2026-12-24 · Light workspace (FE-09)
+
+**Approval.** On 2026-12-24 a project member asked for the rest of the new design to be applied after FE-08 merged, for the policy tables to be included, and for the docs that then contradict it to be fixed. Maintainer approval is the pull request's to record.
+
+- **[FE-09 workspace record](design/FE-09-WORKSPACE.md)** (new). It records the light workspace, the sliding sidebar, the page strip, the line, the policy tables, the contrast figures, the Chromium checks and the Electron checks that have not run.
+- **[DESIGN_SYSTEM](design/DESIGN_SYSTEM.md)** said the workspace uses the dark palette, the system typeface, 36 px controls, 6 px radii, a 240 px sidebar, and leading or warning bars on the recorder console, review cards, overdue tasks and notices. It now describes the one light theme, Figtree everywhere, the new sizes, the tints and the sidebar.
+- **[FE-08](design/FE-08-SIGN-IN.md)** said the workspace keeps the dark palette and the system typeface. It gains a superseded-in-part note, as do **[FE-03](design/FE-03-SHELL.md)** (sidebar look and sizes), **[FE-07](design/FE-07-LIVE-RECORDING.md)** (the console's leading bar), **[FE-05](design/FE-05-PROJECTS-MEMBERS.md)** and **[FE-06](design/FE-06-MEETINGS-CONSENT.md)** (look only).
+- **[TRACEABILITY](requirements/TRACEABILITY.md#fe-09--light-workspace)** and **[TEST_STRATEGY](TEST_STRATEGY.md#fe-09-light-workspace)** gain FE-09 sections, and the FE-08 traceability row no longer says the workspace is dark. The [thesis implementation chapter](thesis/05-implementation.md), the [redesign plan](design/AUDIT.md) and the [FE-01 audit](design/FE-01-AUDIT.md) follow.
+
+The [legal texts](legal/README.md) are unchanged: only the way their tables are drawn changed. The requirements baseline stays 0.28.6.
+
 ## 2026-12-24 · One-line sign-in (FE-08)
 
 **Approval.** On 2026-12-24 the maintainer chose the "one line" sign-in design and asked for it to be built, with every function kept and the contradicting docs updated.

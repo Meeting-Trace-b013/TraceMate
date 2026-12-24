@@ -24,7 +24,7 @@ export function App() {
   return (
     <main className="auth-screen">
       <header className="auth-brand">
-        <TraceMateBrand mark={false} />
+        <TraceMateBrand />
         {import.meta.env.DEV && (
           <span className="environment">Development</span>
         )}

@@ -1,29 +1,77 @@
-:root {
-  --surface-canvas: #151817;
-  --surface-panel: #1c211f;
-  --surface-inset: #131614;
-  --surface-raised: #252b28;
-  --surface-selected: #263d35;
-  --text-primary: #f1f3ec;
-  --text-secondary: #bac4bc;
-  --text-muted: #98a69d;
-  --border-subtle: #343e38;
-  --border-control: #69796f;
-  --action-primary: #93d8c3;
-  --action-hover: #afe8d6;
-  --action-pressed: #79c9b1;
-  --text-on-action: #10211b;
-  --focus-ring: #bae8dc;
-  --status-success: #a7ce86;
-  --status-warning: #e8bd79;
-  --status-danger: #f2a9a0;
-  --status-recording: #ff9386;
-  --surface-disabled: var(--surface-inset);
-  --text-disabled: var(--text-muted);
-  --shadow-overlay: 0 12px 36px rgb(0 0 0 / 32%);
-  --surface-scrim: rgb(8 12 10 / 72%);
+/* Figtree 5.3.1 (upright, variable weight), as published by Fontsource, under
+   the SIL Open Font License 1.1 in assets/fonts/OFL.txt. Two subsets, loaded
+   only when a character in their range is shown. */
+@font-face {
+  font-family: 'Figtree';
+  font-style: normal;
+  font-weight: 300 900;
+  font-display: swap;
+  src: url('../assets/fonts/figtree-latin-wght-normal.woff2') format('woff2');
+  unicode-range:
+    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC,
+    U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212,
+    U+2215, U+FEFF, U+FFFD;
+}
 
-  --font-ui: system-ui, 'Segoe UI', sans-serif;
+@font-face {
+  font-family: 'Figtree';
+  font-style: normal;
+  font-weight: 300 900;
+  font-display: swap;
+  src: url('../assets/fonts/figtree-latin-ext-wght-normal.woff2')
+    format('woff2');
+  unicode-range:
+    U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304,
+    U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB,
+    U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+:root {
+  /* FE-08 mapping, for the whole app since FE-09. Contrast is recorded in
+     docs/design/FE-09-WORKSPACE.md and checked in design-contrast.test.ts. */
+  --surface-canvas: #ffffff;
+  --surface-panel: #f6f8fa;
+  --surface-inset: #ffffff;
+  --surface-raised: #eef1f5;
+  --surface-selected: #e1e9f3;
+  --text-primary: #1f2733;
+  --text-secondary: #4d5866;
+  --text-muted: #5b6573;
+  --border-subtle: #dde2e8;
+  --border-control: #7f8895;
+  --action-primary: #2f5f95;
+  --action-hover: #1b3d63;
+  --action-pressed: #173352;
+  --text-on-action: #ffffff;
+  --focus-ring: #2f5f95;
+  --status-success: #26704a;
+  --status-warning: #8a5300;
+  --status-danger: #a33327;
+  --status-recording: #b3261e;
+  /* Notices: a tint behind the words that name the state. */
+  --tint-success: #edf6f0;
+  --tint-warning: #fbf3e6;
+  --tint-danger: #fbeeec;
+  --surface-disabled: var(--surface-panel);
+  --text-disabled: var(--text-muted);
+  --shadow-overlay: 0 12px 36px rgb(31 39 51 / 18%);
+  --surface-scrim: rgb(31 39 51 / 45%);
+
+  /* The dark sidebar (FE-09). Its open tab uses the canvas and text colours. */
+  --sidebar-surface: #1f2733;
+  --sidebar-hover: #2c3644;
+  --sidebar-text: #dfe6ee;
+  --sidebar-muted: #b8c4d1;
+  --sidebar-count: #e79a98;
+
+  /* The wave. Decoration only, except where it follows the microphone. */
+  --wave-core: #2f5f95;
+  --wave-side: #6f93b8;
+  --wave-rest: #d5dee8;
+  --wave-rose: #e79a98;
+
+  /* Bundled with the app; Arabic and other scripts fall back to the system. */
+  --font-ui: 'Figtree', system-ui, 'Segoe UI', sans-serif;
   --type-title: 1.5rem / 1.875rem;
   --type-section: 1.125rem / 1.5rem;
   --type-body: 0.875rem / 1.3125rem;
@@ -43,10 +91,12 @@
   --space-7: 3rem;
 
   --border-width: 1px;
-  --radius-control: 0.375rem;
-  --radius-surface: 0.625rem;
-  --radius-overlay: 0.75rem;
-  --control-height: 2.25rem;
+  --radius-control: 0.625rem;
+  --radius-button: 0.75rem;
+  --radius-field: 0.875rem;
+  --radius-surface: 1.125rem;
+  --radius-overlay: 1.375rem;
+  --control-height: 2.5rem;
   --control-compact: 2rem;
   --icon-size: 1rem;
   --focus-width: 2px;
@@ -54,11 +104,18 @@
   --motion-fast: 120ms;
   --motion-spin: 900ms;
   --motion-ease: ease-out;
+  /* The sidebar's slider: one edge leads, the other follows. */
+  --motion-lead: 320ms cubic-bezier(0.3, 1.35, 0.5, 1);
+  --motion-follow: 500ms cubic-bezier(0.3, 1, 0.4, 1);
+  --motion-panel: 450ms cubic-bezier(0.3, 1, 0.4, 1);
 }
 
 @media (prefers-reduced-motion: reduce) {
   :root {
     --motion-fast: 0ms;
     --motion-spin: 0ms;
+    --motion-lead: 0ms;
+    --motion-follow: 0ms;
+    --motion-panel: 0ms;
   }
 }

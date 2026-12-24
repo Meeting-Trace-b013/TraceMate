@@ -11,6 +11,7 @@ import { ProjectListFeedback } from '../projects/ProjectListFeedback';
 import { runProjectRequest } from '../projects/project-requests';
 import { useProjectList } from '../projects/useProjectList';
 import { useRealtime } from '../realtime/useRealtime';
+import { PageStrip } from '../shell/PageStrip';
 import { Button, EmptyState, Icon, PageHeader, StatusIndicator } from '../ui';
 import '../meetings/meetings.css';
 
@@ -82,6 +83,23 @@ export function MeetingsPage({
             </Button>
           </>
         }
+      />
+      <PageStrip
+        actions={[
+          {
+            icon: 'plus',
+            label: 'New meeting',
+            primary: true,
+            onSelect: openStart,
+          },
+          {
+            icon: 'refresh',
+            label: 'Refresh',
+            loading: pending === 'refresh',
+            disabled: pending === 'more',
+            onSelect: () => load('refresh'),
+          },
+        ]}
       />
       <section className="project-section" aria-labelledby="meeting-list-title">
         <div role="status" className="meeting-live-region">

@@ -42,6 +42,20 @@ describe('semantic token contrast', () => {
     ['border-control', 'surface-raised', 3],
     ['focus-ring', 'surface-canvas', 3],
     ['focus-ring', 'surface-raised', 3],
+    // FE-09: notices, chosen controls and the dark sidebar.
+    ['text-secondary', 'tint-warning', 4.5],
+    ['text-secondary', 'tint-danger', 4.5],
+    ['text-secondary', 'tint-success', 4.5],
+    ['status-warning', 'tint-warning', 4.5],
+    ['status-danger', 'tint-danger', 4.5],
+    ['status-success', 'tint-success', 4.5],
+    ['text-secondary', 'surface-selected', 4.5],
+    ['action-primary', 'surface-raised', 4.5],
+    ['sidebar-text', 'sidebar-surface', 4.5],
+    ['sidebar-text', 'sidebar-hover', 4.5],
+    ['sidebar-muted', 'sidebar-surface', 4.5],
+    ['text-primary', 'sidebar-count', 4.5],
+    ['text-on-action', 'sidebar-surface', 3],
   ])('%s on %s is at least %s:1', (foreground, background, minimum) => {
     const a = luminance(foreground);
     const b = luminance(background);

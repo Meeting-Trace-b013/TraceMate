@@ -38,12 +38,6 @@
   min-inline-size: 0;
 }
 
-/* An overdue card carries a danger bar on the inline start, beside the
-   Overdue badge that says the same in words. */
-.task-card[data-overdue] {
-  border-inline-start: 3px solid var(--status-danger);
-}
-
 .task-card-main {
   display: grid;
   gap: var(--space-1);
@@ -89,7 +83,9 @@
   margin: 0;
 }
 
-.task-status-button {
+.task-status-button.tm-button {
+  min-block-size: var(--control-compact);
+  padding-inline: var(--space-3);
   white-space: nowrap;
 }
 
@@ -117,7 +113,7 @@
   gap: var(--space-2);
   padding: var(--space-3);
   border: var(--border-width) solid var(--border-subtle);
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-field);
   background: var(--surface-canvas);
 }
 
@@ -145,8 +141,8 @@
   min-block-size: var(--control-compact);
   padding-inline: var(--space-3);
   border: var(--border-width) solid var(--border-control);
-  border-radius: var(--radius-control);
-  background: var(--surface-panel);
+  border-radius: var(--radius-button);
+  background: var(--surface-canvas);
   color: var(--text-primary);
   font: var(--weight-medium) var(--type-control) var(--font-ui);
   cursor: pointer;

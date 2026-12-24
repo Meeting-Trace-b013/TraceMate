@@ -20,20 +20,14 @@ p.live-status-state {
   max-inline-size: 44rem;
   margin: 0;
   padding: var(--space-2) var(--space-3);
-  border-inline-start: 2px solid var(--border-control);
   border-radius: var(--radius-control);
-  background: var(--surface-inset);
+  background: var(--surface-raised);
   color: var(--text-primary);
   font: var(--weight-normal) var(--type-body) var(--font-ui);
 }
 
 .live-status-state[data-tone='warning'] p {
-  border-inline-start-color: var(--status-warning);
-}
-
-.live-status-state[data-tone='stopped'] p,
-p.live-status-state[data-tone='stopped'] {
-  border-inline-start-color: var(--text-muted);
+  background: var(--tint-warning);
 }
 
 /* Summary: attendance, counts, pause reasons and uploads */

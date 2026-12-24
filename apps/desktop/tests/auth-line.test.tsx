@@ -8,12 +8,9 @@ import type {
   SessionState,
   SessionSummary,
 } from '../src/bridge';
-import {
-  lineLoudness,
-  lineSpan,
-  voicePath,
-} from '../src/renderer/auth/AuthLine';
+import { lineLoudness } from '../src/renderer/auth/AuthLine';
 import { App } from '../src/renderer/pages/App';
+import { lineSpan, voicePath } from '../src/renderer/ui/voice-path';
 import { answeredAgreements, policySet, user } from './fakes/api';
 import { deferred } from './fakes/deferred';
 

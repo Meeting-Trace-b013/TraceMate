@@ -181,7 +181,7 @@ export function AgreementGate({
   return (
     <main className="auth-screen">
       <header className="auth-brand">
-        <TraceMateBrand mark={false} />
+        <TraceMateBrand />
       </header>
       <div className="auth-column">
         {state.phase === 'loading' ? (
