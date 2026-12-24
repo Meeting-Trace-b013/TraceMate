@@ -180,10 +180,10 @@ export function AgreementGate({
 
   return (
     <main className="auth-screen">
+      <header className="auth-brand">
+        <TraceMateBrand mark={false} />
+      </header>
       <div className="auth-column">
-        <header className="auth-brand">
-          <TraceMateBrand />
-        </header>
         {state.phase === 'loading' ? (
           <LoadingState title="Checking the Terms and Privacy Policy…" />
         ) : state.phase === 'error' ? (

@@ -283,7 +283,7 @@ export function SignInPage({
   const passwordType = passwordVisible ? 'text' : 'password';
 
   return (
-    <section className="auth" aria-labelledby="auth-title">
+    <section className="auth auth-entry" aria-labelledby="auth-title">
       <header className="auth-heading">
         <h1 id="auth-title" ref={heading} tabIndex={-1}>
           {text.title}
@@ -420,13 +420,6 @@ export function SignInPage({
           </div>
         )}
 
-        {formError && (
-          <div className="auth-error" id="auth-error" role="alert">
-            <Icon name="alert" />
-            <p>{formError}</p>
-          </div>
-        )}
-
         <Button
           type="submit"
           variant="primary"
@@ -436,6 +429,15 @@ export function SignInPage({
         >
           {busy ? text.busy : text.submit}
         </Button>
+
+        {/* Right under the action, in space kept for it so nothing jumps. */}
+        <div className="auth-message">
+          {formError && (
+            <div className="auth-error" id="auth-error" role="alert">
+              <p>{formError}</p>
+            </div>
+          )}
+        </div>
       </form>
 
       <p className="auth-switch">
