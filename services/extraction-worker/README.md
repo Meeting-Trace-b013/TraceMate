@@ -35,14 +35,14 @@ The tests use scripted model replies and need no key or network.
 
 `--meeting-date` is the local calendar date of the meeting (Africa/Cairo, provisional). `--language` sets the language of the titles: `ar`, `en` or `mixed`. `--chain` overrides the models, for example `--chain groq:openai/gpt-oss-120b` for one model without fallbacks. The output holds transcript-derived titles, so keep it outside Git.
 
-| Variable             | Default                                                                                                                                                                                                                           |
-| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GROQ_API_KEY`       | none: Groq models are skipped with a warning                                                                                                                                                                                      |
-| `GEMINI_API_KEY`     | none: Gemini models are skipped with a warning                                                                                                                                                                                    |
-| `TM_LLM_CHAIN`       | `groq:openai/gpt-oss-120b`, `groq:qwen/qwen3.8-27b`, `groq:openai/gpt-oss-20b`, `groq:llama-3.3-70b-versatile`, `groq:qwen/qwen3-32b`, `gemini:gemini-2.5-flash`, `gemini:gemini-flash-latest`, `gemini:gemini-flash-lite-latest` |
-| `TM_LLM_OLLAMA`      | `0`. `1` adds `ollama:qwen2.5:7b` at the end of the default chain                                                                                                                                                                 |
-| `OLLAMA_BASE_URL`    | `http://localhost:11434/v1`                                                                                                                                                                                                       |
-| `TM_LLM_CHUNK_CHARS` | `12000`: longer transcripts are sent in parts and the parts' items are merged                                                                                                                                                     |
+| Variable             | Default                                                                                                                                                                    |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GROQ_API_KEY`       | none: Groq models are skipped with a warning                                                                                                                               |
+| `GEMINI_API_KEY`     | none: Gemini models are skipped with a warning                                                                                                                             |
+| `TM_LLM_CHAIN`       | `groq:openai/gpt-oss-120b`, `groq:qwen/qwen3.8-27b`, `groq:openai/gpt-oss-20b`, `gemini:gemini-2.5-flash`, `gemini:gemini-flash-latest`, `gemini:gemini-flash-lite-latest` |
+| `TM_LLM_OLLAMA`      | `0`. `1` adds `ollama:qwen2.5:7b` at the end of the default chain                                                                                                          |
+| `OLLAMA_BASE_URL`    | `http://localhost:11434/v1`                                                                                                                                                |
+| `TM_LLM_CHUNK_CHARS` | `12000`: longer transcripts are sent in parts and the parts' items are merged                                                                                              |
 
 ### Output item
 
