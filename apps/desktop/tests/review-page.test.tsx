@@ -473,8 +473,8 @@ describe('Review page (FR-015)', () => {
     expect(first.querySelector('h3')?.getAttribute('dir')).toBe('auto');
     expect(first.textContent).toContain('Owner unclear');
     expect(first.textContent).toContain('the meeting said “Sara”');
-    expect(first.textContent).toContain('None yet');
-    expect(first.textContent).toContain('“by Friday”');
+    expect(first.querySelector('time[datetime="2026-12-26"]')).not.toBeNull();
+    expect(first.textContent).toContain('(from the meeting, “by Friday”)');
     expect(first.textContent).toContain('سأراجع الاستبيان يوم الجمعة');
     expect(first.textContent).toContain('0:10');
     expect(first.textContent).toContain('1 cited line can’t be shown.');
@@ -524,6 +524,96 @@ describe('Review page (FR-015)', () => {
     await click('Open Tasks', main());
     expect(main().querySelector('h1')?.textContent).toBe('Tasks');
   });
+
+  it('approves with the day the meeting named as the deadline', async () => {
+    const server = makeServer('leader');
+    const details = { deadline: '2026-12-26', deadlineText: 'by Friday' };
+    const dated = item({ title: 'Review the survey', details });
+    const decided = item({
+      title: 'Send the slides',
+      details: { ...details, dueAt: '2027-01-05T12:00:00.000Z' },
+    });
+    const decision = item({
+      title: 'Use Figma',
+      typeKey: 'decision',
+      details,
+    });
+    server.state.queue = [entry(dated), entry(decided), entry(decision)];
+    await openReview(server);
+    await click('Approve', card('Review the survey'));
+    await click('Approve', card('Send the slides'));
+    await click('Approve', card('Use Figma'));
+    const sent = server.bridge.reviewItem.mock.calls.map(([, input]) => input);
+    expect(sent).toHaveLength(3);
+    expect(sent[0]).toMatchObject({
+      action: 'approve',
+      dueAt: deadlineFromDate('2026-12-26'),
+    });
+    // A saved deadline stays as it is, and only a task has one.
+    expect(sent[1]).not.toHaveProperty('dueAt');
+    expect(sent[2]).not.toHaveProperty('dueAt');
+  });
+
+  it('keeps a deadline the reviewer cleared cleared', async () => {
+    const server = makeServer('leader');
+    const dated = item({
+      title: 'Review the survey',
+      details: { deadline: '2026-12-26' },
+    });
+    server.state.queue = [entry(dated)];
+    await openReview(server);
+    await click('Edit', card('Review the survey'));
+    await type(
+      dialog()!.querySelector<HTMLInputElement>('input[name="deadline"]')!,
+      '',
+    );
+    await submit();
+    expect(server.bridge.reviewItem).toHaveBeenLastCalledWith(
+      dated.id,
+      expect.objectContaining({
+        details: { deadline: '2026-12-26', dueAt: null },
+      }),
+    );
+    expect(
+      card('Review the survey').querySelector('time[datetime="2026-12-26"]'),
+    ).toBeNull();
+    await click('Approve', card('Review the survey'));
+    expect(server.bridge.reviewItem.mock.lastCall![1]).toMatchObject({
+      action: 'approve',
+    });
+    expect(server.bridge.reviewItem.mock.lastCall![1]).not.toHaveProperty(
+      'dueAt',
+    );
+  });
+
+  it.each(['link', 'separate'] as const)(
+    'sends the deadline of a possible repeat only for a new task (%s)',
+    async (choice) => {
+      const server = makeServer('leader');
+      server.state.queue = [
+        entry(
+          item({
+            title: 'Book the lab',
+            details: { deadline: '2026-12-26' },
+            duplicateOfTaskId: existingTask.id,
+          }),
+        ),
+      ];
+      await openReview(server);
+      await click('Approve', card('Book the lab'));
+      await act(async () =>
+        dialog()!
+          .querySelector<HTMLInputElement>(`input[value="${choice}"]`)!
+          .click(),
+      );
+      await submit();
+      const sent = server.bridge.reviewItem.mock.lastCall![1];
+      expect(sent).toMatchObject({ action: 'approve', duplicate: choice });
+      expect('dueAt' in sent ? sent.dueAt : null).toBe(
+        choice === 'separate' ? deadlineFromDate('2026-12-26') : null,
+      );
+    },
+  );
 
   it('asks how to approve a possible repeat and sends the choice', async () => {
     const server = makeServer('leader');

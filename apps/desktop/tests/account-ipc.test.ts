@@ -944,6 +944,7 @@ describe('review IPC (FR-015)', () => {
       { ...key, action: 'approve' },
       { ...key, action: 'approve', duplicate: 'link', reason: 'Same task.' },
       { ...key, action: 'approve', duplicate: 'separate' },
+      { ...key, action: 'approve', dueAt: '2026-12-26T21:59:59.999Z' },
       { ...key, action: 'reject', reason: 'Not discussed.' },
       { ...key, action: 'reject' },
     ];
@@ -987,6 +988,15 @@ describe('review IPC (FR-015)', () => {
       { ...key, action: 'archive' },
       { ...key, action: 'approve', duplicate: 'merge' },
       { ...key, action: 'approve', title: 'Extra' },
+      { ...key, action: 'approve', dueAt: '2026-12-26' },
+      { ...key, action: 'approve', dueAt: null },
+      {
+        ...key,
+        action: 'approve',
+        duplicate: 'link',
+        dueAt: '2026-12-26T21:59:59.999Z',
+      },
+      { ...key, action: 'reject', dueAt: '2026-12-26T21:59:59.999Z' },
       { ...key, action: 'reject', duplicate: 'link' },
       { ...key, action: 'reject', reason: '' },
       { ...key, action: 'reject', reason: ' padded ' },

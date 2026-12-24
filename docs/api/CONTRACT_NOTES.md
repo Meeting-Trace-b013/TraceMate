@@ -114,7 +114,7 @@ Migration `0021_task_history` and the `tasks` module implement the task routes o
 
 The member list (`GET /projects/{projectId}/members`) now gives each member's `canReview`, so the desktop can show the Review page to a Member with a grant. The server still checks every request.
 
-The desktop Review page sends `POST /api/v1/extracted-items/{itemId}/reviews` with the item's current revision and one idempotency key per body, reused on a retry. An edit replaces `details` whole, so the desktop sends the item's details with the changed task fields merged in. The AI's resolved `deadline` never becomes `dueAt` by itself ([ADR 035](../decisions/035-extraction-publishing-and-duplicates.md)): the edit dialog only pre-fills that date, and saving it stores the end of that day in the reviewer's own time zone, as the Tasks page does.
+The desktop Review page sends `POST /api/v1/extracted-items/{itemId}/reviews` with the item's current revision and one idempotency key per body, reused on a retry. An edit replaces `details` whole, so the desktop sends the item's details with the changed task fields merged in. The server never turns the AI's resolved `deadline` into `dueAt` by itself ([ADR 035](../decisions/035-extraction-publishing-and-duplicates.md)). An approval may carry `dueAt`, the new task's deadline: the desktop sends the end of the meeting's day in the reviewer's own time zone, as the edit dialog and the Tasks page save it. It sends none when the item already has a `dueAt`, when a reviewer cleared the date (`dueAt: null`), or with `duplicate: "link"`, which creates no task. `dueAt` with `link` answers `400 invalid_input`, and on an item that is not a task `422 invalid_task_deadline`.
 
 ## Recorder presence
 

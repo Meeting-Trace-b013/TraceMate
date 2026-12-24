@@ -38,15 +38,15 @@ The item route accepts at most 200 items, each with at most 50 evidence lines an
 
 ### Field mapping
 
-| `tm-extract` field                | Stored as                                                                                                                                                                          |
-| --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `type`                            | `type_key` (the six SRS types; any other value refuses the request).                                                                                                               |
-| `title`                           | `title` and `original.title`.                                                                                                                                                      |
-| `owner`                           | `details.assigneeId`: the project member whose participant name in this job's frozen sessions matches. No match keeps `details.ownerMention` and adds the warning `unclear_owner`. |
-| `deadline`, `deadlineText`        | `details.deadline` (the resolved `YYYY-MM-DD`) and `details.deadlineText`. `dueAt` stays unset until the meeting's time zone is stored, so no date is shifted by a guess.          |
-| `severity`, `confidence`, `flags` | `details.severity`, `details.confidence`, `details.checkFlags`. Only `unclear_owner` and `missing_evidence` become `warnings`, the two the schema allows.                          |
-| `evidenceLines`                   | `item_evidence` rows after E4, and `original.evidenceSegmentIds`.                                                                                                                  |
-| position in the array             | `position`, 1-based and unique per job, so a replay replaces rather than adds.                                                                                                     |
+| `tm-extract` field                | Stored as                                                                                                                                                                                                                 |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `type`                            | `type_key` (the six SRS types; any other value refuses the request).                                                                                                                                                      |
+| `title`                           | `title` and `original.title`.                                                                                                                                                                                             |
+| `owner`                           | `details.assigneeId`: the project member whose participant name in this job's frozen sessions matches. No match keeps `details.ownerMention` and adds the warning `unclear_owner`.                                        |
+| `deadline`, `deadlineText`        | `details.deadline` (the resolved `YYYY-MM-DD`) and `details.deadlineText`. `dueAt` stays unset until a reviewer edits or approves the item ([below](#the-deadline-at-approval)), so the server shifts no date by a guess. |
+| `severity`, `confidence`, `flags` | `details.severity`, `details.confidence`, `details.checkFlags`. Only `unclear_owner` and `missing_evidence` become `warnings`, the two the schema allows.                                                                 |
+| `evidenceLines`                   | `item_evidence` rows after E4, and `original.evidenceSegmentIds`.                                                                                                                                                         |
+| position in the array             | `position`, 1-based and unique per job, so a replay replaces rather than adds.                                                                                                                                            |
 
 `aiOriginal` (the raw model answer) is not stored, since it can quote text from withheld lines.
 
@@ -86,6 +86,10 @@ Approving an item with `duplicate_of_task_id` needs `"duplicate": "link"` or `"d
 
 Rejecting a linked item changes nothing on the task.
 
+### The deadline at approval
+
+Added 2026-12-24 (FR-016). Approving a task whose meeting named a day used to create a task with no deadline unless the reviewer opened Edit first. The approval body now takes an optional `dueAt`, and the desktop sends the end of `details.deadline` in the reviewer's time zone, the rule Edit already used. The Review page shows that day before the reviewer approves. The server still derives no instant from the day. Clearing the date in Edit stores `dueAt: null`, and approving then sets no deadline. A `link` approval leaves the existing task's deadline alone.
+
 ### Evidence from both meetings
 
 `tasks.source_item_id` stays the first source. `task_source_items(task_id, item_id)` lists every approved source, including the first. A task's evidence is the union of its source items' evidence, each pointing at a line of its own job, so ADR 033's same-job rule holds.
@@ -99,6 +103,6 @@ Rejecting a linked item changes nothing on the task.
 ## Open for the team
 
 - Approve E1 to E8, the item route limits and the 0.8 threshold.
-- How `dueAt` is set once a meeting time zone exists.
+- Whether `dueAt` uses the meeting's time zone, not the reviewer's, once one is stored.
 - Whether earlier pending items (not only tasks) should be duplicate candidates.
 - Rerun reconciliation stays as ADR 006 leaves it: approving a rerun item still answers `409 rerun_publication_pending`.

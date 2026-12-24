@@ -515,12 +515,22 @@ export function readReviewItemInput(
   if (value.action === 'reject')
     return hasOnly(value, common) ? { action: 'reject', ...base } : undefined;
   if (value.action === 'approve') {
-    if (!hasOnly(value, [...common, 'duplicate'])) return;
-    const { duplicate } = value;
-    if (duplicate === undefined) return { action: 'approve', ...base };
-    return duplicate === 'link' || duplicate === 'separate'
-      ? { action: 'approve', ...base, duplicate }
-      : undefined;
+    if (!hasOnly(value, [...common, 'duplicate', 'dueAt'])) return;
+    const { duplicate, dueAt } = value;
+    if (
+      duplicate !== undefined &&
+      duplicate !== 'link' &&
+      duplicate !== 'separate'
+    )
+      return;
+    if (dueAt !== undefined && (!isCanonicalUtc(dueAt) || duplicate === 'link'))
+      return;
+    return {
+      action: 'approve',
+      ...base,
+      ...(duplicate === undefined ? {} : { duplicate }),
+      ...(dueAt === undefined ? {} : { dueAt }),
+    };
   }
   if (
     value.action !== 'edit' ||
