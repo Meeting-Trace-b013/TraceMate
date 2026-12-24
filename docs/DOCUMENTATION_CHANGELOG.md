@@ -1,5 +1,14 @@
 # Documentation change history
 
+## 2026-12-24 · One-line sign-in (FE-08)
+
+**Approval.** On 2026-12-24 the maintainer chose the "one line" sign-in design and asked for it to be built, with every function kept and the contradicting docs updated.
+
+- **[FE-08 sign-in record](design/FE-08-SIGN-IN.md)** (new). It records the light token mapping and its contrast, the bundled Figtree typeface and the `font-src 'self'` policy, the decorative line and why it never touches audio, the Windows Electron evidence and the deferred macOS checks. Captures are in [`baseline/fe-08/`](design/baseline/fe-08/).
+- **[DESIGN_SYSTEM](design/DESIGN_SYSTEM.md)** said the renderer loads only the dark palette, that a light theme would need its own mapping, and that the system typeface and 6 px control radii apply everywhere. It now names the account screens' light mapping, typeface, title size, field sizes and the line as the one continuous animation. The workspace rules are unchanged.
+- **[FE-04](design/FE-04-AUTHENTICATION.md)** gains a superseded-in-part note: its behavior holds, but the visuals and contrast figures are FE-08's now.
+- **[TRACEABILITY](requirements/TRACEABILITY.md#fe-08--one-line-sign-in)** and **[TEST_STRATEGY](TEST_STRATEGY.md#fe-08-one-line-sign-in)** gain FE-08 sections. The [thesis implementation chapter](thesis/05-implementation.md), the [redesign plan](design/AUDIT.md) and the [FE-01 audit](design/FE-01-AUDIT.md) mention it.
+
 ## 2026-12-23 · Terms terms-v4, recording notice recording-v5 and the final contradiction check (DOC-22)
 
 **Approval.** On 2026-12-23 the maintainer asked for the two items DOC-21 left open, in one final PR with a further contradiction check.
