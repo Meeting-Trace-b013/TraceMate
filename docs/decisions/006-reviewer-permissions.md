@@ -28,7 +28,11 @@ Task 3.15 must use API-owned persistence from [migration 0009](../architecture/D
 
 The fixture-backed TASK mapping reads `description`, `assigneeId`, `dueAt` and `priority`. Confirm how model owner names and deadlines become project member IDs and UTC instants, along with type-specific field mappings and the priority and severity vocabularies. Approval requires valid evidence. The draft mapping retains `unclear_owner` for a missing assignee and can publish an unassigned task. Confirm which other warnings should block approval before accepting real extraction outputs.
 
-Rerun items can be edited or rejected. Approval returns `409 rerun_publication_pending` until replacement-run reconciliation is agreed. Earlier decisions and tasks remain intact. Self-review, reopening and combined edit-and-approve remain open.
+Rerun items can be edited or rejected. Approval returns `409 rerun_publication_pending` until replacement-run reconciliation is agreed, except for a [resumed job](#items-of-a-resumed-job). Earlier decisions and tasks remain intact. Self-review, reopening and combined edit-and-approve remain open.
+
+### Items of a resumed job
+
+**Proposed**, 2026-12-24. A job that continues a failed one (`resume_from_checkpoint`) is usually the meeting's only complete run, so holding its items would leave the meeting without tasks. Its items can be approved unless a **separate** earlier extraction of the meeting already had an item approved. Then approval still returns `409 rerun_publication_pending`, because the new item may repeat that work. Items that a rerun [carried over](033-results-persistence.md#rerun-carry-over-fr-012-unassigned) belong to the extraction that first wrote them, so approving some before a retry does not hold the rest. `from_start`, `analysis_only` and `include_late_audio` items stay held.
 
 Tasks 3.15 and 3.17 deliver the persistence handoff above and add the reviewer's `link` or `separate` choice for a suggested duplicate task ([ADR 035](035-extraction-publishing-and-duplicates.md), Proposed). Retries replace only staging items, which review never sees, so originals, reviewer changes and decisions are kept.
 

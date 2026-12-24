@@ -97,6 +97,8 @@ function staleMessage(error: DesktopError): string | null {
     return 'This suggestion changed. TraceMate refreshed it. Check it and try again.';
   if (error.code === 'review_already_decided')
     return 'Someone already decided this suggestion. TraceMate refreshed the list.';
+  if (error.code === 'job_superseded')
+    return 'This meeting was processed again. TraceMate refreshed the list.';
   if (error.code === 'duplicate_choice_required')
     return 'This suggestion may repeat a task now. TraceMate refreshed it. Check it and try again.';
   return null;

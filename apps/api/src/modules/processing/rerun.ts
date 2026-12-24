@@ -3,6 +3,7 @@ import { and, eq, inArray, notInArray, sql } from 'drizzle-orm';
 import type { ApiDatabase } from '../../db/connection.js';
 import {
   audioChunks,
+  extractedItems,
   jobInputs,
   jobInputSessions,
   processingJobs,
@@ -15,7 +16,13 @@ import {
 } from '../idempotency.js';
 import type { ProjectAccess } from '../projects/authorization.js';
 import { lockMeetingHost } from '../meetings/authorization.js';
-import { carriedStages, progressOfCompleted, type JobStatus } from './state.js';
+import {
+  carriedStages,
+  progressOfCompleted,
+  storedStages,
+  type JobStatus,
+} from './state.js';
+import { carryResults } from './rerun-carry.js';
 import {
   isUsable,
   partialInputOf,
@@ -100,8 +107,21 @@ export function requestRerun(
         );
 
       const completed = completedOf(previous);
-      const carried = carriedStages(mode, previous.errorStage, completed);
-      if (!carried)
+      const finishedStages = carriedStages(
+        mode,
+        previous.errorStage,
+        completed,
+      );
+      const carried =
+        finishedStages &&
+        storedStages(finishedStages, {
+          transcript: previous.transcriptSealedAt !== null,
+          items: previous.itemsSealedAt !== null,
+        });
+      if (
+        !carried ||
+        (mode === 'analysis_only' && !carried.includes('synchronizing'))
+      )
         return failure(
           409,
           'rerun_requires_transcript',
@@ -125,6 +145,20 @@ export function requestRerun(
           'rerun_blocked_by_withdrawal',
           'A participant withdrew consent after the recordings were frozen. Resume from a checkpoint or rerun the analysis instead.',
         );
+
+      // No suggestion is being decided while its job is replaced. A review
+      // holds its item and may then wait for the meeting row held here, so this
+      // never waits: a busy item answers 503 and the client tries again.
+      await tx
+        .select({ id: extractedItems.id })
+        .from(extractedItems)
+        .where(
+          and(
+            eq(extractedItems.jobId, previous.id),
+            eq(extractedItems.reviewStatus, 'pending'),
+          ),
+        )
+        .for('update', { noWait: true });
 
       // FIX-04: the partial sessions are frozen again from the receipts they
       // have now. Everything else is copied. The meeting row lock excludes
@@ -280,6 +314,7 @@ export function requestRerun(
             .from(audioChunks)
             .where(inArray(audioChunks.sessionId, replaced)),
         );
+      await carryResults(tx, previous, job.id, carried, now);
       await tx
         .update(processingJobs)
         .set({ supersededAt: now, updatedAt: now })

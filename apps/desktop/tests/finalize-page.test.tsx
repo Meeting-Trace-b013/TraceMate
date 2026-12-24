@@ -9,6 +9,7 @@ import type {
   DesktopResult,
   FinalizeOverview,
   RequestProcessingInput,
+  ResumeProcessingInput,
 } from '../src/bridge';
 import {
   createAuthController,
@@ -108,6 +109,19 @@ function fakeBridge(initial: FinalizeOverview = overview()) {
                 ),
               })
             : processingJob(),
+        ),
+    ),
+    resumeProcessing: vi.fn(
+      async (
+        input: ResumeProcessingInput,
+      ): Promise<DesktopResult<ProcessingJob>> =>
+        ok(
+          processingJob({
+            id: '99999999-9999-4999-8999-999999999999',
+            previousJobId: input.jobId,
+            rerunMode: 'resume_from_checkpoint',
+            progressPercent: 90,
+          }),
         ),
     ),
   };
@@ -626,13 +640,88 @@ describe('Finalize & process screen (Task 3.21)', () => {
     expect(text()).toContain('Processing failed');
     expect(text()).toContain('Failed while extracting items');
     expect(text()).toContain('The extraction worker stopped.');
-    expect(text()).toContain('Rerunning is not available on this screen yet.');
+    expect(text()).toContain('Retrying keeps the saved transcript');
     const states = [...container.querySelectorAll('.finalize-steps li')].map(
       (step) => step.getAttribute('data-state'),
     );
     expect(states.slice(0, 4)).toEqual(['done', 'done', 'done', 'failed']);
     await act(() => vi.advanceTimersByTimeAsync(10_000));
     expect(fake.getLatestProcessingJob).not.toHaveBeenCalled();
+  });
+
+  const failedJob = () =>
+    processingJob({
+      status: 'failed',
+      progressPercent: 80,
+      failure: {
+        stage: 'summarizing',
+        code: 'summary_failed',
+        message: 'The summary could not be written.',
+      },
+    });
+  const retryButton = () =>
+    [...container.querySelectorAll('button')].find((item) =>
+      item.textContent?.includes('Retry processing'),
+    );
+
+  it('retries a failed job once and follows the new one', async () => {
+    const fake = fakeBridge(overview({ latestJob: failedJob() }));
+    await show(fake);
+    await act(async () => {
+      retryButton()!.click();
+      retryButton()!.click();
+    });
+    expect(fake.resumeProcessing).toHaveBeenCalledTimes(1);
+    expect(fake.resumeProcessing).toHaveBeenCalledWith({
+      meetingId: failedJob().meetingId,
+      jobId: failedJob().id,
+      requestId: expect.any(String),
+    });
+    expect(text()).toContain('Waiting for a processing worker');
+    expect(container.querySelector('progress')?.getAttribute('value')).toBe(
+      '90',
+    );
+    expect(retryButton()).toBeUndefined();
+  });
+
+  it('keeps the key while the outcome of a retry is unknown', async () => {
+    const fake = fakeBridge(overview({ latestJob: failedJob() }));
+    fake.resumeProcessing
+      .mockResolvedValueOnce(fail('network', 'Offline.'))
+      .mockResolvedValueOnce(fail('forbidden', 'Not the Host.'));
+    await show(fake);
+    await act(async () => retryButton()!.click());
+    expect(text()).toContain('Offline.');
+    await act(async () => retryButton()!.click());
+    expect(text()).toContain('Not the Host.');
+    await act(async () => retryButton()!.click());
+    const [first, second, third] = fake.resumeProcessing.mock.calls.map(
+      ([input]) => input.requestId,
+    );
+    expect(second).toBe(first);
+    expect(third).not.toBe(first);
+  });
+
+  it('reads the page again when the job was already replaced', async () => {
+    const fake = fakeBridge(overview({ latestJob: failedJob() }));
+    fake.resumeProcessing.mockResolvedValueOnce(
+      fail('conflict', 'Replaced.', 'job_superseded'),
+    );
+    await show(fake);
+    fake.getFinalizeOverview.mockResolvedValue(
+      ok(
+        overview({
+          latestJob: processingJob({
+            id: '99999999-9999-4999-8999-999999999999',
+            status: 'summarizing',
+          }),
+        }),
+      ),
+    );
+    await act(async () => retryButton()!.click());
+    expect(fake.getFinalizeOverview).toHaveBeenCalledTimes(2);
+    expect(text()).toContain('Writing the summary');
+    expect(retryButton()).toBeUndefined();
   });
 
   it('stops reading progress when access is lost', async () => {

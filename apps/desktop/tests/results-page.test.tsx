@@ -94,6 +94,9 @@ function fakeBridge(
     getLatestProcessingJob: vi.fn(
       async (): Promise<DesktopResult<ProcessingJob | null>> => ok(succeeded),
     ),
+    resumeProcessing: vi.fn(async (): Promise<DesktopResult<ProcessingJob>> =>
+      ok(processingJob()),
+    ),
   };
 }
 
@@ -478,6 +481,43 @@ describe('meeting results screen', () => {
       'Processing failed before the summary was produced.',
     );
     expect(segments()).toHaveLength(3);
+  });
+
+  it('lets only the Host retry a failed job, and then follows it', async () => {
+    const failed = processingJob({
+      status: 'failed',
+      failure: {
+        stage: 'summarizing',
+        code: 'summary_failed',
+        message: 'The model did not answer.',
+      },
+    });
+    const results = ok(
+      ready({ job: failed, summary: { status: 'not-ready' } }),
+    );
+    await show(fakeBridge(results));
+    expect(text()).toContain('Processing failed while writing the summary');
+    expect(button('Retry processing')).toBeUndefined();
+
+    await act(() => root.unmount());
+    root = createRoot(container);
+    const fake = fakeBridge(results);
+    await show(fake, { role: 'leader' });
+    fake.getMeetingResults.mockResolvedValue(
+      ok({
+        job: processingJob({ status: 'summarizing' }),
+        summary: null,
+        transcript: null,
+      }),
+    );
+    await act(async () => button('Retry processing')!.click());
+    expect(fake.resumeProcessing).toHaveBeenCalledWith({
+      meetingId: failed.meetingId,
+      jobId: failed.id,
+      requestId: expect.any(String),
+    });
+    expect(text()).toContain('Writing the summary');
+    expect(button('Retry processing')).toBeUndefined();
   });
 
   it('shows incomplete coverage when audio was missing (FIX-04)', async () => {

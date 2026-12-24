@@ -2735,6 +2735,376 @@ describe(
     });
 
     // ---------------------------------------------------------------------
+    describe('a rerun carries the stored results (FR-012, ADR 033)', () => {
+      type Team = Awaited<ReturnType<typeof finalized>>;
+      type Stage = (typeof stages)[number];
+
+      const suggestion = (title: string, evidenceLines: number[]) => ({
+        type: 'task',
+        title,
+        owner: null,
+        ownerMention: null,
+        deadline: null,
+        deadlineText: null,
+        severity: null,
+        confidence: 0.8,
+        evidenceLines,
+        flags: [],
+      });
+      const rerun = (t: Team, jobId: string, mode = 'resume_from_checkpoint') =>
+        request<ProcessingJob & { code?: string }>(
+          'POST',
+          `/api/v1/processing-jobs/${jobId}/reruns`,
+          t.owner.token,
+          { mode },
+          randomUUID(),
+        );
+      const itemsOf = (jobId: string) =>
+        db()
+          .select()
+          .from(extractedItems)
+          .where(eq(extractedItems.jobId, jobId))
+          .orderBy(extractedItems.position);
+      const review = (t: Team, itemId: string, body: unknown) =>
+        request<{
+          code?: string;
+          task: { id: string } | null;
+          item: { evidenceSegmentIds: string[] };
+        }>(
+          'POST',
+          `/api/v1/extracted-items/${itemId}/reviews`,
+          t.owner.token,
+          body,
+          randomUUID(),
+        );
+      const approve = { action: 'approve', expectedRevision: 1 };
+      const projectTasks = async (t: Team) => {
+        const rows = await db()
+          .select({ title: tasks.title })
+          .from(tasks)
+          .innerJoin(meetings, eq(meetings.projectId, tasks.projectId))
+          .where(eq(meetings.id, t.meetingId));
+        return rows.map(({ title }) => title).sort();
+      };
+      const claimJob = async (jobId: string) => {
+        const next = await claimed();
+        expect(next.jobId).toBe(jobId);
+        return next;
+      };
+
+      /** Runs the claimed job from its next stage, and fails it at `failAt`. */
+      async function work(
+        t: Team,
+        { view, lease, jobId }: Awaited<ReturnType<typeof claimed>>,
+        failAt: Stage | null,
+        titles: string[] = [],
+      ) {
+        const ok = async (call: Promise<{ status: number }>) =>
+          expect((await call).status).toBe(200);
+        for (const stage of stages.slice(view.completedStages.length)) {
+          await ok(stageCall(jobId, lease, stage, 'start'));
+          if (stage === failAt) {
+            await ok(
+              worker('POST', `/jobs/${jobId}/fail`, {
+                lease,
+                body: {
+                  stage,
+                  code: 'test_failure',
+                  message: 'Failed on purpose.',
+                },
+              }),
+            );
+            return;
+          }
+          if (stage === 'synchronizing')
+            await ok(
+              publishLines(jobId, lease, [
+                timelineLine(1, t.a.sessionId),
+                timelineLine(2, t.b.sessionId),
+                timelineLine(3, t.a.sessionId, {
+                  flags: ['echo'],
+                  duplicateOf: 2,
+                }),
+              ]),
+            );
+          if (stage === 'extracting')
+            await ok(
+              worker('PUT', `/jobs/${jobId}/stages/extracting/items`, {
+                lease,
+                body: {
+                  items: titles.map((title, index) =>
+                    suggestion(title, [(index % 2) + 1]),
+                  ),
+                },
+              }),
+            );
+          if (stage === 'summarizing')
+            for (const [language, isMain] of [
+              ['en', true],
+              ['ar', false],
+            ])
+              await ok(
+                worker('PUT', `/jobs/${jobId}/stages/summarizing/summary`, {
+                  lease,
+                  body: {
+                    prompt: 'tm-summary-1',
+                    models: ['fake:model'],
+                    language,
+                    isMain,
+                    overview: `Synthetic overview ${String(language)}`,
+                    topics: [{ title: 'Topic', summary: '', evidence: [1, 2] }],
+                    nextSteps: [{ text: 'Next step', evidence: [2] }],
+                  },
+                }),
+              );
+          await ok(stageCall(jobId, lease, stage, 'complete'));
+        }
+        await ok(worker('POST', `/jobs/${jobId}/complete`, { lease }));
+      }
+
+      async function failedAt(stage: Stage, titles: string[] = []) {
+        const t = await finalized();
+        await work(t, await claimed(), stage, titles);
+        expect(await row(t.job.id)).toMatchObject({
+          status: 'failed',
+          errorStage: stage,
+        });
+        return t;
+      }
+
+      it('resumes at the summary from the saved transcript and items', async () => {
+        const t = await failedAt('summarizing', ['First', 'Second']);
+        const created = await rerun(t, t.job.id);
+        expect(created.status).toBe(202);
+        const jobId = created.body.id;
+
+        const next = await claimJob(jobId);
+        expect(next.view).toMatchObject({
+          nextStage: 'summarizing',
+          completedStages: stages.slice(0, 4),
+        });
+        const read = (id: string, lease: Lease) =>
+          worker<{ lines: unknown[]; withheldLineCount: number }>(
+            'GET',
+            `/jobs/${id}/transcript`,
+            { lease },
+          );
+        const transcript = await read(jobId, next.lease);
+        expect(transcript.status).toBe(200);
+        expect(transcript.body).toMatchObject({
+          lines: [
+            { line: 1, text: 'Synthetic line 1' },
+            { line: 2, text: 'Synthetic line 2' },
+          ],
+          withheldLineCount: 0,
+        });
+        const [before, after] = await Promise.all(
+          [t.job.id, jobId].map(storedLines),
+        );
+        expect(after!.map((line) => line.sourceSegmentId)).toEqual(
+          before!.map((line) => line.id),
+        );
+        const items = await itemsOf(jobId);
+        expect(items.map(({ title, position }) => [title, position])).toEqual([
+          ['First', 1],
+          ['Second', 2],
+        ]);
+        // A copy cites the lines of its own job.
+        expect(items[0]!.original.evidenceSegmentIds).toEqual([after![0]!.id]);
+
+        await work(t, next, null);
+        expect(await publicJob(jobId, t.member.token)).toMatchObject({
+          status: 'succeeded',
+        });
+        const approved = await review(t, items[0]!.id, approve);
+        expect(approved.status).toBe(201);
+        expect(approved.body.item.evidenceSegmentIds).toEqual([after![0]!.id]);
+        expect(await projectTasks(t)).toEqual(['First']);
+      });
+
+      it('publishes each suggestion once, whichever job it was approved in', async () => {
+        const t = await failedAt('summarizing', [
+          'Approved early',
+          'Rejected early',
+          'Edited early',
+          'Left alone',
+        ]);
+        const early = await itemsOf(t.job.id);
+        expect((await review(t, early[0]!.id, approve)).status).toBe(201);
+        expect(
+          (
+            await review(t, early[1]!.id, {
+              action: 'reject',
+              expectedRevision: 1,
+            })
+          ).status,
+        ).toBe(201);
+        expect(
+          (
+            await review(t, early[2]!.id, {
+              action: 'edit',
+              expectedRevision: 1,
+              title: 'Edited title',
+              details: {},
+            })
+          ).status,
+        ).toBe(201);
+
+        // It fails again, so the suggestions are carried twice.
+        const second = await rerun(t, t.job.id);
+        await work(t, await claimJob(second.body.id), 'summarizing');
+        const middle = await itemsOf(second.body.id);
+        expect(middle.map(({ title }) => title)).toEqual([
+          'Edited title',
+          'Left alone',
+        ]);
+        expect(middle[0]!.original.title).toBe('Edited early');
+        expect((await review(t, middle[0]!.id, approve)).status).toBe(201);
+
+        const third = await rerun(t, second.body.id);
+        const last = await itemsOf(third.body.id);
+        expect(last.map(({ title }) => title)).toEqual(['Left alone']);
+        expect((await review(t, last[0]!.id, approve)).status).toBe(201);
+        expect(await projectTasks(t)).toEqual([
+          'Approved early',
+          'Edited title',
+          'Left alone',
+        ]);
+
+        // The replaced copies can no longer be decided, by the API or in SQL.
+        for (const stale of [early[3]!, middle[1]!]) {
+          const refused = await review(t, stale.id, approve);
+          expect(refused.status).toBe(409);
+          expect(refused.body.code).toBe('job_superseded');
+          await expect(
+            db().execute(
+              sql`UPDATE extracted_items SET review_status = 'approved', revision = 2 WHERE id = ${stale.id}`,
+            ),
+          ).rejects.toThrow();
+        }
+        expect(await projectTasks(t)).toHaveLength(3);
+      });
+
+      it('holds a resumed item when an earlier extraction already had one approved', async () => {
+        const t = await finalized();
+        await work(t, await claimed(), null, ['Send the report']);
+        const [first] = await itemsOf(t.job.id);
+        expect((await review(t, first!.id, approve)).status).toBe(201);
+        const again = await rerun(t, t.job.id, 'from_start');
+        await work(t, await claimJob(again.body.id), 'summarizing', [
+          'Send that report',
+        ]);
+        const resumed = await rerun(t, again.body.id);
+        const [repeat] = await itemsOf(resumed.body.id);
+        const held = await review(t, repeat!.id, approve);
+        expect(held.status).toBe(409);
+        expect(held.body.code).toBe('rerun_publication_pending');
+        expect(await projectTasks(t)).toEqual(['Send the report']);
+      });
+
+      it('carries the summary in both languages when only the last stage failed', async () => {
+        const t = await failedAt('validating', ['First']);
+        const created = await rerun(t, t.job.id);
+        const next = await claimJob(created.body.id);
+        expect(next.view.nextStage).toBe('validating');
+        await work(t, next, null);
+        for (const language of ['en', 'ar']) {
+          const summary = await request<{
+            summary: string;
+            topics: unknown[];
+            nextSteps: unknown[];
+          }>(
+            'GET',
+            `/api/v1/processing-jobs/${created.body.id}/summary?language=${language}`,
+            t.owner.token,
+          );
+          expect(summary.status).toBe(200);
+          expect(summary.body.summary).toBe(`Synthetic overview ${language}`);
+          expect(summary.body.topics).toHaveLength(1);
+          expect(summary.body.nextSteps).toHaveLength(1);
+        }
+        const count = await db()
+          .select()
+          .from(summaryEvidence)
+          .where(eq(summaryEvidence.jobId, created.body.id));
+        expect(count).toHaveLength(6);
+      });
+
+      it('carries only the transcript when extraction failed or for analysis_only', async () => {
+        const t = await failedAt('extracting');
+        const resumed = await rerun(t, t.job.id);
+        expect((await row(resumed.body.id)).itemsSealedAt).toBeNull();
+        const next = await claimJob(resumed.body.id);
+        expect(next.view.nextStage).toBe('extracting');
+        await work(t, next, null, ['Found on the second try']);
+        const [found] = await itemsOf(resumed.body.id);
+        expect((await review(t, found!.id, approve)).status).toBe(201);
+
+        const analysis = await rerun(t, resumed.body.id, 'analysis_only');
+        expect(await itemsOf(analysis.body.id)).toEqual([]);
+        const last = await claimJob(analysis.body.id);
+        await work(t, last, null, ['Found again']);
+        expect(await storedLines(analysis.body.id)).toHaveLength(3);
+      });
+
+      it('goes back to the transcript stage when the failed job never saved one', async () => {
+        const t = await failedAt('synchronizing');
+        // A job resumed by an earlier release: stages done, nothing stored.
+        const done = Object.fromEntries(
+          stages
+            .slice(0, 4)
+            .map((stage) => [stage, { completed: true, data: null }]),
+        );
+        await db()
+          .update(processingJobs)
+          .set({ errorStage: 'summarizing', stageCheckpoints: done })
+          .where(eq(processingJobs.id, t.job.id));
+        const analysis = await rerun(t, t.job.id, 'analysis_only');
+        expect(analysis.body.code).toBe('rerun_requires_transcript');
+        const created = await rerun(t, t.job.id);
+        expect(created.status).toBe(202);
+        const next = await claimJob(created.body.id);
+        expect(next.view.nextStage).toBe('synchronizing');
+      });
+
+      it('keeps the lines of a later withdrawal hidden in the copy', async () => {
+        const t = await failedAt('summarizing', ['First', 'Second']);
+        await legacyWithdraw(t.b.participantId);
+        const created = await rerun(t, t.job.id);
+        expect(created.status).toBe(202);
+        const next = await claimJob(created.body.id);
+        const transcript = await worker(
+          'GET',
+          `/jobs/${created.body.id}/transcript`,
+          { lease: next.lease },
+        );
+        expect(transcript.body).toMatchObject({
+          lines: [{ line: 1 }],
+          withheldLineCount: expect.any(Number),
+        });
+        const second = (await itemsOf(created.body.id))[1]!;
+        expect((await review(t, second.id, approve)).body.code).toBe(
+          'invalid_evidence',
+        );
+      });
+
+      it('answers busy, without waiting, while a suggestion is being decided', async () => {
+        const t = await failedAt('summarizing', ['First']);
+        const [item] = await itemsOf(t.job.id);
+        await db().transaction(async (tx) => {
+          await tx.execute(
+            sql`SELECT 1 FROM extracted_items WHERE id = ${item!.id} FOR UPDATE`,
+          );
+          const busy = await rerun(t, t.job.id);
+          expect(busy.status).toBe(503);
+          expect(busy.body.code).toBe('processing_busy');
+        });
+        expect((await row(t.job.id)).supersededAt).toBeNull();
+        expect((await rerun(t, t.job.id)).status).toBe(202);
+      });
+    });
+
+    // ---------------------------------------------------------------------
     describe('a partial job (Task 3.4)', () => {
       it('gives a worker only the included sessions, and reruns keep it that way', async () => {
         const t = await team();

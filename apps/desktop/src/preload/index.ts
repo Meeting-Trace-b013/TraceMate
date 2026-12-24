@@ -30,6 +30,7 @@ import {
   getFinalizeOverviewChannel,
   getLatestProcessingJobChannel,
   requestProcessingChannel,
+  resumeProcessingChannel,
   getMeetingResultsChannel,
   setSummaryLanguageChannel,
   listTranscriptSegmentsChannel,
@@ -162,6 +163,8 @@ const bridge: DesktopBridge = {
     ipcRenderer.invoke(getLatestProcessingJobChannel, meetingId),
   requestProcessing: (input) =>
     ipcRenderer.invoke(requestProcessingChannel, input),
+  resumeProcessing: (input) =>
+    ipcRenderer.invoke(resumeProcessingChannel, input),
   getMeetingResults: (meetingId) =>
     ipcRenderer.invoke(getMeetingResultsChannel, meetingId),
   setSummaryLanguage: (input) =>

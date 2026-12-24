@@ -136,6 +136,12 @@ const conflictMessages: Record<string, string> = {
     'At least one complete recording, or audio that arrived for someone, is needed to process this meeting.',
   processing_already_requested:
     'Processing was already requested for this meeting.',
+  processing_active: 'This meeting is already being processed.',
+  job_superseded:
+    'This meeting was processed again since. Refresh to see the latest run.',
+  rerun_requires_failed_job:
+    'Processing did not fail, so there is nothing to retry.',
+  rerun_not_available: 'Cancelled processing cannot be retried.',
   policy_version_stale:
     'The Terms, Privacy Policy or recording consent changed. Read the new text and answer again.',
 };
@@ -1068,6 +1074,23 @@ export function createAccountService({
             [...available].every((id) => partial.has(id) || named.has(id))
           );
         },
+      );
+    },
+
+    resumeProcessing({ meetingId, jobId, requestId }) {
+      return projectRequest(
+        {
+          method: 'POST',
+          path: `${jobPath(jobId)}/reruns`,
+          body: { mode: 'resume_from_checkpoint' },
+          idempotencyKey: requestId,
+        },
+        (body): body is ProcessingJob =>
+          isProcessingJob(body) &&
+          matchesId(body.meetingId, meetingId) &&
+          body.previousJobId !== null &&
+          matchesId(body.previousJobId, jobId) &&
+          body.rerunMode === 'resume_from_checkpoint',
       );
     },
 

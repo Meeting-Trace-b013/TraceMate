@@ -2327,8 +2327,9 @@ paths:
         and gets supersededAt. Only the newest job of a meeting can be rerun, and
         only once it has finished: a running job returns 409 processing_active and a
         replaced job returns 409 job_superseded. resume_from_checkpoint needs a
-        failed job (409 rerun_requires_failed_job otherwise), keeps the finished
-        stages and restarts at the failed one. from_start discards every checkpoint,
+        failed job (409 rerun_requires_failed_job otherwise), copies the saved
+        transcript, undecided items and summary of the finished stages and restarts
+        at the failed one. from_start discards every checkpoint,
         and returns 409 rerun_blocked_by_withdrawal when a participant withdrew
         consent after the freeze, so text derived before the withdrawal is not
         dropped. analysis_only needs a complete transcript (409

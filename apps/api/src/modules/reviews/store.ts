@@ -7,7 +7,17 @@ import type {
   Task,
   TaskPriority,
 } from '@tracemate/contracts';
-import { and, asc, eq, gt, inArray, isNotNull, isNull, or } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  eq,
+  gt,
+  inArray,
+  isNotNull,
+  isNull,
+  or,
+  sql,
+} from 'drizzle-orm';
 import type { ApiDatabase } from '../../db/connection.js';
 import {
   extractedItems,
@@ -51,7 +61,7 @@ export async function findItemScope(
     .select({
       projectId: meetings.projectId,
       meetingId: meetings.id,
-      previousJobId: processingJobs.previousJobId,
+      rerunMode: processingJobs.rerunMode,
     })
     .from(extractedItems)
     .innerJoin(processingJobs, eq(processingJobs.id, extractedItems.jobId))
@@ -68,6 +78,37 @@ export async function findItemScope(
       ),
     );
   return scope;
+}
+
+/**
+ * Whether an earlier, separate extraction of the meeting already had an item
+ * approved, so this item may repeat it (ADR 006). Items a rerun carried count
+ * as part of the extraction that first wrote them: one worker listed them
+ * together, so they do not repeat each other.
+ */
+async function repeatsApprovedWork(
+  tx: Transaction,
+  meetingId: string,
+  itemId: string,
+): Promise<boolean> {
+  const result = await tx.execute<{ repeats: boolean }>(sql`
+    WITH RECURSIVE lineage (item_id, job_id, source_item_id) AS (
+      SELECT i.id, i.job_id, i.source_item_id
+      FROM extracted_items i JOIN processing_jobs p ON p.id = i.job_id
+      WHERE p.meeting_id = ${meetingId}
+        AND (i.id = ${itemId} OR i.review_status = 'approved')
+      UNION ALL
+      SELECT l.item_id, s.job_id, s.source_item_id
+      FROM lineage l JOIN extracted_items s ON s.id = l.source_item_id
+    )
+    SELECT EXISTS (
+      SELECT 1 FROM lineage mine JOIN lineage other
+        ON other.item_id <> mine.item_id AND other.job_id <> mine.job_id
+      WHERE mine.item_id = ${itemId}
+        AND mine.source_item_id IS NULL AND other.source_item_id IS NULL
+    ) AS repeats
+  `);
+  return result.rows[0]?.repeats ?? true;
 }
 
 function reviewView(
@@ -280,7 +321,24 @@ export function writeReview(
           'revision_limit',
           'The extracted item cannot take another revision.',
         );
-      if (input.action === 'approve' && scope.previousJobId)
+      // Read after the item lock, which a rerun also takes, so a suggestion
+      // cannot be decided here and in the job that replaced this one.
+      const [owner] = await tx
+        .select({ supersededAt: processingJobs.supersededAt })
+        .from(processingJobs)
+        .where(eq(processingJobs.id, current.jobId));
+      if (owner?.supersededAt)
+        return failure(
+          409,
+          'job_superseded',
+          'The meeting was processed again. Review the suggestions of the latest job.',
+        );
+      if (
+        input.action === 'approve' &&
+        scope.rerunMode !== null &&
+        (scope.rerunMode !== 'resume_from_checkpoint' ||
+          (await repeatsApprovedWork(tx, scope.meetingId, itemId)))
+      )
         return failure(
           409,
           'rerun_publication_pending',

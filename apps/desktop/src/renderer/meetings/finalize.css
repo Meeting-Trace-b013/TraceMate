@@ -45,6 +45,13 @@
   background: var(--tint-danger);
 }
 
+.finalize-retry {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-2);
+  margin-block-start: var(--space-2);
+}
+
 /* Groups */
 
 .finalize-group {

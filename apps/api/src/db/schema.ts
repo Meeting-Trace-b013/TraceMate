@@ -1175,14 +1175,25 @@ export const extractedItems = pgTable(
     duplicateOfTaskId: uuid('duplicate_of_task_id').references(
       (): AnyPgColumn => tasks.id,
     ),
+    /**
+     * The pending item of the replaced job that a rerun copied (ADR 033).
+     * Unique, so a suggestion is carried, and later decided, only once.
+     */
+    sourceItemId: uuid('source_item_id').references(
+      (): AnyPgColumn => extractedItems.id,
+    ),
   },
   (table) => [
     unique('extracted_items_job_id_id_key').on(table.jobId, table.id),
     unique('extracted_items_job_position_key').on(table.jobId, table.position),
+    unique('extracted_items_source_item_key').on(table.sourceItemId),
+    // An item is published by one worker claim, or copied by a rerun, not both.
     check(
       'extracted_items_publication_valid',
-      sql`(${table.position} IS NULL) = (${table.publishedEpoch} IS NULL)
-        AND (${table.position} IS NULL OR (${table.position} >= 1 AND ${table.publishedEpoch} >= 1))`,
+      sql`(${table.publishedEpoch} IS NULL OR ${table.sourceItemId} IS NULL)
+        AND (${table.publishedEpoch} IS NULL OR (${table.position} IS NOT NULL AND ${table.publishedEpoch} >= 1))
+        AND (${table.position} IS NULL OR (${table.position} >= 1
+          AND (${table.publishedEpoch} IS NOT NULL OR ${table.sourceItemId} IS NOT NULL)))`,
     ),
     check(
       'extracted_items_duplicate_valid',

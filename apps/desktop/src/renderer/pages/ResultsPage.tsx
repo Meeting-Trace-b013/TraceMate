@@ -12,6 +12,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type ReactNode,
 } from 'react';
 import type {
   DesktopError,
@@ -19,6 +20,7 @@ import type {
   ProjectSummary,
   ResultPart,
 } from '../../bridge';
+import { RetryProcessing } from '../meetings/RetryProcessing';
 import { useMeetingHost } from '../meetings/useMeetingHost';
 import type { AuthController } from '../auth/auth-controller';
 import { useProcessingJob } from '../hooks/useProcessingJob';
@@ -191,6 +193,7 @@ export function ResultsPage({
             controller={controller}
             meeting={meeting}
             results={load.results}
+            canRetry={manage}
             onFinalize={manage ? onFinalize : undefined}
             onRefresh={read}
           />
@@ -204,12 +207,15 @@ function ResultsView({
   controller,
   meeting,
   results,
+  canRetry,
   onFinalize,
   onRefresh,
 }: {
   controller: AuthController;
   meeting: Meeting;
   results: MeetingResults;
+  /** The current Meeting Host may retry a failed job. */
+  canRetry: boolean;
   onFinalize?: (meeting: Meeting) => void;
   onRefresh: () => Promise<void>;
 }) {
@@ -252,6 +258,7 @@ function ResultsView({
       job={job}
       summary={results.summary ?? notReady}
       transcript={results.transcript ?? notReady}
+      canRetry={canRetry}
       onRetry={onRefresh}
     />
   );
@@ -332,11 +339,13 @@ function Notice({
   title,
   text,
   alert = false,
+  children,
 }: {
   tone: 'warning' | 'danger' | 'stopped' | 'info';
   title: string;
   text: string;
   alert?: boolean;
+  children?: ReactNode;
 }) {
   return (
     <div
@@ -348,6 +357,7 @@ function Notice({
       <p>
         <bdi dir="auto">{text}</bdi>
       </p>
+      {children}
     </div>
   );
 }
@@ -377,12 +387,14 @@ function FinishedResults({
   controller,
   job,
   transcript: firstPage,
+  canRetry,
   onRetry,
 }: {
   controller: AuthController;
   job: ProcessingJob;
   summary: ResultPart<MeetingSummary>;
   transcript: ResultPart<TranscriptSegmentPage>;
+  canRetry: boolean;
   onRetry: () => Promise<void>;
 }) {
   const [transcript, setTranscript] = useState(() =>
@@ -528,7 +540,16 @@ function FinishedResults({
             (job.failure?.message ? `${job.failure.message} ` : '') +
             'Any results the server kept are shown below.'
           }
-        />
+        >
+          {canRetry && (
+            <RetryProcessing
+              controller={controller}
+              job={job}
+              onRetried={() => void onRetry()}
+              onOutOfDate={() => void onRetry()}
+            />
+          )}
+        </Notice>
       )}
       {job.status === 'cancelled' && (
         <Notice

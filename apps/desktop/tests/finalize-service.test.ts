@@ -216,6 +216,57 @@ describe('reading the latest processing job', () => {
   });
 });
 
+describe('retrying a failed job (ADR 033)', () => {
+  const jobId = processingJob().id;
+  const path = `POST /api/v1/processing-jobs/${jobId}/reruns`;
+  const input = { meetingId, jobId, requestId: 'retry-1' };
+  const resumed = (values: Partial<ProcessingJob> = {}) =>
+    processingJob({
+      id: '99999999-9999-4999-8999-999999999999',
+      previousJobId: jobId,
+      rerunMode: 'resume_from_checkpoint',
+      ...values,
+    });
+
+  it('asks to resume with the submission key and returns the new job', async () => {
+    const { accounts, requests } = await signedIn({
+      [path]: ok(resumed(), 202),
+    });
+    const result = await accounts.resumeProcessing(input);
+    expect(result.ok && result.value.previousJobId).toBe(jobId);
+    expect(requests[0]).toMatchObject({
+      method: 'POST',
+      body: { mode: 'resume_from_checkpoint' },
+      idempotencyKey: 'retry-1',
+      token: secretToken,
+    });
+  });
+
+  it('refuses a job that does not continue the failed one', async () => {
+    for (const wrong of [
+      resumed({ meetingId: otherMeetingId }),
+      resumed({ previousJobId: null }),
+      resumed({ rerunMode: 'from_start' }),
+    ]) {
+      const { accounts } = await signedIn({ [path]: ok(wrong, 202) });
+      const result = await accounts.resumeProcessing(input);
+      expect(!result.ok && result.error.kind).toBe('invalid-response');
+    }
+  });
+
+  it('explains a job that was already replaced', async () => {
+    const { accounts } = await signedIn({
+      [path]: apiError(409, 'job_superseded'),
+    });
+    const result = await accounts.resumeProcessing(input);
+    expect(!result.ok && result.error).toMatchObject({
+      kind: 'conflict',
+      code: 'job_superseded',
+      message: expect.stringContaining('processed again'),
+    });
+  });
+});
+
 describe('requesting Finalize & process', () => {
   it('asks for complete coverage with an empty body and the submission key', async () => {
     const { accounts, requests } = await signedIn({
