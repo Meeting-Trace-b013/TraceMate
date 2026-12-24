@@ -214,8 +214,9 @@ def run_summarizing_stage(api: WorkerApi, job_id: str, chain: ModelChain, langua
     """Run the summarizing stage of a claimed job (ADR 033, ADR 041): read the sealed transcript,
     write the summary in Arabic and in English with the model chain, publish both and complete the
     stage, which seals them. ``language`` names the main one: "auto" (the meeting's main language,
-    FR-028), "ar" or "en". The main summary is published first. If no model answers for the other
-    language, the job keeps the main summary alone. An empty transcript publishes explicit empty
+    FR-028), "ar" or "en". The main summary is published first. A model that keeps writing in the wrong
+    language counts as not answering. If none answers for the other language, the job keeps the main
+    summary alone. An empty transcript publishes explicit empty
     summaries without calling a model. Raises LeaseLost when the claim is gone."""
     checkpoints = api.call("GET", api.path(job_id, "checkpoints")) or {}
     if ((checkpoints.get("stages") or {}).get(SUMMARY_STAGE) or {}).get("completed"):
@@ -228,7 +229,7 @@ def run_summarizing_stage(api: WorkerApi, job_id: str, chain: ModelChain, langua
     try:
         summary = summarize(meeting, chain, language)
     except AllModelsUnavailable:
-        log.warning("No summary model answered; failing the job.")
+        log.warning("No summary model gave a usable answer; failing the job.")
         api.call(
             "POST",
             api.path(job_id, "fail"),
@@ -247,7 +248,7 @@ def run_summarizing_stage(api: WorkerApi, job_id: str, chain: ModelChain, langua
         try:
             other = summarize(meeting, chain, "en" if summary.language == "ar" else "ar")
         except AllModelsUnavailable:
-            log.warning("No summary model answered for the second language; keeping the main summary alone.")
+            log.warning("No summary model gave a usable answer in the second language; keeping the main summary alone.")
         else:
             result = api.call("PUT", path, other.to_dict() | {"isMain": False})
             other_language = other.language

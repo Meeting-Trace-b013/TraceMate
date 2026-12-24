@@ -283,6 +283,25 @@ def test_keeps_the_main_summary_when_no_model_answers_for_the_other_language():
     assert fake.keys()[-1] == "POST stages/summarizing/complete"
 
 
+def test_a_second_summary_in_the_wrong_language_is_not_published():
+    fake = FakeApi()
+    models, model = chain(SUMMARY_REPLY, SUMMARY_REPLY, SUMMARY_REPLY)  # English, also when asked for Arabic
+    outcome = run_summarizing_stage(api(fake), JOB, models)
+    assert (outcome.status, outcome.language, outcome.other_language) == ("published", "en", "")
+    assert [b["language"] for b in published_summaries(fake)] == ["en"]
+    assert len(model.calls) == 3
+    assert fake.keys()[-1] == "POST stages/summarizing/complete"
+
+
+def test_the_job_fails_when_the_main_summary_stays_in_the_wrong_language():
+    fake = FakeApi()
+    models, _ = chain(SUMMARY_REPLY_AR, SUMMARY_REPLY_AR)
+    outcome = run_summarizing_stage(api(fake), JOB, models, language="en")
+    assert outcome.status == "failed"
+    assert fake.calls[-1][2]["code"] == "summary_unavailable"
+    assert published_summaries(fake) == []
+
+
 def test_a_withheld_main_summary_skips_the_other_language():
     fake = FakeApi({"PUT stages/summarizing/summary": [Response(200, {"jobId": JOB, "withheld": True, "topics": 0})]})
     models, model = chain(SUMMARY_REPLY)

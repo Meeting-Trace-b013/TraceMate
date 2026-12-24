@@ -1,5 +1,14 @@
 # Documentation change history
 
+## 2026-12-24 · Summaries are checked for their language (FR-028)
+
+A model could answer in English when asked for the Arabic summary, and the worker stored it as Arabic. The worker now checks each reply and asks again.
+
+- **[ADR 041](decisions/041-summary-language.md#language-check-fr-028-2026-12-24)** records the check. The rule is Proposed.
+- The **[extraction worker README](../services/extraction-worker/README.md#summarize-a-meeting)**, **[TRACEABILITY](requirements/TRACEABILITY.md)** and **[TEST_STRATEGY](TEST_STRATEGY.md#summary-language-per-reader-unassigned-2026-12-23)** follow.
+
+The requirements baseline stays 0.28.6: no requirement wording changed.
+
 ## 2026-12-24 · A failed job can be retried from where it stopped (FR-012)
 
 A job resumed after its transcript was saved failed again, because a rerun copied no results, and the app had no way to start one. A rerun now carries the saved results, and the Meeting Host has a **Retry processing** button.
