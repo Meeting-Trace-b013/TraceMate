@@ -4241,7 +4241,7 @@ For every cell, capture the OS and app or browser versions, extension version wh
 - each unknown code, and `disconnected` showing **Join audio**
 - the 5-second first deadline, with `starting` accepted at 4,999 ms, and the 300 ms deadline after it
 - a known reading held through failed reads for one second, or three while the window is being moved, and no longer, a late mute accepted and a late unmute discarded, an ended binding in a late reply, and a helper silent for five seconds being ended
-- `binding-changed` and `app-terminated` ending the check, and `app-closed` polling on
+- `binding-changed` and `app-terminated` ending the helper, a new one following with growing waits and reading later mutes, none after a stop or a lost permission, and `app-closed` polling on
 - lost microphone permission, helper exit, stop cleanup and malformed replies
 - the gate table: only `win32`, a development renderer, `TRACEMATE_DEV_ZOOM_MSAA=1` and Zoom register the check, in any session (ADR 042)
 
@@ -4266,6 +4266,8 @@ On Windows it also compiles [the C# selector test](../apps/desktop/tests/native/
 4. With a Zoom meeting running, join a TraceMate meeting with Zoom selected, start group recording as Host and enable the microphone.
 
 **Expected.** The mute checks list shows **Zoom Desktop** with **Mute my audio**. A mute in Zoom pauses the recording with **Unmute my audio**, an unmute resumes it, and ending the Zoom meeting turns the check unknown; recording continues with the notice (ADR 042). In the Strict run observed below it paused.
+
+**Join after recording started (Windows and macOS).** Start the recording first, then join the Zoom call. Mute, unmute, leave the call, join it again and mute once more. Each mute must pause the recording within about 2 seconds of the click and each unmute must resume it. On macOS repeat a mute of 30 seconds without moving the mouse, so that Zoom hides its toolbar, and once with the meeting window minimized: the recording must stay paused. On Windows do the same: a mute that was read once must keep the recording paused while the controls are hidden. Then unmute, and leave the call while muted: recording must resume within about 3 seconds of leaving.
 
 **Observed, 2026-12-22.** Same machine, with the final helper and a single tester. The observed behavior matched the expected behavior. The run used the working tree of this change before it was committed. Its code matches the PR's first commit.
 

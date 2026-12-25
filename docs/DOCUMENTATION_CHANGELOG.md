@@ -1,5 +1,16 @@
 # Documentation change history
 
+## 2026-12-25 · The Zoom check restarts and reads the Meeting menu (FR-023)
+
+Joining a Zoom call after the recording had started ended the Zoom mute check for the whole recording, so later mutes were missed. A new check now starts by itself. On macOS it also reads the mute state from Zoom's Meeting menu, because a hidden toolbar resumed a muted recording.
+
+- **[ADR 002](decisions/002-mute-observations.md#zoom-check-restarts-fr-023-2026-12-25)** records the cause, the rule and its limits, and the [Meeting menu](decisions/002-mute-observations.md#zoom-meeting-menu-on-macos-fr-023-2026-12-25).
+- **[TEST_STRATEGY](TEST_STRATEGY.md#zoom-desktop-on-windows-development-prototype)** and **[TRACEABILITY](requirements/TRACEABILITY.md)** follow.
+
+- **[ADR 042](decisions/042-default-mute-only.md#a-zoom-mute-stands-until-zoom-shows-a-change-m9-2026-12-25)** adds M9: a Zoom mute stands until Zoom shows a change. **[SRS](requirements/SRS.md#fr-024)** FR-024 and the agent instructions follow.
+
+The requirements baseline is 0.28.8.
+
 ## 2026-12-25 · Recording goes on while the connection is lost (FR-040)
 
 A short outage ended a recording and lost minutes of speech. An open recording now goes on for up to 10 minutes without the server, and a failed check is tried again by itself.

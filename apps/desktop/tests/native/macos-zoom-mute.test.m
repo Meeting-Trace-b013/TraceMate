@@ -23,6 +23,41 @@ static void checkDescriptions(void) {
     assert(strcmp(stateForDescription(nil), "unrecognized") == 0);
 }
 
+static void checkMenuTitles(void) {
+    assertCode(stateForMenuTitles(@[@"Invite", @"", @"Unmute audio", @"Start video"]), "muted");
+    assertCode(stateForMenuTitles(@[@"Mute audio", @"Mute all"]), "unmuted");
+    assertCode(stateForMenuTitles(@[@"Join audio"]), "disconnected");
+    assertCode(stateForMenuTitles(@[]), NULL);
+    for (id other in @[@"Mute all", @"Ask all to unmute", @"mute audio", @"Mute audio ",
+                       @"Mute my audio", @"كتم الصوت", NSNull.null]) {
+        assertCode(stateForMenuTitles(@[other]), NULL);
+    }
+    // Two matching items identify nothing.
+    assertCode(stateForMenuTitles(@[@"Mute audio", @"Unmute audio"]), NULL);
+}
+
+// Team test, 2026-12-25: Zoom hid its toolbar while muted, and the missing
+// button resumed the recording. The menu keeps the state.
+static void checkCombinedReadings(void) {
+    for (NSString *button in @[@"missing-control", @"missing-window", @"minimized", @"binding-changed", @"unmuted"]) {
+        assertCode(combineReadings(MenuInMeeting, "muted", button.UTF8String), "muted");
+    }
+    assertCode(combineReadings(MenuInMeeting, "unmuted", "muted"), "unmuted");
+    // A menu without the item leaves the decision to the button.
+    assertCode(combineReadings(MenuInMeeting, NULL, "muted"), "muted");
+    assertCode(combineReadings(MenuInMeeting, NULL, "missing-window"), "missing-window");
+    // Outside a meeting Zoom has neither the menu nor the window.
+    assertCode(combineReadings(MenuNoMeeting, NULL, "missing-window"), "not-in-meeting");
+    assertCode(combineReadings(MenuNoMeeting, NULL, "muted"), "muted");
+    assertCode(combineReadings(MenuNoMeeting, NULL, "read-failed"), "read-failed");
+    // After a failed menu read, only a real button state counts.
+    assertCode(combineReadings(MenuUnreadable, NULL, "muted"), "muted");
+    assertCode(combineReadings(MenuUnreadable, NULL, "unmuted"), "unmuted");
+    for (NSString *button in @[@"missing-control", @"missing-window", @"minimized", @"binding-changed", @"read-failed"]) {
+        assertCode(combineReadings(MenuUnreadable, NULL, button.UTF8String), "read-failed");
+    }
+}
+
 static void checkProcessClassification(void) {
     const ProcessIdentity bound = {42, 1000, 7};
     struct proc_bsdinfo info = {0};
@@ -85,6 +120,8 @@ static void checkKernelProcessReads(void) {
 int main(void) {
     @autoreleasepool {
         checkDescriptions();
+        checkMenuTitles();
+        checkCombinedReadings();
         checkProcessClassification();
         checkBoundProcessDecisions();
         checkKernelProcessReads();
