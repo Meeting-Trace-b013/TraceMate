@@ -4,6 +4,8 @@
 
 **Accepted as implemented on 2026-12-23 by the maintainer (DOC-15).** The behavior the code implements, including choices recorded below as proposed or needing team approval, is accepted. Anything below that the code does not implement is postponed beyond graduation with the [open decisions](README.md#open-decisions-and-implementation-follow-up).
 
+> **Superseded in part (DOC-23, 2026-12-26).** Strict, the Task 2.14 override and the mode choice are removed ([ADR 042](042-default-mute-only.md)): an unknown Meet check keeps recording and is disclosed. The pairing code is shown in the recording panel, not on the join screen. The text below records the decision as delivered.
+
 ## Context
 
 A web call keeps its mute button in the browser, out of reach of the desktop app. Features asks for a Chrome and Edge extension that reads the participant's own button, recognizes Arabic and English labels, ignores host controls, shows the observed text locally, never takes screenshots and talks only to the local app over a trusted channel. The desktop already has the `MuteDetector` interface, the Default and Strict evaluator, the Task 2.14 notice and override and the SQLite pause journal. The extension has to become one more check without changing any of them.

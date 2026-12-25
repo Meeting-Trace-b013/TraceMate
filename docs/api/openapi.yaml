@@ -1763,8 +1763,9 @@ paths:
         receipts. Declined consent does not count as a missing recording. Recorder
         heartbeats are separate from upload readiness. Check this status before
         Finalize & process. The processing write rechecks eligibility atomically.
-        A participant whose current consent is withdrawn is excluded like a declined
-        one and is not named (ADR 030, proposed). Capture gaps do not block.
+        A participant who had consent at some time in the meeting is expected, also
+        after a withdrawal; one who withdrew with no recording left is excluded and
+        not named (ADR 030 D6 as amended by ADR 037). Capture gaps do not block.
       x-tracemate-status: implemented
       x-authorization: Current Meeting Host
       responses:
@@ -1804,8 +1805,9 @@ paths:
         and enqueue the job. Replays reuse the original job.
         No body, an empty JSON object or an empty list asks for complete coverage.
         A named participant must be expected and missing or incomplete at the write,
-        otherwise 409 invalid_omission, the same answer for a complete, unknown,
-        declined, pending or withdrawn ID. Everyone else who is not complete still
+        otherwise 409 invalid_omission, the same answer for a complete, unknown or
+        foreign ID, one who never consented and one who withdrew with no recording
+        left. Everyone else who is not complete still
         blocks with 409 recordings_incomplete, and at least one expected participant
         must stay complete (409 no_recordings_to_process). With an omission the job
         has inputCoverage partial and one omission entry per session of each named

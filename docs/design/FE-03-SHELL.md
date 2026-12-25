@@ -2,6 +2,8 @@
 
 **Branch** `feature/fe-03-application-shell` from `dev` at `3a0774e`, merged with `dev` at `f56beb9` and `206c6c6`, merged into `dev` as `b5cb81f` ([#57](https://github.com/Meeting-Trace-b013/TraceMate/pull/57)) · 13 December 2026 · Implemented and verified in Electron on macOS. **Windows verification is outstanding and has not run.** Screen-reader passes are pending.
 
+> **Superseded in part (DOC-23, 2026-12-26).** Live status is replaced by the meeting panel ([FR-039](../requirements/SRS.md#fr-039)), and manual Pause, Resume and Stop by **Privacy stop** and **Record again** ([FR-040](../requirements/SRS.md#fr-040)). The navigation guard still keeps saved chunks.
+
 > **Superseded in part ([FE-09](FE-09-WORKSPACE.md), 2026-12-24).** The behavior below still holds: destinations, `aria-current`, breadcrumbs, focus moves, the compact Navigation panel, the disclosures and the recording guard. The look does not. The sidebar is now a dark floating panel, 276 px wide (252 px up to a 1024 px window), with a sliding white tab. It can close to its icons, holds the wordmark without a mark, truncates names to one line instead of two, and has a strip that repeats the page's actions. The open meeting has an icon. Content is a centred column of at most 58 rem. Captures and sizes here describe FE-03.
 
 ## Starting point
