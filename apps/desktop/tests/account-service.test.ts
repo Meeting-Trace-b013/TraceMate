@@ -19,6 +19,7 @@ import {
   participant,
   project,
   projectId,
+  rosterEntry,
   secretToken,
   user,
   userId,
@@ -929,6 +930,78 @@ describe('meetings and joining', () => {
     const none = await signedOut.accounts.attendMeeting(meetingId, 'zoom');
     expect(!none.ok && none.error.kind).toBe('signed-out');
     expect(signedOut.requests).toHaveLength(0);
+  });
+
+  it('leaves with DELETE and passes on the Host refusal (FEAT-09)', async () => {
+    const leavePath = `DELETE /api/v1/meetings/${meetingId}/participants/me`;
+    const { accounts, requests } = await signedIn({
+      [leavePath]: ok(null, 204),
+    });
+    expect(await accounts.leaveMeeting(meetingId)).toEqual({
+      ok: true,
+      value: null,
+    });
+    expect(requests).toEqual([
+      expect.objectContaining({ method: 'DELETE', token: secretToken }),
+    ]);
+
+    const hosting = await signedIn({
+      [leavePath]: apiError(409, 'host_must_transfer'),
+    });
+    const refused = await hosting.accounts.leaveMeeting(meetingId);
+    expect(!refused.ok && refused.error).toMatchObject({
+      kind: 'conflict',
+      code: 'host_must_transfer',
+    });
+
+    // A body on a leave is not what the server promises.
+    const odd = await signedIn({ [leavePath]: ok({ left: true }, 200) });
+    const strange = await odd.accounts.leaveMeeting(meetingId);
+    expect(!strange.ok && strange.error.kind).toBe('invalid-response');
+
+    const signedOut = service({});
+    const none = await signedOut.accounts.leaveMeeting(meetingId);
+    expect(!none.ok && none.error.kind).toBe('signed-out');
+    expect(signedOut.requests).toHaveLength(0);
+  });
+
+  it('reads one roster page with each join and leave (FEAT-09)', async () => {
+    const rosterPath = `GET /api/v1/meetings/${meetingId}/roster`;
+    const stays = [
+      {
+        joinedAt: '2026-12-06T11:05:00.000Z',
+        leftAt: '2026-12-06T11:20:00.000Z',
+        leaveReason: 'left',
+      },
+    ];
+    const page = {
+      items: [rosterEntry({ present: false, intervals: stays as never })],
+      nextCursor: null,
+    };
+    const { accounts, requests } = await signedIn({
+      [`${rosterPath}?cursor=c2`]: ok(page),
+    });
+    expect(await accounts.listMeetingRoster(meetingId, 'c2')).toEqual({
+      ok: true,
+      value: page,
+    });
+    expect(requests[0]).toMatchObject({ method: 'GET', token: secretToken });
+
+    // Presence that disagrees with the stays is not trusted.
+    const odd = await signedIn({
+      [rosterPath]: ok({
+        items: [rosterEntry({ present: true, intervals: stays as never })],
+        nextCursor: null,
+      }),
+    });
+    const read = await odd.accounts.listMeetingRoster(meetingId, null);
+    expect(!read.ok && read.error.kind).toBe('invalid-response');
+
+    const member = await signedIn({
+      [rosterPath]: apiError(403, 'meeting_panel_forbidden'),
+    });
+    const refused = await member.accounts.listMeetingRoster(meetingId, null);
+    expect(!refused.ok && refused.error.kind).toBe('forbidden');
   });
 
   it('validates the participant response', async () => {

@@ -153,6 +153,8 @@ describe('live status poller', () => {
             'counts',
             'countsStale',
             'displayName',
+            // Attendance now and every join and leave (FEAT-09).
+            'intervals',
             'isHost',
             'joined',
             'lastHeartbeatAt',
@@ -162,6 +164,7 @@ describe('live status poller', () => {
             'online',
             'participantId',
             'pauseReason',
+            'present',
             'projectRole',
             'recorder',
             'userId',

@@ -25,6 +25,7 @@ import { isProjectRole } from '../projects/capabilities.js';
 import { pageSize } from '../projects/inputs.js';
 import { readActiveMember } from './authorization.js';
 import { derivePresence } from './presence.js';
+import { isPresent, readStays } from './attendance.js';
 
 type ParticipantRow = typeof participants.$inferSelect;
 
@@ -117,6 +118,10 @@ export async function listRoster(
     page.map((row) => row.userId),
     nowMs,
   );
+  const stays = await readStays(
+    tx,
+    page.flatMap((row) => (row.participant ? [row.participant.id] : [])),
+  );
   const items: MeetingRosterEntry[] = [];
   for (const row of page) {
     if (!isProjectRole(row.roleKey)) continue;
@@ -135,6 +140,8 @@ export async function listRoster(
       microphone: deriveMicrophone(attendance, nowMs),
       recorderPresence: attendance ? derivePresence(row.presence, nowMs) : null,
       online: online.has(row.userId),
+      present: isPresent(attendance ? stays.get(attendance.id) : undefined),
+      intervals: (attendance && stays.get(attendance.id)) ?? [],
     });
   }
   const last = page.at(-1);

@@ -10,12 +10,14 @@ import {
   updateProjectMemberRoleChannel,
   updateProjectSettingsChannel,
   attendMeetingChannel,
+  leaveMeetingChannel,
   createMeetingChannel,
   transitionMeetingChannel,
   removeProjectMemberChannel,
   transferMeetingHostChannel,
   setGroupRecordingChannel,
   listMeetingParticipantsChannel,
+  listMeetingRosterChannel,
   getMeetingChannel,
   getOwnAttendanceChannel,
   enableMicrophoneChannel,
@@ -149,11 +151,15 @@ const bridge: DesktopBridge = {
     ipcRenderer.invoke(setGroupRecordingChannel, meetingId, recording),
   listMeetingParticipants: (meetingId, cursor) =>
     ipcRenderer.invoke(listMeetingParticipantsChannel, meetingId, cursor),
+  listMeetingRoster: (meetingId, cursor) =>
+    ipcRenderer.invoke(listMeetingRosterChannel, meetingId, cursor),
   getMeeting: (meetingId) => ipcRenderer.invoke(getMeetingChannel, meetingId),
   getOwnAttendance: (meetingId) =>
     ipcRenderer.invoke(getOwnAttendanceChannel, meetingId),
   attendMeeting: (meetingId, conferenceApp) =>
     ipcRenderer.invoke(attendMeetingChannel, meetingId, conferenceApp),
+  leaveMeeting: (meetingId) =>
+    ipcRenderer.invoke(leaveMeetingChannel, meetingId),
   getRecordingConsent: () => ipcRenderer.invoke(getRecordingConsentChannel),
   changeRecordingConsent: (input) =>
     ipcRenderer.invoke(changeRecordingConsentChannel, input),

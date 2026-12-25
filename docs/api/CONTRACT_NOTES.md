@@ -161,11 +161,26 @@ The microphone report takes exactly `{ "microphone": "ready" | "no_permission" |
 | ---------------------------------------------- | ---------------------------- |
 | Caller is a Member, or names someone else      | `403 meeting_host_required`  |
 | The meeting is scheduled or ended              | `409 meeting_not_live`       |
-| The caller has not joined                      | `409 host_target_ineligible` |
+| The caller has not joined, or left             | `409 host_target_ineligible` |
 | A device of the Host reported in the last 45 s | `409 host_active`            |
 | Otherwise                                      | `200` with the `Meeting`     |
 
 Only `hostUserId` changes. The API logs `meeting_host_takeover` with the meeting ID, both Host IDs and the previous Host's last report time, and sends the `meetings` signal.
+
+## Leaving a meeting (FEAT-09)
+
+`DELETE /api/v1/meetings/{meetingId}/participants/me` leaves a live meeting ([FR-046](../requirements/SRS.md#fr-046), [ADR 040](../decisions/040-meeting-host-authorization.md#leave-meeting-feat-09-2026-12-25)). It has no body and answers `204`, also when the caller had already left. It closes the caller's open stay as `left` and forgets their microphone report. `PUT` on the same path joins again and opens a new stay on the same attendance record.
+
+| Leave condition                   | Response                                             |
+| --------------------------------- | ---------------------------------------------------- |
+| The caller never joined           | `404 participant_not_found`                          |
+| The meeting is scheduled or ended | `409 meeting_not_live`                               |
+| The caller is the current Host    | `409 host_must_transfer`                             |
+| Otherwise                         | `204`, and an `attendance` signal when a stay closed |
+
+Every `MeetingParticipant`, the caller's own attendance and every roster entry carry `present` and `intervals`. `intervals` lists at most `attendanceIntervalLimit` (50) stays, oldest first, each `{ "joinedAt", "leftAt", "leaveReason" }`. `leftAt` and `leaveReason` are both null while the stay is open. The reason is `left`, `disconnected` or `meeting_ended`. `present` is true exactly when the latest stay is open. A member who has not joined has `present: false` and no stays. Servers before FEAT-09 send neither field, and the desktop then treats a participant as present.
+
+A stay closes as `disconnected` when none of the person's TraceMates has reported for `appStaleAfterMs` (45 s). The server checks every `appPresenceIntervalMs` and at each presence report, and closes the stay at the last report time. A sign-out that removes the last device report closes it at once and sends `attendance` to the panel's readers and to the person's own devices. A disconnected stay does not refuse anything. After a `left` stay, `POST /participants/{participantId}/recording-sessions` answers `409 participant_left` until the person joins again. Chunks and the seal of a session that is already open are accepted as before. During a live meeting, `PUT /meetings/{meetingId}/host` accepts only a target who is present; anyone else gets `409 host_target_ineligible`.
 
 ## Meeting recording coverage
 

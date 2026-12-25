@@ -31,6 +31,7 @@ const consentRequired =
   'Recording requires current consent for this live meeting.';
 const signIn =
   'Your sign-in could no longer be verified. Sign in again to record.';
+const leftMeeting = 'You left this meeting. Join it again to record.';
 const meetingEndedMessage =
   'The meeting is no longer live. The microphone was turned off.';
 
@@ -48,6 +49,7 @@ export type LossReason =
   | 'consent_declined'
   | 'consent_missing'
   | 'identity_mismatch'
+  | 'participant_left'
   | 'check_failed';
 
 /** Diagnostic values are generated in main from fixed labels and local timings. */
@@ -401,6 +403,14 @@ export function createRecordingAuthorization(
         consentRequired,
       );
     }
+    // Leave is the person's choice and ends capture (FEAT-09). A stay that
+    // closed because the desktop was disconnected does not: the room joins
+    // again, and recording goes on meanwhile.
+    if (
+      participant.present === false &&
+      participant.intervals?.at(-1)?.leaveReason === 'left'
+    )
+      return lose(target, 'participant_left', leftMeeting);
     if (participant.consentState !== 'granted' || !participant.consentId) {
       const reason =
         participant.consentState === 'withdrawn'

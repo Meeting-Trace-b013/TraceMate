@@ -1,3 +1,7 @@
+import {
+  attendanceIntervalLimit,
+  type AttendanceInterval,
+} from '@tracemate/contracts';
 import type {
   AccountUser,
   AgreementStatus,
@@ -266,6 +270,37 @@ export function isMeetingPage(value: unknown): value is MeetingPage {
   return isPage(value, isMeeting);
 }
 
+/** One stay in a live meeting (FEAT-09): open, or closed with its reason. */
+export function isAttendanceInterval(
+  value: unknown,
+): value is AttendanceInterval {
+  if (!isObject(value) || !isTimestamp(value.joinedAt)) return false;
+  return value.leftAt === null
+    ? value.leaveReason === null
+    : isTimestamp(value.leftAt) &&
+        isOneOf(
+          ['left', 'disconnected', 'meeting_ended'] as const,
+          value.leaveReason,
+        );
+}
+
+/**
+ * Presence and stays, which servers before FEAT-09 omit. When sent, both
+ * are checked; `present` must agree with the latest stay.
+ */
+function hasValidStays(value: Fields): boolean {
+  if (value.present === undefined && value.intervals === undefined) return true;
+  if (
+    typeof value.present !== 'boolean' ||
+    !Array.isArray(value.intervals) ||
+    value.intervals.length > attendanceIntervalLimit ||
+    !value.intervals.every(isAttendanceInterval)
+  )
+    return false;
+  const latest = value.intervals.at(-1) as AttendanceInterval | undefined;
+  return value.present === (latest !== undefined && latest.leftAt === null);
+}
+
 export function isMeetingParticipant(
   value: unknown,
 ): value is MeetingParticipant {
@@ -280,7 +315,8 @@ export function isMeetingParticipant(
     isTimestamp(value.joinedAt) &&
     isOneOf(consentStates, value.consentState) &&
     (value.conferenceApp === null || isConferenceApp(value.conferenceApp)) &&
-    (value.recorderPresence === null || isObject(value.recorderPresence))
+    (value.recorderPresence === null || isObject(value.recorderPresence)) &&
+    hasValidStays(value)
   );
 }
 
@@ -364,7 +400,11 @@ export function isMeetingRosterEntry(
         (value.conferenceApp === null || isConferenceApp(value.conferenceApp))
       : value.joinedAt === null &&
         value.conferenceApp === null &&
-        value.recorderPresence === null) &&
+        value.recorderPresence === null &&
+        value.present !== true &&
+        (value.intervals === undefined ||
+          (Array.isArray(value.intervals) && value.intervals.length === 0))) &&
+    hasValidStays(value) &&
     isOneOf(['consented', 'no_consent', 'withdrawn'] as const, value.consent) &&
     isOneOf(
       ['ready', 'no_permission', 'no_device', 'unknown'] as const,

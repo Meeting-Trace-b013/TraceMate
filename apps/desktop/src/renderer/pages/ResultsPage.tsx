@@ -20,6 +20,7 @@ import type {
   ProjectSummary,
   ResultPart,
 } from '../../bridge';
+import { AttendancePanel } from '../meetings/AttendancePanel';
 import { RetryProcessing } from '../meetings/RetryProcessing';
 import { useMeetingHost } from '../meetings/useMeetingHost';
 import type { AuthController } from '../auth/auth-controller';
@@ -88,6 +89,7 @@ function failureTitle(error: DesktopError): string {
  */
 export function ResultsPage({
   controller,
+  summary,
   meeting,
   onFinalize,
 }: {
@@ -196,6 +198,18 @@ export function ResultsPage({
             canRetry={manage}
             onFinalize={manage ? onFinalize : undefined}
             onRefresh={read}
+          />
+        )}
+        {load.status === 'ready' && meeting.status !== 'scheduled' && (
+          <AttendancePanel
+            controller={controller}
+            meeting={meeting}
+            // The meeting panel's readers see everyone (FR-039).
+            everyone={
+              manage ||
+              summary.role === 'leader' ||
+              summary.role === 'co_leader'
+            }
           />
         )}
       </section>

@@ -214,7 +214,11 @@ paths:
         seconds. A member is online while any of their devices reported in the
         last 45 seconds, which the meeting panel shows and an emergency Host
         takeover checks. The request has no body. It touches no microphone and
-        needs no consent.
+        needs no consent. When every earlier report of the account is older
+        than 45 seconds, the account's open stays in live meetings first close
+        as `disconnected` at its last report (FEAT-09), and the meeting panels
+        and the account itself receive `attendance`. The server also closes
+        such stays every 15 seconds for an account that stopped reporting.
       x-tracemate-status: implemented
       x-authorization: Authenticated user, for their own account
       responses:
@@ -245,7 +249,9 @@ paths:
         Signing out, switching account or quitting removes this device's
         report at once (FEAT-08), so a Host who left can be taken over without
         waiting 45 seconds. Reports of the account's other devices stay. A
-        device with no report returns 204 too.
+        device with no report returns 204 too. When no other TraceMate of the
+        account is running, its open stays in live meetings close as
+        `disconnected` at once (FEAT-09).
       x-tracemate-status: implemented
       x-authorization: Authenticated user, for their own account
       responses:
@@ -966,11 +972,11 @@ paths:
       summary: Transfer or take over meeting hosting
       description: >-
         The current Meeting Host transfers hosting to another active project
-        member with attendance in this meeting (409 host_target_ineligible
-        otherwise). The project's Leader or Co-Leader may instead take hosting
+        member with attendance in this meeting, who is present while the
+        meeting is live (409 host_target_ineligible otherwise, FEAT-09). The project's Leader or Co-Leader may instead take hosting
         for themselves, naming their own user ID, only in an emergency
-        (FEAT-08): the meeting is live (409 meeting_not_live), they joined it
-        (409 host_target_ineligible) and no TraceMate of the current Host has
+        (FEAT-08): the meeting is live (409 meeting_not_live), they are present
+        in it (409 host_target_ineligible) and no TraceMate of the current Host has
         reported app presence in the last 45 seconds (409 host_active). An
         active Host is never overridden, and any other caller gets 403
         meeting_host_required. Either way only the Host changes: the group
@@ -1104,8 +1110,10 @@ paths:
         (ADR 037, FEAT-03). Without it the attendance stays as it is, `pending`
         on a first join. A retry returns the same participant, its current
         consent state and the grant a recording names, and appends no second
-        grant. The current Host, the project Leader and every Co-Leader receive an
-        `attendance` signal.
+        grant. In a live meeting a join opens a stay unless one is open, so
+        joining again after Leave or a disconnection opens a new one
+        (FEAT-09). The current Host, the project Leader and every Co-Leader
+        receive an `attendance` signal.
       x-tracemate-status: implemented
       x-authorization: Project member permitted to join
       responses:
@@ -1145,6 +1153,38 @@ paths:
           application/json:
             schema:
               '$ref': '#/components/schemas/ParticipantJoin'
+    delete:
+      operationId: leaveMeeting
+      tags:
+        - Participation
+      summary: Leave a live meeting
+      description: >-
+        Closes the caller's open stay as `left` and clears their microphone
+        report (FEAT-09). The desktop stops its capture first. Chunks of a
+        recording session opened before still upload, but no new session opens
+        until the caller joins again (409 participant_left). The current Host
+        transfers hosting or ends the meeting instead (409 host_must_transfer).
+        Leaving again changes nothing and returns 204. A change sends
+        `attendance` to the meeting panel's readers.
+      x-tracemate-status: implemented
+      x-authorization: Project member permitted to join
+      responses:
+        '204':
+          description: The caller is not in the meeting.
+        '400':
+          '$ref': '#/components/responses/BadRequest'
+        '401':
+          '$ref': '#/components/responses/Unauthenticated'
+        '403':
+          '$ref': '#/components/responses/Forbidden'
+        '404':
+          '$ref': '#/components/responses/NotFound'
+        '409':
+          '$ref': '#/components/responses/Conflict'
+        '503':
+          '$ref': '#/components/responses/Unavailable'
+        default:
+          '$ref': '#/components/responses/Unexpected'
   '/meetings/{meetingId}/participants':
     parameters:
       - name: meetingId
@@ -1308,8 +1348,10 @@ paths:
         reaches the server after it (ADR 037). Start time is the estimated
         server UTC epoch of the first sample. Use one open session per
         participant: the desktop keeps that one session across a withdrawal
-        and a new grant (FEAT-03). A replay returns the original answer.
-        Unsupported formats return 422.
+        and a new grant (FEAT-03). A participant who selected Leave opens no new
+        session until they join again (409 participant_left, FEAT-09); one who
+        was only disconnected is not held back. A replay returns the original
+        answer. Unsupported formats return 422.
       x-tracemate-status: implemented
       x-authorization: Participant owner
       parameters:
@@ -3216,6 +3258,28 @@ components:
               oneOf:
                 - '$ref': '#/components/schemas/EntityId'
                 - type: 'null'
+    AttendanceInterval:
+      type: object
+      additionalProperties: false
+      description: >-
+        One stay in a live meeting, from a join to the matching leave (FEAT-09).
+        A stay ends when the person selects Leave (`left`), when no TraceMate of
+        theirs reports app presence for 45 seconds or they sign out of the last
+        one (`disconnected`), or when the meeting ends (`meeting_ended`). At
+        most one stay of an attendance is open.
+      required: [joinedAt, leftAt, leaveReason]
+      properties:
+        joinedAt:
+          '$ref': '#/components/schemas/UtcTimestamp'
+        leftAt:
+          oneOf:
+            - '$ref': '#/components/schemas/UtcTimestamp'
+            - type: 'null'
+        leaveReason:
+          oneOf:
+            - type: string
+              enum: [left, disconnected, meeting_ended]
+            - type: 'null'
     MeetingParticipant:
       type: object
       additionalProperties: false
@@ -3228,6 +3292,8 @@ components:
         - consentState
         - conferenceApp
         - recorderPresence
+        - present
+        - intervals
       properties:
         id:
           '$ref': '#/components/schemas/EntityId'
@@ -3261,6 +3327,19 @@ components:
           oneOf:
             - '$ref': '#/components/schemas/RecorderPresence'
             - type: 'null'
+        present:
+          type: boolean
+          description: >-
+            Whether the person is in the meeting now: their latest stay is open
+            (FEAT-09).
+        intervals:
+          type: array
+          maxItems: 50
+          description: >-
+            The person's latest stays in this meeting, oldest first, at most 50.
+            `joinedAt` above stays the first join.
+          items:
+            '$ref': '#/components/schemas/AttendanceInterval'
     CaptureGap:
       type: object
       additionalProperties: false
@@ -4542,6 +4621,8 @@ components:
         - microphone
         - recorderPresence
         - online
+        - present
+        - intervals
       properties:
         userId:
           '$ref': '#/components/schemas/EntityId'
@@ -4585,6 +4666,17 @@ components:
         online:
           type: boolean
           description: Whether a TraceMate of this member is running and signed in (FEAT-08).
+        present:
+          type: boolean
+          description: >-
+            Whether the member is in the meeting now (FEAT-09). False for a
+            member who has not joined.
+        intervals:
+          type: array
+          maxItems: 50
+          description: The member's latest stays, oldest first; empty for a member who has not joined.
+          items:
+            '$ref': '#/components/schemas/AttendanceInterval'
     MicrophoneReadinessReport:
       type: object
       additionalProperties: false

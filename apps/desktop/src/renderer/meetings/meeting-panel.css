@@ -170,7 +170,8 @@
   color: var(--text-secondary);
 }
 
-.meeting-panel-key summary {
+.meeting-panel-key summary,
+.meeting-panel-stays summary {
   inline-size: fit-content;
   border-radius: var(--radius-control);
   color: var(--text-secondary);
@@ -178,13 +179,26 @@
   cursor: pointer;
 }
 
-.meeting-panel-key summary:focus-visible {
+.meeting-panel-key summary:focus-visible,
+.meeting-panel-stays summary:focus-visible {
   outline: var(--focus-width) solid var(--focus-ring);
   outline-offset: var(--focus-offset);
 }
 
 .meeting-panel-key[open] summary {
   margin-block-end: var(--space-2);
+}
+
+/* A member's joins and leaves (FEAT-09), under their facts. */
+.meeting-panel-stays {
+  margin-block-start: var(--space-2);
+}
+
+.meeting-panel-stays p {
+  margin: var(--space-1) 0 0;
+  color: var(--text-secondary);
+  font: var(--weight-normal) var(--type-meta) var(--font-ui);
+  overflow-wrap: anywhere;
 }
 
 .meeting-panel .live-status-legend {

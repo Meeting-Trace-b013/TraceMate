@@ -44,6 +44,7 @@ import {
 import { readApiConfig } from '../src/config/environment.js';
 import { applyMigrations, migrationsFolder } from '../src/db/migrations.js';
 import {
+  attendanceIntervals,
   audioChunks,
   audioStorageIdentity,
   consentRecords,
@@ -801,6 +802,51 @@ describe.skipIf(!audioVolumeSupported)(
       });
       expect(next.status).toBe(201);
       expect(await db().select().from(audioChunks)).toHaveLength(2);
+    });
+
+    it('takes chunks of an open session after Leave but opens no new one until the person joins again (FEAT-09)', async () => {
+      const { owner, meeting, participantId, input, session } =
+        await setReady();
+      expect((await upload(session.id, 0, owner.token)).status).toBe(201);
+      // The Host cannot leave, so the stay of a Member who chose Leave is
+      // written directly.
+      const closeAs = (leaveReason: 'left' | 'disconnected') =>
+        db()
+          .update(attendanceIntervals)
+          .set({ leftAt: new Date(), leaveReason })
+          .where(eq(attendanceIntervals.participantId, participantId));
+      await closeAs('left');
+
+      const next = await upload(session.id, 1, owner.token, alternateFlac, {
+        'x-chunk-start-ms': '100',
+      });
+      expect(next.status).toBe(201);
+      const refused = await openSession(participantId, owner.token, input);
+      expect(refused.status).toBe(409);
+      expect(refused.body).toMatchObject({ code: 'participant_left' });
+
+      // A desktop that was only disconnected is not held back: this request
+      // reaches the open-session check.
+      await closeAs('disconnected');
+      expect(
+        (await openSession(participantId, owner.token, input)).body,
+      ).toMatchObject({ code: 'recording_already_open' });
+
+      // Joining again lifts the refusal.
+      await closeAs('left');
+      expect(
+        (
+          await request(
+            'PUT',
+            `/meetings/${meeting.id}/participants/me`,
+            owner.token,
+            { conferenceApp: 'teams' },
+          )
+        ).status,
+      ).toBe(200);
+      expect(
+        (await openSession(participantId, owner.token, input)).body,
+      ).toMatchObject({ code: 'recording_already_open' });
     });
 
     it('keeps capture, consent and the recording window through an emergency Host takeover (FEAT-08)', async () => {

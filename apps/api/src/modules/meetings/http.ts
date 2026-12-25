@@ -1,3 +1,4 @@
+import { appPresenceIntervalMs } from '@tracemate/contracts';
 import { and, eq } from 'drizzle-orm';
 import type {
   FastifyInstance,
@@ -31,7 +32,8 @@ import {
   readMicrophoneReport,
   readRecordingHeartbeat,
 } from './inputs.js';
-import { registerAppPresence } from './app-presence.js';
+import { announceStays, registerAppPresence } from './app-presence.js';
+import { closeDisconnectedStays } from './attendance.js';
 import { reportPresence, systemClock, type Clock } from './presence.js';
 import { listRoster, reportMicrophone } from './roster.js';
 import {
@@ -41,6 +43,7 @@ import {
   getMeeting,
   getOwnAttendance,
   joinMeeting,
+  leaveMeeting,
   listMeetings,
   listParticipants,
   meetingMissing,
@@ -92,13 +95,33 @@ export function registerMeetings(
   signingKey: Buffer | undefined,
   clock: Clock = systemClock,
   events: EventPublisher = noEvents,
+  { attendanceSweepIntervalMs = appPresenceIntervalMs } = {} as {
+    attendanceSweepIntervalMs?: number | undefined;
+  },
 ): void {
   // The last recorder state announced for each participant. A heartbeat that
   // only moves the chunk counters is not announced: the leader's poll reads
   // those, and one signal per beat per participant would flood the stream.
   const announcedPresence = new Map<string, string>();
   const cursors = signingKey ? createMeetingCursors(signingKey) : undefined;
-  registerAppPresence(app, database, clock);
+  registerAppPresence(app, database, clock, events);
+  if (database && attendanceSweepIntervalMs > 0) {
+    // An account whose TraceMate stopped without signing out leaves its live
+    // meetings once its last report is older than the stale limit (FEAT-09).
+    let sweeping = false;
+    const timer = setInterval(() => {
+      if (sweeping) return;
+      sweeping = true;
+      closeDisconnectedStays(database, clock())
+        .then((changes) => announceStays(events, changes))
+        .catch(() => app.log.warn('The attendance sweep failed.'))
+        .finally(() => {
+          sweeping = false;
+        });
+    }, attendanceSweepIntervalMs);
+    timer.unref();
+    app.addHook('onClose', async () => clearInterval(timer));
+  }
   function authorizeResource(
     resource: 'meeting' | 'participant',
     capability: Capability,
@@ -393,6 +416,27 @@ export function registerMeetings(
         });
       }
       return sendOutcome(reply, outcome);
+    }),
+  );
+
+  app.delete(
+    '/api/v1/meetings/:meetingId/participants/me',
+    options(authorizeResource('meeting', 'meetings.join')),
+    scoped(async (db, { projectId, userId }, request, reply) => {
+      const outcome = await leaveMeeting(
+        db,
+        meetingId(request),
+        projectId,
+        userId,
+      );
+      if (outcome.kind === 'failure') return sendOutcome(reply, outcome);
+      if (outcome.body.changed) {
+        events.project(projectId, 'attendance', {
+          meetingId: meetingId(request),
+          panel: true,
+        });
+      }
+      return reply.code(204).send();
     }),
   );
 

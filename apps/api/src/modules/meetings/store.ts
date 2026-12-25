@@ -1,4 +1,5 @@
 import type {
+  AttendanceInterval,
   ConferenceApp,
   Meeting,
   MeetingCreate,
@@ -28,6 +29,13 @@ import {
 import { lockProjectForCapability } from '../projects/store.js';
 import { pageSize } from '../projects/inputs.js';
 import { derivePresence, readPresence } from './presence.js';
+import {
+  closeMeetingStays,
+  closeStay,
+  isPresent,
+  openStay,
+  readStays,
+} from './attendance.js';
 import { readLastSeen, readOnline } from './app-presence.js';
 import {
   activeMemberScope,
@@ -64,6 +72,7 @@ function toParticipant(
   displayName: string,
   presence: typeof recorderPresence.$inferSelect | null,
   nowMs: number,
+  stays: AttendanceInterval[],
 ): MeetingParticipant {
   return {
     id: row.id,
@@ -74,7 +83,13 @@ function toParticipant(
     conferenceApp: row.conferenceApp,
     consentState: row.consentState,
     recorderPresence: derivePresence(presence, nowMs),
+    present: isPresent(stays),
+    intervals: stays,
   };
+}
+
+async function staysOf(database: Pick<ApiDatabase, 'select'>, id: string) {
+  return (await readStays(database, [id])).get(id) ?? [];
 }
 
 /**
@@ -180,6 +195,7 @@ export async function getOwnAttendance(
               row.displayName,
               row.presence,
               nowMs,
+              await staysOf(database, row.participant.id),
             ),
             consentId: await currentGrantId(database, row.participant),
           }
@@ -311,6 +327,7 @@ export function transitionMeeting(
       .returning();
     if (!updated) throw new Error('Locked meeting was not updated.');
     if (updated.endedAt) {
+      await closeMeetingStays(tx, id, updated.endedAt);
       await tx
         .update(meetingRecordingWindows)
         .set({ stoppedAt: updated.endedAt })
@@ -384,6 +401,8 @@ export function joinMeeting(
       ? (await tx.select().from(participants).where(scope).for('update'))[0]
       : (await tx.select().from(participants).where(scope))[0];
     if (!row) return notLive();
+    // Joining again after a leave opens a new stay; one still open is kept.
+    if (live) await openStay(tx, row.id);
     if (live && (await accountMayRecord(tx, userId))) {
       if (await grantAttendance(tx, row)) {
         [row] = await tx
@@ -399,11 +418,71 @@ export function joinMeeting(
       kind: 'success',
       status,
       body: {
-        ...toParticipant(row, displayName, null, nowMs),
+        ...toParticipant(
+          row,
+          displayName,
+          null,
+          nowMs,
+          await staysOf(tx, row.id),
+        ),
         recorderPresence: presence,
         consentId: await currentGrantId(tx, row),
       },
     };
+  });
+}
+
+/**
+ * Leaves a live meeting (FEAT-09). It closes the caller's open stay and
+ * forgets their microphone report, so the panel shows them as left. The
+ * desktop stops its capture first; chunks of a recording opened earlier still
+ * upload. The current Host transfers hosting or ends the meeting instead.
+ * Leaving twice changes nothing. Joining again opens a new stay.
+ */
+export function leaveMeeting(
+  database: ApiDatabase,
+  meetingId: string,
+  projectId: string,
+  userId: string,
+): Promise<Outcome<{ changed: boolean }>> {
+  return database.transaction(async (tx) => {
+    // A transfer holds the meeting row for update, so it cannot hand hosting
+    // to someone leaving at the same moment.
+    const [meeting] = await tx
+      .select({ status: meetings.status, hostUserId: meetings.hostUserId })
+      .from(meetings)
+      .where(meetingScope(meetingId, projectId))
+      .for('share');
+    if (!meeting || !(await readActiveMember(tx, projectId, userId)))
+      return missingMeeting();
+    const [row] = await tx
+      .select({ id: participants.id })
+      .from(participants)
+      .where(
+        and(
+          eq(participants.meetingId, meetingId),
+          eq(participants.userId, userId),
+        ),
+      )
+      .for('update');
+    if (!row)
+      return failure(404, participantMissing.code, participantMissing.message);
+    if (meeting.status !== 'in_progress') return notLive();
+    if (meeting.hostUserId === userId)
+      return failure(
+        409,
+        'host_must_transfer',
+        'Transfer hosting or end the meeting before you leave.',
+      );
+    if (await closeStay(tx, row.id, 'left')) {
+      await tx
+        .update(participants)
+        .set({ microphoneState: null, microphoneReportedAt: null })
+        .where(eq(participants.id, row.id));
+      return { kind: 'success', status: 200, body: { changed: true } };
+    }
+    // Already gone: nothing changes and nobody is told.
+    return { kind: 'success', status: 200, body: { changed: false } };
   });
 }
 
@@ -436,11 +515,20 @@ export async function listParticipants(
     )
     .orderBy(asc(participants.id))
     .limit(pageSize + 1);
-  const items = rows
-    .slice(0, pageSize)
-    .map((row) =>
-      toParticipant(row.participant, row.displayName, row.presence, nowMs),
-    );
+  const page = rows.slice(0, pageSize);
+  const stays = await readStays(
+    database,
+    page.map((row) => row.participant.id),
+  );
+  const items = page.map((row) =>
+    toParticipant(
+      row.participant,
+      row.displayName,
+      row.presence,
+      nowMs,
+      stays.get(row.participant.id) ?? [],
+    ),
+  );
   const last = items.at(-1);
   return {
     items,
@@ -504,7 +592,7 @@ export function transferMeetingHost(
         .where(
           and(eq(participants.meetingId, id), eq(participants.userId, userId)),
         );
-      if (!joined)
+      if (!joined || !isPresent(await staysOf(tx, joined.id)))
         return failure(
           409,
           'host_target_ineligible',
@@ -531,7 +619,13 @@ export function transferMeetingHost(
         .where(
           and(eq(participants.meetingId, id), eq(participants.userId, target)),
         );
-      if (target === userId || !member || !attendance)
+      // In a live meeting hosting goes only to someone in it now. An ended
+      // meeting can go to anyone who attended, to finalize or rerun it.
+      const eligible =
+        attendance &&
+        (current.status !== 'in_progress' ||
+          isPresent(await staysOf(tx, attendance.id)));
+      if (target === userId || !member || !eligible)
         return failure(
           409,
           'host_target_ineligible',
