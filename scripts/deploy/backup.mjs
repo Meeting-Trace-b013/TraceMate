@@ -9,9 +9,11 @@ import {
   mkdtemp,
   open,
   readFile,
+  readdir,
   realpath,
   rename,
   rm,
+  stat,
   writeFile,
 } from 'node:fs/promises';
 import { basename, isAbsolute, join } from 'node:path';
@@ -27,6 +29,9 @@ const files = ['postgres.dump.age', 'audio.tar.age'];
 const digestPattern = /^[a-f0-9]{64}$/;
 const sourceProject = /^tracemate-(?:server|backup-test-[a-z0-9-]+)$/;
 const postgresImagePattern = /^postgres:17-alpine@sha256:[a-f0-9]{64}$/;
+const bundlePattern =
+  /^backup-(\d{4}-\d{2}-\d{2}T\d{2})-(\d{2})-(\d{2}\.\d{3}Z)-[0-9a-f]{8}$/;
+const hour = 60 * 60 * 1000;
 const dock = (...args) => ['docker', ...args];
 
 function start(command, stdin, stdout) {
@@ -283,6 +288,103 @@ async function backup(directory, recipient, project, signal) {
   }
 }
 
+/** The latest 02:30 local time at or before `now`. A backup older than this is due. */
+export function lastBackupSlot(now) {
+  const slot = new Date(now);
+  slot.setHours(2, 30, 0, 0);
+  if (slot > now) slot.setDate(slot.getDate() - 1);
+  return slot;
+}
+
+/** The capture time of the newest published bundle, or undefined. */
+export function newestBackup(names) {
+  const times = names.flatMap((name) => {
+    const match = bundlePattern.exec(name);
+    return match ? [Date.parse(`${match[1]}:${match[2]}:${match[3]}`)] : [];
+  });
+  return times.length ? new Date(Math.max(...times)) : undefined;
+}
+
+/** Warn when no bundle is newer than 36 hours, at most about once a day. */
+export function shouldWarn(now, newest, lastWarning) {
+  return (
+    (!newest || now - newest > 36 * hour) &&
+    (!lastWarning || now - lastWarning > 20 * hour)
+  );
+}
+
+async function recordingActive(project) {
+  // A meeting nobody ended keeps its recording window open for days, so an open window
+  // counts only while it is new. After that, recent audio shows that people are recording.
+  const answer = await output(
+    dock(
+      'exec',
+      await service(project, 'postgres'),
+      'sh',
+      '-ec',
+      `exec psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "
+        SELECT EXISTS (
+          SELECT 1 FROM audio_chunks
+          WHERE received_at > now() - interval '15 minutes'
+        ) OR EXISTS (
+          SELECT 1 FROM meeting_recording_windows
+          WHERE stopped_at IS NULL
+            AND started_at > now() - interval '15 minutes'
+        )"`,
+    ),
+  );
+  if (answer !== 't' && answer !== 'f')
+    throw new Error('Could not check for a running recording.');
+  return answer === 't';
+}
+
+async function warnIfOld(directory) {
+  const marker = join(directory, '.last-warning');
+  const newest = newestBackup(await readdir(directory));
+  const lastWarning = await stat(marker).then(
+    (entry) => entry.mtime,
+    () => undefined,
+  );
+  const now = new Date();
+  if (!shouldWarn(now, newest, lastWarning)) return;
+  const message = newest
+    ? `The last team server backup is ${Math.floor((now - newest) / hour)} hours old. Open Docker and leave it running.`
+    : 'The team server has no backup. Open Docker and leave it running.';
+  console.error(`${now.toISOString()} WARNING ${message}`);
+  await writeFile(marker, '', { mode: 0o600 });
+  // macOS only. Elsewhere the log line above is the warning.
+  if (process.platform === 'darwin')
+    await output([
+      'osascript',
+      '-e',
+      `display notification "${message}" with title "TraceMate backup"`,
+    ]).catch(() => undefined);
+}
+
+/** The hourly job: one backup per night, retried each hour until it succeeds. */
+async function scheduled(directory, recipient, project, signal) {
+  if (!isAbsolute(directory))
+    throw new Error('Use an absolute backup directory.');
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  await privatePath(directory, true);
+  const newest = newestBackup(await readdir(directory));
+  if (newest && newest >= lastBackupSlot(new Date())) return;
+  try {
+    await output(dock('info')).catch(() => {
+      throw new Error('Docker is not running. Retrying in an hour.');
+    });
+    if (await recordingActive(project)) {
+      console.log(
+        `${new Date().toISOString()} Postponed for an hour: a recording is running.`,
+      );
+    } else {
+      await backup(directory, recipient, project, signal);
+    }
+  } finally {
+    await warnIfOld(directory);
+  }
+}
+
 export function validateManifest(manifest) {
   if (
     manifest?.format !== 1 ||
@@ -431,8 +533,12 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       throw new Error(
         'Run backup and restore on the Mac or Linux Docker host.',
       );
-    if (command === 'create' && path && !identity) {
-      await backup(
+    if (
+      (command === 'create' || command === 'scheduled') &&
+      path &&
+      !identity
+    ) {
+      await (command === 'create' ? backup : scheduled)(
         path,
         process.env.TRACEMATE_BACKUP_RECIPIENT,
         process.env.TRACEMATE_BACKUP_PROJECT ?? 'tracemate-server',
@@ -448,11 +554,15 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       await restore(path, identity, controller.signal, options[0] === '--keep');
     } else {
       throw new Error(
-        'Usage: backup.mjs create <backup-directory> | verify <bundle> <age-identity> [--keep]',
+        'Usage: backup.mjs create|scheduled <backup-directory> | verify <bundle> <age-identity> [--keep]',
       );
     }
   } catch (error) {
-    console.error(error.message);
+    console.error(
+      command === 'scheduled'
+        ? `${new Date().toISOString()} ${error.message}`
+        : error.message,
+    );
     process.exitCode = 1;
   }
 }

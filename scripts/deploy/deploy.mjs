@@ -14,6 +14,9 @@ import { seed, verify } from './smoke.mjs';
 const composeFile = fileURLToPath(
   new URL('../../infra/docker-compose.yml', import.meta.url),
 );
+const serverFile = fileURLToPath(
+  new URL('../../infra/docker-compose.server.yml', import.meta.url),
+);
 // The server stack has its own Compose project and env file, so it never changes the
 // development database that `npm run infra:up` starts (default project and password).
 const envTemplate = fileURLToPath(
@@ -199,7 +202,10 @@ function docker(
 function compose(args, options) {
   const base = ['compose', '-p', projectName];
   if (existsSync(envFile)) base.push('--env-file', envFile);
-  return docker([...base, '-f', composeFile, ...args], options);
+  return docker(
+    [...base, '-f', composeFile, '-f', serverFile, ...args],
+    options,
+  );
 }
 
 function retireLegacyQuick() {

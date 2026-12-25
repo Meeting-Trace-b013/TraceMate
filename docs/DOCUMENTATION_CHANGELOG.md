@@ -9,6 +9,12 @@ A project with meetings or tasks could not be removed, and a finished one stayed
 
 The requirements baseline is 0.32.0.
 
+## 2026-12-25 · The team server restarts and retries its backup
+
+The team server's database did not start again with Docker, and a nightly backup was lost whenever Docker was closed at 02:30.
+
+- **[DEPLOYMENT](development/DEPLOYMENT.md#nightly-postgresql-and-audio-backups)** describes the hourly job, its wait during a recording, its warning and the automatic restart. **[ADR 019](decisions/019-leader-hosted-deployment.md#backup-and-access-follow-up)** and **[TEST_STRATEGY](TEST_STRATEGY.md#server-deployment-verification)** follow.
+
 ## 2026-12-25 · Lost connections and stops show faster (FR-039)
 
 The panel could keep Recording for 20 seconds after the Host's stop, and a dead connection froze a screen for up to 45. Both now show within seconds.

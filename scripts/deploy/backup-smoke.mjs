@@ -16,6 +16,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
+import { newestBackup } from './backup.mjs';
 
 const [address, project] = process.argv.slice(2);
 const origin = URL.parse(address);
@@ -219,6 +220,37 @@ try {
     docker('ps', '-aq', '--filter', 'name=tracemate-restore-'),
     before,
   );
+
+  // The scheduled job skips a night that has its backup, waits while audio arrives, and
+  // backs up once the recording is over.
+  const current = run(['scheduled', directory], env);
+  assert.equal(current.status, 0, current.stderr);
+  assert.deepEqual(readdirSync(directory), [name]);
+  const nightly = join(root, 'nightly');
+  const waiting = run(['scheduled', nightly], env);
+  assert.equal(waiting.status, 0, waiting.stderr);
+  assert.match(waiting.stdout, /Postponed for an hour/);
+  assert.equal(newestBackup(readdirSync(nightly)), undefined);
+  const postgres = docker(
+    'ps',
+    '-q',
+    '--filter',
+    label,
+    '--filter',
+    'label=com.docker.compose.service=postgres',
+  );
+  docker(
+    'exec',
+    postgres,
+    'sh',
+    '-ec',
+    `psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "
+      UPDATE audio_chunks SET received_at = received_at - interval '1 hour';
+      UPDATE meeting_recording_windows SET started_at = started_at - interval '1 hour'"`,
+  );
+  const retried = run(['scheduled', nightly], env);
+  assert.equal(retried.status, 0, retried.stderr);
+  assert(newestBackup(readdirSync(nightly)));
 
   const damaged = join(root, 'backup-damaged');
   cpSync(bundle, damaged, { recursive: true });
