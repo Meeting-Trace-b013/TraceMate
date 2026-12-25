@@ -2,6 +2,7 @@ import { and, eq } from 'drizzle-orm';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { ApiDatabase } from '../../db/connection.js';
 import { meetings, participants, recordingSessions } from '../../db/schema.js';
+import { sendMissing } from '../meetings/purge.js';
 import { participantMissing } from '../meetings/store.js';
 import {
   authorizeProject,
@@ -11,6 +12,7 @@ import {
 import { requireKey, sendIdempotent, sendOutcome } from '../projects/http.js';
 import { noEvents, type EventPublisher } from '../events/publisher.js';
 import { createUploadAdmission } from './admission.js';
+import { drainAudioPurge } from './audio-purge.js';
 import { createFlacValidator } from './flac.js';
 import {
   maxChunkBytes,
@@ -73,14 +75,38 @@ export function registerRecordings(
   uploadSlots: number,
   bodyTimeoutMs: number,
   events: EventPublisher = noEvents,
+  { audioPurgeIntervalMs = 30_000 } = {} as {
+    audioPurgeIntervalMs?: number | undefined;
+  },
 ) {
   let storage: AudioStorage | undefined;
+  // Deleted meetings leave audio files to remove (ADR 043). One pass runs at a
+  // time; the timer starts once this process owns the volume.
+  let purging: Promise<unknown> | undefined;
+  const purgeAudio = () => {
+    if (!database || !storage) return Promise.resolve();
+    purging ??= drainAudioPurge(database, storage, app.log)
+      .catch(() => app.log.warn('The audio purge failed.'))
+      .finally(() => {
+        purging = undefined;
+      });
+    return purging;
+  };
   const validateFlac = createFlacValidator();
   const admission = createUploadAdmission(uploadSlots, bodyTimeoutMs);
   if (root) {
     app.addHook('onReady', async () => {
       if (!database) throw new Error('Audio storage requires PostgreSQL.');
       storage = await initializeAudioStorage(database, root);
+      if (audioPurgeIntervalMs > 0) {
+        const timer = setInterval(
+          () => void purgeAudio(),
+          audioPurgeIntervalMs,
+        );
+        timer.unref();
+        app.addHook('onClose', async () => clearInterval(timer));
+        void purgeAudio();
+      }
     });
   }
 
@@ -172,7 +198,9 @@ export function registerRecordings(
                   eq(participants.id, recordingSessions.participantId),
                 )
                 .where(and(eq(recordingSessions.id, id), owner));
-        if (!row) return sendError(reply, 404, missing.code, missing.message);
+        // A recording of a deleted meeting answers 410, so its desktop
+        // discards the local copy instead of retrying (ADR 043).
+        if (!row) return sendMissing(database, reply, id, userId, missing);
         await authorizeProject(
           database,
           request,
@@ -385,6 +413,8 @@ export function registerRecordings(
      * worker listener reads through it and never opens a second owner (ADR 030).
      */
     storage: (): AudioStorage | undefined => storage,
+    /** Runs one audio purge pass now. A pass already running is shared. */
+    purgeAudio,
   };
 }
 

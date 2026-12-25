@@ -50,7 +50,7 @@ class ApiError(Exception):
 
 
 class LeaseLost(ApiError):
-    """The job belongs to another claim now, or the worker token was refused. Stop work on it."""
+    """The job belongs to another claim now, was deleted, or the worker token was refused. Stop work on it."""
 
 
 class WorkerApi:
@@ -95,7 +95,8 @@ class WorkerApi:
             if 200 <= status < 300:
                 return response.json() if response.content else None
             code, message = _error_of(response)
-            if status == 401 or code in ("lease_lost", "job_finished"):
+            # A job that is gone was deleted with its meeting (ADR 043): drop it, never retry it.
+            if status == 401 or code in ("lease_lost", "job_finished", "processing_job_not_found"):
                 raise LeaseLost(status, code, message)
             raise ApiError(status, code, message)
         raise AssertionError("unreachable")  # pragma: no cover

@@ -123,6 +123,16 @@ export function useProjectList<T>(
           },
       );
     },
+    /** Drops a row that no longer exists, such as a deleted meeting. */
+    remove(id: string) {
+      setPage(
+        (previous) =>
+          previous && {
+            ...previous,
+            items: previous.items.filter((item) => identify(item) !== id),
+          },
+      );
+    },
     discard(error: DesktopError) {
       setPage(null);
       setFailure({ error, action: 'refresh' });

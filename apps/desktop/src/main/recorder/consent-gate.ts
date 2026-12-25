@@ -13,9 +13,14 @@ const authorizationLeaseMs = 2_500;
 /**
  * How long an open recording goes on while the server cannot be reached,
  * from the last check that succeeded (ADR 024, offline recording). Audio
- * from that time waits in memory until the server confirms it.
+ * from that time waits until the server confirms it.
  */
 export const offlineRecordingLimitMs = 10 * 60_000;
+/**
+ * The shorter limit while this computer has no network at all. The person has
+ * then dropped out of the online meeting too, so nobody hears them.
+ */
+export const noInternetRecordingLimitMs = 2 * 60_000;
 const suspendedAfterMs = 1_500;
 const unavailable =
   'Recording authorization could not be verified. TraceMate tries again when it reconnects.';
@@ -27,10 +32,13 @@ const timedOut =
   'The server took too long to verify recording consent. TraceMate tries again when it reconnects.';
 const offlineTooLong =
   'TraceMate could not reach the server for 10 minutes, so recording stopped. TraceMate tries again when it reconnects.';
+const noInternetTooLong =
+  'This computer had no internet for 2 minutes, so recording stopped. TraceMate tries again when it reconnects.';
 const consentRequired =
   'Recording requires current consent for this live meeting.';
 const signIn =
   'Your sign-in could no longer be verified. Sign in again to record.';
+const leftMeeting = 'You left this meeting. Join it again to record.';
 const meetingEndedMessage =
   'The meeting is no longer live. The microphone was turned off.';
 
@@ -48,6 +56,7 @@ export type LossReason =
   | 'consent_declined'
   | 'consent_missing'
   | 'identity_mismatch'
+  | 'participant_left'
   | 'check_failed';
 
 /** Diagnostic values are generated in main from fixed labels and local timings. */
@@ -81,6 +90,8 @@ interface Lease {
   verifiedAt: number | null;
   /** The open recording goes on without the server (offline recording). */
   offline: boolean;
+  /** Since when the computer has had no network at all, while offline. */
+  noInternetSince: number | null;
   account: RecordingAccount | null;
   identity: RecordingIdentity | null;
   /** The participant's conferencing app at the latest verification. */
@@ -142,6 +153,12 @@ interface RecordingHandlers {
    * consent, but the person has withdrawn it, so recording stops.
    */
   blocked?(accountId: string): boolean;
+  /**
+   * The operating system reports no network connection. When it cannot tell,
+   * for example on Wi-Fi without internet, this is false and the longer limit
+   * applies.
+   */
+  noInternet?(): boolean;
 }
 
 /**
@@ -259,7 +276,7 @@ export function createRecordingAuthorization(
       return lose(
         target,
         'lease_expired',
-        target.offline ? offlineTooLong : expired,
+        target.offline ? limitMessage(target) : expired,
       );
     if (lease !== target) return refusal(consentRequired);
     const { account } = target;
@@ -276,6 +293,17 @@ export function createRecordingAuthorization(
       );
     }
     return null;
+  }
+
+  function noInternetTooLongFor(target: Lease): boolean {
+    return (
+      target.noInternetSince !== null &&
+      now() - target.noInternetSince >= noInternetRecordingLimitMs
+    );
+  }
+
+  function limitMessage(target: Lease): string {
+    return noInternetTooLongFor(target) ? noInternetTooLong : offlineTooLong;
   }
 
   function currentIdentity(participantId?: string): RecordingIdentity | null {
@@ -304,6 +332,10 @@ export function createRecordingAuthorization(
     const { identity, verifiedAt } = target;
     if (!identity || verifiedAt === null) return false;
     if (now() >= verifiedAt + offlineRecordingLimitMs) return false;
+    target.noInternetSince = handlers?.noInternet?.()
+      ? (target.noInternetSince ?? now())
+      : null;
+    if (noInternetTooLongFor(target)) return false;
     if (target.offline) return true;
     // Checks and audio arrive several times a second, so an expiry noticed
     // this late means the computer slept. The recording ends and a new one
@@ -369,7 +401,7 @@ export function createRecordingAuthorization(
         if (continueOffline(target, reason))
           return { ok: true, value: target.identity! };
         if (lease !== target) return refusal(consentRequired);
-        if (target.offline) return lose(target, reason, offlineTooLong);
+        if (target.offline) return lose(target, reason, limitMessage(target));
       }
       return lose(target, reason, message);
     }
@@ -401,6 +433,14 @@ export function createRecordingAuthorization(
         consentRequired,
       );
     }
+    // Leave is the person's choice and ends capture (FEAT-09). A stay that
+    // closed because the desktop was disconnected does not: the room joins
+    // again, and recording goes on meanwhile.
+    if (
+      participant.present === false &&
+      participant.intervals?.at(-1)?.leaveReason === 'left'
+    )
+      return lose(target, 'participant_left', leftMeeting);
     if (participant.consentState !== 'granted' || !participant.consentId) {
       const reason =
         participant.consentState === 'withdrawn'
@@ -440,6 +480,7 @@ export function createRecordingAuthorization(
     target.expiresAt = verifiedAt + authorizationLeaseMs;
     const recovered = target.offline;
     target.offline = false;
+    target.noInternetSince = null;
     report(target, recovered ? 'recovered' : 'verified', null);
     try {
       if (recovered) handlers?.online(target.identity);
@@ -541,6 +582,7 @@ export function createRecordingAuthorization(
         expiresAt: now() + authorizationLeaseMs,
         verifiedAt: null,
         offline: false,
+        noInternetSince: null,
         account: null,
         identity: null,
         conferenceApp: null,

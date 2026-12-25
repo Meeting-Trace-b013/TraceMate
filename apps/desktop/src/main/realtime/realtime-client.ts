@@ -9,10 +9,12 @@
  * - A signal carries no data. The renderer reads what changed from the API.
  * - Every (re)connect publishes `resync`, so a signal missed while the stream
  *   was down is repaired by reading again.
- * - A lost stream reconnects with a backoff of 1 s doubling to 15 s, with
- *   jitter. A network-online hint skips the wait.
- * - A stream with no bytes for 45 s is dropped. The server sends a comment
- *   line every 15 s, so silence means a dead connection.
+ * - A lost stream reconnects with a backoff of 1 s doubling to 3 s, with
+ *   jitter. A network-online hint skips the wait, and an attempt that gets no
+ *   answer in 5 s is given up.
+ * - The server sends a comment line at the pace its ready frame names. A
+ *   stream silent for two and a half of those is dead and is dropped. An older
+ *   server names no pace, so its stream is dropped after 45 s.
  * - 401 ends the sign-in, as any rejected request does, and stops. Anything
  *   else retries. Logs carry outcome classes and status codes only.
  */
@@ -23,7 +25,8 @@ import { createSseParser } from './sse-parser';
 export const realtimePath = '/api/v1/events';
 export const realtimeInactivityMs = 45_000;
 export const realtimeBackoffBaseMs = 1_000;
-export const realtimeBackoffMaxMs = 15_000;
+export const realtimeBackoffMaxMs = 3_000;
+export const realtimeConnectTimeoutMs = 5_000;
 
 export type RealtimeLogEvent =
   | { event: 'connected' }
@@ -39,6 +42,18 @@ export type RealtimeLogEvent =
       httpStatus: number | null;
     };
 
+/** How long this stream may be silent, from the pace in its ready frame. */
+function silenceLimit(readyData: string, fallbackMs: number): number {
+  try {
+    const { heartbeatMs } = JSON.parse(readyData) as { heartbeatMs?: unknown };
+    if (typeof heartbeatMs === 'number' && heartbeatMs >= 1_000)
+      return Math.min(fallbackMs, heartbeatMs * 2.5);
+  } catch {
+    // Not a pace this client can read.
+  }
+  return fallbackMs;
+}
+
 export interface RealtimeClientOptions {
   /** The API origin, or null when the configuration is not allowed. */
   origin: URL | null;
@@ -46,6 +61,7 @@ export interface RealtimeClientOptions {
   publish: (signal: RealtimeSignal) => void;
   fetchImpl?: typeof fetch;
   inactivityMs?: number;
+  connectTimeoutMs?: number;
   backoffBaseMs?: number;
   backoffMaxMs?: number;
   /** A number from 0 up to 1, for the jitter. */
@@ -72,6 +88,7 @@ export function createRealtimeClient({
   publish,
   fetchImpl = fetch,
   inactivityMs = realtimeInactivityMs,
+  connectTimeoutMs = realtimeConnectTimeoutMs,
   backoffBaseMs = realtimeBackoffBaseMs,
   backoffMaxMs = realtimeBackoffMaxMs,
   random = Math.random,
@@ -149,12 +166,13 @@ export function createRealtimeClient({
     abort = controller;
     let silence: ReturnType<typeof setTimeout> | null = null;
     let silent = false;
+    let limitMs = connectTimeoutMs;
     const watch = () => {
       if (silence !== null) clearTimeout(silence);
       silence = setTimeout(() => {
         silent = true;
         controller.abort();
-      }, inactivityMs);
+      }, limitMs);
       silence.unref?.();
     };
     try {
@@ -200,6 +218,8 @@ export function createRealtimeClient({
         if (frame.event === 'ready') {
           ready = true;
           attempt = 0;
+          limitMs = silenceLimit(frame.data, inactivityMs);
+          watch();
           emit({ event: 'connected' });
           send({ kind: 'resync' });
           return;

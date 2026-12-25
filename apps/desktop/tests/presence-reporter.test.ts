@@ -547,6 +547,21 @@ describe('recorder presence reporter (FR-019)', () => {
       expect(harness.requests).toHaveLength(2);
     });
 
+    it('sends no last report over a recording that began again', async () => {
+      const harness = setup();
+      reporter = harness.reporter;
+      reporter.start(scope);
+      await vi.advanceTimersByTimeAsync(0);
+      reporter.stop({ final: true });
+      harness.recorder.set(snapshot({ status: 'recording' }));
+      reporter.start(scope);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(harness.requests).toHaveLength(2);
+      expect(bodyOf(harness.requests[1]!)).toMatchObject({
+        status: 'recording',
+      });
+    });
+
     it('does not retry a failed last report', async () => {
       const harness = setup({
         respond: async (_request, index) =>

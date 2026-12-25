@@ -182,6 +182,9 @@ export function classifyOpenResponse(
   if (status === 409) {
     if (code === 'meeting_not_live')
       return { kind: 'session', reason: 'meeting_not_live' };
+    // The meeting ended more than 24 hours ago.
+    if (code === 'upload_window_closed')
+      return { kind: 'session', reason: 'window_closed' };
     // recording_already_open and any other conflict: the desktop has no
     // contract to look up or replace the open session (ADR 027).
     return { kind: 'session', reason: 'session_conflict' };

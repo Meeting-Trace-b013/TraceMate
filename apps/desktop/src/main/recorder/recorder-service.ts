@@ -44,7 +44,12 @@ export interface RecorderServiceOptions {
     ReturnType<typeof createRecordingAuthorization>,
     'refresh' | 'currentIdentity'
   > &
-    Partial<Pick<ReturnType<typeof createRecordingAuthorization>, 'consentId'>>;
+    Partial<
+      Pick<
+        ReturnType<typeof createRecordingAuthorization>,
+        'consentId' | 'recordingWindow'
+      >
+    >;
   monotonicNow?: () => number;
   chunkDuration: ChunkDurationSetting;
   /** Wall clock in milliseconds since the epoch. */
@@ -77,6 +82,11 @@ export interface RecorderServiceOptions {
    * it is written. Off by default: chunks are written as soon as they fill.
    */
   confirmBeforeWrite?: boolean;
+  /**
+   * Settles this participant's audio still waiting from an earlier session,
+   * before a new one opens: chunks upload in the order they were recorded.
+   */
+  restoreHeld?: (participantId: string) => Promise<void>;
   /** One line of safe metadata per closed session (FIX-03). */
   onCaptureEnded?: (report: CaptureEndReport) => void;
 }
@@ -252,6 +262,8 @@ interface HeldChunk {
   elapsedMs: number;
   /** Monotonic time by which every sample of the chunk had been accepted. */
   completedAt: number;
+  /** An encrypted copy is on disk, so a crash does not lose it. */
+  onDisk?: boolean;
 }
 
 interface ActiveSession {
@@ -269,6 +281,10 @@ interface ActiveSession {
   pauseReason: RecordingPauseReason | null;
   /** Recording without the server (ADR 024, offline recording). */
   reconnecting: boolean;
+  /** As `reconnecting`, but still set while the session closes. */
+  offline: boolean;
+  /** The start of the group recording window the session began under. */
+  windowStartedAt: string | null;
   resumeRequest: symbol | null;
   firstBatchAt: number | null;
   lastBatchAt: number | null;
@@ -320,6 +336,7 @@ export function createRecorderService({
   assumedClockUncertaintyMs = 1_000,
   measuredStartWaitMs = 60_000,
   confirmBeforeWrite = false,
+  restoreHeld,
   onCaptureEnded,
 }: RecorderServiceOptions): RecorderService {
   const listeners = new Set<(snapshot: RecorderSnapshot) => void>();
@@ -392,10 +409,41 @@ export function createRecorderService({
     active.nextSequence = chunk.sequence + 1;
     active.nextOffsetMs = chunk.startOffsetMs + chunk.durationMs;
     if (confirmBeforeWrite) {
-      active.held.push({ chunk, elapsedMs, completedAt: monotonicNow() });
+      const held = { chunk, elapsedMs, completedAt: monotonicNow() };
+      active.held.push(held);
+      if (active.offline) hold(active, held);
       return;
     }
     write(active, chunk, elapsedMs);
+  }
+
+  /**
+   * Keeps an encrypted copy of a waiting chunk on disk while the server cannot
+   * be reached, so a crash does not lose it. A failure leaves it in memory.
+   */
+  function hold(active: ActiveSession, held: HeldChunk): void {
+    active.writes = active.writes.then(() => {
+      const { startedAt, clockUncertaintyMs, clockSource } = active;
+      if (active.error || startedAt === null || clockUncertaintyMs === null)
+        return;
+      const { samples, ...chunk } = held.chunk;
+      try {
+        held.onDisk =
+          active.writer.holdChunk?.(
+            {
+              ...chunk,
+              elapsedMs: held.elapsedMs,
+              startedAt,
+              clockUncertaintyMs,
+              clockSource: clockSource ?? 'assumed',
+              windowStartedAt: active.windowStartedAt,
+            },
+            samples,
+          ) ?? false;
+      } catch {
+        held.onDisk = false;
+      }
+    });
   }
 
   /** Writes the waiting chunks completed by `through`, in sequence order. */
@@ -772,9 +820,17 @@ export function createRecorderService({
       }
     }
     const resolveMs = Math.round(monotonicNow() - resolveStarted);
-    // Anything left is written as captured. When the end is unknown the API
+    // Offline, nobody can say yet where recording stopped. What is safely on
+    // disk waits there until the server can (`createHeldRecovery`).
+    await active.writes;
+    const keepHeld =
+      active.offline &&
+      (resolution === 'unknown' || resolution === 'not_checked') &&
+      active.held.length > 0 &&
+      active.held.every((held) => held.onDisk);
+    // Anything else is written as captured. When the end is unknown the API
     // still refuses audio after it, and coverage stays incomplete.
-    release(active, Number.POSITIVE_INFINITY);
+    if (!keepHeld) release(active, Number.POSITIVE_INFINITY);
     await Promise.all([active.writes, policyStopped]);
     let finalReason = active.error ? ('storage-failed' as const) : reason;
     // The end is on the same clock as the start, so the manifest can measure
@@ -792,7 +848,12 @@ export function createRecorderService({
           ).toISOString()
         : wallTime(active, endTime);
     try {
-      active.writer.finish(endedAt, finalReason, active.stoppedElapsedMs);
+      active.writer.finish(
+        endedAt,
+        finalReason,
+        active.stoppedElapsedMs,
+        keepHeld || active.error !== null,
+      );
     } catch (error) {
       active.error ??= describeStorageFailure(error);
       finalReason = 'storage-failed';
@@ -846,6 +907,7 @@ export function createRecorderService({
     } catch (error) {
       return fail('storage', describeStorageFailure(error, true).message);
     }
+    await restoreHeld?.(verified.value.participantId);
     if (pendingStop)
       return fail('conflict', 'Recording stopped before it began.');
     const identity = verified.value;
@@ -911,6 +973,8 @@ export function createRecorderService({
       captureEnabledAt: openedAt,
       pauseReason: null,
       reconnecting: false,
+      offline: false,
+      windowStartedAt: authorization.recordingWindow?.()?.startedAt ?? null,
       resumeRequest: null,
       firstBatchAt: null,
       lastBatchAt: null,
@@ -1003,6 +1067,8 @@ export function createRecorderService({
       )
         return false;
       active.reconnecting = true;
+      active.offline = true;
+      for (const held of active.held) hold(active, held);
       emit();
       return true;
     },
@@ -1010,6 +1076,7 @@ export function createRecorderService({
       const active = session;
       if (active?.identity !== identity || !active.reconnecting) return;
       active.reconnecting = false;
+      active.offline = false;
       emit();
     },
     confirmCapture(identity, checkBeganAt) {

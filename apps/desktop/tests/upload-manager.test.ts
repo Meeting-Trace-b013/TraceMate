@@ -772,6 +772,38 @@ describe('upload manager', () => {
     });
   });
 
+  describe('a meeting the Leader deleted (FR-048, ADR 043)', () => {
+    it('stops at the first 410 and hands the meeting over for removal', async () => {
+      h.api.scriptWhen(isPut, err(410, 'meeting_deleted'));
+      const onMeetingDeleted = vi.fn();
+      await start(3, { onMeetingDeleted });
+      await settle(() => h.api.puts().length === 1);
+      await drainAll(3);
+      expect(h.api.puts()).toHaveLength(1);
+      expect(onMeetingDeleted).toHaveBeenCalledTimes(1);
+      expect(onMeetingDeleted).toHaveBeenCalledWith(scope);
+      expect(
+        h.logs.filter((event) => event.event === 'meeting_deleted'),
+      ).toEqual([{ event: 'meeting_deleted', httpStatus: 410 }]);
+    });
+
+    it('hands the meeting over when the attendance read says it is gone', async () => {
+      h.accounts.attendance.mockImplementation(async () => ({
+        ok: false,
+        error: {
+          kind: 'gone',
+          message: 'The project Leader deleted this meeting.',
+          code: 'meeting_deleted',
+        },
+      }));
+      const onMeetingDeleted = vi.fn();
+      await start(2, { onMeetingDeleted });
+      await drainAll(2);
+      expect(h.api.requests).toHaveLength(0);
+      expect(onMeetingDeleted).toHaveBeenCalledWith(scope);
+    });
+  });
+
   describe('account and origin isolation', () => {
     it('aborts and blocks sends synchronously on sign-out, then resumes for the same account', async () => {
       let signal: AbortSignal | undefined;
@@ -1053,6 +1085,53 @@ describe('upload manager', () => {
         await expect(readFile(chunkPath(0))).resolves.toBeDefined();
       },
     );
+
+    it('uploads and seals a recording whose first request comes after the meeting ended', async () => {
+      h.state.meetingStatus = 'ended';
+      h.api.meetingEndedAtMs = Date.parse(firstStart) + 60_000;
+      await start(3);
+      await settle(() => h.api.manifests.size === 1);
+      expect(h.api.posts()).toHaveLength(1);
+      expect(h.api.stored().map(({ sequence }) => sequence)).toEqual([0, 1, 2]);
+      expect([...h.api.manifests.values()].map((m) => JSON.parse(m))).toEqual([
+        expect.objectContaining({ expectedChunkCount: 3 }),
+      ]);
+    });
+
+    it('asks again after a restart when an older server refused the ended meeting', async () => {
+      h.state.meetingStatus = 'ended';
+      h.api.scriptWhen(isPost, err(409, 'meeting_not_live'));
+      const first = await start(2);
+      await drainAll(3);
+      expect(await first.status(scopeInput)).toMatchObject({
+        phase: 'blocked',
+        reason: 'meeting_not_live',
+      });
+      await h.restart();
+      await h.manager().start();
+      await settle(() => h.api.manifests.size === 1);
+      expect(h.api.stored()).toHaveLength(2);
+      const [one, two] = h.api.posts();
+      expect(two?.idempotencyKey).toBe(one?.idempotencyKey);
+      expect(two?.body).toEqual(one?.body);
+    });
+
+    it('does not ask again after a restart once the upload window has closed', async () => {
+      h.state.meetingStatus = 'ended';
+      h.api.scriptWhen(isPost, err(409, 'upload_window_closed'));
+      await start(2);
+      await drainAll(3);
+      await h.restart();
+      const second = h.manager();
+      await second.start();
+      await drainAll(3);
+      expect(h.api.posts()).toHaveLength(1);
+      expect(await second.status(scopeInput)).toMatchObject({
+        phase: 'blocked',
+        reason: 'window_closed',
+      });
+      await expect(readFile(chunkPath(0))).resolves.toBeDefined();
+    });
 
     it('retries an open request that failed transiently with the same key', async () => {
       h.api.scriptWhen(isPost, err(503, 'audio_storage_unavailable'));

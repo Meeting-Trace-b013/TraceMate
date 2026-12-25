@@ -6,6 +6,63 @@ The team server's database did not start again with Docker, and a nightly backup
 
 - **[DEPLOYMENT](development/DEPLOYMENT.md#nightly-postgresql-and-audio-backups)** describes the hourly job, its wait during a recording, its warning and the automatic restart. **[ADR 019](decisions/019-leader-hosted-deployment.md#backup-and-access-follow-up)** and **[TEST_STRATEGY](TEST_STRATEGY.md#server-deployment-verification)** follow.
 
+## 2026-12-25 · Lost connections and stops show faster (FR-039)
+
+The panel could keep Recording for 20 seconds after the Host's stop, and a dead connection froze a screen for up to 45. Both now show within seconds.
+
+- **[ADR 038](decisions/038-realtime-events.md#faster-notice-of-lost-connections-2026-12-25)** records the old and new times and what did not change. **[ADR 028](decisions/028-recorder-presence.md)** and **[ADR 040](decisions/040-meeting-host-authorization.md)** follow.
+- **[SRS](requirements/SRS.md#fr-039)** FR-039, **[CONTRACT_NOTES](api/CONTRACT_NOTES.md)**, the **[OpenAPI contract](api/openapi.yaml)** and **[TEST_STRATEGY](TEST_STRATEGY.md#faster-notice-of-lost-connections-2026-12-25)** follow.
+
+The requirements baseline is 0.31.0, for this and the three entries below.
+
+## 2026-12-25 · Hosting moves by itself when the Host is gone (FR-049)
+
+A meeting whose Host lost their connection waited for a Leader or Co-Leader to take over. After 60 seconds the server now makes the Leader, a Co-Leader or a Member in the meeting the Host.
+
+- **[SRS](requirements/SRS.md#fr-049)** adds FR-049, and **[TRACEABILITY](requirements/TRACEABILITY.md#project-leadership-adr-039)** its row.
+- **[ADR 040](decisions/040-meeting-host-authorization.md#automatic-host-change-fr-049-2026-12-25)** records the order, the timing and when the server does not trust silence. **[CONTRACT_NOTES](api/CONTRACT_NOTES.md)**, the **[OpenAPI contract](api/openapi.yaml)** and **[TEST_STRATEGY](TEST_STRATEGY.md#automatic-host-change-fr-049)** follow.
+
+## 2026-12-25 · A first upload can arrive after the meeting (FR-010)
+
+Someone whose connection dropped before their first upload lost the whole recording when the meeting ended meanwhile, because the server registered recordings only in a live meeting. It now does so for 24 hours after the end.
+
+- **[ADR 027](decisions/027-upload-queue.md#late-upload-sessions-fr-010-2026-12-25)** records the rule and its limits. **[ADR 018](decisions/018-audio-chunk-intake.md)**, **[ADR 024](decisions/024-recording-lifecycle.md)**, **[CONTRACT_NOTES](api/CONTRACT_NOTES.md)** and the **[OpenAPI contract](api/openapi.yaml)** follow.
+- **[SRS](requirements/SRS.md#fr-010)** FR-010, **[TRACEABILITY](requirements/TRACEABILITY.md)** and **[TEST_STRATEGY](TEST_STRATEGY.md#late-upload-sessions-fr-010)** follow.
+
+## 2026-12-25 · Offline audio survives a crash (FR-040)
+
+Audio recorded without the server waited in memory, so a crash lost it. It is now also kept on the computer, encrypted, and settled with the server later. Without any network connection, a recording ends after 2 minutes instead of 10.
+
+- **[ADR 024](decisions/024-recording-lifecycle.md#offline-chunks-on-disk-fr-040-2026-12-25)** records the rule, its limits and its trade-offs. **[DATABASE_DESIGN](architecture/DATABASE_DESIGN.md)** adds the local journal's schema v11.
+- **[SRS](requirements/SRS.md#fr-040)** FR-040, **[TRACEABILITY](requirements/TRACEABILITY.md)**, **[TEST_STRATEGY](TEST_STRATEGY.md#offline-chunks-on-disk-fr-040)**, ADR 034 and the agent instructions follow.
+
+## 2026-12-25 · Progress reports suggest a task's new status (FR-029)
+
+When someone reports progress on their own open task, the suggestion now names the task and the status the report implies. The reviewer changes the task or leaves it as it is when they approve. Prompt `tm-extract-4` adds only this status and has not been scored yet.
+
+- **[ADR 035](decisions/035-extraction-publishing-and-duplicates.md#progress-status-suggestions-fr-029)** records the matching, the reviewer's choice and who may make it, as Proposed. **[ADR 020](decisions/020-extraction-stage.md)** names the prompt.
+- **[CONTRACT_NOTES](api/CONTRACT_NOTES.md)**, the **[OpenAPI contract](api/openapi.yaml)**, the **[worker API](api/WORKER_API.md)**, **[DATABASE_DESIGN](architecture/DATABASE_DESIGN.md)** (migration 0030), **[TEST_STRATEGY](TEST_STRATEGY.md)**, **[TRACEABILITY](requirements/TRACEABILITY.md)** and the **[extraction worker README](../services/extraction-worker/README.md)** follow. Extraction worker 0.2.0.
+
+## 2026-12-25 · The Leader can delete a meeting (FR-048)
+
+The maintainer asked that the Leader can delete meetings, with the desktop following. They chose that only the Leader deletes, only a scheduled or ended meeting, that approved tasks stay without their link, that desktops remove their copy with a one-time notice, and that viewers return to a safe screen with a notice.
+
+- **[ADR 043](decisions/043-meeting-and-project-deletion.md)** records the authority, the purge, the trigger split, the tombstones and `410`, the audio queue and the desktop removal. **[ADR 007](decisions/007-retention-deletion.md#risks-and-open-details)** points to it.
+- **[SRS](requirements/SRS.md#fr-048)** adds FR-048, and **[TRACEABILITY](requirements/TRACEABILITY.md)** its row.
+- **[CONTRACT_NOTES](api/CONTRACT_NOTES.md#deleting-a-meeting-feat-10)**, the **[OpenAPI contract](api/openapi.yaml)**, the **[worker API](api/WORKER_API.md)**, **[DATABASE_DESIGN](architecture/DATABASE_DESIGN.md)** (migration 0029, journal v10) and **[TEST_STRATEGY](TEST_STRATEGY.md#delete-meeting-feat-10)** follow.
+
+The requirements baseline is 0.30.0.
+
+## 2026-12-25 · Anyone can leave a meeting and join it again (FR-046, FR-047)
+
+The maintainer asked that anyone can leave a meeting, and chose that the Host hands hosting on or ends the meeting first. Rejoining is allowed, closing TraceMate counts as leaving after 45 seconds, and every join and leave is kept. They postponed the check that the person also left the conference call.
+
+- **[SRS](requirements/SRS.md#fr-046)** adds FR-046 (leave and rejoin) and FR-047 (the conference-app check, Postponed). **[TRACEABILITY](requirements/TRACEABILITY.md#project-leadership-adr-039)** adds both rows.
+- **[ADR 040](decisions/040-meeting-host-authorization.md#leave-meeting-feat-09-2026-12-25)** records the stays, the disconnect sweep, the Host's choice and why a quit TraceMate is `disconnected` rather than `app_closed`.
+- **[CONTRACT_NOTES](api/CONTRACT_NOTES.md#leaving-a-meeting-feat-09)**, the **[OpenAPI contract](api/openapi.yaml)**, **[DATABASE_DESIGN](architecture/DATABASE_DESIGN.md)** (migration 0028) and **[TEST_STRATEGY](TEST_STRATEGY.md#leave-meeting-feat-09)** follow.
+
+The requirements baseline is 0.29.0.
+
 ## 2026-12-25 · The Zoom check restarts and reads the Meeting menu (FR-023)
 
 Joining a Zoom call after the recording had started ended the Zoom mute check for the whole recording, so later mutes were missed. A new check now starts by itself. On macOS it also reads the mute state from Zoom's Meeting menu, because a hidden toolbar resumed a muted recording.

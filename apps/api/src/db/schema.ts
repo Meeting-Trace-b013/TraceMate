@@ -313,6 +313,43 @@ export const participants = pgTable(
   ],
 );
 
+/**
+ * When someone was in a live meeting (FEAT-09): one row from each join to
+ * the matching leave. `participants.joined_at` stays the first join. A row
+ * is open while the person is present; at most one is open per attendance.
+ * It closes when they leave, when no TraceMate of theirs reports for
+ * `appStaleAfterMs` (disconnected), or when the meeting ends.
+ */
+export const attendanceIntervals = pgTable(
+  'attendance_intervals',
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    participantId: uuid('participant_id')
+      .notNull()
+      .references(() => participants.id),
+    joinedAt: timestamp('joined_at', { withTimezone: true }).notNull(),
+    leftAt: timestamp('left_at', { withTimezone: true }),
+    leaveReason: text('leave_reason', {
+      enum: ['left', 'disconnected', 'meeting_ended'],
+    }),
+  },
+  (table) => [
+    uniqueIndex('attendance_intervals_one_open_idx')
+      .on(table.participantId)
+      .where(sql`${table.leftAt} IS NULL`),
+    index('attendance_intervals_participant_idx').on(
+      table.participantId,
+      table.joinedAt,
+    ),
+    check(
+      'attendance_intervals_closed_valid',
+      sql`(${table.leftAt} IS NULL AND ${table.leaveReason} IS NULL)
+        OR (${table.leftAt} >= ${table.joinedAt}
+          AND ${table.leaveReason} IN ('left', 'disconnected', 'meeting_ended'))`,
+    ),
+  ],
+);
+
 export const consentNotices = pgTable('consent_notices', {
   version: text().primaryKey(),
   text: text().notNull(),
@@ -1176,6 +1213,17 @@ export const extractedItems = pgTable(
       (): AnyPgColumn => tasks.id,
     ),
     /**
+     * A suggested status change (FR-029): an open task of the same owner that
+     * this progress item reports on, and the status the report implies. A
+     * reviewer applies it or keeps the task as it is at approval.
+     */
+    progressOfTaskId: uuid('progress_of_task_id').references(
+      (): AnyPgColumn => tasks.id,
+    ),
+    suggestedTaskStatus: text('suggested_task_status').$type<
+      'in_progress' | 'blocked' | 'done'
+    >(),
+    /**
      * The pending item of the replaced job that a rerun copied (ADR 033).
      * Unique, so a suggestion is carried, and later decided, only once.
      */
@@ -1200,6 +1248,13 @@ export const extractedItems = pgTable(
       sql`${table.duplicateOfTaskId} IS NULL OR ${table.typeKey} = 'task'`,
     ),
     index('extracted_items_duplicate_idx').on(table.duplicateOfTaskId),
+    check(
+      'extracted_items_progress_valid',
+      sql`(${table.progressOfTaskId} IS NULL) = (${table.suggestedTaskStatus} IS NULL)
+        AND (${table.progressOfTaskId} IS NULL OR (${table.typeKey} = 'progress'
+          AND ${table.suggestedTaskStatus} IN ('in_progress', 'blocked', 'done')))`,
+    ),
+    index('extracted_items_progress_idx').on(table.progressOfTaskId),
     check(
       'extracted_items_type_valid',
       sql`${table.typeKey} IN ('task', 'decision', 'agreement', 'problem', 'question', 'progress')`,
@@ -1307,6 +1362,13 @@ export const tasks = pgTable(
       .default(sql`clock_timestamp()`),
     /** Null only on tasks from before migration 0021. */
     createdBy: uuid('created_by').references(() => users.id),
+    /**
+     * When the meeting this task was approved from was deleted (FR-048, ADR
+     * 043). The task stays; its source item and meeting links are cleared.
+     */
+    sourceMeetingDeletedAt: timestamp('source_meeting_deleted_at', {
+      withTimezone: true,
+    }),
   },
   (table) => [
     foreignKey({
@@ -1411,3 +1473,84 @@ export const taskAssignmentNotifications = pgTable(
     ),
   ],
 );
+
+/**
+ * One row per deletion a Leader made (FR-048, ADR 043). It holds no title,
+ * name, audio or text: only what was deleted, by whom, when, and how many rows
+ * of each table went with it. The project is not a foreign key, so the row
+ * outlives a project deleted later.
+ */
+export const deletionLog = pgTable(
+  'deletion_log',
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    kind: text({ enum: ['meeting', 'project'] }).notNull(),
+    targetId: uuid('target_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    actorId: uuid('actor_id')
+      .notNull()
+      .references(() => users.id),
+    deletedAt: timestamp('deleted_at', { withTimezone: true })
+      .notNull()
+      .default(sql`clock_timestamp()`),
+    rowCounts: jsonb('row_counts').$type<Record<string, number>>().notNull(),
+  },
+  (table) => [
+    check(
+      'deletion_log_kind_valid',
+      sql`${table.kind} IN ('meeting', 'project')`,
+    ),
+    check(
+      'deletion_log_row_counts_valid',
+      sql`jsonb_typeof(${table.rowCounts}) = 'object'`,
+    ),
+    index('deletion_log_target_idx').on(table.targetId),
+  ],
+);
+
+/**
+ * The IDs a deletion removed, so a later request for one answers 410 Gone to
+ * a member of its project or to the account it belonged to, instead of 404
+ * (ADR 043). A desktop that learns its meeting is gone discards its own copy.
+ */
+export const deletedResources = pgTable(
+  'deleted_resources',
+  {
+    id: uuid().primaryKey(),
+    kind: text({
+      enum: [
+        'meeting',
+        'participant',
+        'recording_session',
+        'processing_job',
+        'extracted_item',
+      ],
+    }).notNull(),
+    deletionId: uuid('deletion_id')
+      .notNull()
+      .references(() => deletionLog.id),
+    meetingId: uuid('meeting_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    ownerUserId: uuid('owner_user_id'),
+  },
+  (table) => [
+    check(
+      'deleted_resources_kind_valid',
+      sql`${table.kind} IN ('meeting', 'participant', 'recording_session', 'processing_job', 'extracted_item')`,
+    ),
+    index('deleted_resources_deletion_idx').on(table.deletionId),
+  ],
+);
+
+/**
+ * Audio files whose receipts a deletion removed (ADR 043). The API owns the
+ * volume, so its purge loop removes each file, then the row. A failed removal
+ * stays queued and is tried again.
+ */
+export const audioPurgeQueue = pgTable('audio_purge_queue', {
+  storageKey: uuid('storage_key').primaryKey(),
+  queuedAt: timestamp('queued_at', { withTimezone: true })
+    .notNull()
+    .default(sql`clock_timestamp()`),
+  attempts: integer().notNull().default(0),
+});

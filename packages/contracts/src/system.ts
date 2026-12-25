@@ -199,16 +199,38 @@ export interface ParticipantJoin {
   conferenceApp: ConferenceApp;
 }
 
+/**
+ * Why a stay in a live meeting ended (FEAT-09): the person chose Leave, no
+ * TraceMate of theirs reported for `appStaleAfterMs`, or the meeting ended.
+ */
+export type AttendanceLeaveReason = 'left' | 'disconnected' | 'meeting_ended';
+
+/** One stay in the meeting, from a join to the matching leave (FEAT-09). */
+export interface AttendanceInterval {
+  joinedAt: UtcTimestamp;
+  /** Null while the person is still present. */
+  leftAt: UtcTimestamp | null;
+  leaveReason: AttendanceLeaveReason | null;
+}
+
 export interface MeetingParticipant {
   id: EntityId;
   meetingId: EntityId;
   userId: EntityId;
   /** The account's display name (Task 3.8, ADR 029). */
   displayName: string;
+  /** The first join. Later stays are in `intervals`. */
   joinedAt: UtcTimestamp;
   consentState: MeetingConsentState;
   conferenceApp: ConferenceApp | null;
   recorderPresence: RecorderPresence | null;
+  /**
+   * Whether the person is in the meeting now: their latest stay is open
+   * (FEAT-09). Servers before FEAT-09 omit it, which reads as present.
+   */
+  present?: boolean;
+  /** The latest stays, oldest first, at most `attendanceIntervalLimit`. */
+  intervals?: AttendanceInterval[];
 }
 
 export interface OwnAttendance {
@@ -277,6 +299,18 @@ export interface MeetingRosterEntry {
   recorderPresence: RecorderPresence | null;
   /** Whether this member's TraceMate is running and signed in (FEAT-08). */
   online: boolean;
+  /**
+   * Still online, but silent for more than `connectionLostAfterMs`. Older
+   * servers omit it.
+   */
+  connectionLost?: boolean;
+  /**
+   * Whether the member is in the meeting now (FEAT-09). False for one who
+   * has not joined. Servers before FEAT-09 omit it.
+   */
+  present?: boolean;
+  /** The member's stays, oldest first; empty for one who has not joined. */
+  intervals?: AttendanceInterval[];
 }
 
 export interface MeetingRosterPage {
@@ -637,7 +671,14 @@ interface ExtractedItemFields {
   revision: number;
   /** An open task this item seems to repeat, suggested at extraction (ADR 035, E6). */
   duplicateOfTaskId?: EntityId | null;
+  /** A progress item's open task of the same owner (FR-029), suggested at extraction. */
+  progressOfTaskId?: EntityId | null;
+  /** The status that progress report implies for `progressOfTaskId`. */
+  suggestedTaskStatus?: SuggestedTaskStatus | null;
 }
+
+/** The task statuses a progress report can suggest (FR-029). */
+export type SuggestedTaskStatus = 'in_progress' | 'blocked' | 'done';
 
 export type ApprovedItem = ExtractedItemFields & {
   reviewStatus: 'approved';
@@ -703,6 +744,11 @@ export type ReviewWrite = {
        * cannot go with `link`, which creates no task.
        */
       dueAt?: UtcTimestamp;
+      /**
+       * Required when the item suggests a task status (FR-029): `apply` moves
+       * the task to `suggestedTaskStatus`, `keep` leaves it as it is.
+       */
+      taskStatus?: 'apply' | 'keep';
     }
   | { action: 'reject' }
 );
@@ -728,6 +774,11 @@ export interface Task {
   projectId: EntityId;
   sourceItemId: EntityId | null;
   sourceMeetingId: EntityId | null;
+  /**
+   * When the Leader deleted the meeting this task was approved from (FR-048).
+   * The task stays; its source links are null. Absent from older servers.
+   */
+  sourceMeetingDeletedAt?: UtcTimestamp | null;
   evidenceSegmentIds: EntityId[];
   title: string;
   description: string | null;

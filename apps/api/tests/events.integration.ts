@@ -297,7 +297,12 @@ describe('realtime event stream (ADR 038, FIX-07)', () => {
     const stream = await listen(user.token);
     expect(stream.status).toBe(200);
     expect(stream.contentType).toContain('text/event-stream');
-    await stream.next((frame) => frame.event === 'ready', 'ready');
+    const ready = await stream.next(
+      (frame) => frame.event === 'ready',
+      'ready',
+    );
+    // The desktop notices a dead stream from this pace.
+    expect(ready.data).toEqual({ heartbeatMs: 5_000 });
   }, 30_000);
 
   it('pushes a new meeting and its start to every member and to nobody else', async () => {
@@ -472,6 +477,77 @@ describe('realtime event stream (ADR 038, FIX-07)', () => {
     );
     expect(reviewerHeard).toEqual([]);
     expect(memberHeard).toEqual([]);
+  }, 30_000);
+
+  it('tells the panel when someone leaves, and the person too when signing out ends their stay (FEAT-09)', async () => {
+    await start();
+    const owner = await account('owner');
+    const reviewer = await account('reviewer');
+    const member = await account('member');
+    const projectId = await projectOf(owner);
+    await addAs(projectId, owner, reviewer, 'member');
+    await addAs(projectId, owner, member, 'member');
+    const scheduled = await request<Meeting>(
+      'POST',
+      `${projectsPath}/${projectId}/meetings`,
+      owner.token,
+      { title: 'Weekly', startsAt: '2026-12-20T17:00:00.000Z' },
+      randomUUID(),
+    );
+    const path = `/api/v1/meetings/${scheduled.body.id}`;
+    expect(
+      (await request('PATCH', path, owner.token, { status: 'in_progress' }))
+        .status,
+    ).toBe(200);
+    const join = async () =>
+      expect(
+        (
+          await request('PUT', `${path}/participants/me`, member.token, {
+            conferenceApp: 'teams',
+          })
+        ).status,
+      ).toBeLessThan(300);
+    await join();
+    const heard = {
+      owner: await listening(owner.token),
+      reviewer: await listening(reviewer.token),
+      member: await listening(member.token),
+    };
+
+    expect(
+      (await request('DELETE', `${path}/participants/me`, member.token)).status,
+    ).toBe(204);
+    await heard.owner.next(topic('attendance', projectId), 'Host on leave');
+    // Leaving again changes nothing, so nobody hears it.
+    expect(
+      (await request('DELETE', `${path}/participants/me`, member.token)).status,
+    ).toBe(204);
+    expect(
+      (await quiet(heard.owner)).filter((frame) => topic('attendance')(frame)),
+    ).toEqual([]);
+
+    await join();
+    await heard.owner.next(topic('attendance', projectId), 'Host on rejoin');
+    const device = randomUUID();
+    expect(
+      (
+        await request(
+          'DELETE',
+          `/api/v1/users/me/presence/${device}`,
+          member.token,
+        )
+      ).status,
+    ).toBe(204);
+    await heard.owner.next(topic('attendance', projectId), 'Host on sign-out');
+    await heard.member.next(
+      topic('attendance', projectId),
+      'the person signing out',
+    );
+    expect(
+      (await quiet(heard.reviewer)).filter((frame) =>
+        topic('attendance')(frame),
+      ),
+    ).toEqual([]);
   }, 30_000);
 
   it('tells every Co-Leader about a consent change in a live meeting (FR-043)', async () => {

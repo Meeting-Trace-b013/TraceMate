@@ -93,6 +93,34 @@ async function debuggerFor(port) {
   };
 }
 
+/** Moves hosting to another account, and returns requests made as that Host. */
+async function hostingMovesTo(origin, meetingId, from, to) {
+  const as = async ({ email, password }) => {
+    const send = async (method, path, body, token) => {
+      const response = await fetch(`${origin}/api/v1${path}`, {
+        method,
+        headers: {
+          'content-type': 'application/json',
+          ...(token && { authorization: `Bearer ${token}` }),
+        },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(5_000),
+      });
+      assert.ok(response.ok, `${method} ${path} answered ${response.status}.`);
+      return response.json();
+    };
+    const session = await send('POST', '/auth/sessions', { email, password });
+    return (path, body) =>
+      send('PUT', `/meetings/${meetingId}${path}`, body, session.accessToken);
+  };
+  const next = await as(to);
+  await next('/participants/me', { conferenceApp: 'other' });
+  await (
+    await as(from)
+  )('/host', { userId: to.userId });
+  return next;
+}
+
 async function smoke(origin, directory) {
   const projectName = 'W'.repeat(97);
   const fixture = await seedMeeting(origin, { projectName });
@@ -304,11 +332,31 @@ async function smoke(origin, directory) {
       'capture in a new group window',
       'window.traceMate.getRecorderState().then(s => s.status === "recording" && s.chunksSaved >= 1)',
     );
-    await click('Stop recording');
+    // Someone else hosts and stops the recording, so this laptop is a
+    // participant that learns of the stop from the server.
+    const ownRow = (state) =>
+      `Boolean([...document.querySelectorAll('.meeting-panel-member[data-recorder="${state}"]')].find(row => row.textContent.includes(${JSON.stringify(`Acceptance ${account.device}`)})))`;
+    await wait('the panel shows recording', ownRow('recording'));
+    const other = fixture.accounts.find(({ device }) => device !== 'mac');
+    const asHost = await hostingMovesTo(
+      origin,
+      fixture.meeting.id,
+      account,
+      other,
+    );
+    await wait('the room follows the new Host', `!${button('Stop recording')}`);
+    const stoppedAt = Date.now();
+    await asHost('/recording', { recording: false });
     await wait(
       'capture stopped by the Host',
       'window.traceMate.getRecorderState().then(s => s.status === "idle")',
     );
+    // This laptop says at once that it stopped. Without that the panel keeps
+    // Recording until the last report is 20 seconds old.
+    await wait('the panel shows the stop', ownRow('idle'));
+    const shownAfterMs = Date.now() - stoppedAt;
+    console.log(`The panel showed the stop after ${shownAfterMs} ms.`);
+    assert.ok(shownAfterMs < 10_000, 'The panel shows a stop at once.');
   } finally {
     client?.close();
     app.kill('SIGKILL');

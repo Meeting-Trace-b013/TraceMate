@@ -10,10 +10,12 @@ import { useLiveStatus, useNow } from '../hooks/useLiveStatus';
 import { Badge } from '../ui';
 import { roleLabels } from './labels';
 import {
+  absenceText,
   attendanceText,
   conferenceAppLabel,
   consentLabels,
   formatClockTime,
+  leaveReasonNotes,
   liveRowTone,
   microphoneLabels,
   microphoneNotes,
@@ -21,6 +23,7 @@ import {
   pauseReasonText,
   recorderStatusNotes,
   reportAgeLabel,
+  stayTimelineText,
   waitingUploadsNote,
 } from './live-status-labels';
 import './live-status.css';
@@ -76,6 +79,9 @@ function stateMessage(
 
 export const appClosedNote =
   'Their TraceMate is closed, signed out, or has not reached the server for over 45 seconds.';
+
+export const connectionLostNote =
+  'Their TraceMate stopped reaching the server a few seconds ago. If it was recording, it goes on for a short time and uploads later.';
 
 /** The current Host as the panel last read them (FEAT-08). */
 export interface PanelHost {
@@ -235,8 +241,20 @@ export function MeetingPanelView({
                 <dd>{microphoneNotes.unknown}</dd>
               </div>
               <div>
+                <dt>Connection lost</dt>
+                <dd>{connectionLostNote}</dd>
+              </div>
+              <div>
                 <dt>TraceMate closed</dt>
                 <dd>{appClosedNote}</dd>
+              </div>
+              <div>
+                <dt>Left</dt>
+                <dd>{leaveReasonNotes.left}</dd>
+              </div>
+              <div>
+                <dt>Disconnected</dt>
+                <dd>{leaveReasonNotes.disconnected}</dd>
               </div>
               <div>
                 <dt>Not recorded</dt>
@@ -269,12 +287,14 @@ function MemberRow({ row, nowMs }: { row: LiveStatusRow; nowMs: number }) {
       <p className="live-status-sub">
         {roleLabels[row.projectRole]} ·{' '}
         {row.joined
-          ? `Joined · ${conferenceAppLabel(row.conferenceApp)}`
+          ? `${(!row.present && absenceText(row.intervals)) || 'Joined'} · ${conferenceAppLabel(row.conferenceApp)}`
           : 'Not joined'}
-        {!row.online && (
+        {(!row.online || row.connectionLost) && (
           <>
             {' · '}
-            <span className="meeting-panel-offline">TraceMate closed</span>
+            <span className="meeting-panel-offline">
+              {row.online ? 'Connection lost' : 'TraceMate closed'}
+            </span>
           </>
         )}
       </p>
@@ -321,6 +341,13 @@ function MemberRow({ row, nowMs }: { row: LiveStatusRow; nowMs: number }) {
           </>
         )}
       </dl>
+      {(row.intervals.length > 1 ||
+        (row.joined && !row.present && row.intervals.length > 0)) && (
+        <details className="meeting-panel-stays">
+          <summary>Attendance</summary>
+          <p>{stayTimelineText(row.intervals)}</p>
+        </details>
+      )}
     </li>
   );
 }

@@ -197,6 +197,27 @@
       "when": 1798116042690,
       "tag": "0027_rerun_carry_over",
       "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1798211261458,
+      "tag": "0028_attendance_intervals",
+      "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1798216923839,
+      "tag": "0029_meeting_purge",
+      "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1798222851420,
+      "tag": "0030_progress_suggestions",
+      "breakpoints": true
     }
   ]
 }

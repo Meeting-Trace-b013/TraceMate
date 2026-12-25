@@ -115,10 +115,58 @@ describe('meeting panel view (FR-039)', () => {
     // One Smart Mute behaviour, so the panel names no mode (ADR 042).
     expect(words).not.toMatch(/Strict|Default mode/u);
     expect(words).toContain(
-      '3 of 5 joined. Recording consent: 3 consented, 1 no consent, 1 withdrawn.',
+      '3 of 5 in the meeting. Recording consent: 3 consented, 1 no consent, 1 withdrawn.',
     );
     // Names keep their own direction.
     expect(markup).toContain('<bdi dir="auto">Person 00</bdi>');
+  });
+
+  it('says who left or was disconnected, when, and shows each join and leave (FEAT-09)', () => {
+    const joinedAt = '2026-12-11T09:00:00.000Z';
+    const leftAt = '2026-12-11T09:15:00.000Z';
+    const backAt = '2026-12-11T09:20:00.000Z';
+    const markup = html(
+      snapshot([
+        member(0, {
+          present: false,
+          intervals: [{ joinedAt, leftAt, leaveReason: 'left' }],
+        }),
+        member(1, {
+          present: false,
+          intervals: [{ joinedAt, leftAt, leaveReason: 'disconnected' }],
+          recorderPresence: presence(),
+        }),
+        member(2, {
+          present: true,
+          intervals: [
+            { joinedAt, leftAt, leaveReason: 'left' },
+            { joinedAt: backAt, leftAt: null, leaveReason: null },
+          ],
+        }),
+        member(3, {
+          present: true,
+          intervals: [{ joinedAt, leftAt: null, leaveReason: null }],
+        }),
+      ]),
+    );
+    const rows = markup.match(/<li class="meeting-panel-member".*?<\/li>/gu)!;
+    const time = (value: string) =>
+      new Intl.DateTimeFormat(undefined, { timeStyle: 'short' }).format(
+        new Date(value),
+      );
+    expect(text(rows[0]!)).toContain(`Left at ${time(leftAt)} · Zoom`);
+    expect(rows[0]).toContain('data-tone="absent"');
+    // A disconnected desktop may still be recording, so it says so.
+    expect(text(rows[1]!)).toContain(`Disconnected at ${time(leftAt)} · Zoom`);
+    expect(text(rows[1]!)).toContain('Recording');
+    expect(text(rows[2]!)).toContain('Joined · Zoom');
+    expect(text(rows[2]!)).toContain(
+      `Joined ${time(joinedAt)} · left ${time(leftAt)} · rejoined ${time(backAt)}`,
+    );
+    // One open stay has nothing to tell.
+    expect(rows[3]).not.toContain('meeting-panel-stays');
+    expect(text(markup)).toContain('2 of 4 in the meeting.');
+    expect(text(markup)).toMatch(/Left\s+They selected Leave meeting/u);
   });
 
   it('shows only consent for a member who has not joined', () => {
@@ -144,6 +192,23 @@ describe('meeting panel view (FR-039)', () => {
     expect(text(markup)).toMatch(
       /TraceMate closed\s+Their TraceMate is closed, signed out, or has not reached the server for over 45 seconds\./u,
     );
+  });
+
+  it('says whose connection was just lost, before their TraceMate counts as closed', () => {
+    const markup = html(
+      snapshot([
+        member(0, { connectionLost: true }),
+        member(1, { online: false, connectionLost: false }),
+        member(2),
+      ]),
+    );
+    const rows = markup.match(/<li class="meeting-panel-member".*?<\/li>/gu)!;
+    expect(text(rows[0]!)).toContain('Connection lost');
+    expect(text(rows[0]!)).not.toContain('TraceMate closed');
+    expect(text(rows[1]!)).toContain('TraceMate closed');
+    expect(text(rows[1]!)).not.toContain('Connection lost');
+    expect(text(rows[2]!)).not.toMatch(/Connection lost|TraceMate closed/u);
+    expect(text(markup)).toMatch(/Connection lost\s+Their TraceMate stopped/u);
   });
 
   it('knows the Host only from a current read (FEAT-08)', () => {

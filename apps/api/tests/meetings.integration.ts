@@ -561,14 +561,27 @@ describe('meeting and consent HTTP API', () => {
     expect((await transition(path, owner.token, 'in_progress')).status).toBe(
       409,
     );
-    expect((await attend(path, owner.token)).body).toEqual(joined[0]?.body);
+    // The end closed the stay that the join opened (FEAT-09); nothing else
+    // about the attendance changed.
+    const afterEnd: OwnParticipant = {
+      ...joined[0]!.body,
+      present: false,
+      intervals: [
+        {
+          joinedAt: joined[0]!.body.intervals![0]!.joinedAt,
+          leftAt: ended[0]!.body.endedAt,
+          leaveReason: 'meeting_ended',
+        },
+      ],
+    };
+    expect((await attend(path, owner.token)).body).toEqual(afterEnd);
     const attendance = await request<MeetingParticipantPage>(
       'GET',
       `${path}/participants`,
       owner.token,
     );
     // Only the person's own answer names their grant.
-    const listed: Partial<OwnParticipant> = { ...joined[0]!.body };
+    const listed: Partial<OwnParticipant> = { ...afterEnd };
     delete listed.consentId;
     expect(attendance.body).toEqual({ items: [listed], nextCursor: null });
   });

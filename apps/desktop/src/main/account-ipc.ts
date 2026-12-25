@@ -14,6 +14,8 @@ import {
   updateProjectSettingsChannel,
   type AddProjectMemberInput,
   attendMeetingChannel,
+  leaveMeetingChannel,
+  deleteMeetingChannel,
   createMeetingChannel,
   transitionMeetingChannel,
   type CreateMeetingInput,
@@ -22,6 +24,7 @@ import {
   transferMeetingHostChannel,
   setGroupRecordingChannel,
   listMeetingParticipantsChannel,
+  listMeetingRosterChannel,
   getMeetingChannel,
   getOwnAttendanceChannel,
   getSessionChannel,
@@ -517,12 +520,19 @@ export function readReviewItemInput(
   if (value.action === 'reject')
     return hasOnly(value, common) ? { action: 'reject', ...base } : undefined;
   if (value.action === 'approve') {
-    if (!hasOnly(value, [...common, 'duplicate', 'dueAt'])) return;
-    const { duplicate, dueAt } = value;
+    if (!hasOnly(value, [...common, 'duplicate', 'dueAt', 'taskStatus']))
+      return;
+    const { duplicate, dueAt, taskStatus } = value;
     if (
       duplicate !== undefined &&
       duplicate !== 'link' &&
       duplicate !== 'separate'
+    )
+      return;
+    if (
+      taskStatus !== undefined &&
+      taskStatus !== 'apply' &&
+      taskStatus !== 'keep'
     )
       return;
     if (dueAt !== undefined && (!isCanonicalUtc(dueAt) || duplicate === 'link'))
@@ -532,6 +542,7 @@ export function readReviewItemInput(
       ...base,
       ...(duplicate === undefined ? {} : { duplicate }),
       ...(dueAt === undefined ? {} : { dueAt }),
+      ...(taskStatus === undefined ? {} : { taskStatus }),
     };
   }
   if (
@@ -669,6 +680,11 @@ export function createAccountHandlers(
       (cursor === null || (typeof cursor === 'string' && cursor.length <= 512))
         ? service.listMeetingParticipants(meetingId, cursor)
         : invalidInput(),
+    [listMeetingRosterChannel]: async (meetingId, cursor) =>
+      isEntityId(meetingId) &&
+      (cursor === null || (typeof cursor === 'string' && cursor.length <= 512))
+        ? service.listMeetingRoster(meetingId, cursor)
+        : invalidInput(),
     [getMeetingChannel]: async (meetingId) =>
       isEntityId(meetingId) ? service.getMeeting(meetingId) : invalidInput(),
     [getOwnAttendanceChannel]: async (meetingId) =>
@@ -679,6 +695,18 @@ export function createAccountHandlers(
       isEntityId(meetingId) && isConferenceApp(conferenceApp)
         ? service.attendMeeting(meetingId, conferenceApp)
         : invalidInput(),
+    [leaveMeetingChannel]: async (...args) => {
+      const [meetingId] = args;
+      return args.length === 1 && isEntityId(meetingId)
+        ? service.leaveMeeting(meetingId)
+        : invalidInput();
+    },
+    [deleteMeetingChannel]: async (...args) => {
+      const [meetingId] = args;
+      return args.length === 1 && isEntityId(meetingId)
+        ? service.deleteMeeting(meetingId)
+        : invalidInput();
+    },
     [listTasksChannel]: async (...args) => {
       const [projectId, value] = args;
       const input = readTaskListInput(value);

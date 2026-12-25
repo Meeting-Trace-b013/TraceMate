@@ -12,18 +12,29 @@ import { and, eq, gte, inArray, lt, max } from 'drizzle-orm';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { ApiDatabase } from '../../db/connection.js';
 import { appPresence } from '../../db/schema.js';
+import { noEvents, type EventPublisher } from '../events/publisher.js';
 import { isUuid, sendError } from '../projects/authorization.js';
+import {
+  closeDisconnectedStays,
+  closeSignedOutStays,
+  type AttendanceChange,
+} from './attendance.js';
 
 type Reader = Pick<ApiDatabase, 'select' | 'selectDistinct'>;
 
 /** The oldest report that still counts at `nowMs`: one at the limit does. */
-const onlineSince = (nowMs: number) => new Date(nowMs - appStaleAfterMs);
+const onlineSince = (nowMs: number, withinMs = appStaleAfterMs) =>
+  new Date(nowMs - withinMs);
 
-/** The accounts among `userIds` with a running TraceMate at `nowMs`. */
+/**
+ * The accounts among `userIds` with a running TraceMate at `nowMs`: one that
+ * reported within `withinMs`.
+ */
 export async function readOnline(
   database: Reader,
   userIds: readonly string[],
   nowMs: number,
+  withinMs = appStaleAfterMs,
 ): Promise<Set<string>> {
   if (userIds.length === 0) return new Set();
   const rows = await database
@@ -32,7 +43,7 @@ export async function readOnline(
     .where(
       and(
         inArray(appPresence.userId, [...userIds]),
-        gte(appPresence.seenAt, onlineSince(nowMs)),
+        gte(appPresence.seenAt, onlineSince(nowMs, withinMs)),
       ),
     );
   return new Set(rows.map((row) => row.userId));
@@ -52,10 +63,31 @@ export async function readLastSeen(
 
 const refused = 'Send no body, to the path of a device ID.';
 
+/**
+ * Tells the panel of each meeting whose attendance changed, and the account
+ * itself, so its open meeting room sees that it is no longer present and
+ * joins again (FEAT-09).
+ */
+export function announceStays(
+  events: EventPublisher,
+  changes: readonly AttendanceChange[],
+  userId?: string,
+): void {
+  for (const { projectId, meetingId } of changes) {
+    events.project(projectId, 'attendance', {
+      meetingId,
+      panel: true,
+      ...(userId && { alsoUserIds: [userId] }),
+    });
+  }
+}
+
 export function registerAppPresence(
   app: FastifyInstance,
   database: ApiDatabase | null,
   clock: () => number,
+  events: EventPublisher = noEvents,
+  onReport: (nowMs: number) => void = () => undefined,
 ): void {
   const options = {
     // The report has no body. Anything sent is refused before it is read.
@@ -117,8 +149,13 @@ export function registerAppPresence(
     const accepted = accept(request, reply);
     if (!accepted) return reply;
     const nowMs = clock();
+    onReport(nowMs);
     const seenAt = new Date(nowMs);
-    await accepted.database.transaction(async (tx) => {
+    const changes = await accepted.database.transaction(async (tx) => {
+      // Every run of this account had gone quiet, so it was disconnected
+      // from its meetings since its last report. Close those stays there,
+      // before the report below makes it online again (FEAT-09).
+      const closed = await closeDisconnectedStays(tx, nowMs, accepted.userId);
       await tx
         .insert(appPresence)
         .values({
@@ -140,21 +177,29 @@ export function registerAppPresence(
             lt(appPresence.seenAt, onlineSince(nowMs)),
           ),
         );
+      return closed;
     });
+    announceStays(events, changes, accepted.userId);
     return reply.code(204).send();
   });
 
   app.delete(path, options, async (request, reply) => {
     const accepted = accept(request, reply);
     if (!accepted) return reply;
-    await accepted.database
-      .delete(appPresence)
-      .where(
-        and(
-          eq(appPresence.userId, accepted.userId),
-          eq(appPresence.deviceId, accepted.deviceId),
-        ),
-      );
+    const nowMs = clock();
+    const changes = await accepted.database.transaction(async (tx) => {
+      await tx
+        .delete(appPresence)
+        .where(
+          and(
+            eq(appPresence.userId, accepted.userId),
+            eq(appPresence.deviceId, accepted.deviceId),
+          ),
+        );
+      // Signing out of the last running TraceMate leaves its meetings now.
+      return closeSignedOutStays(tx, accepted.userId, nowMs);
+    });
+    announceStays(events, changes, accepted.userId);
     return reply.code(204).send();
   });
 }

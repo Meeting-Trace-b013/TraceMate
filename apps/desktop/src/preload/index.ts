@@ -10,12 +10,15 @@ import {
   updateProjectMemberRoleChannel,
   updateProjectSettingsChannel,
   attendMeetingChannel,
+  leaveMeetingChannel,
+  deleteMeetingChannel,
   createMeetingChannel,
   transitionMeetingChannel,
   removeProjectMemberChannel,
   transferMeetingHostChannel,
   setGroupRecordingChannel,
   listMeetingParticipantsChannel,
+  listMeetingRosterChannel,
   getMeetingChannel,
   getOwnAttendanceChannel,
   enableMicrophoneChannel,
@@ -65,6 +68,9 @@ import {
   retryUploadsChannel,
   networkOnlineChannel,
   uploadStatusChangedChannel,
+  listLocalRemovalsChannel,
+  dismissLocalRemovalChannel,
+  localRemovalsChangedChannel,
   watchLiveStatusChannel,
   unwatchLiveStatusChannel,
   liveStatusChangedChannel,
@@ -149,11 +155,17 @@ const bridge: DesktopBridge = {
     ipcRenderer.invoke(setGroupRecordingChannel, meetingId, recording),
   listMeetingParticipants: (meetingId, cursor) =>
     ipcRenderer.invoke(listMeetingParticipantsChannel, meetingId, cursor),
+  listMeetingRoster: (meetingId, cursor) =>
+    ipcRenderer.invoke(listMeetingRosterChannel, meetingId, cursor),
   getMeeting: (meetingId) => ipcRenderer.invoke(getMeetingChannel, meetingId),
   getOwnAttendance: (meetingId) =>
     ipcRenderer.invoke(getOwnAttendanceChannel, meetingId),
   attendMeeting: (meetingId, conferenceApp) =>
     ipcRenderer.invoke(attendMeetingChannel, meetingId, conferenceApp),
+  leaveMeeting: (meetingId) =>
+    ipcRenderer.invoke(leaveMeetingChannel, meetingId),
+  deleteMeeting: (meetingId) =>
+    ipcRenderer.invoke(deleteMeetingChannel, meetingId),
   getRecordingConsent: () => ipcRenderer.invoke(getRecordingConsentChannel),
   changeRecordingConsent: (input) =>
     ipcRenderer.invoke(changeRecordingConsentChannel, input),
@@ -261,6 +273,11 @@ const bridge: DesktopBridge = {
   reportNetworkOnline: () => ipcRenderer.invoke(networkOnlineChannel),
   onUploadStatusChanged: (listener) =>
     subscribe<UploadStatus>(uploadStatusChangedChannel, listener),
+  listLocalRemovals: () => ipcRenderer.invoke(listLocalRemovalsChannel),
+  dismissLocalRemoval: (meetingId) =>
+    ipcRenderer.invoke(dismissLocalRemovalChannel, meetingId),
+  onLocalRemovalsChanged: (listener) =>
+    subscribe<null>(localRemovalsChangedChannel, listener),
   watchLiveStatus: (meetingId) =>
     ipcRenderer.invoke(watchLiveStatusChannel, meetingId),
   unwatchLiveStatus: () => ipcRenderer.invoke(unwatchLiveStatusChannel),

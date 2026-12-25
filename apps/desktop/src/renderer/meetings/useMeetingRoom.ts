@@ -43,7 +43,7 @@ export function useMeetingRoom(controller: AuthController, listed: Meeting) {
   const [refreshError, setRefreshError] = useState<DesktopError | null>(null);
   const [transitioning, setTransitioning] =
     useState<MeetingTransitionTarget | null>(null);
-  const [writing, setWriting] = useState<'attend' | null>(null);
+  const [writing, setWriting] = useState<'attend' | 'leave' | null>(null);
   const [authorizationNotice, setAuthorizationNotice] = useState<string | null>(
     null,
   );
@@ -131,8 +131,10 @@ export function useMeetingRoom(controller: AuthController, listed: Meeting) {
   // reconnect of the realtime stream reads the room again (ADR 038). So does
   // a change of the account's recording consent, made in Settings, in this
   // room or on another device (ADR 037).
+  // An `attendance` signal also reaches the person whose stay closed while
+  // their TraceMate was disconnected, so the room below joins again (FEAT-09).
   useRealtime(
-    ['meetings', 'projects', 'consent'],
+    ['meetings', 'projects', 'consent', 'attendance'],
     { projectId: listed.projectId, meetingId },
     () => {
       void refresh({ quiet: true });
@@ -204,6 +206,48 @@ export function useMeetingRoom(controller: AuthController, listed: Meeting) {
     [meetingId, refresh, run],
   );
 
+  /**
+   * Leaves the live meeting (FEAT-09). The microphone closes first, the
+   * normal way, with no Privacy stop: what was recorded still uploads.
+   */
+  const leave = useCallback(async (): Promise<DesktopResult<null> | null> => {
+    if (writeLock.current) return null;
+    writeLock.current = true;
+    setWriting('leave');
+    const own = participant;
+    if (own)
+      await window.traceMate
+        ?.disableMicrophone({ meetingId, participantId: own.id })
+        .catch(() => undefined);
+    consentRevision.current += 1;
+    const result = await run((bridge) => bridge.leaveMeeting(meetingId));
+    consentRevision.current += 1;
+    writeLock.current = false;
+    if (!active.current) return null;
+    setWriting(null);
+    void refresh({ quiet: true });
+    return result;
+  }, [meetingId, participant, refresh, run]);
+
+  // A stay that closed because this computer was disconnected, or signed
+  // out, is not a choice to leave: while the room is open it joins again by
+  // itself, once per closed stay (FEAT-09).
+  const rejoined = useRef<string | null>(null);
+  const latestStay = participant?.intervals?.at(-1);
+  const disconnectedAt =
+    load.status === 'ready' &&
+    meeting.status === 'in_progress' &&
+    participant?.present === false &&
+    latestStay?.leaveReason === 'disconnected'
+      ? latestStay.joinedAt
+      : null;
+  const conferenceApp = participant?.conferenceApp ?? 'other';
+  useEffect(() => {
+    if (!disconnectedAt || rejoined.current === disconnectedAt) return;
+    rejoined.current = disconnectedAt;
+    void attend(conferenceApp);
+  }, [disconnectedAt, conferenceApp, attend]);
+
   return {
     updateMeeting: (updated: Meeting) => {
       meetingRevision.current += 1;
@@ -221,5 +265,6 @@ export function useMeetingRoom(controller: AuthController, listed: Meeting) {
     refresh,
     transition,
     attend,
+    leave,
   };
 }

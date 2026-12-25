@@ -379,6 +379,8 @@ export function createPresenceReporter({
         chunksUploaded: counts?.uploaded ?? 0,
         chunksWaiting: counts?.waiting ?? 0,
       };
+      // Recording began again meanwhile, and its own reports are newer.
+      if (run) return;
       const response = await transport({
         method: 'PUT',
         path: `/api/v1/meetings/${scope.meetingId}/participants/me/recording-presence`,

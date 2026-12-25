@@ -25,6 +25,7 @@ import {
   type Transaction,
 } from '../idempotency.js';
 import { meetingScope, readActiveMember } from '../meetings/authorization.js';
+import { latestStay } from '../meetings/attendance.js';
 import { missingSequenceRanges } from './coverage.js';
 import { lateUploadWindowMs, type ChunkInput } from './inputs.js';
 import { lockAudioWrite, type AudioStorage } from './storage.js';
@@ -260,6 +261,19 @@ function captureLowerBound(
   );
 }
 
+const uploadWindowClosed = () =>
+  failure(
+    409,
+    'upload_window_closed',
+    'The recording upload window is closed.',
+  );
+
+/**
+ * Opens a track while the meeting is live, or in the 24 hours after it ended
+ * for audio captured before the end: a desktop whose connection was lost
+ * before its first upload registers its recording when it is back. The
+ * consent and group recording windows are checked the same way in both cases.
+ */
 export function openRecordingSession(
   database: ApiDatabase,
   storage: AudioStorage,
@@ -279,11 +293,24 @@ export function openRecordingSession(
     },
     async (tx) => {
       if (!locked) return noConsent();
-      if (locked.meeting.status !== 'in_progress')
+      const endedAt = locked.meeting.endedAt?.getTime();
+      if (locked.meeting.status !== 'in_progress' && endedAt === undefined)
         return failure(
           409,
           'meeting_not_live',
-          'The meeting must be live to open a recording session.',
+          'The meeting must have started to open a recording session.',
+        );
+      const now = await serverTime(tx);
+      if (endedAt !== undefined && now > endedAt + lateUploadWindowMs)
+        return uploadWindowClosed();
+      // Someone who chose Leave records again only after joining again
+      // (FEAT-09). A desktop that was only disconnected is back, since it
+      // sends this, so its recording goes on.
+      if ((await latestStay(tx, scope.participantId))?.leaveReason === 'left')
+        return failure(
+          409,
+          'participant_left',
+          'You left this meeting. Join it again to record.',
         );
       // The session names the grant that opened one of this attendance's
       // consent windows, and starts inside that window. Not necessarily the
@@ -303,7 +330,8 @@ export function openRecordingSession(
       if (
         start - input.clockUncertaintyMs <
           captureLowerBound(locked.meeting, span.grant) ||
-        start > (await serverTime(tx))
+        start > now ||
+        (endedAt !== undefined && start >= endedAt)
       )
         return invalidTiming();
       if (!(await inGroupWindow(tx, locked.meeting.id, start, start)))
@@ -404,11 +432,7 @@ export async function storeChunk(
       meeting.status === 'scheduled' ||
       (end !== undefined && now > end + lateUploadWindowMs)
     )
-      return failure(
-        409,
-        'upload_window_closed',
-        'The recording upload window is closed.',
-      );
+      return uploadWindowClosed();
     const start = session.startedAt.getTime() + input.startOffsetMs;
     // A chunk belongs to the consent window it began in, which may be a later
     // one than the session's own after a withdrawal and a new grant. Audio
@@ -474,11 +498,7 @@ export async function storeChunk(
         (await serverTime(tx)) > end + lateUploadWindowMs
       ) {
         await storage.discard(storageKey);
-        return failure(
-          409,
-          'upload_window_closed',
-          'The recording upload window is closed.',
-        );
+        return uploadWindowClosed();
       }
       const [row] = await tx
         .insert(audioChunks)

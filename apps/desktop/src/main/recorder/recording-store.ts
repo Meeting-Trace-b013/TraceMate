@@ -90,7 +90,50 @@ export interface RecordingSessionWriter {
     startedAt: string;
     clockUncertaintyMs: number;
   }): boolean;
-  finish(endedAt: string, reason: RecorderStopReason, elapsedMs?: number): void;
+  /**
+   * Keeps a chunk that waits for the server's confirmation on disk, encrypted
+   * (ADR 024, offline recording). False: this computer cannot encrypt, so the
+   * chunk stays in memory only.
+   */
+  holdChunk?(chunk: HeldChunkInput, samples: Int16Array): boolean;
+  /** With `keepHeld`, waiting chunks stay for `createHeldRecovery`. */
+  finish(
+    endedAt: string,
+    reason: RecorderStopReason,
+    elapsedMs?: number,
+    keepHeld?: boolean,
+  ): void;
+}
+
+export interface HeldChunkInput extends Required<
+  Omit<ChunkInput, 'sampleCount'>
+> {
+  /** The start of the group recording window the session began under. */
+  windowStartedAt: string | null;
+}
+
+/** A closed or interrupted local session with chunks still waiting. */
+export interface HeldSession extends RecordingIdentity {
+  sessionId: string;
+  windowStartedAt: string | null;
+  startedAt: string;
+  clockUncertaintyMs: number;
+  clockSource: 'measured' | 'assumed';
+}
+
+export interface RestoredChunk {
+  sequence: number;
+  startOffsetMs: number;
+  durationMs: number;
+  elapsedMs: number;
+  samples: Int16Array;
+}
+
+/** Encrypts waiting audio with the operating system's key. */
+export interface HeldAudioCipher {
+  available(): boolean;
+  seal(bytes: Uint8Array): Uint8Array;
+  open(sealed: Uint8Array): Uint8Array;
 }
 
 export interface RecordingBoundary {
@@ -114,6 +157,19 @@ export class SealedRecordingError extends Error {
 export interface RecordingStore {
   initialize(): Promise<void>;
   openSession(input: RecordingSessionInput): RecordingSessionWriter;
+  /** Sessions no longer recording that still have waiting chunks. */
+  heldSessions(
+    scope: AccountScope & { participantId?: string | undefined },
+  ): Promise<HeldSession[]>;
+  /** The session's waiting chunks in order, without any that cannot be read. */
+  heldChunks(sessionId: string): RestoredChunk[];
+  restoreChunk(
+    held: HeldSession,
+    chunk: RestoredChunk,
+    bytes: Uint8Array,
+  ): Promise<void>;
+  /** Removes what still waits. After a cut, the session ends there too. */
+  discardHeld(sessionId: string, cutMs: number | null): void;
 }
 
 type FileState = 'staged' | 'available' | 'missing' | 'corrupt';
@@ -136,6 +192,8 @@ interface StorageOptions {
   root: string;
   platform: NodeJS.Platform;
   fileSystem?: Parameters<typeof createChunkFiles>[1];
+  /** Without it, audio waiting for the server is kept in memory only. */
+  cipher?: HeldAudioCipher | undefined;
 }
 
 function sessionDirectory(
@@ -158,6 +216,7 @@ export function createRecordingStore({
   root,
   platform,
   fileSystem,
+  cipher,
 }: StorageOptions) {
   const directory = join(root, 'v1');
   const audio = join(directory, 'audio');
@@ -498,15 +557,159 @@ export function createRecordingStore({
             return true;
           });
         },
-        finish(endedAt, reason, elapsedMs) {
+        holdChunk(chunk, samples) {
+          if (finished) throw new Error('Recording session is closed.');
+          if (!cipher?.available()) return false;
+          const audio = cipher.seal(
+            new Uint8Array(
+              samples.buffer,
+              samples.byteOffset,
+              samples.byteLength,
+            ),
+          );
+          db.prepare(
+            `INSERT OR REPLACE INTO held_chunks
+               (session_id, sequence, start_offset_ms, duration_ms, started_at,
+                clock_uncertainty_ms, clock_source, elapsed_ms, window_started_at, audio)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          ).run(
+            sessionId,
+            chunk.sequence,
+            chunk.startOffsetMs,
+            chunk.durationMs,
+            chunk.startedAt,
+            chunk.clockUncertaintyMs,
+            chunk.clockSource,
+            chunk.elapsedMs,
+            chunk.windowStartedAt,
+            audio,
+          );
+          return true;
+        },
+        finish(endedAt, reason, elapsedMs, keepHeld = false) {
           if (busy || finished)
             throw new Error('Recording session cannot be closed.');
-          db.prepare(
-            'UPDATE recording_sessions SET ended_at = ?, stop_reason = ?, elapsed_ms = ? WHERE id = ?',
-          ).run(endedAt, reason, elapsedMs ?? null, sessionId);
+          recordingTransaction(db, () => {
+            db.prepare(
+              'UPDATE recording_sessions SET ended_at = ?, stop_reason = ?, elapsed_ms = ? WHERE id = ?',
+            ).run(endedAt, reason, elapsedMs ?? null, sessionId);
+            if (!keepHeld)
+              db.prepare('DELETE FROM held_chunks WHERE session_id = ?').run(
+                sessionId,
+              );
+          });
           finished = true;
         },
       };
+    },
+    async heldSessions(
+      scope: AccountScope & { participantId?: string | undefined },
+    ): Promise<HeldSession[]> {
+      await initialize();
+      if (!database) throw new Error('Recording database is unavailable.');
+      if (!cipher?.available()) return [];
+      return database
+        .prepare(
+          `SELECT s.id AS sessionId, s.api_origin AS apiOrigin, s.account_id AS accountId,
+             s.meeting_id AS meetingId, s.participant_id AS participantId,
+             h.window_started_at AS windowStartedAt,
+             coalesce(s.started_at, h.started_at) AS startedAt,
+             coalesce(s.clock_uncertainty_ms, h.clock_uncertainty_ms) AS clockUncertaintyMs,
+             coalesce(s.clock_source, h.clock_source) AS clockSource
+           FROM recording_sessions s JOIN held_chunks h ON h.session_id = s.id
+           WHERE s.api_origin = ? AND s.account_id = ? AND s.status != 'open'
+             AND (? IS NULL OR s.participant_id = ?)
+             AND h.sequence = (SELECT MIN(sequence) FROM held_chunks WHERE session_id = s.id)
+           ORDER BY s.opened_at, s.id`,
+        )
+        .all(
+          scope.apiOrigin,
+          scope.accountId,
+          scope.participantId ?? null,
+          scope.participantId ?? null,
+        ) as unknown as HeldSession[];
+    },
+    heldChunks(sessionId: string): RestoredChunk[] {
+      if (!database || !cipher)
+        throw new Error('Recording database is unavailable.');
+      return database
+        .prepare(
+          `SELECT * FROM held_chunks h WHERE session_id = ?
+             AND NOT EXISTS (SELECT 1 FROM recording_chunks c
+               WHERE c.session_id = h.session_id AND c.sequence = h.sequence
+                 AND c.file_state = 'available')
+           ORDER BY sequence`,
+        )
+        .all(sessionId)
+        .flatMap((row) => {
+          let pcm: Uint8Array;
+          try {
+            pcm = cipher.open(row.audio as Uint8Array);
+          } catch {
+            // The system key changed. This chunk is lost, the others are not.
+            return [];
+          }
+          // A copy, because an Int16Array needs an aligned buffer.
+          const samples = new Int16Array(
+            new Uint8Array(pcm).buffer,
+            0,
+            Math.floor(pcm.byteLength / 2),
+          );
+          if (Math.ceil(samples.length / 16) !== Number(row.duration_ms))
+            return [];
+          return [
+            {
+              sequence: Number(row.sequence),
+              startOffsetMs: Number(row.start_offset_ms),
+              durationMs: Number(row.duration_ms),
+              elapsedMs: Number(row.elapsed_ms),
+              samples,
+            },
+          ];
+        });
+    },
+    async restoreChunk(
+      held: HeldSession,
+      { samples, ...chunk }: RestoredChunk,
+      bytes: Uint8Array,
+    ): Promise<void> {
+      if (!database) throw new Error('Recording database is unavailable.');
+      await writeChunk(
+        database,
+        held.sessionId,
+        sessionDirectory({ ...held, id: held.sessionId }),
+        {
+          ...chunk,
+          sampleCount: samples.length,
+          startedAt: held.startedAt,
+          clockUncertaintyMs: held.clockUncertaintyMs,
+          clockSource: held.clockSource,
+        },
+        bytes,
+      );
+    },
+    discardHeld(sessionId: string, cutMs: number | null): void {
+      const db = database;
+      if (!db) throw new Error('Recording database is unavailable.');
+      recordingTransaction(db, () => {
+        db.prepare('DELETE FROM held_chunks WHERE session_id = ?').run(
+          sessionId,
+        );
+        if (cutMs === null) return;
+        const row = db
+          .prepare(
+            'SELECT started_at, ended_at FROM recording_sessions WHERE id = ?',
+          )
+          .get(sessionId);
+        if (!row?.started_at || !row.ended_at) return;
+        const end = new Date(
+          Date.parse(String(row.started_at)) + cutMs,
+        ).toISOString();
+        if (Date.parse(end) < Date.parse(String(row.ended_at)))
+          db.prepare(
+            'UPDATE recording_sessions SET ended_at = ? WHERE id = ?',
+          ).run(end, sessionId);
+      });
     },
   };
 
@@ -631,9 +834,15 @@ export function createRecordingStore({
     // The committed intent lets the next launch verify either filename.
     await files.writePartial(partial, bytes);
     await files.publish(partial, path);
-    db.prepare(
-      "UPDATE recording_chunks SET file_state = 'available' WHERE session_id = ? AND sequence = ?",
-    ).run(sessionId, chunk.sequence);
+    recordingTransaction(db, () => {
+      db.prepare(
+        "UPDATE recording_chunks SET file_state = 'available' WHERE session_id = ? AND sequence = ?",
+      ).run(sessionId, chunk.sequence);
+      // The saved chunk replaces the copy that waited for confirmation.
+      db.prepare(
+        'DELETE FROM held_chunks WHERE session_id = ? AND sequence = ?',
+      ).run(sessionId, chunk.sequence);
+    });
     return saved;
   }
 }

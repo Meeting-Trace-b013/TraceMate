@@ -84,7 +84,8 @@ function endOf(
   return endedAt ? { kind: 'ended', endedAt } : { kind: 'unknown' };
 }
 
-function resolution(
+/** What an attendance answer says about the window that began at `startedAt`. */
+export function resolution(
   startedAt: string | null,
   attendance: OwnAttendance,
 ): MeetingEndResolution | null {

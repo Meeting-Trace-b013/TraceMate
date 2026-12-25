@@ -673,3 +673,52 @@ describe('account recording consent (ADR 037, FEAT-03)', () => {
     expect((await authorization.enable(scope)).ok).toBe(false);
   });
 });
+
+describe('leaving the meeting (FEAT-09)', () => {
+  const joinedAt = '2026-01-01T00:00:00.000Z';
+  const leftAt = '2026-01-01T00:10:00.000Z';
+  const attendance = (
+    present: boolean,
+    leaveReason: 'left' | 'disconnected' | null,
+  ) =>
+    ({
+      ok: true,
+      value: {
+        meetingStatus: 'in_progress',
+        recordingStartedAt: joinedAt,
+        participant: ownParticipant({
+          consentState: 'granted',
+          present,
+          intervals: [
+            leaveReason
+              ? { joinedAt, leftAt, leaveReason }
+              : { joinedAt, leftAt: null, leaveReason: null },
+          ],
+        }),
+      },
+    }) as const;
+
+  it('stops the lease after the participant chose Leave, and opens none until they join again', async () => {
+    const { authorization, getOwnAttendance, onLost } = setup();
+    getOwnAttendance.mockResolvedValue(attendance(true, null));
+    expect((await authorization.enable(scope)).ok).toBe(true);
+    getOwnAttendance.mockResolvedValue(attendance(false, 'left'));
+    expect((await authorization.refresh(participantId)).ok).toBe(false);
+    expect(onLost).toHaveBeenCalledWith(
+      'You left this meeting. Join it again to record.',
+      expect.objectContaining({ reason: 'participant_left' }),
+    );
+    expect((await authorization.enable(scope)).ok).toBe(false);
+    getOwnAttendance.mockResolvedValue(attendance(true, null));
+    expect((await authorization.enable(scope)).ok).toBe(true);
+  });
+
+  it('keeps recording through a disconnect the server noticed (ADR 024)', async () => {
+    const { authorization, getOwnAttendance, onLost } = setup();
+    getOwnAttendance.mockResolvedValue(attendance(true, null));
+    await authorization.enable(scope);
+    getOwnAttendance.mockResolvedValue(attendance(false, 'disconnected'));
+    expect((await authorization.refresh(participantId)).ok).toBe(true);
+    expect(onLost).not.toHaveBeenCalled();
+  });
+});

@@ -11,7 +11,13 @@ import {
 } from '../../db/schema.js';
 import type { JsonValue } from '@tracemate/contracts';
 import type { Transaction } from '../idempotency.js';
-import { findDuplicate, openTasks } from './duplicates.js';
+import {
+  findDuplicate,
+  findProgressTask,
+  openTasks,
+  suggestedTaskStatuses,
+  type SuggestedTaskStatus,
+} from './duplicates.js';
 import {
   eligibleLines,
   reject,
@@ -52,6 +58,8 @@ export interface PublishedItem {
   confidence: number | null;
   evidenceLines: number[];
   flags: string[];
+  /** Progress items only: done, in_progress or blocked (FR-029). */
+  progressStatus: SuggestedTaskStatus | null;
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -138,6 +146,14 @@ export function readItems(
       !flags.every((flag) => typeof flag === 'string' && flagPattern.test(flag))
     )
       return fail(`${at}: flags must be a short list of lower-case codes.`);
+    const progressStatus = raw.progressStatus ?? null;
+    if (
+      progressStatus !== null &&
+      !(suggestedTaskStatuses as readonly unknown[]).includes(progressStatus)
+    )
+      return fail(
+        `${at}: progressStatus must be one of ${suggestedTaskStatuses.join(', ')} or null.`,
+      );
     items.push({
       type: raw.type as ExtractionTypeKey,
       title,
@@ -149,6 +165,10 @@ export function readItems(
       confidence,
       evidenceLines: [...new Set(lines as number[])].sort((a, b) => a - b),
       flags: [...new Set(flags as string[])],
+      progressStatus:
+        raw.type === 'progress'
+          ? (progressStatus as SuggestedTaskStatus | null)
+          : null,
     });
   }
   return { ok: true, items };
@@ -200,6 +220,8 @@ export interface PublishSummary {
   unresolvedOwners: number;
   /** Task items linked to an open task as a suggested duplicate (E6). */
   linkedDuplicates: number;
+  /** Progress items that suggest a status for an open task (FR-029). */
+  statusSuggestions: number;
 }
 
 /**
@@ -272,6 +294,7 @@ export function publishItems(
         droppedEvidenceLines: 0,
         unresolvedOwners: 0,
         linkedDuplicates: 0,
+        statusSuggestions: 0,
       };
       for (const [index, item] of items.entries()) {
         const segments = item.evidenceLines.flatMap((line) => {
@@ -298,6 +321,16 @@ export function publishItems(
           candidates,
         );
         if (duplicateOfTaskId) summary.linkedDuplicates++;
+        const progress = findProgressTask(
+          {
+            type: item.type,
+            title: item.title,
+            assigneeId,
+            progressStatus: item.progressStatus,
+          },
+          candidates,
+        );
+        if (progress) summary.statusSuggestions++;
         const details: Record<string, JsonValue> = {
           ...(assigneeId ? { assigneeId } : {}),
           ...(item.ownerMention || (item.owner && !assigneeId)
@@ -308,6 +341,9 @@ export function publishItems(
           ...(item.severity ? { severity: item.severity } : {}),
           ...(item.confidence !== null ? { confidence: item.confidence } : {}),
           ...(item.flags.length ? { checkFlags: item.flags } : {}),
+          ...(item.progressStatus
+            ? { progressStatus: item.progressStatus }
+            : {}),
         };
         const [stored] = await tx
           .insert(extractedItems)
@@ -325,6 +361,8 @@ export function publishItems(
             position: index + 1,
             publishedEpoch: row.leaseEpoch,
             duplicateOfTaskId,
+            progressOfTaskId: progress?.taskId ?? null,
+            suggestedTaskStatus: progress?.status ?? null,
           })
           .returning({ id: extractedItems.id });
         if (!stored) throw new Error('Item insert returned no row.');

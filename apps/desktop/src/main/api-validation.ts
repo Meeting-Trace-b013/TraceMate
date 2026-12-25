@@ -1,3 +1,7 @@
+import {
+  attendanceIntervalLimit,
+  type AttendanceInterval,
+} from '@tracemate/contracts';
 import type {
   AccountUser,
   AgreementStatus,
@@ -39,6 +43,7 @@ import type {
   ReviewResult,
   SummaryLanguagePreference,
   SummaryLanguageTag,
+  SuggestedTaskStatus,
   Task,
   TaskChange,
   TaskChangePage,
@@ -266,6 +271,37 @@ export function isMeetingPage(value: unknown): value is MeetingPage {
   return isPage(value, isMeeting);
 }
 
+/** One stay in a live meeting (FEAT-09): open, or closed with its reason. */
+export function isAttendanceInterval(
+  value: unknown,
+): value is AttendanceInterval {
+  if (!isObject(value) || !isTimestamp(value.joinedAt)) return false;
+  return value.leftAt === null
+    ? value.leaveReason === null
+    : isTimestamp(value.leftAt) &&
+        isOneOf(
+          ['left', 'disconnected', 'meeting_ended'] as const,
+          value.leaveReason,
+        );
+}
+
+/**
+ * Presence and stays, which servers before FEAT-09 omit. When sent, both
+ * are checked; `present` must agree with the latest stay.
+ */
+function hasValidStays(value: Fields): boolean {
+  if (value.present === undefined && value.intervals === undefined) return true;
+  if (
+    typeof value.present !== 'boolean' ||
+    !Array.isArray(value.intervals) ||
+    value.intervals.length > attendanceIntervalLimit ||
+    !value.intervals.every(isAttendanceInterval)
+  )
+    return false;
+  const latest = value.intervals.at(-1) as AttendanceInterval | undefined;
+  return value.present === (latest !== undefined && latest.leftAt === null);
+}
+
 export function isMeetingParticipant(
   value: unknown,
 ): value is MeetingParticipant {
@@ -280,7 +316,8 @@ export function isMeetingParticipant(
     isTimestamp(value.joinedAt) &&
     isOneOf(consentStates, value.consentState) &&
     (value.conferenceApp === null || isConferenceApp(value.conferenceApp)) &&
-    (value.recorderPresence === null || isObject(value.recorderPresence))
+    (value.recorderPresence === null || isObject(value.recorderPresence)) &&
+    hasValidStays(value)
   );
 }
 
@@ -364,7 +401,11 @@ export function isMeetingRosterEntry(
         (value.conferenceApp === null || isConferenceApp(value.conferenceApp))
       : value.joinedAt === null &&
         value.conferenceApp === null &&
-        value.recorderPresence === null) &&
+        value.recorderPresence === null &&
+        value.present !== true &&
+        (value.intervals === undefined ||
+          (Array.isArray(value.intervals) && value.intervals.length === 0))) &&
+    hasValidStays(value) &&
     isOneOf(['consented', 'no_consent', 'withdrawn'] as const, value.consent) &&
     isOneOf(
       ['ready', 'no_permission', 'no_device', 'unknown'] as const,
@@ -372,7 +413,9 @@ export function isMeetingRosterEntry(
     ) &&
     (value.recorderPresence === null ||
       isRecorderPresence(value.recorderPresence)) &&
-    typeof value.online === 'boolean'
+    typeof value.online === 'boolean' &&
+    (value.connectionLost === undefined ||
+      typeof value.connectionLost === 'boolean')
   );
 }
 
@@ -756,6 +799,9 @@ export function isTaskOf(projectId: string) {
     sameId(value.projectId, projectId) &&
     isNullableEntityId(value.sourceItemId) &&
     isNullableEntityId(value.sourceMeetingId) &&
+    // Absent from servers before FR-048.
+    (value.sourceMeetingDeletedAt === undefined ||
+      isNullableTimestamp(value.sourceMeetingDeletedAt)) &&
     Array.isArray(value.evidenceSegmentIds) &&
     value.evidenceSegmentIds.every(isEntityId) &&
     isText(value.title) &&
@@ -822,6 +868,12 @@ export const extractionTypes = [
   'question',
   'progress',
 ] as const satisfies readonly ExtractionTypeKey[];
+const suggestedTaskStatuses = [
+  'in_progress',
+  'blocked',
+  'done',
+] as const satisfies readonly SuggestedTaskStatus[];
+
 const itemWarnings = [
   'missing_evidence',
   'unclear_owner',
@@ -853,6 +905,18 @@ function isIdList(value: unknown): value is string[] {
   );
 }
 
+/** A task and the status a progress report implies for it: both or neither (FR-029). */
+function isStatusSuggestion(value: Record<string, unknown>) {
+  const taskId = value.progressOfTaskId ?? null;
+  const status = value.suggestedTaskStatus ?? null;
+  if (taskId === null && status === null) return true;
+  return (
+    value.typeKey === 'progress' &&
+    isEntityId(taskId) &&
+    isOneOf(suggestedTaskStatuses, status)
+  );
+}
+
 /**
  * An extracted item (FR-014, FR-015). Approval needs evidence, so an approved
  * item always cites a line, and a pending one without evidence says so.
@@ -871,6 +935,7 @@ export function isExtractedItem(value: unknown): value is ExtractedItem {
       value.duplicateOfTaskId === undefined ||
       isNullableEntityId(value.duplicateOfTaskId)
     ) ||
+    !isStatusSuggestion(value) ||
     !isObject(value.original) ||
     !isString(value.original.title) ||
     !isDetails(value.original.details) ||

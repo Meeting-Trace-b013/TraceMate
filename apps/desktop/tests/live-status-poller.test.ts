@@ -153,6 +153,8 @@ describe('live status poller', () => {
             'counts',
             'countsStale',
             'displayName',
+            // Attendance now and every join and leave (FEAT-09).
+            'intervals',
             'isHost',
             'joined',
             'lastHeartbeatAt',
@@ -160,8 +162,10 @@ describe('live status poller', () => {
             'muteMode',
             // Whether the member's TraceMate runs, never when it reported (FEAT-08).
             'online',
+            'connectionLost',
             'participantId',
             'pauseReason',
+            'present',
             'projectRole',
             'recorder',
             'userId',

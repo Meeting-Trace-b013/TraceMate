@@ -48,7 +48,7 @@ The API accepts a call only when all of these hold: the job exists, it is not fi
 
 ## Routes
 
-`{jobId}` is a UUID. A bad ID or a missing lease header is `400 invalid_input`. An unknown job is `404 processing_job_not_found`.
+`{jobId}` is a UUID. A bad ID or a missing lease header is `400 invalid_input`. An unknown job is `404 processing_job_not_found`. A job is also unknown once the project Leader deletes its meeting ([FR-048](../requirements/SRS.md#fr-048), [ADR 043](../decisions/043-meeting-and-project-deletion.md)): **treat `processing_job_not_found` like `lease_lost`**, stop, throw away local results and claim again. Both bundled workers do.
 
 | Route                                            | Purpose                                                                                        |
 | ------------------------------------------------ | ---------------------------------------------------------------------------------------------- |
@@ -446,7 +446,8 @@ Lines come in line order. Suppressed duplicates are left out (ADR 033 R4). So is
 - Evidence lines map to the lines that [`/transcript`](#transcript) serves. Any other line is dropped. An item left with no evidence is stored with the warning `missing_evidence`.
 - `owner` resolves to a participant of the job by account or speaker name. A task with no resolved owner gets `unclear_owner`.
 - A task item whose owner resolved is compared with the project's open tasks of the same owner (Task 3.17, ADR 035 E5). An equal normalized title or a token overlap of at least 0.8 stores the task as `duplicateOfTaskId`, a suggestion for the reviewer. The existing task does not change.
-- The answer has counts only: `itemCount`, `itemsWithoutEvidence`, `droppedEvidenceLines`, `unresolvedOwners` and `linkedDuplicates`.
+- The answer has counts only: `itemCount`, `itemsWithoutEvidence`, `droppedEvidenceLines`, `unresolvedOwners`, `linkedDuplicates` and `statusSuggestions`.
+- A `progress` item may carry `progressStatus`: `in_progress`, `blocked`, `done` or `null`. Any other value is refused, and it is ignored on other types. The API uses it to suggest a status for the owner's open task ([ADR 035](../decisions/035-extraction-publishing-and-duplicates.md#progress-status-suggestions-fr-029)).
 
 ### Publishing the summary
 

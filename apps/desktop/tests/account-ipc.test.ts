@@ -61,7 +61,10 @@ const accountChannels = [
   bridgeModule.transferMeetingHostChannel,
   bridgeModule.setGroupRecordingChannel,
   bridgeModule.listMeetingParticipantsChannel,
+  bridgeModule.listMeetingRosterChannel,
   bridgeModule.attendMeetingChannel,
+  bridgeModule.leaveMeetingChannel,
+  bridgeModule.deleteMeetingChannel,
   bridgeModule.getFinalizeOverviewChannel,
   bridgeModule.getLatestProcessingJobChannel,
   bridgeModule.requestProcessingChannel,
@@ -109,6 +112,9 @@ function fakeService(): AccountService &
     setGroupRecording: vi.fn(async () => result),
     listMeetingParticipants: vi.fn(async () => result),
     attendMeeting: vi.fn(async () => result),
+    leaveMeeting: vi.fn(async () => result),
+    deleteMeeting: vi.fn(async () => result),
+    listMeetingRoster: vi.fn(async () => result),
     getFinalizeOverview: vi.fn(async () => result),
     getLatestProcessingJob: vi.fn(async () => result),
     requestProcessing: vi.fn(async () => result),
@@ -441,6 +447,15 @@ describe('account IPC handlers', () => {
       [bridgeModule.attendMeetingChannel, meetingId, 'webex'],
       [bridgeModule.attendMeetingChannel, meetingId, null],
       [bridgeModule.attendMeetingChannel, 'not-a-uuid', 'zoom'],
+      [bridgeModule.leaveMeetingChannel, 'not-a-uuid'],
+      [bridgeModule.leaveMeetingChannel],
+      [bridgeModule.leaveMeetingChannel, meetingId, 'extra'],
+      [bridgeModule.deleteMeetingChannel, '../meetings'],
+      [bridgeModule.deleteMeetingChannel],
+      [bridgeModule.deleteMeetingChannel, meetingId, 'extra'],
+      [bridgeModule.listMeetingRosterChannel, 'not-a-uuid', null],
+      [bridgeModule.listMeetingRosterChannel, meetingId, 'x'.repeat(513)],
+      [bridgeModule.listMeetingRosterChannel, meetingId, 7],
     ] as const;
     for (const [channel, ...args] of invalidCalls) {
       expect(await call(channel, ...args)).toEqual(invalid);
@@ -448,6 +463,9 @@ describe('account IPC handlers', () => {
     expect(service.createMeeting).not.toHaveBeenCalled();
     expect(service.transitionMeeting).not.toHaveBeenCalled();
     expect(service.attendMeeting).not.toHaveBeenCalled();
+    expect(service.leaveMeeting).not.toHaveBeenCalled();
+    expect(service.deleteMeeting).not.toHaveBeenCalled();
+    expect(service.listMeetingRoster).not.toHaveBeenCalled();
 
     await call(bridgeModule.createMeetingChannel, projectId, validMeeting);
     await call(bridgeModule.transitionMeetingChannel, meetingId, 'in_progress');
@@ -468,6 +486,12 @@ describe('account IPC handlers', () => {
       meetingId,
       'google_meet',
     );
+    await call(bridgeModule.leaveMeetingChannel, meetingId);
+    expect(service.leaveMeeting).toHaveBeenCalledWith(meetingId);
+    await call(bridgeModule.deleteMeetingChannel, meetingId);
+    expect(service.deleteMeeting).toHaveBeenCalledWith(meetingId);
+    await call(bridgeModule.listMeetingRosterChannel, meetingId, 'c2');
+    expect(service.listMeetingRoster).toHaveBeenCalledWith(meetingId, 'c2');
     expect(
       readCreateMeetingInput({ ...validMeeting, title: 'x'.repeat(400) }),
     ).toBeDefined();
@@ -965,6 +989,8 @@ describe('review IPC (FR-015)', () => {
       { ...key, action: 'approve' },
       { ...key, action: 'approve', duplicate: 'link', reason: 'Same task.' },
       { ...key, action: 'approve', duplicate: 'separate' },
+      { ...key, action: 'approve', taskStatus: 'apply' },
+      { ...key, action: 'approve', taskStatus: 'keep' },
       { ...key, action: 'approve', dueAt: '2026-12-26T21:59:59.999Z' },
       { ...key, action: 'reject', reason: 'Not discussed.' },
       { ...key, action: 'reject' },
@@ -1008,6 +1034,8 @@ describe('review IPC (FR-015)', () => {
       null,
       { ...key, action: 'archive' },
       { ...key, action: 'approve', duplicate: 'merge' },
+      { ...key, action: 'approve', taskStatus: 'done' },
+      { ...key, action: 'reject', taskStatus: 'apply' },
       { ...key, action: 'approve', title: 'Extra' },
       { ...key, action: 'approve', dueAt: '2026-12-26' },
       { ...key, action: 'approve', dueAt: null },
@@ -1174,7 +1202,10 @@ describe('preload bridge', () => {
     await bridge.transferMeetingHost(meetingId, userId);
     await bridge.setGroupRecording(meetingId, true);
     await bridge.listMeetingParticipants(meetingId, null);
+    await bridge.listMeetingRoster(meetingId, null);
     await bridge.attendMeeting(meetingId, 'zoom');
+    await bridge.leaveMeeting(meetingId);
+    await bridge.deleteMeeting(meetingId);
     await bridge.getFinalizeOverview(meetingId);
     await bridge.getLatestProcessingJob(meetingId);
     await bridge.requestProcessing({
@@ -1224,7 +1255,10 @@ describe('preload bridge', () => {
       [bridgeModule.transferMeetingHostChannel, meetingId, userId],
       [bridgeModule.setGroupRecordingChannel, meetingId, true],
       [bridgeModule.listMeetingParticipantsChannel, meetingId, null],
+      [bridgeModule.listMeetingRosterChannel, meetingId, null],
       [bridgeModule.attendMeetingChannel, meetingId, 'zoom'],
+      [bridgeModule.leaveMeetingChannel, meetingId],
+      [bridgeModule.deleteMeetingChannel, meetingId],
       [bridgeModule.getFinalizeOverviewChannel, meetingId],
       [bridgeModule.getLatestProcessingJobChannel, meetingId],
       [
@@ -1266,6 +1300,7 @@ describe('preload bridge', () => {
       'onMicrophoneAuthorizationLost',
       'onBrowserExtensionChanged',
       'onUploadStatusChanged',
+      'onLocalRemovalsChanged',
       'onLiveStatusChanged',
       'onRealtimeSignal',
     ]);
@@ -1298,6 +1333,8 @@ describe('preload bridge', () => {
       bridgeModule.getUploadStatusChannel,
       bridgeModule.retryUploadsChannel,
       bridgeModule.networkOnlineChannel,
+      bridgeModule.listLocalRemovalsChannel,
+      bridgeModule.dismissLocalRemovalChannel,
       bridgeModule.watchLiveStatusChannel,
       bridgeModule.unwatchLiveStatusChannel,
       bridgeModule.reportMicrophoneReadinessChannel,

@@ -1188,6 +1188,12 @@ describe(
       ).rejects.toMatchObject(
         refused('An item keeps its job, place, token and duplicate link'),
       );
+      await expect(
+        db.query(
+          `UPDATE extracted_items SET suggested_task_status = 'done' WHERE id = $1`,
+          [second],
+        ),
+      ).rejects.toMatchObject(refused('An item keeps its status suggestion'));
       await db.query(
         `UPDATE extracted_items SET title = 'Edited', revision = 2 WHERE id = $1`,
         [second],

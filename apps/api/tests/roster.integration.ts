@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import {
   appStaleAfterMs,
+  connectionLostAfterMs,
   microphoneStaleAfterMs,
   type APIError,
   type AuthSession,
@@ -272,6 +273,13 @@ describe(
         microphone: 'unknown',
         recorderPresence: null,
         online: false,
+        connectionLost: false,
+        present: false,
+        intervals: [],
+      });
+      expect(host).toMatchObject({
+        present: true,
+        intervals: [{ leftAt: null, leaveReason: null }],
       });
       expect(rows.get('co-leader')?.projectRole).toBe('co_leader');
       expect((read.body as MeetingRosterPage).nextCursor).toBeNull();
@@ -450,6 +458,26 @@ describe(
       const row = entries((await t.roster(t.leader)).body).get('member')!;
       expect(Object.keys(row)).not.toContain('appSeenAt');
       expect(JSON.stringify(row)).not.toContain('seen');
+    });
+
+    it('marks a member whose reports just stopped, long before they count as gone', async () => {
+      const t = await liveMeeting();
+      const connection = async () => {
+        const row = entries((await t.roster(t.leader)).body).get('member')!;
+        return [row.online, row.connectionLost];
+      };
+      expect(await connection()).toEqual([false, false]);
+      await presence(t.member, 'PUT');
+      nowMs += connectionLostAfterMs;
+      expect(await connection()).toEqual([true, false]);
+      nowMs += 1;
+      expect(await connection()).toEqual([true, true]);
+      // Another device that still reports keeps the account connected.
+      const desktop = randomUUID();
+      await presence(t.member, 'PUT', desktop);
+      expect(await connection()).toEqual([true, false]);
+      nowMs += appStaleAfterMs + 1;
+      expect(await connection()).toEqual([false, false]);
     });
 
     it('lets a joined Leader or Co-Leader take hosting only from a Host who is gone (FEAT-08)', async () => {

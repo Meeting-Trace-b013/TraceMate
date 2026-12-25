@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   findDuplicate,
+  findProgressTask,
   normalizeTitle,
   titleOverlap,
 } from '../src/modules/processing/duplicates.js';
@@ -9,10 +10,16 @@ import {
 describe('duplicate-task matching', () => {
   const owner = 'owner-id';
   const other = 'other-id';
-  const task = (id: string, title: string, assigneeId = owner) => ({
+  const task = (
+    id: string,
+    title: string,
+    assigneeId = owner,
+    status = 'todo',
+  ) => ({
     id,
     title,
     assigneeId,
+    status,
   });
 
   it('normalizes titles as tm-extract does', () => {
@@ -88,5 +95,55 @@ describe('duplicate-task matching', () => {
         candidates.slice().sort((x, y) => x.id.localeCompare(y.id)),
       ),
     ).toBe('a');
+  });
+
+  describe('progress status suggestions (FR-029)', () => {
+    const progress = (
+      title: string,
+      progressStatus: 'done' | 'in_progress' | 'blocked' | null = 'done',
+      assigneeId: string | null = owner,
+    ) => ({ type: 'progress', title, assigneeId, progressStatus });
+
+    it("suggests the reported status for the owner's closest open task", () => {
+      const candidates = [
+        task('a', 'Build the login page'),
+        task('b', 'Write the synthetic supplier comparison sheet'),
+      ];
+      expect(
+        findProgressTask(
+          progress('Finished the supplier comparison sheet'),
+          candidates,
+        ),
+      ).toEqual({ taskId: 'b', status: 'done' });
+      expect(
+        findProgressTask(
+          progress('Started the login page', 'in_progress'),
+          candidates,
+        ),
+      ).toEqual({ taskId: 'a', status: 'in_progress' });
+    });
+
+    it('suggests nothing across owners, without a status, for other types, below the threshold or for the same status', () => {
+      const candidates = [task('a', 'Build the login page', owner, 'done')];
+      expect(
+        findProgressTask(progress('Built the login page'), candidates),
+      ).toBe(null);
+      const open = [task('a', 'Build the login page')];
+      expect(
+        findProgressTask(progress('Built the login page', 'done', other), open),
+      ).toBe(null);
+      expect(
+        findProgressTask(progress('Built the login page', null), open),
+      ).toBe(null);
+      expect(
+        findProgressTask(
+          { ...progress('Build the login page'), type: 'task' },
+          open,
+        ),
+      ).toBe(null);
+      expect(findProgressTask(progress('Bought new headphones'), open)).toBe(
+        null,
+      );
+    });
   });
 });
