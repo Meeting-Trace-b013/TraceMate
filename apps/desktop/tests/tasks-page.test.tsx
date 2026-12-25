@@ -614,4 +614,19 @@ describe('Tasks page (FR-016, FR-030)', () => {
     expect(button('Edit task', dialog()!)).toBeUndefined();
     expect(server.bridge.listTaskHistory).toHaveBeenCalledTimes(1);
   });
+
+  it('says when the meeting a task came from was deleted (FR-048)', async () => {
+    const server = makeServer('member');
+    server.state.tasks = [
+      task({
+        title: 'Book the lab',
+        sourceMeetingDeletedAt: '2026-12-25T10:00:00.000Z',
+      }),
+    ];
+    await openTasks(server);
+    await click('Book the lab');
+    expect(dialog()!.textContent).toContain(
+      'Approved AI suggestion. Source meeting deleted, so its transcript lines are no longer available.',
+    );
+  });
 });

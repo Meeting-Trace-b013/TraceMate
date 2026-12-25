@@ -796,6 +796,9 @@ export function isTaskOf(projectId: string) {
     sameId(value.projectId, projectId) &&
     isNullableEntityId(value.sourceItemId) &&
     isNullableEntityId(value.sourceMeetingId) &&
+    // Absent from servers before FR-048.
+    (value.sourceMeetingDeletedAt === undefined ||
+      isNullableTimestamp(value.sourceMeetingDeletedAt)) &&
     Array.isArray(value.evidenceSegmentIds) &&
     value.evidenceSegmentIds.every(isEntityId) &&
     isText(value.title) &&

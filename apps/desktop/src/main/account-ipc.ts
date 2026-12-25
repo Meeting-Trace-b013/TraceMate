@@ -15,6 +15,7 @@ import {
   type AddProjectMemberInput,
   attendMeetingChannel,
   leaveMeetingChannel,
+  deleteMeetingChannel,
   createMeetingChannel,
   transitionMeetingChannel,
   type CreateMeetingInput,
@@ -690,6 +691,12 @@ export function createAccountHandlers(
       const [meetingId] = args;
       return args.length === 1 && isEntityId(meetingId)
         ? service.leaveMeeting(meetingId)
+        : invalidInput();
+    },
+    [deleteMeetingChannel]: async (...args) => {
+      const [meetingId] = args;
+      return args.length === 1 && isEntityId(meetingId)
+        ? service.deleteMeeting(meetingId)
         : invalidInput();
     },
     [listTasksChannel]: async (...args) => {

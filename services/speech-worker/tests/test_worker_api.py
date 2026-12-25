@@ -131,9 +131,11 @@ def test_gives_up_after_five_tries():
     assert raised.value.code == "api_unreachable"
 
 
-@pytest.mark.parametrize("code", ["lease_lost", "job_finished"])
-def test_a_lost_lease_or_a_finished_job_stops_at_once(code):
-    session = FakeSession(Response(409, {"code": code, "message": "Stop."}))
+@pytest.mark.parametrize(
+    ("status", "code"), [(409, "lease_lost"), (409, "job_finished"), (404, "processing_job_not_found")]
+)
+def test_a_lost_lease_or_a_finished_job_stops_at_once(status, code):
+    session = FakeSession(Response(status, {"code": code, "message": "Stop."}))
     with pytest.raises(LeaseLost) as raised:
         api(session).progress(job(), "transcribing", 1.5)
     assert raised.value.code == code

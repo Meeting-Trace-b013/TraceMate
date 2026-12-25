@@ -757,6 +757,11 @@ export interface Task {
   projectId: EntityId;
   sourceItemId: EntityId | null;
   sourceMeetingId: EntityId | null;
+  /**
+   * When the Leader deleted the meeting this task was approved from (FR-048).
+   * The task stays; its source links are null. Absent from older servers.
+   */
+  sourceMeetingDeletedAt?: UtcTimestamp | null;
   evidenceSegmentIds: EntityId[];
   title: string;
   description: string | null;

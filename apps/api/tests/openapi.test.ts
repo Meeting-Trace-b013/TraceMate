@@ -644,6 +644,7 @@ describe('v1 design contracts', () => {
       'listMeetings',
       'createMeeting',
       'getMeeting',
+      'deleteMeeting',
       'transitionMeeting',
       'transferMeetingHost',
       'changeGroupRecording',
@@ -1033,6 +1034,13 @@ describe('v1 design contracts', () => {
       false,
     );
     expect(validate('Task', manualTask)).toBe(true);
+    // A task whose source meeting the Leader deleted (FR-048).
+    expect(
+      validate('Task', {
+        ...manualTask,
+        sourceMeetingDeletedAt: '2026-12-25T10:00:00.000Z',
+      }),
+    ).toBe(true);
   });
 
   it('requires a review revision and permits an optional review note', () => {

@@ -204,6 +204,13 @@
       "when": 1798211261458,
       "tag": "0028_attendance_intervals",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1798216923839,
+      "tag": "0029_meeting_purge",
+      "breakpoints": true
     }
   ]
 }

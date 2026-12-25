@@ -772,6 +772,38 @@ describe('upload manager', () => {
     });
   });
 
+  describe('a meeting the Leader deleted (FR-048, ADR 043)', () => {
+    it('stops at the first 410 and hands the meeting over for removal', async () => {
+      h.api.scriptWhen(isPut, err(410, 'meeting_deleted'));
+      const onMeetingDeleted = vi.fn();
+      await start(3, { onMeetingDeleted });
+      await settle(() => h.api.puts().length === 1);
+      await drainAll(3);
+      expect(h.api.puts()).toHaveLength(1);
+      expect(onMeetingDeleted).toHaveBeenCalledTimes(1);
+      expect(onMeetingDeleted).toHaveBeenCalledWith(scope);
+      expect(
+        h.logs.filter((event) => event.event === 'meeting_deleted'),
+      ).toEqual([{ event: 'meeting_deleted', httpStatus: 410 }]);
+    });
+
+    it('hands the meeting over when the attendance read says it is gone', async () => {
+      h.accounts.attendance.mockImplementation(async () => ({
+        ok: false,
+        error: {
+          kind: 'gone',
+          message: 'The project Leader deleted this meeting.',
+          code: 'meeting_deleted',
+        },
+      }));
+      const onMeetingDeleted = vi.fn();
+      await start(2, { onMeetingDeleted });
+      await drainAll(2);
+      expect(h.api.requests).toHaveLength(0);
+      expect(onMeetingDeleted).toHaveBeenCalledWith(scope);
+    });
+  });
+
   describe('account and origin isolation', () => {
     it('aborts and blocks sends synchronously on sign-out, then resumes for the same account', async () => {
       let signal: AbortSignal | undefined;

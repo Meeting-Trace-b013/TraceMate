@@ -1,5 +1,15 @@
 # Documentation change history
 
+## 2026-12-25 · The Leader can delete a meeting (FR-048)
+
+The maintainer asked that the Leader can delete meetings, with the desktop following. They chose that only the Leader deletes, only a scheduled or ended meeting, that approved tasks stay without their link, that desktops remove their copy with a one-time notice, and that viewers return to a safe screen with a notice.
+
+- **[ADR 043](decisions/043-meeting-and-project-deletion.md)** records the authority, the purge, the trigger split, the tombstones and `410`, the audio queue and the desktop removal. **[ADR 007](decisions/007-retention-deletion.md#risks-and-open-details)** points to it.
+- **[SRS](requirements/SRS.md#fr-048)** adds FR-048, and **[TRACEABILITY](requirements/TRACEABILITY.md)** its row.
+- **[CONTRACT_NOTES](api/CONTRACT_NOTES.md#deleting-a-meeting-feat-10)**, the **[OpenAPI contract](api/openapi.yaml)**, the **[worker API](api/WORKER_API.md)**, **[DATABASE_DESIGN](architecture/DATABASE_DESIGN.md)** (migration 0029, journal v10) and **[TEST_STRATEGY](TEST_STRATEGY.md#delete-meeting-feat-10)** follow.
+
+The requirements baseline is 0.30.0.
+
 ## 2026-12-25 · Anyone can leave a meeting and join it again (FR-046, FR-047)
 
 The maintainer asked that anyone can leave a meeting, and chose that the Host hands hosting on or ends the meeting first. Rejoining is allowed, closing TraceMate counts as leaving after 45 seconds, and every join and leave is kept. They postponed the check that the person also left the conference call.

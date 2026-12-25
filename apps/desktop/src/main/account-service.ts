@@ -124,6 +124,7 @@ const invalidResponseMessage =
 
 const conflictMessages: Record<string, string> = {
   meeting_not_live: 'This meeting is not live. Refresh the meeting list.',
+  meeting_live: 'This meeting is live. End it before you delete it.',
   invalid_meeting_transition:
     'This meeting has already moved to another state. Refresh to see its current status.',
   idempotency_key_conflict:
@@ -258,6 +259,14 @@ export function describeFailure(response: ApiResponse): DesktopError {
     return withCode(
       'not-found',
       'Not found. It may not exist, or you are not a member of its project.',
+    );
+  }
+  if (status === 410) {
+    return withCode(
+      'gone',
+      code === 'meeting_deleted'
+        ? 'The project Leader deleted this meeting.'
+        : 'This is no longer available.',
     );
   }
   if (status === 409) {
@@ -890,6 +899,16 @@ export function createAccountService({
           isMeeting(body) &&
           matchesId(body.id, meetingId) &&
           body.status === status,
+      );
+    },
+
+    deleteMeeting(meetingId) {
+      return projectRequest(
+        {
+          method: 'DELETE',
+          path: `/api/v1/meetings/${encodeURIComponent(meetingId)}`,
+        },
+        (body): body is null => body === null,
       );
     },
 

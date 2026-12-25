@@ -5,6 +5,7 @@ import type { AuthController } from '../auth/auth-controller';
 import { roleLabels } from '../meetings/labels';
 import { orderMeetings } from '../meetings/meeting-fields';
 import { isMeetingHost } from '../meetings/useMeetingHost';
+import { DeleteMeetingDialog } from '../meetings/DeleteMeetingDialog';
 import { MeetingState } from '../meetings/MeetingState';
 import { StartMeetingDialog } from '../meetings/StartMeetingDialog';
 import { ProjectListFeedback } from '../projects/ProjectListFeedback';
@@ -21,6 +22,7 @@ export function MeetingsPage({
   controller,
   summary,
   created,
+  notice,
   onOpen,
   onFinalize,
   onResults,
@@ -28,6 +30,8 @@ export function MeetingsPage({
   controller: AuthController;
   summary: ProjectSummary;
   created?: boolean;
+  /** Why the person was brought back here, such as a deleted meeting. */
+  notice?: string;
   /** Opens the meeting room for a meeting in any state. */
   onOpen: (meeting: Meeting) => void;
   /** Hosts check recordings and start processing. */
@@ -44,13 +48,15 @@ export function MeetingsPage({
       ),
     [controller, project.id],
   );
-  const { page, pending, failure, load, reload, upsert } = useProjectList(
-    read,
-    identify,
-  );
+  const { page, pending, failure, load, reload, upsert, remove } =
+    useProjectList(read, identify);
   // A meeting that is created, started or ended shows at once (ADR 038).
   useRealtime(['meetings'], { projectId: project.id }, reload);
   const [starting, setStarting] = useState(false);
+  // Only the Leader deletes a meeting, and never a live one (FR-048).
+  const [deleting, setDeleting] = useState<Meeting | null>(null);
+  const [deleted, setDeleted] = useState<string | null>(null);
+  const leader = role === 'leader';
   const [openings, setOpenings] = useState(0);
   const meetings = page && orderMeetings(page.items);
 
@@ -106,6 +112,14 @@ export function MeetingsPage({
           {created && (
             <StatusIndicator tone="success">Project created.</StatusIndicator>
           )}
+          {notice && !deleted && (
+            <StatusIndicator tone="warning">{notice}</StatusIndicator>
+          )}
+          {deleted && (
+            <StatusIndicator tone="success">
+              Deleted <bdi dir="auto">{deleted}</bdi>.
+            </StatusIndicator>
+          )}
         </div>
         <h2 id="meeting-list-title" className="project-section-title">
           Meetings
@@ -130,6 +144,16 @@ export function MeetingsPage({
               {meetings.map((meeting) => {
                 const host = isMeetingHost(controller, meeting);
                 const finalize = host ? onFinalize : undefined;
+                const deletable = leader && meeting.status !== 'in_progress';
+                const deleteButton = deletable && (
+                  <Button
+                    variant="ghost"
+                    onClick={() => setDeleting(meeting)}
+                    aria-label={`Delete ${meeting.title}`}
+                  >
+                    Delete
+                  </Button>
+                );
                 return (
                   <li
                     key={meeting.id}
@@ -152,26 +176,31 @@ export function MeetingsPage({
                       </span>
                       <Icon name="chevron-right" />
                     </button>
-                    {meeting.status === 'ended' && (onResults || finalize) && (
-                      <div className="project-row-actions">
-                        {onResults && (
-                          <Button
-                            onClick={() => onResults(meeting)}
-                            aria-label={`Results of ${meeting.title}`}
-                          >
-                            Results
-                          </Button>
-                        )}
-                        {finalize && (
-                          <Button
-                            onClick={() => finalize(meeting)}
-                            aria-label={`Finalize & process ${meeting.title}`}
-                          >
-                            Finalize & process
-                          </Button>
-                        )}
-                      </div>
+                    {meeting.status === 'scheduled' && deleteButton && (
+                      <div className="project-row-actions">{deleteButton}</div>
                     )}
+                    {meeting.status === 'ended' &&
+                      (onResults || finalize || deleteButton) && (
+                        <div className="project-row-actions">
+                          {onResults && (
+                            <Button
+                              onClick={() => onResults(meeting)}
+                              aria-label={`Results of ${meeting.title}`}
+                            >
+                              Results
+                            </Button>
+                          )}
+                          {finalize && (
+                            <Button
+                              onClick={() => finalize(meeting)}
+                              aria-label={`Finalize & process ${meeting.title}`}
+                            >
+                              Finalize & process
+                            </Button>
+                          )}
+                          {deleteButton}
+                        </div>
+                      )}
                     {meeting.status === 'in_progress' && (
                       <div className="project-row-actions">
                         <Button
@@ -190,6 +219,18 @@ export function MeetingsPage({
           )}
         </ProjectListFeedback>
       </section>
+      {deleting && (
+        <DeleteMeetingDialog
+          meeting={deleting}
+          controller={controller}
+          onDismiss={() => setDeleting(null)}
+          onDeleted={(gone) => {
+            setDeleting(null);
+            remove(gone.id);
+            setDeleted(gone.title);
+          }}
+        />
+      )}
       <StartMeetingDialog
         key={openings}
         open={starting}
