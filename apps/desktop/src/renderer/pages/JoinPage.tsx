@@ -646,27 +646,29 @@ export function JoinPage({
           }}
         />
       )}
-      <LeaveMeetingDialog
-        open={leaveOpen && ready && live && present}
-        host={manage}
-        pending={room.writing === 'leave'}
-        error={leaveError}
-        onLeave={() => void leave()}
-        onTransfer={() => {
-          setLeaveOpen(false);
-          setTransferAndLeave(true);
-          setTransferOpen(true);
-        }}
-        onEnd={() => {
-          setLeaveOpen(false);
-          openConfirm('ended');
-        }}
-        onDismiss={() => {
-          if (room.writing === 'leave') return;
-          setLeaveOpen(false);
-          setLeaveError(null);
-        }}
-      />
+      {leaveOpen && ready && live && present && (
+        <LeaveMeetingDialog
+          open
+          host={manage}
+          pending={room.writing === 'leave'}
+          error={leaveError}
+          onLeave={() => void leave()}
+          onTransfer={() => {
+            setLeaveOpen(false);
+            setTransferAndLeave(true);
+            setTransferOpen(true);
+          }}
+          onEnd={() => {
+            setLeaveOpen(false);
+            openConfirm('ended');
+          }}
+          onDismiss={() => {
+            if (room.writing === 'leave') return;
+            setLeaveOpen(false);
+            setLeaveError(null);
+          }}
+        />
+      )}
       <LifecycleDialog
         target={manage ? confirming : null}
         pending={room.transitioning !== null}
