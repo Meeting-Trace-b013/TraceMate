@@ -16,7 +16,11 @@ import {
 } from '../../recorder';
 import { isEntityId, type IpcHandler } from '../account-ipc';
 import { isTrustedRendererUrl } from '../permissions';
-import type { RecorderService, SavedRecordingChunk } from './recorder-service';
+import type {
+  MeetingEndSource,
+  RecorderService,
+  SavedRecordingChunk,
+} from './recorder-service';
 
 /** Chromium device IDs are opaque printable strings such as `default`. */
 const deviceId = /^[\x21-\x7e]{1,256}$/u;
@@ -117,6 +121,8 @@ export function createRecorderHandlers(
   recorder: RecorderService,
   readSnapshot: () =>
     RecorderSnapshot | Promise<RecorderSnapshot> = recorder.snapshot,
+  /** Where the server's recording ended, for a stop from the window. */
+  userStopEnd: () => MeetingEndSource | undefined = () => undefined,
 ): Record<string, IpcHandler> {
   return {
     [getRecorderStateChannel]: async () => readSnapshot(),
@@ -135,10 +141,12 @@ export function createRecorderHandlers(
     ): Promise<DesktopResult<RecorderSnapshot>> => {
       const input = readStopRecordingInput(value);
       if (!input) return invalidInput();
+      const meetingEnd = input.reason === 'user' ? userStopEnd() : undefined;
       await recorder.stop(
         input.reason,
         input.sessionId,
         input.captureGeneration,
+        ...(meetingEnd ? [meetingEnd] : []),
       );
       return { ok: true, value: await readSnapshot() };
     },

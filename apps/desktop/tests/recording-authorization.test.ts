@@ -144,6 +144,8 @@ describe('microphone authorization', () => {
       expect(onLost).toHaveBeenCalledWith(expect.any(String), {
         reason: reasons[scenario],
         scope,
+        recordingStartedAt: '2026-01-01T00:00:00.000Z',
+        recordingStoppedAt: null,
         meetingEndedAt: null,
       });
       expect(diagnostic).toHaveBeenLastCalledWith(
@@ -178,7 +180,13 @@ describe('microphone authorization', () => {
     expect((await check).ok).toBe(false);
     expect(onLost).toHaveBeenCalledWith(
       expect.stringContaining('check expired'),
-      { reason: 'lease_expired', scope, meetingEndedAt: null },
+      {
+        reason: 'lease_expired',
+        scope,
+        recordingStartedAt: '2026-01-01T00:00:00.000Z',
+        recordingStoppedAt: null,
+        meetingEndedAt: null,
+      },
     );
     const reopening = authorization.enable(scope);
     expect(authorization.disable(scope)).toBe(true);
@@ -428,6 +436,8 @@ describe('conferencing app for the mute checks (Task 2.15)', () => {
       expect(onLost).toHaveBeenCalledWith(expect.any(String), {
         reason: 'meeting_ended',
         scope,
+        recordingStartedAt: '2026-01-01T00:00:00.000Z',
+        recordingStoppedAt: null,
         meetingEndedAt: endedAt,
       });
       // A repeated end changes nothing: the lease is already gone.
@@ -435,6 +445,41 @@ describe('conferencing app for the mute checks (Task 2.15)', () => {
       expect(authorization.meetingEnded(meetingId, endedAt)).toBe(false);
       expect(onLost).toHaveBeenCalledOnce();
     });
+
+    it.each([
+      ['off', null],
+      ['on again in a new window', '2026-01-01T00:05:00.000Z'],
+    ])(
+      'passes the Host’s stop to the recorder when recording is %s (FR-040)',
+      async (_state, recordingStartedAt) => {
+        vi.useFakeTimers({ now: 0 });
+        const { authorization, getOwnAttendance, onLost } = setup(Date.now);
+        await authorization.enable(scope);
+        expect(authorization.recordingWindow()).toEqual({
+          meetingId,
+          startedAt: '2026-01-01T00:00:00.000Z',
+        });
+        getOwnAttendance.mockResolvedValue({
+          ok: true,
+          value: {
+            meetingStatus: 'in_progress',
+            recordingStartedAt,
+            recordingStoppedAt: '2026-01-01T00:04:00.000Z',
+            meetingEndedAt: null,
+            participant: ownParticipant({ consentState: 'granted' }),
+          },
+        });
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(onLost).toHaveBeenCalledExactlyOnceWith(expect.any(String), {
+          reason: 'group_recording_stopped',
+          scope,
+          recordingStartedAt: '2026-01-01T00:00:00.000Z',
+          recordingStoppedAt: '2026-01-01T00:04:00.000Z',
+          meetingEndedAt: null,
+        });
+        expect(authorization.recordingWindow()).toBeNull();
+      },
+    );
 
     it('confirms captured audio only after a full successful check', async () => {
       let time = 0;
@@ -505,6 +550,8 @@ describe('conferencing app for the mute checks (Task 2.15)', () => {
       expect(onLost).toHaveBeenCalledWith(expect.any(String), {
         reason: 'meeting_ended',
         scope,
+        recordingStartedAt: '2026-01-01T00:00:00.000Z',
+        recordingStoppedAt: null,
         meetingEndedAt: endedAt,
       });
     });

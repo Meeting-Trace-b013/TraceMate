@@ -70,6 +70,21 @@ The desktop-only `authorization_unavailable` reason is stored by SQLite v3. The 
 
 **Trade-offs.** A crash loses the waiting audio as well as the partial chunk, at most about one more poll interval. About one clock bound (typically 50 to 70 ms) of pre-end audio is cut, so nothing after the end can be admitted. Polling is kept rather than a push channel: the measured observation delay is one poll plus the round trip, and the cut makes that delay harmless.
 
+### Host stop and the final chunk (FR-040, 2026-12-24)
+
+**Status** Implemented, not Verified on two physical devices. [Evidence](../TEST_STRATEGY.md#host-stop-and-the-final-chunk-fr-040)
+
+**Problem.** FIX-03 covered the meeting end only. When the Host stops the group recording and the meeting goes on ([ADR 040](040-meeting-host-authorization.md)), a desktop also records a little past the stop. The API accepts audio only inside a recording window, so it refused the whole final chunk, up to 10 seconds, five times and the queue gave up.
+
+**Decision.** The Host's stop is handled like the meeting end:
+
+1. The own-attendance read carries `recordingStoppedAt`, the stop of the latest closed window. It stays readable after a new window opens. A desktop uses it only when it is not before the start of the window it was recording in.
+2. When the poll finds the window closed or replaced, the waiting audio is cut at that stop minus the clock bound. A meeting that ended after the Host's stop is cut at the stop.
+3. The meeting page closes its recorder as soon as a realtime event tells it that recording stopped or the meeting ended, often before the poll. A stop from the app's window therefore asks the server once (at most 1.5 s) where recording ended. The microphone is already off while it waits. If the window is still open, as after a Privacy stop, everything is kept.
+4. With an older server, or when the server cannot be reached, the audio is written as captured, as before.
+
+Withdrawal, a decline, a sign-in loss and an identity change still cut nothing.
+
 ## Amended by ADR 034
 
 [ADR 034](034-leader-orchestrated-recording.md#automatic-start-stop-and-recovery) changes the state table above, in delivery steps 1, 8 and 9:

@@ -29,6 +29,16 @@ A model could answer in English when asked for the Arabic summary, and the worke
 
 The requirements baseline stays 0.28.6: no requirement wording changed.
 
+## 2026-12-24 · The final chunk survives the Host's stop (FR-040)
+
+When the Host stopped the group recording and the meeting went on, the API refused each participant's last chunk. The desktop now cuts it at the stop, as it does at a meeting end.
+
+- **[ADR 024](decisions/024-recording-lifecycle.md#host-stop-and-the-final-chunk-fr-040-2026-12-24)** records the cause and the rule.
+- **[OpenAPI](api/openapi.yaml)** and the **[contract notes](api/CONTRACT_NOTES.md)** add `recordingStoppedAt` to own attendance.
+- **[TEST_STRATEGY](TEST_STRATEGY.md#host-stop-and-the-final-chunk-fr-040)** and **[TRACEABILITY](requirements/TRACEABILITY.md)** follow.
+
+The requirements baseline stays 0.28.6: no requirement wording changed.
+
 ## 2026-12-24 · A failed job can be retried from where it stopped (FR-012)
 
 A job resumed after its transcript was saved failed again, because a rerun copied no results, and the app had no way to start one. A rerun now carries the saved results, and the Meeting Host has a **Retry processing** button.

@@ -3185,6 +3185,15 @@ components:
           oneOf:
             - '$ref': '#/components/schemas/UtcTimestamp'
             - type: 'null'
+        recordingStoppedAt:
+          description: >-
+            When the latest closed recording window was stopped, by the Host or
+            by the meeting end. Null when no window has closed. It stays set
+            while a newer window is open. Clients treat absence (an older
+            server) as unknown.
+          oneOf:
+            - '$ref': '#/components/schemas/UtcTimestamp'
+            - type: 'null'
         participant:
           oneOf:
             - '$ref': '#/components/schemas/OwnParticipant'

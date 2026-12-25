@@ -220,6 +220,12 @@ export interface OwnAttendance {
    * FIX-03 omit it, so a client treats absence as an unknown end.
    */
   meetingEndedAt?: UtcTimestamp | null;
+  /**
+   * When the latest recording window that has closed was stopped, by the Host
+   * or by the meeting end. Null when none has closed. It stays set while a
+   * newer window is open. Older servers omit it, which means unknown.
+   */
+  recordingStoppedAt?: UtcTimestamp | null;
   participant: OwnParticipant | null;
 }
 

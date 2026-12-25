@@ -3796,6 +3796,17 @@ Pass when, at every end, all saved pre-end chunks upload, no chunk ends after th
 - The platform-sensitive desktop checks on Windows (`npm test`, `npm run build`, `npm run test:package -w @tracemate/desktop`, the acceptance runner's Electron UI check), when a Windows machine is available.
 - Hosted CI (TraceMate CI), when the Actions quota returns.
 
+### Host stop and the final chunk (FR-040)
+
+Status: **Implemented, not Verified on two physical devices.** The staging API log, read only, showed the cause in two meetings. In `395f154d` the Host stopped at 13:56:28.500 and the first `422 invalid_recording_timing` came at 13:56:29.15. In `e658e3b2` the times were 14:20:13.210 and 14:20:13.685. Each chunk was refused five times and dropped.
+
+- [recordings.integration.ts](../apps/api/tests/recordings.integration.ts): a chunk that ends at `recordingStoppedAt` is stored and one that ends 2 ms later is refused. The field stays readable in a new window and equals the end after the meeting ends (PostgreSQL).
+- [recorder-meeting-end-source.test.ts](../apps/desktop/tests/recorder-meeting-end-source.test.ts): the stop from a poll, after an uncertain loss, with a new window open, before a meeting end, from an earlier window and from an older server.
+- [recording-authorization.test.ts](../apps/desktop/tests/recording-authorization.test.ts): the loss carries the stop when recording is off or on again.
+- [upload-meeting-end.test.ts](../apps/desktop/tests/upload-meeting-end.test.ts): the real recorder and queue upload the audio before the stop, when the poll sees it first and when the meeting page does.
+
+Manual check: with two laptops, stop the group recording in mid-sentence and leave the meeting open. Each participant's final chunk must upload, with no failed chunk in the upload status.
+
 ## Acceptance fixes FIX-01, FIX-02 and FIX-04
 
 Three issues from the 2026-12-15 cross-network acceptance run. Status: **Implemented, not Verified on two physical devices.**

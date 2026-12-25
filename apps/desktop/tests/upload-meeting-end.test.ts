@@ -5,13 +5,20 @@
  * mid-chunk and this remote desktop sees it a poll later.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { OwnAttendance } from '@tracemate/contracts';
+import { stopRecordingChannel } from '../src/bridge';
 import type { ApiRequest, ApiResponse } from '../src/main/api-client';
+import {
+  meetingEndSource,
+  userStopEndSource,
+} from '../src/main/recorder/meeting-end';
+import { createRecorderHandlers } from '../src/main/recorder/recorder-ipc';
 import {
   createRecorderService,
   type CaptureEndReport,
   type RecorderClock,
 } from '../src/main/recorder/recorder-service';
-import { meetingId, participantId, userId } from './fakes/api';
+import { meetingId, ownParticipant, participantId, userId } from './fakes/api';
 import { tone } from './fakes/audio';
 import {
   apiOrigin,
@@ -47,6 +54,8 @@ async function meeting(
     fixed: boolean;
     endOffsetMs: number;
     observedAfterMs: number;
+    /** How this desktop learns of it. Default: the poll sees the meeting end. */
+    stoppedBy?: 'host-stop' | 'window';
     transport?: (request: ApiRequest) => ApiResponse | null;
   },
 ) {
@@ -90,7 +99,7 @@ async function meeting(
     if (mono >= endMono && h.api.meetingEndedAtMs === null) {
       // The leader's PATCH: the server now has an end and refuses audio after it.
       h.api.meetingEndedAtMs = serverBase + options.endOffsetMs;
-      h.state.meetingStatus = 'ended';
+      if (!options.stoppedBy) h.state.meetingStatus = 'ended';
     }
     if ((fed * 100) % 1_000 === 0) {
       // A poll begins now. Before the end it finds the meeting live.
@@ -100,12 +109,45 @@ async function meeting(
   }
   // The poll that saw the end: capture stops and the remote's recorder closes.
   const endedAt = new Date(serverBase + options.endOffsetMs).toISOString();
-  await recorder.stop(
-    'authorization-lost',
-    undefined,
-    undefined,
-    options.fixed ? async () => ({ kind: 'ended', endedAt }) : undefined,
-  );
+  if (options.stoppedBy) {
+    // FR-040: the Host stopped the group recording. The meeting goes on.
+    const windowStart = new Date(serverBase - 1_000).toISOString();
+    const attendance: OwnAttendance = {
+      meetingStatus: 'in_progress',
+      meetingEndedAt: null,
+      recordingStartedAt: null,
+      recordingStoppedAt: endedAt,
+      participant: ownParticipant({ consentState: 'granted' }),
+    };
+    const read = async () => ({ ok: true as const, value: attendance });
+    if (options.stoppedBy === 'host-stop')
+      await recorder.stop(
+        'authorization-lost',
+        undefined,
+        undefined,
+        meetingEndSource(
+          {
+            reason: 'group_recording_stopped',
+            scope: { meetingId, participantId },
+            recordingStartedAt: windowStart,
+            recordingStoppedAt: endedAt,
+            meetingEndedAt: null,
+          },
+          read,
+        ),
+      );
+    else
+      // The meeting page saw the stop first and closed its recorder.
+      await createRecorderHandlers(recorder, undefined, () =>
+        userStopEndSource({ meetingId, startedAt: windowStart }, read),
+      )[stopRecordingChannel]!({ sessionId, reason: 'user' });
+  } else
+    await recorder.stop(
+      'authorization-lost',
+      undefined,
+      undefined,
+      options.fixed ? async () => ({ kind: 'ended', endedAt }) : undefined,
+    );
   manager.notifyRecordingStopped(sessionId);
   // Let uploads, retries and sealing finish.
   for (let round = 0; round < 40; round += 1) {
@@ -187,6 +229,29 @@ describe('remote recorder when the leader ends the meeting (FIX-03)', () => {
       expect(reports).toHaveLength(1);
     });
   }
+
+  it.each(['host-stop', 'window'] as const)(
+    'keeps the audio before the Host stops the group recording (FR-040), seen by the %s',
+    async (stoppedBy) => {
+      const h = await createHarness();
+      open.push(h);
+      const { status, reports } = await meeting(h, {
+        fixed: true,
+        endOffsetMs: 2_500,
+        observedAfterMs: 1_000,
+        stoppedBy,
+      });
+      const stored = h.api.stored();
+      expect(stored.map((entry) => entry.sequence)).toEqual([0, 1, 2]);
+      expect(stored.at(-1)?.chunk).toMatchObject({
+        startOffsetMs: 2_000,
+        durationMs: 500 - startBoundMs,
+      });
+      expect(refused(h)).toEqual([]);
+      expect(status).toMatchObject({ uploaded: 3, waiting: 0, failed: 0 });
+      expect(reports).toMatchObject([{ meetingEnd: 'ended' }]);
+    },
+  );
 
   it('ends on a chunk boundary without a missing sequence', async () => {
     const h = await createHarness();

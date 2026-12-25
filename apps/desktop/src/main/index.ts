@@ -71,7 +71,11 @@ import {
   createRecordingAuthorization,
   type AuthorizationLoss,
 } from './recorder/consent-gate';
-import { meetingEndSource } from './recorder/meeting-end';
+import {
+  meetingEndSource,
+  userStopEndSource,
+  type ReadAttendance,
+} from './recorder/meeting-end';
 import {
   createMicrophoneHandlers,
   createPrivacyHolds,
@@ -349,6 +353,13 @@ async function launch(): Promise<void> {
       clockUncertaintyMs: estimate ? Math.ceil(estimate.uncertaintyMs) : null,
     });
   }
+  const readFinalAttendance: ReadAttendance = (meetingId, timeoutMs, signal) =>
+    signedInAccounts.getOwnAttendance(meetingId, undefined, {
+      timeoutMs,
+      signal,
+    });
+  const userStopEnd = () =>
+    userStopEndSource(authorization.recordingWindow(), readFinalAttendance);
   const authorization = createRecordingAuthorization(
     signedInAccounts,
     apiOrigin?.origin ?? null,
@@ -358,17 +369,12 @@ async function launch(): Promise<void> {
       observeMeetingEnd(loss);
       clockSync.deactivate();
       // Capture stops now. Audio still waiting for confirmation is cut at
-      // the meeting end when the server has one (FIX-03).
+      // the meeting end or the Host's stop when the server has one (FIX-03).
       void recorder.stop(
         'authorization-lost',
         undefined,
         undefined,
-        meetingEndSource(loss, (meetingId, timeoutMs, signal) =>
-          signedInAccounts.getOwnAttendance(meetingId, undefined, {
-            timeoutMs,
-            signal,
-          }),
-        ),
+        meetingEndSource(loss, readFinalAttendance),
       );
     },
     undefined,
@@ -708,10 +714,11 @@ async function launch(): Promise<void> {
             return result;
           },
           async disable(input) {
+            const meetingEnd = userStopEnd();
             if (authorization.disable(input)) {
               presence.stop({ final: true });
               clockSync.deactivate();
-              await recorder.stop('user');
+              await recorder.stop('user', undefined, undefined, meetingEnd);
             }
           },
         },
@@ -942,10 +949,16 @@ async function launch(): Promise<void> {
   registerTrustedHandlers(
     ipcMain,
     {
-      ...createRecorderHandlers(recorder, async () => {
-        const account = await signedInAccounts.getRecordingAccount();
-        return recorder.snapshot(account?.isCurrent() ? account.userId : null);
-      }),
+      ...createRecorderHandlers(
+        recorder,
+        async () => {
+          const account = await signedInAccounts.getRecordingAccount();
+          return recorder.snapshot(
+            account?.isCurrent() ? account.userId : null,
+          );
+        },
+        userStopEnd,
+      ),
       ...createRecordingLibraryHandlers(
         store,
         apiOrigin?.origin ?? null,

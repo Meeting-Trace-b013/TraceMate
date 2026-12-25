@@ -256,6 +256,7 @@ describe('meeting and consent HTTP API', () => {
       meetingStatus: 'in_progress',
       recordingStartedAt: null,
       meetingEndedAt: null,
+      recordingStoppedAt: null,
       participant: null,
     });
     // Joining with the account's recording consent grants the attendance at
