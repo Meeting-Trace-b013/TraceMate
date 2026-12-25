@@ -1213,6 +1213,17 @@ export const extractedItems = pgTable(
       (): AnyPgColumn => tasks.id,
     ),
     /**
+     * A suggested status change (FR-029): an open task of the same owner that
+     * this progress item reports on, and the status the report implies. A
+     * reviewer applies it or keeps the task as it is at approval.
+     */
+    progressOfTaskId: uuid('progress_of_task_id').references(
+      (): AnyPgColumn => tasks.id,
+    ),
+    suggestedTaskStatus: text('suggested_task_status').$type<
+      'in_progress' | 'blocked' | 'done'
+    >(),
+    /**
      * The pending item of the replaced job that a rerun copied (ADR 033).
      * Unique, so a suggestion is carried, and later decided, only once.
      */
@@ -1237,6 +1248,13 @@ export const extractedItems = pgTable(
       sql`${table.duplicateOfTaskId} IS NULL OR ${table.typeKey} = 'task'`,
     ),
     index('extracted_items_duplicate_idx').on(table.duplicateOfTaskId),
+    check(
+      'extracted_items_progress_valid',
+      sql`(${table.progressOfTaskId} IS NULL) = (${table.suggestedTaskStatus} IS NULL)
+        AND (${table.progressOfTaskId} IS NULL OR (${table.typeKey} = 'progress'
+          AND ${table.suggestedTaskStatus} IN ('in_progress', 'blocked', 'done')))`,
+    ),
+    index('extracted_items_progress_idx').on(table.progressOfTaskId),
     check(
       'extracted_items_type_valid',
       sql`${table.typeKey} IN ('task', 'decision', 'agreement', 'problem', 'question', 'progress')`,

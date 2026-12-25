@@ -70,10 +70,10 @@ export function readReviewWrite(value: unknown): ReviewWrite | undefined {
     return;
   }
   if (action === 'approve') {
-    const { duplicate } = value;
+    const { duplicate, taskStatus } = value;
     if (
       !Object.keys(value).every((key) =>
-        [...common, 'duplicate', 'dueAt'].includes(key),
+        [...common, 'duplicate', 'dueAt', 'taskStatus'].includes(key),
       )
     )
       return;
@@ -81,6 +81,12 @@ export function readReviewWrite(value: unknown): ReviewWrite | undefined {
       duplicate !== undefined &&
       duplicate !== 'link' &&
       duplicate !== 'separate'
+    )
+      return;
+    if (
+      taskStatus !== undefined &&
+      taskStatus !== 'apply' &&
+      taskStatus !== 'keep'
     )
       return;
     const dueAt =
@@ -92,6 +98,7 @@ export function readReviewWrite(value: unknown): ReviewWrite | undefined {
       ...base,
       ...(duplicate === undefined ? {} : { duplicate }),
       ...(dueAt === undefined ? {} : { dueAt }),
+      ...(taskStatus === undefined ? {} : { taskStatus }),
     };
   }
   if (

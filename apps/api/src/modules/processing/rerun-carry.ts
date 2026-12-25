@@ -106,6 +106,8 @@ async function copyPendingItems(
         warnings: item.warnings,
         position: item.position,
         duplicateOfTaskId: item.duplicateOfTaskId,
+        progressOfTaskId: item.progressOfTaskId,
+        suggestedTaskStatus: item.suggestedTaskStatus,
         sourceItemId: item.id,
       })),
     );

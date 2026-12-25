@@ -430,6 +430,49 @@ export function writeReview(
             'The suggested task is closed. Approve the item as a separate task.',
           );
       }
+      // A suggested status change is the reviewer's choice too (FR-029).
+      const statusChoice =
+        input.action === 'approve' ? input.taskStatus : undefined;
+      if (approves && current.progressOfTaskId && !statusChoice)
+        return failure(
+          422,
+          'task_status_choice_required',
+          'This progress item suggests a task status. Approve it with taskStatus "apply" or "keep".',
+        );
+      if (statusChoice && !current.progressOfTaskId)
+        return failure(
+          422,
+          'no_task_status_suggestion',
+          'This item suggests no task status.',
+        );
+      let progressTask: typeof tasks.$inferSelect | undefined;
+      if (
+        approves &&
+        statusChoice === 'apply' &&
+        current.progressOfTaskId &&
+        current.suggestedTaskStatus
+      ) {
+        [progressTask] = await tx
+          .select()
+          .from(tasks)
+          .where(
+            and(
+              eq(tasks.id, current.progressOfTaskId),
+              eq(tasks.projectId, access.projectId),
+            ),
+          )
+          .for('update');
+        if (
+          !progressTask ||
+          progressTask.status === 'done' ||
+          progressTask.status === 'cancelled'
+        )
+          return failure(
+            409,
+            'progress_task_closed',
+            'The suggested task is closed. Approve the item with taskStatus "keep".',
+          );
+      }
       const warnings: ExtractedItem['warnings'] =
         input.action === 'reject' ? current.warnings : [];
       if (input.action !== 'reject') {
@@ -475,6 +518,8 @@ export function writeReview(
         original: current.original,
         warnings,
         duplicateOfTaskId: current.duplicateOfTaskId,
+        progressOfTaskId: current.progressOfTaskId,
+        suggestedTaskStatus: current.suggestedTaskStatus,
       } as ExtractedItem;
 
       const [review] = await tx
@@ -491,7 +536,44 @@ export function writeReview(
       if (!review) throw new Error('Review insert returned no row.');
 
       let task: Task | null = null;
-      if (approves && linkedTask) {
+      if (approves && progressTask && current.suggestedTaskStatus) {
+        // FR-029: the reviewer applied the reported status. A task that
+        // already has it stays as it is.
+        const from = progressTask.status;
+        const to = current.suggestedTaskStatus;
+        let moved = progressTask;
+        if (from !== to) {
+          const [updated] = await tx
+            .update(tasks)
+            .set({ status: to, revision: progressTask.revision + 1 })
+            .where(eq(tasks.id, progressTask.id))
+            .returning();
+          if (!updated) throw new Error('Task update returned no row.');
+          moved = updated;
+          await recordTaskChange(tx, {
+            taskId: moved.id,
+            actorId: access.userId,
+            changes: { status: { from, to } },
+            note: input.reason ?? null,
+          });
+        }
+        const sources = await tx
+          .select({ id: itemEvidence.segmentId })
+          .from(taskSourceItems)
+          .innerJoin(
+            itemEvidence,
+            eq(itemEvidence.itemId, taskSourceItems.itemId),
+          )
+          .where(eq(taskSourceItems.taskId, moved.id))
+          .orderBy(itemEvidence.segmentId);
+        task = {
+          ...toTask(moved, [...new Set(sources.map((row) => row.id))]),
+          overdue:
+            moved.status !== 'done' &&
+            moved.dueAt !== null &&
+            moved.dueAt < review.recordedAt,
+        };
+      } else if (approves && linkedTask) {
         // E7: the item joins the existing task. No new task and no second
         // assignment notice; each item keeps its own same-job evidence.
         await tx

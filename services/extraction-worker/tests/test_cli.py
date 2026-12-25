@@ -49,7 +49,7 @@ def test_run_then_score(monkeypatch, tmp_path, capsys):
     folder = runs / "groq-test"
     assert sorted(p.name for p in folder.iterdir()) == sorted([f"{m}.json" for m in MEETINGS] + ["run.json"])
     run = json.loads((folder / "run.json").read_text("utf-8"))
-    assert run["prompt"] == "tm-extract-3"
+    assert run["prompt"] == "tm-extract-4"
     assert run["flags"]["no_evidence"] == 1
     assert {m["status"] for m in run["meetings"]} == {"done"}
     titles = [i["title"] for m in MEETINGS for i in json.loads((folder / f"{m}.json").read_text("utf-8"))["items"]]

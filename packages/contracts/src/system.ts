@@ -671,7 +671,14 @@ interface ExtractedItemFields {
   revision: number;
   /** An open task this item seems to repeat, suggested at extraction (ADR 035, E6). */
   duplicateOfTaskId?: EntityId | null;
+  /** A progress item's open task of the same owner (FR-029), suggested at extraction. */
+  progressOfTaskId?: EntityId | null;
+  /** The status that progress report implies for `progressOfTaskId`. */
+  suggestedTaskStatus?: SuggestedTaskStatus | null;
 }
+
+/** The task statuses a progress report can suggest (FR-029). */
+export type SuggestedTaskStatus = 'in_progress' | 'blocked' | 'done';
 
 export type ApprovedItem = ExtractedItemFields & {
   reviewStatus: 'approved';
@@ -737,6 +744,11 @@ export type ReviewWrite = {
        * cannot go with `link`, which creates no task.
        */
       dueAt?: UtcTimestamp;
+      /**
+       * Required when the item suggests a task status (FR-029): `apply` moves
+       * the task to `suggestedTaskStatus`, `keep` leaves it as it is.
+       */
+      taskStatus?: 'apply' | 'keep';
     }
   | { action: 'reject' }
 );

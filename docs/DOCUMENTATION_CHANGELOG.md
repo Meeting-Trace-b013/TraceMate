@@ -29,6 +29,12 @@ Audio recorded without the server waited in memory, so a crash lost it. It is no
 
 - **[ADR 024](decisions/024-recording-lifecycle.md#offline-chunks-on-disk-fr-040-2026-12-25)** records the rule, its limits and its trade-offs. **[DATABASE_DESIGN](architecture/DATABASE_DESIGN.md)** adds the local journal's schema v11.
 - **[SRS](requirements/SRS.md#fr-040)** FR-040, **[TRACEABILITY](requirements/TRACEABILITY.md)**, **[TEST_STRATEGY](TEST_STRATEGY.md#offline-chunks-on-disk-fr-040)**, ADR 034 and the agent instructions follow.
+## 2026-12-25 · Progress reports suggest a task's new status (FR-029)
+
+When someone reports progress on their own open task, the suggestion now names the task and the status the report implies. The reviewer changes the task or leaves it as it is when they approve. Prompt `tm-extract-4` adds only this status and has not been scored yet.
+
+- **[ADR 035](decisions/035-extraction-publishing-and-duplicates.md#progress-status-suggestions-fr-029)** records the matching, the reviewer's choice and who may make it, as Proposed. **[ADR 020](decisions/020-extraction-stage.md)** names the prompt.
+- **[CONTRACT_NOTES](api/CONTRACT_NOTES.md)**, the **[OpenAPI contract](api/openapi.yaml)**, the **[worker API](api/WORKER_API.md)**, **[DATABASE_DESIGN](architecture/DATABASE_DESIGN.md)** (migration 0030), **[TEST_STRATEGY](TEST_STRATEGY.md)**, **[TRACEABILITY](requirements/TRACEABILITY.md)** and the **[extraction worker README](../services/extraction-worker/README.md)** follow. Extraction worker 0.2.0.
 
 ## 2026-12-25 · The Leader can delete a meeting (FR-048)
 
