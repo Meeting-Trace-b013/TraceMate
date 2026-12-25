@@ -191,7 +191,7 @@ The only way a worker gets audio. It sends the worker token and the lease header
 
 1. The worker token, then the lease: the worker holds this job's current lease with the current fencing token. Otherwise `409 lease_lost`.
 2. The job is not finished (`409 job_finished`) and `(sessionId, sequence)` is one of this job's frozen inputs. An unknown session, a session of another job or a sequence the job does not hold all answer the same `404 audio_chunk_not_found`.
-3. The participant's **current** consent and the session's quarantine state, read under the meeting and participant locks that uploads and withdrawals use. A participant who is not currently granted, or a quarantined session, gets `409 consent_withdrawn`. No file is opened. The API notes the withdrawal in its internal column and **the job does not fail**.
+3. The session's quarantine state, read under the meeting and participant locks that uploads and withdrawals use. A quarantined session gets `409 consent_withdrawn`. Current consent is not asked: every stored chunk lies inside a consent window, which the upload checked, so audio recorded before a withdrawal in Settings is read and processed ([ADR 037](../decisions/037-account-recording-consent.md), C4). No file is opened. The API notes the withdrawal in its internal column and **the job does not fail**.
 4. The stored file's length and SHA-256 are checked against the receipt that was frozen with the job. A missing or damaged file is `503 audio_chunk_unavailable`. The receipt and the file are left alone. Unverified bytes are never sent.
 5. The check in step 3 runs again just before the first byte is sent.
 
@@ -221,7 +221,7 @@ The only way a worker gets audio. It sends the worker token and the lease header
 
 **Scratch files.** A worker keeps audio only in a **private scratch directory** (mode `0700`, owned by the worker, not a shared temporary folder) and only while the job runs. It deletes the files when the job ends, whether it succeeded, failed or lost its lease, and clears the directory when it starts. Audio never goes into a checkpoint, a log, an image, a backup or an error message. Quarantined audio stays on the API's volume ([ADR 018](../decisions/018-audio-chunk-intake.md)) but no job can read it.
 
-**What the checks do not promise.** A chunk that was authorized at the last check can still be sent if a withdrawal commits a moment after it. The API cannot recall bytes that have left it. This residual window is described in [ADR 030](../decisions/030-processing-jobs.md#the-residual-window). A worker that sees `consent_withdrawn` on a later read must treat everything it derived from that participant after the withdrawal as unpublishable, which is what the publishing routes will check ([Withdrawal during a job](#withdrawal-during-a-job)).
+**What the checks do not promise.** A chunk that was authorized at the last check can still be sent if a quarantine commits a moment after it. The API cannot recall bytes that have left it. This residual window is described in [ADR 030](../decisions/030-processing-jobs.md#the-residual-window). A worker that sees `consent_withdrawn` on a later read must treat everything it derived from that session after the quarantine as unpublishable, which is what the publishing routes will check ([Withdrawal during a job](#withdrawal-during-a-job)).
 
 A read is not a heartbeat and does not extend the lease. Keep heartbeating from the background thread while you read.
 
@@ -271,7 +271,7 @@ The API copies the stored results into the new job before a worker can claim it 
 
 ## Withdrawal during a job
 
-A participant can withdraw consent while a job runs. The job **never** fails or blocks because of that. Text and items already derived stay. The withdrawn participant's audio is quarantined at once and must never be read again: the [audio route](#reading-audio) answers `409 consent_withdrawn` for it, and the worker continues without that participant's remaining audio. The API records who withdrew in an internal column and **does not** show it to workers or members. A worker must not guess or log who withdrew.
+A participant can withdraw consent while a job runs. The job **never** fails or blocks because of that. Text and items already derived stay. A withdrawal in Settings quarantines nothing: the audio recorded before it is kept and read as usual ([ADR 037](../decisions/037-account-recording-consent.md)). Only a quarantined session's audio must never be read again: the [audio route](#reading-audio) answers `409 consent_withdrawn` for it, and the worker continues without that participant's remaining audio. The API records who withdrew in an internal column and **does not** show it to workers or members. A worker must not guess or log who withdrew.
 
 ## Errors
 
@@ -283,7 +283,7 @@ Every error is `{ "error", "message", "code" }`.
 |    401 | `worker_unauthorized`                                                                                           | No valid worker token.                                                                                                                    |
 |    404 | `processing_job_not_found`, `not_found`                                                                         | An unknown job, or a route that does not exist.                                                                                           |
 |    404 | `audio_chunk_not_found`                                                                                         | The session or sequence is not one of this job's inputs. Use the IDs from the manifest.                                                   |
-|    409 | `consent_withdrawn`                                                                                             | The participant withdrew or the session is quarantined. Skip that audio and carry on. The job is not failed.                              |
+|    409 | `consent_withdrawn`                                                                                             | The session is quarantined. Skip that audio and carry on. The job is not failed.                                                          |
 |    429 | `audio_read_busy`                                                                                               | Every audio read slot is taken. Retry after `Retry-After`.                                                                                |
 |    503 | `audio_chunk_unavailable`, `audio_storage_unavailable`                                                          | The stored chunk could not be verified, or there is no audio volume. See [Reading audio](#reading-audio).                                 |
 |    409 | `lease_lost`                                                                                                    | You no longer hold the job. Stop, discard, claim again.                                                                                   |

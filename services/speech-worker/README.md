@@ -2,7 +2,7 @@
 
 Python package `tracemate_speech`:
 
-- **Speech stage** (Task 2.19): silence removal with Silero VAD and transcription behind a swappable engine interface, with the Groq and Faster-Whisper fallback chain and quality guards. [ADR 013](../../docs/decisions/013-speech-stage.md)
+- **Speech stage** (Task 2.19): silence removal with Silero VAD and transcription behind a swappable engine interface, with the Cohere, Groq and Faster-Whisper fallback chain and quality guards. [ADR 013](../../docs/decisions/013-speech-stage.md)
 - **Processing jobs** (Task 3.11): `tm-speech work` claims jobs from the private worker API and runs them through the six stages. [ADR 036](../../docs/decisions/036-worker-job-loop.md)
 - **Speech evaluation toolkit** (Task 2.16): the labelled-set format, the predeclared normalization rules and the WER/CER scoring tool used to benchmark speech models (Tasks 2.17 and 2.18).
 
@@ -26,7 +26,7 @@ Optional extras:
 | `local` | Silero VAD and local Faster-Whisper models (`pip install -e ".[dev,local]"`). A model is downloaded the first time it is used.     |
 | `fast`  | `rapidfuzz`, fast alignment of long recordings. Without it a pure-Python aligner gives the same edit distances. Included in `dev`. |
 
-Without `local`, the stage uses an energy-based speech detector and only the Groq engines.
+Without `local`, the stage uses an energy-based speech detector and only the cloud engines (Cohere and Groq).
 
 ## Run the speech stage
 

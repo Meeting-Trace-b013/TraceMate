@@ -4,6 +4,8 @@
 
 **Accepted as implemented on 2026-12-23 by the maintainer (DOC-15).** The behavior the code implements, including choices recorded below as proposed or needing team approval, is accepted. Anything below that the code does not implement is postponed beyond graduation with the [open decisions](README.md#open-decisions-and-implementation-follow-up).
 
+> **Superseded in part (DOC-23, 2026-12-26).** Manual Start, Pause, Resume and Stop are removed: recording follows the Host's group recording, and the participant has only **Privacy stop** and **Record again** ([FR-040](../requirements/SRS.md#fr-040), [below](#amended-by-adr-034)). Strict is removed ([ADR 042](042-default-mute-only.md)), and there is no in-meeting decline; consent belongs to the account and withdrawal is not final ([ADR 037](037-account-recording-consent.md)). The text below records the decision as delivered.
+
 ## State and authority
 
 | Current state            | Event                                                                          | Result                                                                                                                                                                                                                                     |

@@ -1,5 +1,7 @@
 # Desktop recording corrective evidence
 
+> **Superseded in part (DOC-23, 2026-12-26).** There is no in-meeting decline, and a withdrawal is made in Settings and is not final ([ADR 037](../../decisions/037-account-recording-consent.md)). The captures below record the corrective review as run.
+
 Reviewed on macOS 26.7.3 in built Electron 45.6.0 with the local Fastify and PostgreSQL services and disposable fixtures. The review used Chromium's synthetic microphone. Physical microphone, audio continuity and accessibility checks on supported platforms remain pending.
 
 The baseline at `b2a9e70` reopened consent choices over an existing grant. Choosing decline restored the metering UI. Withdrawing through the API left the desktop able to start and write FLAC under the cached grant. The [earlier consent baseline](../AUDIT.md#baseline-evidence) also records the original choice layout.

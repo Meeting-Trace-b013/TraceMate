@@ -1,5 +1,7 @@
 # Desktop UI baseline and redesign plan
 
+> **Superseded in part (DOC-23, 2026-12-26).** The meeting room no longer offers grant and decline: consent belongs to the account and is managed in Settings ([ADR 037](../decisions/037-account-recording-consent.md)). The Live status table is replaced by the meeting panel ([FR-039](../requirements/SRS.md#fr-039)), and manual recorder controls by **Privacy stop** and **Record again** ([FR-040](../requirements/SRS.md#fr-040)). The text below records the baseline and plan as made.
+
 ## Baseline evidence
 
 Captured December 7, 2026, on macOS 26.7.3 (25G342), from the compiled Electron renderer at [`e436c34`](https://github.com/Meeting-Trace-b013/TraceMate/commit/e436c348592b9a0f7ef90289ddf3335c0d4447ed). Captures use an isolated Electron profile and the real local Fastify and PostgreSQL stack with disposable data. The renderer viewport was 900 × 608 at 100% zoom unless noted. Images show renderer content. The 360 × 440 registration viewport was emulated inside Electron. The fixture account and projects were cleaned up after the run.

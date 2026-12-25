@@ -1,6 +1,6 @@
 # ADR 015 · Meeting lifecycle and participant consent
 
-> [ADR 040](040-meeting-host-authorization.md) supersedes this decision where it assigns meeting powers or meeting consent notifications by project role. ADR 037 continues to govern account consent and consent windows.
+> [ADR 040](040-meeting-host-authorization.md) supersedes this decision where it assigns meeting powers or meeting consent notifications by project role: any member creates a meeting and its current Host starts and ends it. [ADR 037](037-account-recording-consent.md) supersedes the per-meeting consent decision: joining copies the account grant into the meeting, there is no in-meeting decline, a withdrawal is made in Settings and is not final, and ADR 037 governs account consent and consent windows.
 
 ## Project leadership amendment
 

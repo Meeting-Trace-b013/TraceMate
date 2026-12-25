@@ -1,5 +1,19 @@
 # Documentation change history
 
+## 2026-12-26 · Documents agree with the code and the latest decisions (DOC-23)
+
+Every project document was read against the code and the decisions up to FIX-10. Where a document still stated a retired rule as current, it now states today's rule, and historical sections gained a dated Superseded note instead of being rewritten. No requirement, decision or scope changed.
+
+- **[SRS](requirements/SRS.md)** rewrites the Client paragraph to today's app (consent only in Settings, Privacy stop and Record again, the Zoom check only in a development session), states that the worker audio read asks only for quarantine, updates the delivery paragraph to 2026-12-26 and adds the Zoom M9 rule to the mute table.
+- **[TRACEABILITY](requirements/TRACEABILITY.md)** adds 19 Superseded notes (in-meeting consent, manual controls, Strict and the override, upload holds on withdrawal, D6, R12 and R13, the old speech chain) and corrects the FR-004, FR-006 to FR-008, FR-011, FR-021 to FR-025, NFR-003 and NFR-004 rows.
+- **Decisions.** The **[register](decisions/README.md)** no longer lists settled points (D6, ownership transfer and removal, deletion authority, task priority) as open. **ADRs [015](decisions/015-meetings-and-consent.md), [018](decisions/018-audio-chunk-intake.md), [024](decisions/024-recording-lifecycle.md), [026](decisions/026-browser-extension-link.md), [030](decisions/030-processing-jobs.md), [033](decisions/033-results-persistence.md), [037](decisions/037-account-recording-consent.md) and [040](decisions/040-meeting-host-authorization.md)** gain notes or corrections.
+- **Contracts and architecture.** **[WORKER_API](api/WORKER_API.md)**, **[CONTRACT_NOTES](api/CONTRACT_NOTES.md)**, the **[OpenAPI](api/openapi.yaml)** descriptions, the **[architecture overview](architecture/overview.md)**, **[SYSTEM_ARCHITECTURE](architecture/SYSTEM_ARCHITECTURE.md)** and **[DATABASE_DESIGN](architecture/DATABASE_DESIGN.md)** describe the quarantine-only audio read, the expected set after a withdrawal, uploads that continue after a withdrawal and the unused Redis.
+- **Guides.** **[TEST_STRATEGY](TEST_STRATEGY.md)**, the design records, the development guides, the **[thesis](thesis/README.md)**, the **[demo story](DEMO_STORY.md)**, the root README, the API modules README and the speech worker README follow.
+
+Open: the [recording consent notice](legal/recording-consent.md) names Cohere and Groq, but `tm-speech work` still asks for `--allow-providers` (ADR 030, D7). The [Privacy Policy](legal/privacy-policy.md) says audio stays until a person asks for deletion and does not mention that the Leader can delete a meeting or a project ([FR-048](requirements/SRS.md#fr-048), [FR-050](requirements/SRS.md#fr-050)); changing it needs a new version that everyone accepts again. The legal texts were not changed.
+
+The requirements baseline is 0.33.1.
+
 ## 2026-12-25 · A removed member's uploads still finish (FR-044)
 
 When the Leader removed someone whose desktop was still sending a recording of an earlier meeting, the server refused the rest of it with `404`, and that recording stayed incomplete. The removed account can now finish uploading its own recordings, under the same consent and timing rules, and nothing else.

@@ -101,7 +101,7 @@ Every guard raises SQLSTATE `23000` with a message that names the rule and no pa
 
 ## Amended by ADR 037
 
-[ADR 037](037-account-recording-consent.md) (proposed 2026-12-16) keeps and processes audio recorded before a withdrawal. Migration 0015, in the [server part of FEAT-02 and FEAT-03](037-account-recording-consent.md#feat-02-and-feat-03-server-part-as-delivered-2026-12-16) (2026-12-16), replaces the migration 0011 rule that refuses a line whose participant has withdrawn is replaced by the rule that refuses a line whose session is quarantined, and R13 no longer withholds a summary for a withdrawal that came after the audio was recorded, because the job's withdrawal list now names only participants with a quarantined session.
+[ADR 037](037-account-recording-consent.md) (accepted for its decided points on 2026-12-16) keeps and processes audio recorded before a withdrawal. Migration 0015, in the [server part of FEAT-02 and FEAT-03](037-account-recording-consent.md#feat-02-and-feat-03-server-part-as-delivered-2026-12-16) (2026-12-16), replaces the migration 0011 rule that refuses a line whose participant has withdrawn with a rule that refuses a line whose session is quarantined, and R13 no longer withholds a summary for a withdrawal that came after the audio was recorded, because the job's withdrawal list now names only participants with a quarantined session.
 
 ## Planned, not implemented
 
