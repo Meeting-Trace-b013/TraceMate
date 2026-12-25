@@ -107,6 +107,7 @@ export function toTask(row: TaskRow, evidenceSegmentIds: string[]): Task {
     projectId: row.projectId,
     sourceItemId: row.sourceItemId,
     sourceMeetingId: row.sourceMeetingId,
+    sourceMeetingDeletedAt: row.sourceMeetingDeletedAt?.toISOString() ?? null,
     evidenceSegmentIds,
     title: row.title,
     description: row.description,

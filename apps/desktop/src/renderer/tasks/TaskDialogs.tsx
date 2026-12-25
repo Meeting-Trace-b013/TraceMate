@@ -641,6 +641,15 @@ export function TaskDetailsDialog({
             </dd>
           </div>
         )}
+        {!task.sourceMeetingId && task.sourceMeetingDeletedAt && (
+          <div>
+            <dt>Source</dt>
+            <dd>
+              Approved AI suggestion. Source meeting deleted, so its transcript
+              lines are no longer available.
+            </dd>
+          </div>
+        )}
       </dl>
       {task.description && (
         <p className="task-description" dir="auto">

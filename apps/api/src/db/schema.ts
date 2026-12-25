@@ -1344,6 +1344,13 @@ export const tasks = pgTable(
       .default(sql`clock_timestamp()`),
     /** Null only on tasks from before migration 0021. */
     createdBy: uuid('created_by').references(() => users.id),
+    /**
+     * When the meeting this task was approved from was deleted (FR-048, ADR
+     * 043). The task stays; its source item and meeting links are cleared.
+     */
+    sourceMeetingDeletedAt: timestamp('source_meeting_deleted_at', {
+      withTimezone: true,
+    }),
   },
   (table) => [
     foreignKey({
@@ -1448,3 +1455,84 @@ export const taskAssignmentNotifications = pgTable(
     ),
   ],
 );
+
+/**
+ * One row per deletion a Leader made (FR-048, ADR 043). It holds no title,
+ * name, audio or text: only what was deleted, by whom, when, and how many rows
+ * of each table went with it. The project is not a foreign key, so the row
+ * outlives a project deleted later.
+ */
+export const deletionLog = pgTable(
+  'deletion_log',
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    kind: text({ enum: ['meeting', 'project'] }).notNull(),
+    targetId: uuid('target_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    actorId: uuid('actor_id')
+      .notNull()
+      .references(() => users.id),
+    deletedAt: timestamp('deleted_at', { withTimezone: true })
+      .notNull()
+      .default(sql`clock_timestamp()`),
+    rowCounts: jsonb('row_counts').$type<Record<string, number>>().notNull(),
+  },
+  (table) => [
+    check(
+      'deletion_log_kind_valid',
+      sql`${table.kind} IN ('meeting', 'project')`,
+    ),
+    check(
+      'deletion_log_row_counts_valid',
+      sql`jsonb_typeof(${table.rowCounts}) = 'object'`,
+    ),
+    index('deletion_log_target_idx').on(table.targetId),
+  ],
+);
+
+/**
+ * The IDs a deletion removed, so a later request for one answers 410 Gone to
+ * a member of its project or to the account it belonged to, instead of 404
+ * (ADR 043). A desktop that learns its meeting is gone discards its own copy.
+ */
+export const deletedResources = pgTable(
+  'deleted_resources',
+  {
+    id: uuid().primaryKey(),
+    kind: text({
+      enum: [
+        'meeting',
+        'participant',
+        'recording_session',
+        'processing_job',
+        'extracted_item',
+      ],
+    }).notNull(),
+    deletionId: uuid('deletion_id')
+      .notNull()
+      .references(() => deletionLog.id),
+    meetingId: uuid('meeting_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    ownerUserId: uuid('owner_user_id'),
+  },
+  (table) => [
+    check(
+      'deleted_resources_kind_valid',
+      sql`${table.kind} IN ('meeting', 'participant', 'recording_session', 'processing_job', 'extracted_item')`,
+    ),
+    index('deleted_resources_deletion_idx').on(table.deletionId),
+  ],
+);
+
+/**
+ * Audio files whose receipts a deletion removed (ADR 043). The API owns the
+ * volume, so its purge loop removes each file, then the row. A failed removal
+ * stays queued and is tried again.
+ */
+export const audioPurgeQueue = pgTable('audio_purge_queue', {
+  storageKey: uuid('storage_key').primaryKey(),
+  queuedAt: timestamp('queued_at', { withTimezone: true })
+    .notNull()
+    .default(sql`clock_timestamp()`),
+  attempts: integer().notNull().default(0),
+});

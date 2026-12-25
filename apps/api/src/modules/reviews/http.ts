@@ -8,6 +8,7 @@ import {
 } from '../projects/authorization.js';
 import { requireKey, sendIdempotent } from '../projects/http.js';
 import { decodeCursor } from '../projects/inputs.js';
+import { sendMissing } from '../meetings/purge.js';
 import { readReviewWrite } from './inputs.js';
 import {
   findItemScope,
@@ -47,7 +48,13 @@ export function registerReviews(
         );
       const scope = await findItemScope(db, itemId.toLowerCase());
       if (!scope)
-        return sendError(reply, 404, itemMissing.code, itemMissing.message);
+        return sendMissing(
+          db,
+          reply,
+          itemId,
+          request.identity?.user.id,
+          itemMissing,
+        );
       return authorizeProject(
         db,
         request,

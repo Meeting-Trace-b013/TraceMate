@@ -33,7 +33,14 @@ function setup() {
     retryNow: vi.fn(async (input) => idleUploadStatus(input)),
     hintNetworkOnline: vi.fn(),
   };
-  const handlers = createUploadHandlers(uploads);
+  const purge = {
+    removals: vi.fn(async () => ({
+      ok: true as const,
+      value: [{ meetingId, removedAt: '2026-12-25T10:00:00.000Z' }],
+    })),
+    dismiss: vi.fn(async () => ({ ok: true as const, value: null })),
+  };
+  const handlers = createUploadHandlers(uploads, purge);
   const registered: Record<
     string,
     (event: { senderFrame: unknown }, ...a: unknown[]) => unknown
@@ -53,7 +60,7 @@ function setup() {
         throw new Error('This renderer cannot do that.');
     },
   );
-  return { uploads, registered, main };
+  return { uploads, purge, registered, main };
 }
 
 describe('upload IPC', () => {
@@ -125,13 +132,38 @@ describe('upload IPC', () => {
     expect(uploads.hintNetworkOnline).toHaveBeenCalledTimes(1);
   });
 
+  it('lists and dismisses removal notices of deleted meetings with exact arguments (FR-048)', async () => {
+    const { purge, registered, main } = setup();
+    const event = { senderFrame: main };
+    await expect(
+      registered[bridgeModule.listLocalRemovalsChannel]!(event),
+    ).resolves.toEqual({
+      ok: true,
+      value: [{ meetingId, removedAt: '2026-12-25T10:00:00.000Z' }],
+    });
+    await expect(
+      registered[bridgeModule.listLocalRemovalsChannel]!(event, 'extra'),
+    ).resolves.toMatchObject({ ok: false });
+    for (const args of [[], ['../meetings'], [meetingId, 'extra']])
+      await expect(
+        registered[bridgeModule.dismissLocalRemovalChannel]!(event, ...args),
+      ).resolves.toMatchObject({ ok: false });
+    expect(purge.dismiss).not.toHaveBeenCalled();
+    await expect(
+      registered[bridgeModule.dismissLocalRemovalChannel]!(event, meetingId),
+    ).resolves.toEqual({ ok: true, value: null });
+    expect(purge.dismiss).toHaveBeenCalledWith(meetingId);
+  });
+
   it('refuses an untrusted sender before touching the queue', () => {
-    const { uploads, registered, main } = setup();
+    const { uploads, purge, registered, main } = setup();
     const foreign = { senderFrame: { url: 'https://evil.example/' } };
     for (const channel of [
       bridgeModule.getUploadStatusChannel,
       bridgeModule.retryUploadsChannel,
       bridgeModule.networkOnlineChannel,
+      bridgeModule.listLocalRemovalsChannel,
+      bridgeModule.dismissLocalRemovalChannel,
     ])
       expect(() => registered[channel]!(foreign, scope)).toThrow(/cannot/u);
     const subframe = { senderFrame: { url: rendererUrl, parent: main } };
@@ -139,6 +171,8 @@ describe('upload IPC', () => {
     expect(uploads.status).not.toHaveBeenCalled();
     expect(uploads.retryNow).not.toHaveBeenCalled();
     expect(uploads.hintNetworkOnline).not.toHaveBeenCalled();
+    expect(purge.removals).not.toHaveBeenCalled();
+    expect(purge.dismiss).not.toHaveBeenCalled();
   });
 
   it('exposes only counts and a reason to the renderer: no path, token, header or audio', async () => {

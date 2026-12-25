@@ -906,6 +906,7 @@ describe(
           'revision',
           'sourceItemId',
           'sourceMeetingId',
+          'sourceMeetingDeletedAt',
           'status',
           'title',
         ].sort(),

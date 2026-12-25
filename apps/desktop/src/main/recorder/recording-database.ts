@@ -263,6 +263,17 @@ const migrations = [
     held_at TEXT NOT NULL,
     PRIMARY KEY (api_origin, account_id, meeting_id)
   ) STRICT;`,
+  // v10 (FR-048, ADR 043): a meeting the project Leader deleted. Its local
+  // recording rows and audio files are removed; this row only tells the
+  // person once that the recording left this computer, until they dismiss
+  // it. IDs and a time only: no title, audio or content.
+  `CREATE TABLE local_removals (
+    api_origin TEXT NOT NULL,
+    account_id TEXT NOT NULL,
+    meeting_id TEXT NOT NULL,
+    removed_at TEXT NOT NULL,
+    PRIMARY KEY (api_origin, account_id, meeting_id)
+  ) STRICT;`,
 ];
 
 /** The schema version this build writes. */

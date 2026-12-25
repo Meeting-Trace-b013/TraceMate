@@ -34,6 +34,7 @@ import {
 } from './inputs.js';
 import { announceStays, registerAppPresence } from './app-presence.js';
 import { closeDisconnectedStays } from './attendance.js';
+import { deleteMeeting, sendMissing } from './purge.js';
 import { reportPresence, systemClock, type Clock } from './presence.js';
 import { listRoster, reportMicrophone } from './roster.js';
 import {
@@ -162,8 +163,7 @@ export function registerMeetings(
         request.log.error('Could not resolve a meeting resource.');
         return unavailable(reply);
       }
-      if (!projectId)
-        return sendError(reply, 404, missing.code, missing.message);
+      if (!projectId) return sendMissing(database, reply, id, userId, missing);
       await authorizeProject(
         database,
         request,
@@ -290,6 +290,29 @@ export function registerMeetings(
           meetingMissing.message,
         );
       return reply.send(meeting);
+    }),
+  );
+
+  // Only the Leader, and never while live (FR-048, ADR 043). Approved tasks
+  // stay; everything recorded or suggested from the meeting goes.
+  app.delete(
+    '/api/v1/meetings/:meetingId',
+    options(authorizeResource('meeting', 'meetings.delete')),
+    scoped(async (db, { projectId, userId }, request, reply) => {
+      const result = await deleteMeeting(
+        db,
+        meetingId(request),
+        projectId,
+        userId,
+      );
+      if (result.kind !== 'success') return sendOutcome(reply, result);
+      const id = meetingId(request);
+      // The signal names the meeting, so a desktop that holds its recording
+      // asks about that one meeting and discards its copy (ADR 043).
+      events.project(projectId, 'meetings', { meetingId: id });
+      events.project(projectId, 'reviews', { reviewers: true });
+      if (result.body.tasksChanged) events.project(projectId, 'tasks');
+      return reply.code(204).send();
     }),
   );
 

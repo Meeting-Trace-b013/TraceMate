@@ -36,6 +36,7 @@ import {
 import { NavSlider } from './NavSlider';
 import { PageStripContext } from './page-strip';
 import { RecordingActivityContext } from './recording-activity';
+import { useLocalRemovals, useMeetingGone } from './useGoneNotices';
 import { TraceMateBrand } from './TraceMateBrand';
 import { connectionSummary, WorkspaceConnection } from './WorkspaceConnection';
 import { WorkspaceMenu } from './WorkspaceMenu';
@@ -51,7 +52,13 @@ export type Screen =
       name: 'privacy';
       back?: { summary: ProjectSummary; meeting: Meeting };
     }
-  | { name: 'meetings'; summary: ProjectSummary; created?: boolean }
+  | {
+      name: 'meetings';
+      summary: ProjectSummary;
+      created?: boolean;
+      /** Why the person was brought back, such as a deleted meeting. */
+      notice?: string;
+    }
   | {
       name: 'members' | 'project-settings' | 'tasks' | 'review';
       summary: ProjectSummary;
@@ -168,6 +175,23 @@ export function Workspace({
   useRealtime(['members', 'projects'], { projectId }, () => {
     if (projectId) recheckRole();
   });
+
+  // A meeting the Leader deletes while it is open returns the person to the
+  // project's meetings with a notice (FR-048).
+  useMeetingGone(controller, meeting, (gone) => {
+    setNavOpen(false);
+    setBlocked(null);
+    setScreen((now) =>
+      'meeting' in now && now.meeting.id === gone.id
+        ? {
+            name: 'meetings',
+            summary: now.summary,
+            notice: `${gone.title} was deleted by the project Leader.`,
+          }
+        : now,
+    );
+  });
+  const localRemovals = useLocalRemovals();
 
   const [meetingConsentNotice, setMeetingConsentNotice] =
     useState<Meeting | null>(null);
@@ -589,6 +613,24 @@ export function Workspace({
               </Button>
             </section>
           )}
+          {localRemovals.removals.length > 0 && (
+            <section
+              className="meeting-note"
+              aria-label="Recordings removed from this computer"
+            >
+              <p role="status">
+                {localRemovals.removals.length === 1
+                  ? 'A meeting you recorded was deleted by the project Leader. Its recording on this computer was removed.'
+                  : `${localRemovals.removals.length} meetings you recorded were deleted by their project Leader. Their recordings on this computer were removed.`}
+              </p>
+              <Button
+                variant="ghost"
+                onClick={() => void localRemovals.dismiss()}
+              >
+                Dismiss
+              </Button>
+            </section>
+          )}
           <PageStripContext value={strip}>
             {screen.name === 'projects' && (
               <ProjectsPage
@@ -610,6 +652,7 @@ export function Workspace({
                 controller={controller}
                 summary={screen.summary}
                 created={screen.created}
+                notice={screen.notice}
                 onOpen={(next) =>
                   navigate({
                     name: 'join',

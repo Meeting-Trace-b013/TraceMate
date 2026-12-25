@@ -9,6 +9,7 @@ import {
 import { noEvents, type EventPublisher } from '../events/publisher.js';
 import { hostRequired } from '../meetings/authorization.js';
 import { sendOutcome } from '../projects/http.js';
+import { sendMissing } from '../meetings/purge.js';
 import { meetingMissing } from '../meetings/store.js';
 import {
   authorizeProject,
@@ -115,7 +116,13 @@ export function registerProcessing(
         return unavailable(reply);
       }
       if (!projectId)
-        return sendError(reply, 404, missing.code, missing.message);
+        return sendMissing(
+          database,
+          reply,
+          id,
+          request.identity?.user.id,
+          missing,
+        );
       await authorizeProject(
         database,
         request,

@@ -14,6 +14,6 @@ Remove local audio three days after a confirmed upload. By default archive serve
 
 ## Risks and open details
 
-Deletion authority, withdrawal treatment, clips, backups and restore policy still require approval for these exceptional cases. Prevent jobs and restored data from republishing purged content.
+Deletion authority, withdrawal treatment, clips, backups and restore policy still require approval for these exceptional cases. Prevent jobs and restored data from republishing purged content. [ADR 043](043-meeting-and-project-deletion.md) settles who deletes a meeting and how its data goes (FR-048). Withdrawal, clips, backups and restore stay open.
 
 [ADR 018](018-audio-chunk-intake.md) implements quarantine for raw uploaded audio. Permanent deletion and backup handling need approval before real-user deployment.

@@ -893,7 +893,10 @@ paths:
       tags:
         - Meetings
       summary: Get meeting
-      description: Read the current meeting state, scheduled start and actual transition times.
+      description: >-
+        Read the current meeting state, scheduled start and actual transition
+        times. A meeting the Leader deleted answers 410 meeting_deleted to a
+        project member (FR-048).
       x-tracemate-status: implemented
       x-authorization: Project member with meeting read access
       responses:
@@ -911,6 +914,45 @@ paths:
           '$ref': '#/components/responses/Forbidden'
         '404':
           '$ref': '#/components/responses/NotFound'
+        '410':
+          '$ref': '#/components/responses/MeetingDeleted'
+        '503':
+          '$ref': '#/components/responses/Unavailable'
+        default:
+          '$ref': '#/components/responses/Unexpected'
+    delete:
+      operationId: deleteMeeting
+      tags:
+        - Meetings
+      summary: Delete a scheduled or ended meeting
+      description: >-
+        Permanently remove the meeting with its attendance, consent records,
+        recordings and audio, transcripts, summaries, suggestions and reviews
+        (FR-048, ADR 043). Approved tasks stay: their source links become null
+        and sourceMeetingDeletedAt is set. A live meeting answers 409
+        meeting_live. Afterwards every route that names the meeting, or one of
+        its participants, recording sessions, processing jobs or extracted
+        items, answers 410 meeting_deleted to a project member or the account
+        the recording belonged to, and 404 to anyone else. Project members
+        hear meetings, reviewers hear reviews, and members hear tasks when a
+        task lost its source.
+      x-tracemate-status: implemented
+      x-authorization: Project Leader
+      responses:
+        '204':
+          description: Meeting deleted.
+        '400':
+          '$ref': '#/components/responses/BadRequest'
+        '401':
+          '$ref': '#/components/responses/Unauthenticated'
+        '403':
+          '$ref': '#/components/responses/Forbidden'
+        '404':
+          '$ref': '#/components/responses/NotFound'
+        '409':
+          '$ref': '#/components/responses/Conflict'
+        '410':
+          '$ref': '#/components/responses/MeetingDeleted'
         '503':
           '$ref': '#/components/responses/Unavailable'
         default:
@@ -2878,6 +2920,14 @@ components:
         application/json:
           schema:
             '$ref': '#/components/schemas/APIError'
+    MeetingDeleted:
+      description: >-
+        The project Leader deleted the meeting this resource belonged to
+        (FR-048). A desktop discards its local copy of the meeting.
+      content:
+        application/json:
+          schema:
+            '$ref': '#/components/schemas/MeetingDeletedError'
     Conflict:
       description:
         State, revision, idempotency key, sequence or manifest conflicts
@@ -2992,6 +3042,27 @@ components:
         code:
           type: string
           minLength: 1
+    MeetingDeletedError:
+      type: object
+      additionalProperties: false
+      required:
+        - error
+        - message
+        - code
+        - meetingId
+      properties:
+        error:
+          type: string
+          minLength: 1
+        message:
+          type: string
+          minLength: 1
+        code:
+          type: string
+          enum:
+            - meeting_deleted
+        meetingId:
+          '$ref': '#/components/schemas/EntityId'
     User:
       type: object
       additionalProperties: false
@@ -4277,6 +4348,14 @@ components:
         sourceMeetingId:
           oneOf:
             - '$ref': '#/components/schemas/EntityId'
+            - type: 'null'
+        sourceMeetingDeletedAt:
+          description: >-
+            When the Leader deleted the meeting the task was approved from
+            (FR-048). The task stays and its source links are null. The API
+            always sends it; older servers left it out.
+          oneOf:
+            - '$ref': '#/components/schemas/UtcTimestamp'
             - type: 'null'
         evidenceSegmentIds:
           type: array

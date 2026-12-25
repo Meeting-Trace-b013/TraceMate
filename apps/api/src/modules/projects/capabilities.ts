@@ -24,6 +24,8 @@ export const capabilityMatrix = {
   'project.delete': ['leader'],
   'meetings.read': everyRole,
   'meetings.create': everyRole,
+  // Deleting a scheduled or ended meeting and all of its data (FR-048, ADR 043).
+  'meetings.delete': ['leader'],
   'members.remove': ['leader'],
   'tasks.read': everyRole,
   'tasks.manage': projectManagers,
