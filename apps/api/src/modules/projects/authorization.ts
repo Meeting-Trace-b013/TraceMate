@@ -3,8 +3,13 @@ import type { APIError, ProjectRoleKey } from '@tracemate/contracts';
 import { and, eq, isNull } from 'drizzle-orm';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { ApiDatabase } from '../../db/connection.js';
-import { projectMembers } from '../../db/schema.js';
 import {
+  deletedProjectMembers,
+  projectMembers,
+  projects,
+} from '../../db/schema.js';
+import {
+  allowedWhileArchived,
   hasCapability,
   isProjectRole,
   type Capability,
@@ -51,8 +56,10 @@ export async function findProjectMembership(
     .select({
       role: projectMembers.roleKey,
       canReview: projectMembers.canReview,
+      archivedAt: projects.archivedAt,
     })
     .from(projectMembers)
+    .innerJoin(projects, eq(projects.id, projectMembers.projectId))
     .where(
       and(
         eq(projectMembers.projectId, projectId),
@@ -61,8 +68,40 @@ export async function findProjectMembership(
       ),
     );
   if (isProjectRole(membership?.role)) {
-    return { role: membership.role, canReview: membership.canReview };
+    return {
+      role: membership.role,
+      canReview: membership.canReview,
+      archived: membership.archivedAt !== null,
+    };
   }
+}
+
+export const projectDeleted = {
+  code: 'project_deleted',
+  message: 'The project Leader deleted this project.',
+};
+
+export const projectArchived = {
+  code: 'project_archived',
+  message: 'The project Leader archived this project.',
+};
+
+/** Whether the account was a member when the Leader deleted the project. */
+export async function wasDeletedMember(
+  database: ApiDatabase,
+  projectId: string,
+  userId: string,
+): Promise<boolean> {
+  const [row] = await database
+    .select({ userId: deletedProjectMembers.userId })
+    .from(deletedProjectMembers)
+    .where(
+      and(
+        eq(deletedProjectMembers.projectId, projectId),
+        eq(deletedProjectMembers.userId, userId),
+      ),
+    );
+  return Boolean(row);
 }
 
 /**
@@ -119,8 +158,32 @@ export async function authorizeProject(
       'Project access is unavailable.',
     );
   }
-  if (!membership) return sendError(reply, 404, missing.code, missing.message);
-  const { role, canReview } = membership;
+  if (!membership) {
+    // A member of a project the Leader deleted is told so, once and for all
+    // (FEAT-11, ADR 043). Anyone else gets the usual 404.
+    const deleted = await wasDeletedMember(
+      database,
+      projectId,
+      request.identity.user.id,
+    ).catch(() => false);
+    if (deleted)
+      return sendError(reply, 410, projectDeleted.code, projectDeleted.message);
+    return sendError(reply, 404, missing.code, missing.message);
+  }
+  const { role, canReview, archived } = membership;
+  // An archived project is read-only for its Leader and closed to everyone
+  // else (FEAT-11, ADR 043).
+  const reading = request.method === 'GET' || request.method === 'HEAD';
+  if (archived && !allowedWhileArchived(role, capability, reading)) {
+    return role === 'leader'
+      ? sendError(
+          reply,
+          409,
+          projectArchived.code,
+          'Reopen the project before you change it.',
+        )
+      : sendError(reply, 403, projectArchived.code, projectArchived.message);
+  }
   if (!hasCapability(role, capability, canReview)) {
     return sendError(
       reply,

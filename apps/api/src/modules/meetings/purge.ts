@@ -2,6 +2,7 @@ import type { FastifyReply } from 'fastify';
 import { and, eq, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
 import type { ApiDatabase } from '../../db/connection.js';
 import {
+  deletedProjectMembers,
   deletedResources,
   deletionLog,
   extractedItems,
@@ -265,8 +266,9 @@ export function deleteMeeting(
 
 /**
  * Whether the caller may learn that a resource was deleted: a current member
- * of its project, or the account a participant or recording belonged to. Any
- * one else gets the same 404 as for an ID that never existed.
+ * of its project, a member of it when the Leader deleted the whole project
+ * (FEAT-11), or the account a participant or recording belonged to. Anyone
+ * else gets the same 404 as for an ID that never existed.
  */
 export async function findDeletedFor(
   database: ApiDatabase,
@@ -278,6 +280,7 @@ export async function findDeletedFor(
       meetingId: deletedResources.meetingId,
       ownerUserId: deletedResources.ownerUserId,
       member: projectMembers.userId,
+      formerMember: deletedProjectMembers.userId,
     })
     .from(deletedResources)
     .leftJoin(
@@ -288,8 +291,20 @@ export async function findDeletedFor(
         isNull(projectMembers.removedAt),
       ),
     )
+    .leftJoin(
+      deletedProjectMembers,
+      and(
+        eq(deletedProjectMembers.projectId, deletedResources.projectId),
+        eq(deletedProjectMembers.userId, userId),
+      ),
+    )
     .where(eq(deletedResources.id, id.toLowerCase()));
-  if (!row || (row.member === null && row.ownerUserId !== userId))
+  if (
+    !row ||
+    (row.member === null &&
+      row.formerMember === null &&
+      row.ownerUserId !== userId)
+  )
     return undefined;
   return { meetingId: row.meetingId };
 }

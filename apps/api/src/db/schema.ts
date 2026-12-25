@@ -102,8 +102,18 @@ export const projects = pgTable(
       .array()
       .notNull()
       .default(sql`'{}'::text[]`),
+    /**
+     * When the Leader archived the project (FEAT-11, ADR 043). An archived
+     * project keeps its history, is read-only and is shown only to its Leader.
+     */
+    archivedAt: timestamp('archived_at', { withTimezone: true }),
+    archivedBy: uuid('archived_by').references(() => users.id),
   },
   (table) => [
+    check(
+      'projects_archive_valid',
+      sql`(${table.archivedAt} IS NULL) = (${table.archivedBy} IS NULL)`,
+    ),
     check(
       'projects_name_valid',
       sql`${table.name} = btrim(${table.name}) AND char_length(${table.name}) BETWEEN 1 AND 100`,
@@ -1554,3 +1564,23 @@ export const audioPurgeQueue = pgTable('audio_purge_queue', {
     .default(sql`clock_timestamp()`),
   attempts: integer().notNull().default(0),
 });
+
+/**
+ * Who was an active member of a project the Leader deleted (FEAT-11, ADR
+ * 043). They get `410 project_deleted` for it, and `410 meeting_deleted` for
+ * its meetings, instead of the 404 an outsider gets. It holds no names.
+ */
+export const deletedProjectMembers = pgTable(
+  'deleted_project_members',
+  {
+    projectId: uuid('project_id').notNull(),
+    userId: uuid('user_id').notNull(),
+    deletionId: uuid('deletion_id')
+      .notNull()
+      .references(() => deletionLog.id),
+  },
+  (table) => [
+    primaryKey({ columns: [table.projectId, table.userId] }),
+    index('deleted_project_members_user_idx').on(table.userId),
+  ],
+);

@@ -545,6 +545,7 @@ describe('projects, membership and roles', () => {
         name: 'Capstone',
         createdAt: expect.stringMatching(/Z$/u),
         aiSettings: defaultSettings,
+        archivedAt: null,
       });
       expect(await database.select().from(projectMembers)).toEqual([
         {
@@ -1527,7 +1528,10 @@ describe('projects, membership and roles', () => {
       ]);
     });
 
-    it('preserves a project that has meeting history', async () => {
+    // Maintainer decision of 2026-12-25 (FEAT-11, ADR 043): a project with
+    // history is deleted with it. The full purge is covered in
+    // meeting-deletion.integration.ts.
+    it('deletes a project that has meeting history', async () => {
       const leader = await createActor('leader');
       const project = await createProject(leader);
       const scheduled = await call(
@@ -1539,11 +1543,10 @@ describe('projects, membership and roles', () => {
       );
       expect(scheduled.statusCode).toBe(201);
       const response = await call(leader, 'DELETE', projectUrl(project));
-      expect(response.statusCode).toBe(409);
-      expect(response.json()).toMatchObject({ code: 'project_has_history' });
-      expect((await call(leader, 'GET', projectUrl(project))).statusCode).toBe(
-        200,
-      );
+      expect(response.statusCode, response.body).toBe(204);
+      const read = await call(leader, 'GET', projectUrl(project));
+      expect(read.statusCode).toBe(410);
+      expect(read.json()).toMatchObject({ code: 'project_deleted' });
     });
 
     it('lets only the Leader delete an empty project and removes its memberships', async () => {
@@ -1769,7 +1772,7 @@ describe('projects, membership and roles', () => {
              (select count(*)::int from drizzle.__drizzle_migrations) as migrations`,
         );
         expect(counts.rows).toEqual([
-          { users: 1, sessions: 1, projects: 0, members: 0, migrations: 31 },
+          { users: 1, sessions: 1, projects: 0, members: 0, migrations: 32 },
         ]);
       } finally {
         await client.end();

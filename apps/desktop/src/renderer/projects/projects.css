@@ -162,6 +162,63 @@ button.project-open:focus-visible {
   gap: var(--space-4);
 }
 
+/* Closing a project: archive, reopen or delete it (FR-050). */
+.project-closing {
+  max-inline-size: 36rem;
+}
+
+.project-closing-rows {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.project-closing-rows > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.project-closing-rows h3 {
+  margin: 0;
+  font-size: inherit;
+  font-weight: 600;
+}
+
+.project-closing-rows p {
+  margin: var(--space-1) 0 0;
+}
+
+/* An archived project: open it read-only, or reopen it (FR-050). */
+.project-archived-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* The project a dialog acts on, such as the one being archived. */
+.project-dialog-subject {
+  margin: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.project-dialog-error {
+  margin-block-start: var(--space-3);
+}
+
+.project-dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin-block-start: var(--space-4);
+}
+
 @media (max-width: 37.5rem) {
   .project-member-row,
   .project-rows[data-manage='true'] .project-member-row {
@@ -174,7 +231,8 @@ button.project-open:focus-visible {
   }
 
   .project-meeting-row,
-  .project-language-fields {
+  .project-language-fields,
+  .project-closing-rows > li {
     grid-template-columns: minmax(0, 1fr);
   }
 

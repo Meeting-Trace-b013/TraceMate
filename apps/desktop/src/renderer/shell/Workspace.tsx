@@ -22,6 +22,7 @@ import { TasksPage } from '../pages/TasksPage';
 import { ReviewPage } from '../pages/ReviewPage';
 import { PrivacyPage } from '../pages/PrivacyPage';
 import { ProjectsPage } from '../pages/ProjectsPage';
+import { ArchivedProjectsPage } from '../pages/ArchivedProjectsPage';
 import { runProjectRequest } from '../projects/project-requests';
 import { useRealtime } from '../realtime/useRealtime';
 import { useReviewAccess } from '../review/useReviewAccess';
@@ -44,6 +45,8 @@ import './workspace.css';
 
 export type Screen =
   | { name: 'projects' }
+  /** The archived projects the account leads (FR-050). */
+  | { name: 'archived-projects' }
   /**
    * The account's Privacy & recording settings (ADR 037, FEAT-03). Opened
    * from a meeting room, it offers the way back to that room.
@@ -81,6 +84,7 @@ const meetingScreenLabels: Record<'join' | 'finalize' | 'results', string> = {
 /** The page's short name, written along the sidebar's strip. */
 const pageNames: Record<Screen['name'], string> = {
   projects: 'Projects',
+  'archived-projects': 'Archived',
   privacy: 'Privacy',
   meetings: 'Meetings',
   tasks: 'Tasks',
@@ -91,10 +95,23 @@ const pageNames: Record<Screen['name'], string> = {
   finalize: 'Processing',
 };
 
+/** A screen that belongs to no project. */
+function outsideProject(
+  screen: Screen,
+): screen is Extract<
+  Screen,
+  { name: 'projects' | 'archived-projects' | 'privacy' }
+> {
+  return (
+    screen.name === 'projects' ||
+    screen.name === 'archived-projects' ||
+    screen.name === 'privacy'
+  );
+}
+
 function sameScreen(a: Screen, b: Screen): boolean {
   if (a.name !== b.name) return false;
-  if (a.name === 'projects' || a.name === 'privacy') return true;
-  if (b.name === 'projects' || b.name === 'privacy') return true;
+  if (outsideProject(a) || outsideProject(b)) return true;
   if (a.summary.project.id !== b.summary.project.id) return false;
   return (
     !('meeting' in a) || !('meeting' in b) || a.meeting.id === b.meeting.id
@@ -137,10 +154,7 @@ export function Workspace({
   const stayButton = useRef<HTMLButtonElement>(null);
 
   const capturing = screen.name === 'join' && recorderPhase !== 'idle';
-  const summary =
-    screen.name === 'projects' || screen.name === 'privacy'
-      ? null
-      : screen.summary;
+  const summary = outsideProject(screen) ? null : screen.summary;
   const projectDestination =
     screen.name === 'members'
       ? 'Members'
@@ -156,6 +170,9 @@ export function Workspace({
     'meeting' in screen ? meetingScreenLabels[screen.name] : null;
   const server = connectionSummary(connection);
   const projectId = summary?.project.id ?? null;
+  // The name to use in a notice once the project itself can no longer be read.
+  const projectNameRef = useRef('');
+  if (summary) projectNameRef.current = summary.project.name;
   const meetingId = meeting?.id ?? null;
   // Which page is open. A role read again below keeps the same page.
   const page = `${screen.name}:${projectId ?? ''}:${meetingId ?? ''}`;
@@ -238,6 +255,7 @@ export function Workspace({
   useEffect(() => {
     if (!projectId) return;
     let current = true;
+    const projectName = projectNameRef.current;
     void runProjectRequest(controller, (bridge) =>
       bridge.getProjectSummary(projectId),
     ).then((result) => {
@@ -249,9 +267,17 @@ export function Workspace({
         if (
           error.kind === 'forbidden' ||
           error.kind === 'not-found' ||
+          error.kind === 'gone' ||
           error.code === 'project_not_found'
         ) {
-          setNotice('You no longer have access to that project.');
+          // Say why when the Leader archived or deleted it (FR-050).
+          setNotice(
+            error.code === 'project_archived'
+              ? `${projectName} was archived by the project Leader.`
+              : error.code === 'project_deleted'
+                ? `${projectName} was deleted by the project Leader.`
+                : 'You no longer have access to that project.',
+          );
           setNavOpen(false);
           setBlocked(null);
           setScreen(projectsScreen);
@@ -260,11 +286,11 @@ export function Workspace({
       }
       const fresh = result.value;
       setScreen((now) =>
-        now.name === 'projects' ||
-        now.name === 'privacy' ||
+        outsideProject(now) ||
         now.summary.project.id !== projectId ||
         (now.summary.role === fresh.role &&
-          now.summary.project.name === fresh.project.name)
+          now.summary.project.name === fresh.project.name &&
+          now.summary.project.archivedAt === fresh.project.archivedAt)
           ? now
           : now.name === 'project-settings' && fresh.role !== 'leader'
             ? { name: 'meetings', summary: fresh }
@@ -358,7 +384,10 @@ export function Workspace({
                   copy={copy}
                   icon="projects"
                   name="Projects"
-                  current={screen.name === 'projects'}
+                  current={
+                    screen.name === 'projects' ||
+                    screen.name === 'archived-projects'
+                  }
                   onSelect={() => navigate(projectsScreen)}
                 />
                 <NavItem
@@ -631,12 +660,21 @@ export function Workspace({
               </Button>
             </section>
           )}
+          {summary?.project.archivedAt && (
+            <section className="meeting-note" aria-label="Archived project">
+              <p role="status">
+                This project is archived. It is read-only until you reopen it in
+                Settings.
+              </p>
+            </section>
+          )}
           <PageStripContext value={strip}>
             {screen.name === 'projects' && (
               <ProjectsPage
                 controller={controller}
                 notice={notice}
                 onOpen={openProject}
+                onOpenArchived={() => navigate({ name: 'archived-projects' })}
                 onCreated={(project) =>
                   navigate({
                     name: 'meetings',
@@ -674,6 +712,13 @@ export function Workspace({
                     meeting: next,
                   })
                 }
+              />
+            )}
+            {screen.name === 'archived-projects' && (
+              <ArchivedProjectsPage
+                controller={controller}
+                onOpen={openProject}
+                onReopened={openProject}
               />
             )}
             {screen.name === 'privacy' && (
@@ -720,7 +765,24 @@ export function Workspace({
                   key={screen.summary.project.id}
                   projectId={screen.summary.project.id}
                   controller={controller}
-                  onDeleted={() => navigate(projectsScreen)}
+                  onDeleted={(gone) => {
+                    navigate(projectsScreen);
+                    setNotice(`Deleted ${gone.name}.`);
+                  }}
+                  onArchived={(project) => {
+                    navigate(projectsScreen);
+                    setNotice(
+                      `Archived ${project.name}. Find it under Archived projects.`,
+                    );
+                  }}
+                  onReopened={(project) =>
+                    setScreen((now) =>
+                      outsideProject(now) ||
+                      now.summary.project.id !== project.id
+                        ? now
+                        : { ...now, summary: { ...now.summary, project } },
+                    )
+                  }
                 />
               )}
             {screen.name === 'join' && (

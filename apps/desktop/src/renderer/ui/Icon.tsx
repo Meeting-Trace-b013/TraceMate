@@ -34,6 +34,8 @@ const paths = {
     'M5 5h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Zm5 0v14',
   back: 'M10 6l-6 6 6 6M4 12h16',
   wave: 'M4 10v4M8 6v12m4-9v6m4-11v16m4-10v4',
+  // FEAT-11 archived projects: a box with a lid.
+  archive: 'M3 5h18v4H3Zm2 4v10h14V9m-9 4h4',
 } as const;
 
 export type IconName = keyof typeof paths;

@@ -137,6 +137,7 @@ const examples = {
       summaryLanguage: 'meeting_language',
       vocabulary: [],
     },
+    archivedAt: now,
   } satisfies Project,
   ProjectMember: {
     projectId: id,
@@ -167,6 +168,7 @@ const examples = {
           summaryLanguage: 'meeting_language',
           vocabulary: [],
         },
+        archivedAt: null,
       },
     ],
     nextCursor: null,

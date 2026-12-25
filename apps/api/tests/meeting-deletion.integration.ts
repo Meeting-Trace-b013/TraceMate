@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import type { Task } from '@tracemate/contracts';
+import type { Project as ProjectBody, Task } from '@tracemate/contracts';
 import { eq, inArray, sql, type SQL } from 'drizzle-orm';
 import type { PgTable } from 'drizzle-orm/pg-core';
 import { Client } from 'pg';
@@ -13,6 +13,7 @@ import {
   authSessions,
   consentNotices,
   consentRecords,
+  deletedProjectMembers,
   deletedResources,
   deletionLog,
   extractedItems,
@@ -30,12 +31,15 @@ import {
   reviews,
   summaryEntries,
   summaryEvidence,
+  taskAssignmentNotifications,
   taskChanges,
   taskSourceItems,
+  tasks,
   transcriptSegments,
   users,
 } from '../src/db/schema.js';
 import { sessionDurationSeconds } from '../src/modules/auth/store.js';
+import { transitionMeeting } from '../src/modules/meetings/store.js';
 import { drainAudioPurge } from '../src/modules/recordings/audio-purge.js';
 import { buildServer } from '../src/server.js';
 
@@ -53,7 +57,7 @@ const config = readApiConfig({
 });
 
 describe(
-  'meeting deletion over HTTP and PostgreSQL (FR-048, ADR 043)',
+  'meeting and project deletion and project archive over HTTP and PostgreSQL (FR-048, FR-050, ADR 043)',
   { timeout: 30_000 },
   () => {
     let app: ReturnType<typeof buildServer>;
@@ -105,7 +109,7 @@ describe(
     }
 
     function call(
-      method: 'GET' | 'POST' | 'PUT' | 'DELETE',
+      method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
       path: string,
       token: string,
       body?: unknown,
@@ -736,6 +740,353 @@ describe(
         )
       ).rows as { value: string | null }[];
       expect(setting?.value ?? '').not.toBe('on');
+    });
+
+    async function scheduledMeeting(p: Project, status = 'scheduled') {
+      const id = randomUUID();
+      await db()
+        .insert(meetings)
+        .values({
+          id,
+          hostUserId: p.leader.id,
+          projectId: p.projectId,
+          title: 'Planning',
+          startsAt: new Date(),
+          status: status as 'scheduled' | 'in_progress',
+          ...(status === 'in_progress' ? { startedAt: new Date() } : {}),
+        });
+      return id;
+    }
+
+    async function listedIds(token: string, query = '') {
+      const listed = await call('GET', `/projects${query}`, token);
+      expect(listed.statusCode, listed.body).toBe(200);
+      return listed.json<{ items: ProjectBody[] }>().items.map((row) => row.id);
+    }
+
+    it('lets only the Leader archive, never with a live meeting, and hides the project from everyone else', async () => {
+      const p = await project();
+      for (const who of [p.coLeader, p.member]) {
+        const refused = await call(
+          'POST',
+          `/projects/${p.projectId}/archive`,
+          who.token,
+        );
+        expect(refused.statusCode).toBe(403);
+        expect(refused.json()).toMatchObject({ code: 'forbidden' });
+      }
+      expect(
+        (
+          await call(
+            'POST',
+            `/projects/${p.projectId}/archive`,
+            p.outsider.token,
+          )
+        ).statusCode,
+      ).toBe(404);
+
+      const live = await scheduledMeeting(p, 'in_progress');
+      const refused = await call(
+        'POST',
+        `/projects/${p.projectId}/archive`,
+        p.leader.token,
+      );
+      expect(refused.statusCode).toBe(409);
+      expect(refused.json()).toMatchObject({
+        code: 'project_has_live_meeting',
+      });
+      await db()
+        .update(meetings)
+        .set({ status: 'ended', endedAt: new Date() })
+        .where(eq(meetings.id, live));
+
+      const archived = await call(
+        'POST',
+        `/projects/${p.projectId}/archive`,
+        p.leader.token,
+      );
+      expect(archived.statusCode, archived.body).toBe(200);
+      const body = archived.json<ProjectBody>();
+      expect(body).toMatchObject({ id: p.projectId });
+      expect(body.archivedAt).toEqual(expect.any(String));
+      // Archiving again keeps the first time.
+      const again = await call(
+        'POST',
+        `/projects/${p.projectId}/archive`,
+        p.leader.token,
+      );
+      expect(again.json<ProjectBody>().archivedAt).toBe(body.archivedAt);
+
+      // Only the Leader sees it, and only on the archived list.
+      expect(await listedIds(p.leader.token)).not.toContain(p.projectId);
+      expect(await listedIds(p.leader.token, '?archived=true')).toContain(
+        p.projectId,
+      );
+      for (const who of [p.coLeader, p.member]) {
+        expect(await listedIds(who.token)).not.toContain(p.projectId);
+        expect(await listedIds(who.token, '?archived=true')).not.toContain(
+          p.projectId,
+        );
+        const read = await call('GET', `/projects/${p.projectId}`, who.token);
+        expect(read.statusCode).toBe(403);
+        expect(read.json()).toMatchObject({ code: 'project_archived' });
+      }
+      expect(
+        (await call('GET', '/projects?archived=maybe', p.leader.token))
+          .statusCode,
+      ).toBe(400);
+    });
+
+    it('keeps an archived project read-only for its Leader until it is reopened', async () => {
+      const p = await project();
+      const m = await endedMeeting(p);
+      const scheduled = await scheduledMeeting(p);
+      expect(
+        (await call('POST', `/projects/${p.projectId}/archive`, p.leader.token))
+          .statusCode,
+      ).toBe(200);
+
+      // The Leader still reads the whole history.
+      for (const path of [
+        `/projects/${p.projectId}`,
+        `/projects/${p.projectId}/members`,
+        `/projects/${p.projectId}/meetings`,
+        `/projects/${p.projectId}/tasks`,
+        `/meetings/${m.meetingId}`,
+        `/processing-jobs/${m.jobId}/transcript-segments`,
+      ]) {
+        const read = await call('GET', path, p.leader.token);
+        expect(read.statusCode, `${path} ${read.body}`).toBe(200);
+      }
+
+      // No change of any kind, even one a read capability gates.
+      const writes = [
+        call('POST', `/projects/${p.projectId}/meetings`, p.leader.token, {
+          title: 'New',
+          startsAt: new Date().toISOString(),
+        }),
+        call('POST', `/projects/${p.projectId}/tasks`, p.leader.token, {
+          title: 'New task',
+        }),
+        call('PATCH', `/meetings/${scheduled}`, p.leader.token, {
+          status: 'in_progress',
+        }),
+        call('PUT', `/projects/${p.projectId}/ai-settings`, p.leader.token, {
+          speechLanguage: 'english',
+          summaryLanguage: 'english',
+          vocabulary: [],
+        }),
+        call('DELETE', `/meetings/${m.meetingId}`, p.leader.token),
+        call('POST', `/extracted-items/${m.pending}/reviews`, p.leader.token, {
+          action: 'reject',
+          expectedRevision: 1,
+        }),
+      ];
+      for (const write of await Promise.all(writes)) {
+        expect(write.statusCode, write.body).toBe(409);
+        expect(write.json()).toMatchObject({ code: 'project_archived' });
+      }
+      const memberWrite = await call(
+        'POST',
+        `/projects/${p.projectId}/meetings`,
+        p.member.token,
+        { title: 'New', startsAt: new Date().toISOString() },
+      );
+      expect(memberWrite.statusCode).toBe(403);
+      expect(memberWrite.json()).toMatchObject({ code: 'project_archived' });
+
+      // A start that passed the route check before the archive committed is
+      // refused under the project lock.
+      const started = await transitionMeeting(
+        db(),
+        scheduled,
+        p.projectId,
+        p.leader.id,
+        'in_progress',
+      );
+      expect(started).toMatchObject({
+        kind: 'failure',
+        status: 409,
+        code: 'project_archived',
+      });
+      expect(await count(meetings, eq(meetings.id, m.meetingId))).toBe(1);
+
+      const reopened = await call(
+        'DELETE',
+        `/projects/${p.projectId}/archive`,
+        p.leader.token,
+      );
+      expect(reopened.statusCode, reopened.body).toBe(200);
+      expect(reopened.json<ProjectBody>().archivedAt).toBeNull();
+      expect(await listedIds(p.member.token)).toContain(p.projectId);
+      const created = await call(
+        'POST',
+        `/projects/${p.projectId}/tasks`,
+        p.leader.token,
+        { title: 'After reopening' },
+      );
+      expect(created.statusCode, created.body).toBe(201);
+    });
+
+    it('deletes a project with its whole history and tells its former members', async () => {
+      const p = await project();
+      const first = await endedMeeting(p);
+      const second = await endedMeeting(p);
+      const scheduled = await scheduledMeeting(p);
+      const manual = await call(
+        'POST',
+        `/projects/${p.projectId}/tasks`,
+        p.leader.token,
+        { title: 'Manual task', assigneeId: p.member.id },
+      );
+      expect(manual.statusCode, manual.body).toBe(201);
+      const other = await project();
+      const kept = await endedMeeting(other);
+
+      for (const who of [p.coLeader, p.member]) {
+        const refused = await call(
+          'DELETE',
+          `/projects/${p.projectId}`,
+          who.token,
+        );
+        expect(refused.statusCode).toBe(403);
+      }
+      const live = await scheduledMeeting(p, 'in_progress');
+      const refused = await call(
+        'DELETE',
+        `/projects/${p.projectId}`,
+        p.leader.token,
+      );
+      expect(refused.statusCode).toBe(409);
+      expect(refused.json()).toMatchObject({
+        code: 'project_has_live_meeting',
+      });
+      await db()
+        .update(meetings)
+        .set({ status: 'ended', endedAt: new Date() })
+        .where(eq(meetings.id, live));
+      // An archived project can be deleted.
+      expect(
+        (await call('POST', `/projects/${p.projectId}/archive`, p.leader.token))
+          .statusCode,
+      ).toBe(200);
+
+      const deleted = await call(
+        'DELETE',
+        `/projects/${p.projectId}`,
+        p.leader.token,
+      );
+      expect(deleted.statusCode, deleted.body).toBe(204);
+
+      const meetingIds = [first.meetingId, second.meetingId, scheduled, live];
+      const taskIds = [first.task.id, second.task.id, manual.json<Task>().id];
+      expect(await count(projects, eq(projects.id, p.projectId))).toBe(0);
+      expect(
+        await count(projectMembers, eq(projectMembers.projectId, p.projectId)),
+      ).toBe(0);
+      expect(await count(meetings, inArray(meetings.id, meetingIds))).toBe(0);
+      expect(await count(tasks, eq(tasks.projectId, p.projectId))).toBe(0);
+      expect(
+        await count(taskChanges, inArray(taskChanges.taskId, taskIds)),
+      ).toBe(0);
+      expect(
+        await count(
+          taskAssignmentNotifications,
+          inArray(taskAssignmentNotifications.taskId, taskIds),
+        ),
+      ).toBe(0);
+      expect(
+        await count(taskSourceItems, inArray(taskSourceItems.taskId, taskIds)),
+      ).toBe(0);
+      expect(
+        await count(
+          processingJobs,
+          inArray(processingJobs.id, [first.jobId, second.jobId]),
+        ),
+      ).toBe(0);
+      expect(
+        await count(
+          recordingSessions,
+          inArray(recordingSessions.id, [first.sessionId, second.sessionId]),
+        ),
+      ).toBe(0);
+      expect(
+        await count(
+          audioPurgeQueue,
+          inArray(audioPurgeQueue.storageKey, [
+            first.storageKey,
+            second.storageKey,
+          ]),
+        ),
+      ).toBe(2);
+
+      // The other project is untouched.
+      expect(await count(meetings, eq(meetings.id, kept.meetingId))).toBe(1);
+      expect(await count(tasks, eq(tasks.id, kept.task.id))).toBe(1);
+
+      // One record per meeting and one for the project, holding no content.
+      const [log] = await db()
+        .select()
+        .from(deletionLog)
+        .where(eq(deletionLog.targetId, p.projectId));
+      expect(log).toMatchObject({
+        kind: 'project',
+        projectId: p.projectId,
+        actorId: p.leader.id,
+      });
+      expect(log?.rowCounts).toMatchObject({
+        meetings: 4,
+        tasks: 3,
+        project_members: 3,
+        projects: 1,
+        recording_sessions: 2,
+        extracted_items: 4,
+      });
+      expect(JSON.stringify(log)).not.toMatch(/Budget|survey|Mona|Manual/i);
+      expect(
+        await count(deletionLog, inArray(deletionLog.targetId, meetingIds)),
+      ).toBe(4);
+      expect(
+        await count(
+          deletedProjectMembers,
+          eq(deletedProjectMembers.projectId, p.projectId),
+        ),
+      ).toBe(3);
+
+      // Former members are told it was deleted; anyone else sees nothing.
+      for (const who of [p.leader, p.coLeader, p.member]) {
+        const read = await call('GET', `/projects/${p.projectId}`, who.token);
+        expect(read.statusCode).toBe(410);
+        expect(read.json()).toMatchObject({ code: 'project_deleted' });
+        const meeting = await call(
+          'GET',
+          `/meetings/${first.meetingId}`,
+          who.token,
+        );
+        expect(meeting.statusCode).toBe(410);
+        expect(meeting.json()).toMatchObject({
+          code: 'meeting_deleted',
+          meetingId: first.meetingId,
+        });
+        expect(await listedIds(who.token)).not.toContain(p.projectId);
+      }
+      expect(
+        (await call('GET', `/projects/${p.projectId}`, p.outsider.token))
+          .statusCode,
+      ).toBe(404);
+      expect(
+        (await call('GET', `/meetings/${first.meetingId}`, p.outsider.token))
+          .statusCode,
+      ).toBe(404);
+      // The recording's owner learns it too, so the desktop discards it.
+      const opened = await call(
+        'POST',
+        `/participants/${first.participantId}/recording-sessions`,
+        p.member.token,
+        {},
+      );
+      expect(opened.statusCode).toBe(410);
+      expect(opened.json()).toMatchObject({ code: 'meeting_deleted' });
     });
 
     it('removes queued audio files, keeps a failed one queued and treats a missing one as removed', async () => {

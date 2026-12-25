@@ -152,6 +152,8 @@ Migration 0029 is for FEAT-10 ([FR-048](../requirements/SRS.md#fr-048), [ADR 043
 
 Migration 0030 adds `extracted_items.progress_of_task_id` and `extracted_items.suggested_task_status` for [FR-029](../requirements/SRS.md#fr-029): the status change a progress item suggests for a task of the same project ([ADR 035](../decisions/035-extraction-publishing-and-duplicates.md#progress-status-suggestions-fr-029)). `extracted_items_progress_valid` keeps them set together and on progress items only. The guard keeps them unchanged once stored, and a rerun copies them. The migration only adds nullable columns, so existing items have no suggestion.
 
+Migration 0031 is for FEAT-11 ([FR-050](../requirements/SRS.md#fr-050), [ADR 043](../decisions/043-meeting-and-project-deletion.md#project-archive-and-deletion-feat-11)). It adds `projects.archived_at` and `projects.archived_by`, a foreign key to `users`; `projects_archive_valid` keeps them set together. `deleted_project_members` keeps the project ID, account ID and `deletion_log` row of each active member of a deleted project, keyed by project and account and indexed by account, so that account gets `410` instead of `404`. It holds no names and, like the deletion log, refuses every update and delete. Deleting a project needs no new trigger bypass: the task tables have no delete guard, and the guarded task source links are deleted under the same `tracemate.purge` setting as a meeting purge.
+
 ## Indexes and lifecycle
 
 Start with the keys above. Add indexes for the actual demo queries, then inspect query plans with realistic fixture sizes.

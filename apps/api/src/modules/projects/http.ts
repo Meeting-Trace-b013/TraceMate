@@ -22,10 +22,10 @@ import {
   readMemberRoleChange,
   readProjectCreate,
 } from './inputs.js';
+import { deleteProject } from './purge.js';
 import {
   addMemberByEmail,
   changeMemberRole,
-  deleteProject,
   createProject,
   getProject,
   isProjectMember,
@@ -33,6 +33,7 @@ import {
   listMembers,
   listProjects,
   setAiSettings,
+  setProjectArchived,
 } from './store.js';
 
 const projectsPath = '/api/v1/projects';
@@ -171,13 +172,24 @@ export function registerProjects(
     { ...readOptions, preHandler: app.authenticate },
     async (request, reply) => {
       if (!database || !request.identity) return invalidSession(reply);
-      const cursor = decodeCursor(
-        (request.query as { cursor?: unknown }).cursor,
-      );
+      const query = request.query as { cursor?: unknown; archived?: unknown };
+      const cursor = decodeCursor(query.cursor);
       if (cursor === undefined)
         return invalidInput(reply, 'Cursor is invalid.');
+      // `archived=true` lists the archived projects the caller leads (FEAT-11).
+      if (
+        query.archived !== undefined &&
+        query.archived !== 'true' &&
+        query.archived !== 'false'
+      )
+        return invalidInput(reply, 'Archived must be true or false.');
       return reply.send(
-        await listProjects(database, request.identity.user.id, cursor),
+        await listProjects(
+          database,
+          request.identity.user.id,
+          cursor,
+          query.archived === 'true',
+        ),
       );
     },
   );
@@ -317,12 +329,42 @@ export function registerProjects(
       const { projectId, userId } = request.projectAccess;
       const outcome = await deleteProject(database, projectId, userId);
       if (outcome.kind === 'success') {
-        events.users(outcome.body, 'projects', projectId);
+        // Members hear it on `projects`: their list, any open page of it and
+        // any recording of it on their desktop follow (FEAT-11, ADR 043).
+        events.users(outcome.body.memberIds, 'projects', projectId);
         return reply.code(204).send();
       }
       return sendOutcome(reply, outcome);
     },
   );
+
+  // Archiving keeps the history and makes it read-only; reopening undoes it
+  // (FEAT-11, ADR 043). Both answer the project and tell its members.
+  for (const [method, archived] of [
+    ['POST', true],
+    ['DELETE', false],
+  ] as const) {
+    app.route({
+      method,
+      url: `${projectsPath}/:projectId/archive`,
+      ...readOptions,
+      preHandler: guard('project.archive'),
+      handler: async (request, reply) => {
+        if (!database || !request.projectAccess) return invalidSession(reply);
+        const { projectId, userId } = request.projectAccess;
+        const outcome = await setProjectArchived(
+          database,
+          projectId,
+          userId,
+          archived,
+        );
+        if (outcome.kind === 'failure') return sendOutcome(reply, outcome);
+        events.users(outcome.body.memberIds, 'projects', projectId);
+        events.project(projectId, 'members');
+        return reply.send(outcome.body.project);
+      },
+    });
+  }
 
   app.put(
     `${projectsPath}/:projectId/ai-settings`,

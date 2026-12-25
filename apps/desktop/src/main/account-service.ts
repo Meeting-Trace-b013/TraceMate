@@ -24,6 +24,7 @@ import type {
   TasksBridge,
   DesktopResult,
   FinalizeOverview,
+  ProjectSummaryPage,
   SessionState,
   SessionSummary,
 } from '../bridge';
@@ -125,6 +126,10 @@ const invalidResponseMessage =
 const conflictMessages: Record<string, string> = {
   meeting_not_live: 'This meeting is not live. Refresh the meeting list.',
   meeting_live: 'This meeting is live. End it before you delete it.',
+  project_has_live_meeting:
+    'A meeting in this project is live. End it first, then try again.',
+  project_archived:
+    'This project is archived. Reopen it from Settings before you change it.',
   invalid_meeting_transition:
     'This meeting has already moved to another state. Refresh to see its current status.',
   idempotency_key_conflict:
@@ -252,7 +257,9 @@ export function describeFailure(response: ApiResponse): DesktopError {
         ? 'Accept the current Terms and Privacy Policy before you agree to recording.'
         : code === 'meeting_host_required'
           ? 'Only the current Meeting Host can do this.'
-          : 'Your project role does not allow this.',
+          : code === 'project_archived'
+            ? 'The project Leader archived this project.'
+            : 'Your project role does not allow this.',
     );
   }
   if (status === 404) {
@@ -266,7 +273,9 @@ export function describeFailure(response: ApiResponse): DesktopError {
       'gone',
       code === 'meeting_deleted'
         ? 'The project Leader deleted this meeting.'
-        : 'This is no longer available.',
+        : code === 'project_deleted'
+          ? 'The project Leader deleted this project.'
+          : 'This is no longer available.',
     );
   }
   if (status === 409) {
@@ -463,6 +472,48 @@ export function createAccountService({
         body.items.every((member) => matchesId(member.projectId, projectId)),
       session,
     );
+  }
+
+  /**
+   * One page of the account's open projects, or of the archived ones it leads
+   * (FR-050), each with the caller's role.
+   */
+  async function projectsPage(
+    cursor: string | null,
+    archived: boolean,
+  ): Promise<DesktopResult<ProjectSummaryPage>> {
+    const session = await activeSession();
+    if (!session) return fail('signed-out', signedOutMessage);
+    const query = cursorQuery(cursor);
+    const filter = archived ? `${query ? '&' : '?'}archived=true` : '';
+    const page = await projectRequest(
+      { method: 'GET', path: `/api/v1/projects${query}${filter}` },
+      isProjectPage,
+      session,
+    );
+    if (!page.ok) return page;
+
+    const roles = await Promise.all(
+      page.value.items.map((project) => roleIn(project.id, session)),
+    );
+    if (current !== session || isExpired(session)) {
+      return fail('signed-out', signedOutMessage);
+    }
+    const items = [];
+    for (const [index, project] of page.value.items.entries()) {
+      const role = roles[index];
+      if (!role) return invalidResponse();
+      if (role.ok) items.push({ project, role: role.value });
+      // The project may have been removed from this account, archived or
+      // deleted since the list read.
+      else if (
+        role.error.kind !== 'not-found' &&
+        role.error.kind !== 'gone' &&
+        role.error.code !== 'project_archived'
+      )
+        return role;
+    }
+    return { ok: true, value: { items, nextCursor: page.value.nextCursor } };
   }
 
   async function roleIn(
@@ -736,31 +787,32 @@ export function createAccountService({
       return { ok: true, value: null };
     },
 
-    async listProjects(cursor) {
-      const session = await activeSession();
-      if (!session) return fail('signed-out', signedOutMessage);
-      const page = await projectRequest(
-        { method: 'GET', path: `/api/v1/projects${cursorQuery(cursor)}` },
-        isProjectPage,
-        session,
-      );
-      if (!page.ok) return page;
+    listProjects(cursor) {
+      return projectsPage(cursor, false);
+    },
 
-      const roles = await Promise.all(
-        page.value.items.map((project) => roleIn(project.id, session)),
+    listArchivedProjects(cursor) {
+      return projectsPage(cursor, true);
+    },
+
+    archiveProject(projectId) {
+      return projectRequest(
+        { method: 'POST', path: `${projectPath(projectId)}/archive` },
+        (body): body is Project =>
+          isProject(body) &&
+          matchesId(body.id, projectId) &&
+          body.archivedAt !== null,
       );
-      if (current !== session || isExpired(session)) {
-        return fail('signed-out', signedOutMessage);
-      }
-      const items = [];
-      for (const [index, project] of page.value.items.entries()) {
-        const role = roles[index];
-        if (!role) return invalidResponse();
-        if (role.ok) items.push({ project, role: role.value });
-        // The project may have been removed from this account since the list read.
-        else if (role.error.kind !== 'not-found') return role;
-      }
-      return { ok: true, value: { items, nextCursor: page.value.nextCursor } };
+    },
+
+    reopenProject(projectId) {
+      return projectRequest(
+        { method: 'DELETE', path: `${projectPath(projectId)}/archive` },
+        (body): body is Project =>
+          isProject(body) &&
+          matchesId(body.id, projectId) &&
+          body.archivedAt === null,
+      );
     },
 
     async createProject(input) {

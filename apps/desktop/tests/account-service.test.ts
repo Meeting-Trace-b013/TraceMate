@@ -652,6 +652,130 @@ describe('projects', () => {
     });
   });
 
+  it('archives and reopens a project and lists the archived ones it leads (FR-050)', async () => {
+    const archivedAt = '2026-12-25T10:00:00.000Z';
+    const leader = {
+      projectId,
+      userId,
+      displayName: 'Mona Adel',
+      roleKey: 'leader',
+      canReview: false,
+      joinedAt: '2026-12-01T09:00:00.000Z',
+    };
+    const { accounts, requests } = await signedIn({
+      [`POST /api/v1/projects/${projectId}/archive`]: ok(
+        project({ archivedAt }),
+      ),
+      [`DELETE /api/v1/projects/${projectId}/archive`]: ok(project()),
+      'GET /api/v1/projects?archived=true': ok({
+        items: [project({ archivedAt })],
+        nextCursor: 'next',
+      }),
+      'GET /api/v1/projects?cursor=next&archived=true': ok({
+        items: [],
+        nextCursor: null,
+      }),
+      [membersPath]: ok({ items: [leader], nextCursor: null }),
+    });
+
+    expect(await accounts.archiveProject(projectId)).toEqual({
+      ok: true,
+      value: project({ archivedAt }),
+    });
+    expect(await accounts.reopenProject(projectId)).toEqual({
+      ok: true,
+      value: project(),
+    });
+    expect(await accounts.listArchivedProjects(null)).toEqual({
+      ok: true,
+      value: {
+        items: [{ project: project({ archivedAt }), role: 'leader' }],
+        nextCursor: 'next',
+      },
+    });
+    expect(await accounts.listArchivedProjects('next')).toEqual({
+      ok: true,
+      value: { items: [], nextCursor: null },
+    });
+    expect(requests.map((request) => request.path)).toContain(
+      '/api/v1/projects?cursor=next&archived=true',
+    );
+  });
+
+  it('refuses an archive answer that does not match the request', async () => {
+    const { accounts } = await signedIn({
+      [`POST /api/v1/projects/${projectId}/archive`]: ok(project()),
+      [`DELETE /api/v1/projects/${projectId}/archive`]: ok(
+        project({ archivedAt: '2026-12-25T10:00:00.000Z' }),
+      ),
+    });
+    for (const result of [
+      await accounts.archiveProject(projectId),
+      await accounts.reopenProject(projectId),
+    ])
+      expect(!result.ok && result.error.kind).toBe('invalid-response');
+  });
+
+  it('says why an archived or deleted project is closed, and leaves it out of the list', async () => {
+    const second = project({
+      id: '77777777-7777-4777-8777-777777777777',
+      name: 'Second',
+    });
+    const third = project({
+      id: '88888888-8888-4888-8888-888888888888',
+      name: 'Third',
+    });
+    const { accounts } = await signedIn({
+      'GET /api/v1/projects': ok({
+        items: [second, third],
+        nextCursor: null,
+      }),
+      [`GET /api/v1/projects/${second.id}/members`]: apiError(
+        403,
+        'project_archived',
+      ),
+      [`GET /api/v1/projects/${third.id}/members`]: apiError(
+        410,
+        'project_deleted',
+      ),
+      [`GET /api/v1/projects/${projectId}`]: apiError(410, 'project_deleted'),
+      [`POST /api/v1/projects/${projectId}/meetings`]: apiError(
+        409,
+        'project_archived',
+      ),
+      [`DELETE /api/v1/projects/${projectId}`]: apiError(
+        409,
+        'project_has_live_meeting',
+      ),
+    });
+    expect(await accounts.listProjects(null)).toEqual({
+      ok: true,
+      value: { items: [], nextCursor: null },
+    });
+    const read = await accounts.getProject(projectId);
+    expect(!read.ok && read.error).toEqual({
+      kind: 'gone',
+      code: 'project_deleted',
+      message: 'The project Leader deleted this project.',
+    });
+    const created = await accounts.createMeeting(projectId, {
+      title: 'Sync',
+      startsAt: '2026-12-26T10:00:00.000Z',
+      requestId: 'request-1',
+    } as never);
+    expect(!created.ok && created.error).toMatchObject({
+      kind: 'conflict',
+      code: 'project_archived',
+      message:
+        'This project is archived. Reopen it from Settings before you change it.',
+    });
+    const deleted = await accounts.deleteProject(projectId);
+    expect(!deleted.ok && deleted.error).toMatchObject({
+      kind: 'conflict',
+      code: 'project_has_live_meeting',
+    });
+  });
+
   it('shows outsiders the same not-found result as an unknown project', async () => {
     const { accounts } = await signedIn({
       [`GET /api/v1/projects/${projectId}/meetings`]: apiError(

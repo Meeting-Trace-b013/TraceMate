@@ -462,6 +462,146 @@ describe('project workspace', () => {
     expect(main().querySelector('textarea')).toBeNull();
     expect(text()).toContain('Project unavailable.');
   });
+
+  describe('archive and delete (FR-050)', () => {
+    const archivedAt = '2026-12-25T10:00:00.000Z';
+    const archived = project({ archivedAt });
+
+    function closingBridge() {
+      return {
+        ...makeBridge(),
+        archiveProject: vi.fn<AccountBridge['archiveProject']>(async () =>
+          ok(archived),
+        ),
+        reopenProject: vi.fn<AccountBridge['reopenProject']>(async () =>
+          ok(first),
+        ),
+        deleteProject: vi.fn<AccountBridge['deleteProject']>(async () =>
+          ok(null),
+        ),
+        listArchivedProjects: vi.fn<AccountBridge['listArchivedProjects']>(
+          async () => page([]),
+        ),
+      };
+    }
+
+    it('archives the project, then finds and reopens it under Archived projects', async () => {
+      const bridge = closingBridge();
+      await start(bridge);
+      expect(text()).not.toContain('Archived projects');
+      await open();
+      await click('Settings', nav());
+      await click('Archive project');
+      expect(dialog().textContent).toContain('Every meeting, recording');
+      expect(document.activeElement?.textContent).toBe('Keep open');
+      bridge.listProjects.mockResolvedValue(page([]));
+      bridge.listArchivedProjects.mockResolvedValue(
+        page([{ project: archived, role: 'leader' }]),
+      );
+      await click('Archive project', dialog());
+      expect(bridge.archiveProject).toHaveBeenCalledWith(projectId);
+      expect(text()).toContain(
+        `Archived ${first.name}. Find it under Archived projects.`,
+      );
+
+      await click('Archived projects');
+      expect(text()).toContain('Only you see these');
+      expect(text()).toContain('Read-only');
+      bridge.listProjects.mockResolvedValue(
+        page([{ project: first, role: 'leader' }]),
+      );
+      await click('Reopen');
+      expect(bridge.reopenProject).toHaveBeenCalledWith(projectId);
+      expect(button('Meetings', nav()).getAttribute('aria-current')).toBe(
+        'page',
+      );
+      expect(text()).not.toContain('This project is archived');
+    });
+
+    it('shows an archived project read-only to its Leader', async () => {
+      const bridge = closingBridge();
+      bridge.listProjects.mockResolvedValue(page([]));
+      bridge.listArchivedProjects.mockResolvedValue(
+        page([{ project: archived, role: 'leader' }]),
+      );
+      bridge.getProject.mockResolvedValue(ok(archived));
+      await start(bridge);
+      await click('Archived projects');
+      await open();
+      expect(text()).toContain('This project is archived. It is read-only');
+      expect(text()).not.toContain('New meeting');
+      await click('Members', nav());
+      expect(text()).not.toContain('Add member');
+      expect(text()).not.toContain('Change role');
+      await click('Settings', nav());
+      expect(
+        container.querySelector<HTMLTextAreaElement>('textarea')?.readOnly,
+      ).toBe(true);
+      expect(text()).not.toContain('Save settings');
+      expect(text()).not.toContain('Archive project');
+      await click('Reopen project');
+      expect(bridge.reopenProject).toHaveBeenCalledWith(projectId);
+      expect(text()).toContain('Archive project');
+      expect(text()).not.toContain('This project is archived');
+    });
+
+    it('deletes the project only after its exact name is typed', async () => {
+      const bridge = closingBridge();
+      await start(bridge);
+      await open();
+      await click('Settings', nav());
+      await click('Delete project');
+      const confirm = () => button('Delete project', dialog());
+      expect(document.activeElement?.getAttribute('name')).toBe('confirmName');
+      expect(confirm().disabled).toBe(true);
+      await enter('input[name="confirmName"]', first.name.toUpperCase());
+      expect(confirm().disabled).toBe(true);
+      await submit(dialog());
+      expect(bridge.deleteProject).not.toHaveBeenCalled();
+
+      await enter('input[name="confirmName"]', ` ${first.name} `);
+      expect(confirm().disabled).toBe(false);
+      bridge.deleteProject.mockResolvedValueOnce(
+        fail(
+          'conflict',
+          'A meeting in this project is live. End it first, then try again.',
+          'project_has_live_meeting',
+        ),
+      );
+      await act(() => confirm().click());
+      expect(dialog().textContent).toContain(
+        'A meeting in this project is live',
+      );
+
+      bridge.listProjects.mockResolvedValue(page([]));
+      await act(() => confirm().click());
+      expect(bridge.deleteProject).toHaveBeenCalledTimes(2);
+      expect(dialog()).toBeNull();
+      expect(text()).toContain(`Deleted ${first.name}.`);
+    });
+
+    it.each([
+      ['project_archived', 'forbidden', 'was archived by the project Leader.'],
+      ['project_deleted', 'gone', 'was deleted by the project Leader.'],
+    ] as const)(
+      'returns a member to the project list when the Leader closes the project (%s)',
+      async (code, kind, notice) => {
+        const bridge = {
+          ...makeBridge('member'),
+          getProjectSummary: vi.fn<AccountBridge['getProjectSummary']>(
+            async () => ok({ project: first, role: 'member' }),
+          ),
+        };
+        await start(bridge);
+        await open();
+        bridge.getProjectSummary.mockResolvedValue(fail(kind, 'Closed.', code));
+        bridge.listProjects.mockResolvedValue(page([]));
+        await click('Members', nav());
+        expect(text()).toContain(`${first.name} ${notice}`);
+        expect(container.querySelector('h1')?.textContent).toBe('Projects');
+      },
+    );
+  });
 });
 
 describe('vocabulary input', () => {

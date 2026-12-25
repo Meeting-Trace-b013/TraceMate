@@ -151,6 +151,31 @@ describe('local removal of a deleted meeting (FR-048, ADR 043)', () => {
     expect(t.onChanged).not.toHaveBeenCalled();
   });
 
+  it('removes every gone meeting quietly for the person deleting the project (FR-050)', async () => {
+    const t = setup();
+    t.readMeeting.mockImplementation(async () => gone);
+    await t.purge.check(null, { quiet: true });
+    expect(t.removed).toEqual([
+      { meetingId, notify: false },
+      { meetingId: otherMeeting, notify: false },
+    ]);
+    expect(t.onChanged).not.toHaveBeenCalled();
+  });
+
+  it('keeps a project deletion quiet while it runs, even when a signal checks first', async () => {
+    const t = setup();
+    const release = t.purge.deletingProjectHere();
+    await t.purge.check(null);
+    release();
+    release();
+    expect(t.removed).toEqual([{ meetingId, notify: false }]);
+    expect(t.onChanged).not.toHaveBeenCalled();
+    // Once released, another deletion is told as usual.
+    t.readMeeting.mockImplementation(async () => gone);
+    await t.purge.check(otherMeeting);
+    expect(t.removed).toContainEqual({ meetingId: otherMeeting, notify: true });
+  });
+
   it('does nothing without a signed-in account', async () => {
     const t = setup();
     const purge = createLocalPurge({

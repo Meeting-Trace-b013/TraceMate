@@ -25,22 +25,24 @@ Registration also carries `agreements`, the three versions of the Terms of Servi
 
 ## Projects and membership
 
-| Operation                                           | Who                 | Success                                               |
-| --------------------------------------------------- | ------------------- | ----------------------------------------------------- |
-| `GET /api/v1/projects`                              | Any account         | `200` page of the caller's projects                   |
-| `POST /api/v1/projects`                             | Any account         | `201` project with the creator as Leader              |
-| `GET /api/v1/projects/{projectId}`                  | Any member          | `200` project with its settings                       |
-| `DELETE /api/v1/projects/{projectId}`               | Leader              | `204` when the project has no meeting or task history |
-| `GET /api/v1/projects/{projectId}/members`          | Any member          | `200` page of memberships                             |
-| `POST /api/v1/projects/{projectId}/members`         | Leader or Co-Leader | `201` membership with the Member role                 |
-| `PUT /api/v1/projects/{projectId}/members/{userId}` | Leader              | `200` updated membership                              |
-| `PUT /api/v1/projects/{projectId}/ai-settings`      | Leader              | `200` settings                                        |
+| Operation                                           | Who                 | Success                                                                                    |
+| --------------------------------------------------- | ------------------- | ------------------------------------------------------------------------------------------ |
+| `GET /api/v1/projects`                              | Any account         | `200` page of the caller's open projects; with `archived=true`, the archived ones it leads |
+| `POST /api/v1/projects`                             | Any account         | `201` project with the creator as Leader                                                   |
+| `GET /api/v1/projects/{projectId}`                  | Any member          | `200` project with its settings                                                            |
+| `DELETE /api/v1/projects/{projectId}`               | Leader              | `204`; the project and all its history are deleted                                         |
+| `POST /api/v1/projects/{projectId}/archive`         | Leader              | `200` the archived project                                                                 |
+| `DELETE /api/v1/projects/{projectId}/archive`       | Leader              | `200` the reopened project                                                                 |
+| `GET /api/v1/projects/{projectId}/members`          | Any member          | `200` page of memberships                                                                  |
+| `POST /api/v1/projects/{projectId}/members`         | Leader or Co-Leader | `201` membership with the Member role                                                      |
+| `PUT /api/v1/projects/{projectId}/members/{userId}` | Leader              | `200` updated membership                                                                   |
+| `PUT /api/v1/projects/{projectId}/ai-settings`      | Leader              | `200` settings                                                                             |
 
 The server reads the caller's role from PostgreSQL on every request. For scoped writes it authenticates and authorizes before checking the media type or parsing the request body. Non-members receive the same `404 project_not_found` as for an unknown project. A member without the capability receives `403 forbidden`. A malformed ID returns `400 invalid_input`. Authorized writes accept JSON and enforce a body limit of 4096 bytes for membership and 131072 bytes for AI settings.
 
 Both creation operations require an `Idempotency-Key` header. Replays return the original status and body. A changed request under the same key returns `409 idempotency_key_conflict`. Uppercase, lowercase and mixed-case UUIDs identify the same project for membership retries, including records written before canonicalization. List pages hold 50 items and the `nextCursor` is opaque. Project responses use `Cache-Control: no-store`.
 
-The invitation accepts a registered email and creates a Member. A duplicate returns `409 already_member` and an unregistered email returns `404 account_not_found`. Only the Leader may change an existing membership to `member`, `co_leader` or `leader`. The last option atomically transfers leadership and makes the caller a Member. A project may have any number of Co-Leaders (FR-043, 2026-12-22); appointing one more never conflicts. Direct changes to the Leader return `409 leadership_transfer_required`. A missing membership returns `404 member_not_found`. Deletion returns `409 project_has_history` when records exist. Vocabulary entries must be well-formed Unicode and unique after trimming. Vocabulary violations return `422 invalid_vocabulary`. [ADR 039](../decisions/039-project-leadership.md)
+The invitation accepts a registered email and creates a Member. A duplicate returns `409 already_member` and an unregistered email returns `404 account_not_found`. Only the Leader may change an existing membership to `member`, `co_leader` or `leader`. The last option atomically transfers leadership and makes the caller a Member. A project may have any number of Co-Leaders (FR-043, 2026-12-22); appointing one more never conflicts. Direct changes to the Leader return `409 leadership_transfer_required`. A missing membership returns `404 member_not_found`. Archiving and deleting are described in [Archiving and deleting a project](#archiving-and-deleting-a-project-feat-11). Vocabulary entries must be well-formed Unicode and unique after trimming. Vocabulary violations return `422 invalid_vocabulary`. [ADR 039](../decisions/039-project-leadership.md)
 
 The desktop uses these routes through the authenticated Electron bridge. Each membership carries the account's current `displayName`, read at response time, so the roster, the role dialog and their accessible labels show names. The account ID stays the internal key and is not displayed. Names are not unique: the roster marks shared names and labels them with role and join date. Emails are never returned; the signed-in profile supplies only the caller's own email (FIX-01). The desktop reads and writes settings from the dedicated Leader-only destination. [FE-05 bridge](../design/FE-05-PROJECTS-MEMBERS.md#desktop-bridge)
 
@@ -191,6 +193,16 @@ A stay closes as `disconnected` when none of the person's TraceMates has reporte
 A deleted meeting, and every participant, recording session, processing job and extracted item it had, answers `410` with `{ "error": "Gone", "message", "code": "meeting_deleted", "meetingId" }` (`MeetingDeletedError`) to a current member of its project and to the account that owned the participant or session. That includes chunk uploads, session reads and review decisions, so a desktop learns of the deletion from any call. Anyone else gets the route's usual `404`. The worker API answers `404 processing_job_not_found`, which workers treat as a lost lease.
 
 A task approved from the meeting stays. Its `sourceMeetingId`, `sourceItemId` and `evidenceSegmentIds` are cleared and the optional `sourceMeetingDeletedAt` gives the deletion time. Servers before FEAT-10 do not send that field; it is `null` or absent on every other task.
+
+## Archiving and deleting a project (FEAT-11)
+
+[FR-050](../requirements/SRS.md#fr-050) and [ADR 043](../decisions/043-meeting-and-project-deletion.md#project-archive-and-deletion-feat-11). `Project` has `archivedAt`, a timestamp or null; a client that predates FEAT-11 and ignores it treats every listed project as open, which is right because archived projects are not listed.
+
+`POST /api/v1/projects/{projectId}/archive` archives the project and `DELETE` on the same path reopens it. Both are for the Leader (`project.archive`), have no body, answer `200` with the project and are idempotent: archiving again keeps the first `archivedAt`. Archiving with an `in_progress` meeting is `409 project_has_live_meeting`. The project's active members hear `projects` with the project ID.
+
+`GET /api/v1/projects` leaves archived projects out. `GET /api/v1/projects?archived=true` lists instead the archived projects the caller leads; any other `archived` value is `400`. In an archived project the Leader may send `GET` requests, archive, reopen and delete; any other request from the Leader answers `409 project_archived`, and every request from a Co-Leader or Member answers `403 project_archived`, the read included. A recording already made still uploads. Starting a meeting that passed its route check before the archive committed is refused with `409 project_archived`.
+
+`DELETE /api/v1/projects/{projectId}` deletes the project, archived or open, with every meeting as in [Deleting a meeting](#deleting-a-meeting-feat-10), every task with its history and every membership. A live meeting makes it `409 project_has_live_meeting`. It answers `204`, and the project's active members hear `projects`. Afterwards every project route answers `410` with `code: project_deleted` (`APIError`) to an account that was an active member at deletion, and the project's meetings and their resources answer `410 meeting_deleted` to them too. Anyone else gets the usual `404`.
 
 ## Meeting recording coverage
 

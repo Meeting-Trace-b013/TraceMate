@@ -16,6 +16,7 @@ import {
   meetingRecordingWindows,
   participants,
   projectMembers,
+  projects,
   recorderPresence,
   users,
 } from '../../db/schema.js';
@@ -300,9 +301,23 @@ export function transitionMeeting(
   target: MeetingTransition['status'],
 ): Promise<Outcome<Meeting>> {
   return database.transaction(async (tx) => {
+    // The project first, as archive and deletion take it: a start racing an
+    // archive is ordered before it, and seen by its live-meeting check, or
+    // after it and refused here (FEAT-11, ADR 043).
+    const [project] = await tx
+      .select({ archivedAt: projects.archivedAt })
+      .from(projects)
+      .where(eq(projects.id, projectId))
+      .for('share');
     const current = await lockMeetingHost(tx, id, projectId, userId);
     if ('kind' in current) return current;
     const predicate = meetingScope(id, projectId);
+    if (project?.archivedAt && current.status !== target)
+      return failure(
+        409,
+        'project_archived',
+        'Reopen the project before you change it.',
+      );
     if (current.status === target)
       return { kind: 'success', status: 200, body: toMeeting(current) };
     const previous = target === 'in_progress' ? 'scheduled' : 'in_progress';
