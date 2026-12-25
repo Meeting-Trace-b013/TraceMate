@@ -31,7 +31,6 @@ import {
   summaryEntries,
   summaryEvidence,
   taskChanges,
-  tasks,
   taskSourceItems,
   transcriptSegments,
   users,
@@ -161,7 +160,6 @@ describe(
       });
       await db().insert(meetingRecordingWindows).values({
         meetingId,
-        startedBy: p.leader.id,
         startedAt: now,
         stoppedAt: now,
       });
@@ -602,7 +600,6 @@ describe(
         .set({
           roleKey: 'member',
           removedAt: new Date(),
-          removedBy: p.leader.id,
         })
         .where(
           sql`${projectMembers.projectId} = ${p.projectId} AND ${projectMembers.userId} = ${p.coLeader.id}`,
