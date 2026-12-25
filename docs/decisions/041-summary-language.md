@@ -13,7 +13,7 @@
 | ID  | Decision                                                                                                                                                                                                                                                                              |
 | --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | L1  | Every job has up to two summaries, Arabic (`ar`) and English (`en`). The language is part of the key of `meeting_summaries`, `summary_entries` and `summary_evidence`. `is_main` marks the one in the meeting's main language, and a job has at most one main summary.                |
-| L2  | The worker writes each summary from the transcript, not one as a translation of the other, so every topic and next step in both cites its own transcript lines. The [translation rule](#second-language-as-a-translation-2026-12-24) (Proposed) replaces it in the code.              |
+| L2  | The worker writes each summary from the transcript, not one as a translation of the other, so every topic and next step in both cites its own transcript lines. Replaced on 2026-12-25 by the [translation rule](#second-language-as-a-translation-2026-12-24).                       |
 | L3  | The worker publishes the main summary first. Publishing it removes everything an earlier attempt left. The other language then replaces only itself. Both are sealed together when the summarizing stage completes.                                                                   |
 | L4  | If no model answers for the main summary, the job fails as before. If none answers for the other language, the job keeps the main summary alone and still succeeds.                                                                                                                   |
 | L5  | A withdrawal that withholds a summary (ADR 033, R13) withholds both languages, also when it comes between the two uploads.                                                                                                                                                            |
@@ -32,7 +32,7 @@
 
 ## Second language as a translation (2026-12-24)
 
-**Status** Proposed. It replaces L2, which the maintainer accepted on 2026-12-23, and the maintainer has not approved the change yet.
+**Status** Accepted by the team on 2026-12-25. It replaces L2, which was accepted on 2026-12-23.
 
 Under L2 the model read the transcript once per language and chose the topics and next steps each time. In an app test, the Arabic and English summaries of one meeting listed different next steps.
 
