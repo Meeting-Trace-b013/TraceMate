@@ -29,7 +29,7 @@ import type {
 } from '@tracemate/contracts';
 import { encodeFlac } from '@tracemate/shared';
 import { hash } from 'bcrypt';
-import { desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, sql } from 'drizzle-orm';
 import { Client } from 'pg';
 import {
   afterAll,
@@ -51,6 +51,7 @@ import {
   meetings,
   meetingRecordingWindows,
   participants,
+  projectMembers,
   recordingSessions,
   users,
 } from '../src/db/schema.js';
@@ -1496,6 +1497,90 @@ describe.skipIf(!audioVolumeSupported)(
         expect(
           (await openSession(participantId, owner.token, input)).status,
         ).toBe(201);
+      });
+
+      /**
+       * Makes the recorder a Member the Leader then removes through the API.
+       * The fixture's recorder created the project, so a new Leader takes over
+       * first, in one transaction as the deferred one-Leader check requires.
+       */
+      async function removeRecorder(projectId: string, userId: string) {
+        const leader = await account();
+        await db().transaction(async (tx) => {
+          await tx
+            .update(projectMembers)
+            .set({ roleKey: 'member' })
+            .where(
+              and(
+                eq(projectMembers.projectId, projectId),
+                eq(projectMembers.userId, userId),
+              ),
+            );
+          await tx
+            .insert(projectMembers)
+            .values({ projectId, userId: leader.userId, roleKey: 'leader' });
+        });
+        expect(
+          (
+            await request(
+              'DELETE',
+              `/projects/${projectId}/members/${userId}`,
+              leader.token,
+            )
+          ).status,
+        ).toBe(204);
+      }
+
+      it('lets a removed member finish a session opened before the removal (FIX-10)', async () => {
+        const { owner, meeting, session } = await setReady();
+        expect((await upload(session.id, 0, owner.token)).status).toBe(201);
+        await end(meeting.id, new Date(Date.parse(session.startedAt) + 1_000));
+        await removeRecorder(meeting.projectId, owner.userId);
+        // Access to the project is gone.
+        expect(
+          (await request('GET', `/meetings/${meeting.id}`, owner.token)).status,
+        ).toBe(404);
+
+        const at = (ms: number) => ({ 'x-chunk-start-ms': String(ms) });
+        expect(
+          (await upload(session.id, 1, owner.token, flac, at(900))).status,
+        ).toBe(201);
+        // The meeting's bounds still judge each chunk.
+        expect(
+          (await upload(session.id, 2, owner.token, flac, at(901))).status,
+        ).toBe(422);
+        expect((await seal(session.id, owner.token, 2)).status).toBe(200);
+      });
+
+      it('lets a removed member open the late first session of a meeting they attended, and nothing else (FIX-10)', async () => {
+        const { owner, meeting, participantId, input } = await prepare();
+        const started = Date.parse(input.startedAt);
+        await end(meeting.id, new Date(started + 1_000));
+        await removeRecorder(meeting.projectId, owner.userId);
+
+        // Begun after the end: refused, as for a member.
+        expect(
+          await openSession(participantId, owner.token, {
+            ...input,
+            startedAt: new Date(started + 5_000).toISOString(),
+          }),
+        ).toMatchObject({
+          status: 422,
+          body: { code: 'invalid_recording_timing' },
+        });
+        const opened = await openSession(participantId, owner.token, input);
+        expect(opened.status).toBe(201);
+        expect((await upload(opened.body.id, 0, owner.token)).status).toBe(201);
+        expect((await seal(opened.body.id, owner.token, 1)).status).toBe(200);
+
+        // Another account still cannot use this attendance.
+        const stranger = await account();
+        expect(
+          (await openSession(participantId, stranger.token, input)).status,
+        ).toBe(404);
+        expect((await upload(opened.body.id, 1, stranger.token)).status).toBe(
+          404,
+        );
       });
     });
 

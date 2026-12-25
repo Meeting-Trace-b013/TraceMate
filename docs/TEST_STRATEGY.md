@@ -4497,6 +4497,22 @@ One run of the built app on Windows 11 against a local API and PostgreSQL, drive
 4. Bring B online. **Expect:** B shows that its recording on this computer was removed, the meeting's audio folder is gone and no upload is retried. Dismiss it. **Expect:** it does not come back after a restart.
 5. Try to delete a live meeting as the Leader, and any meeting as a Member. **Expect:** the live one is refused, and the Member sees no Delete.
 
+## Removed member's pending uploads (FIX-10)
+
+[FR-044](requirements/SRS.md#fr-044) and [ADR 040](decisions/040-meeting-host-authorization.md#pending-uploads-after-removal-fix-10-2026-12-25). Status: **Implemented, not Verified** with two laptops.
+
+### Automated checks
+
+| Suite                                                                                             | What it checks                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| ------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [recordings.integration.ts](../apps/api/tests/recordings.integration.ts) (PostgreSQL, Linux only) | A Member records, the meeting ends and the Leader removes them through the API (`204`). The meeting then answers `404` to them, but a chunk of their open session is taken and the session seals. A chunk from after the meeting's end is still refused. With no session yet, the removed member opens the late first session, uploads and seals it, while a start after the end is still refused. Another account still gets `404` for that attendance and session. Without the fix both tests fail with `404`. |
+
+### Manual check with two laptops
+
+1. Laptop A signs in as the Leader, laptop B as a Member. Start a meeting and its recording, and record a minute on both.
+2. Take B offline, then end the meeting on A. On A, open **Members** and remove B.
+3. Bring B online. **Expect:** B's upload finishes and its recording counts as complete on A's Finalize & process page. B no longer lists the project.
+
 ## Archive or delete a project (FEAT-11)
 
 [FR-050](requirements/SRS.md#fr-050) and [ADR 043](decisions/043-meeting-and-project-deletion.md#project-archive-and-deletion-feat-11). Status: **Implemented, not Verified** with two laptops.

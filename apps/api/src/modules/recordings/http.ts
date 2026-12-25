@@ -8,6 +8,7 @@ import {
   authorizeProject,
   isUuid,
   sendError,
+  wasRemovedMember,
 } from '../projects/authorization.js';
 import { requireKey, sendIdempotent, sendOutcome } from '../projects/http.js';
 import { noEvents, type EventPublisher } from '../events/publisher.js';
@@ -201,15 +202,29 @@ export function registerRecordings(
         // A recording of a deleted meeting answers 410, so its desktop
         // discards the local copy instead of retrying (ADR 043).
         if (!row) return sendMissing(database, reply, id, userId, missing);
-        await authorizeProject(
-          database,
-          request,
-          reply,
-          row.projectId,
-          'recordings.writeOwn',
-          missing,
-        );
-        if (reply.sent) return;
+        // The Leader can remove someone only once none of their meetings is
+        // live (ADR 040), so a removed member still finishes uploading what
+        // they recorded before (FIX-10): the sessions and chunks of their own
+        // attendance, judged below by its consent and recording windows, all of
+        // which closed before the removal. They can open nothing else.
+        let removed: boolean;
+        try {
+          removed = await wasRemovedMember(database, row.projectId, userId);
+        } catch {
+          request.log.error('Could not verify project membership.');
+          return unavailable(reply);
+        }
+        if (!removed) {
+          await authorizeProject(
+            database,
+            request,
+            reply,
+            row.projectId,
+            'recordings.writeOwn',
+            missing,
+          );
+          if (reply.sent) return;
+        }
         // Consent is judged in the store, by the consent windows of the
         // attendance: a session and each chunk must fall inside one, so audio
         // captured before a withdrawal still arrives after it (ADR 037).

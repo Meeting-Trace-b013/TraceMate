@@ -141,3 +141,14 @@ A takeover needs a Leader or Co-Leader who notices and presses a button. Until t
 - **History and desktop.** The API logs `meeting_host_changed_automatically` with the meeting ID, both Host IDs and when the previous Host was last seen. The `meetings` signal updates every open room. The room tells the new Host that they are Host, and tells the previous one that hosting moved.
 
 No migration and no new route. Verification is in the [FR-049 row](../requirements/TRACEABILITY.md#project-leadership-adr-039).
+
+## Pending uploads after removal (FIX-10, 2026-12-25)
+
+The maintainer decided on 2026-12-25, when planning FEAT-09 to FEAT-11, that a removed member's pending uploads still complete. Removal was already refused while the person hosts a scheduled or live meeting or has any attendance in a live meeting, so what remains are recordings of ended meetings that a desktop had not finished sending, or had not opened on the server yet because its connection dropped (the late first upload of [ADR 027](027-upload-queue.md#late-upload-sessions-fr-010-2026-12-25)).
+
+- **Who.** Only the owner of the attendance, and only while the Leader has removed them. A reinvited member is a member again. Anyone else still gets `404`.
+- **What.** Opening a session, uploading its chunks and sealing it, for that attendance. Reading the meeting, the project or a session's status stays refused.
+- **Rules.** Unchanged: the consent windows, the Host's recording window, the meeting's end and the 24-hour late-upload limit still judge every session and chunk, and they all closed before the removal.
+- **Locking.** The upload takes the membership row, active or removed, `FOR SHARE`, so it still serializes with a removal or a reinvitation.
+
+No migration and no new route. Verification is in the [FR-044 row](../requirements/TRACEABILITY.md).
