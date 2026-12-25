@@ -8,7 +8,7 @@
   <array>
     <string>/absolute/path/to/node</string>
     <string>/absolute/path/to/TraceMate-staging/scripts/deploy/backup.mjs</string>
-    <string>create</string>
+    <string>scheduled</string>
     <string>/absolute/path/to/private/backups</string>
   </array>
   <key>EnvironmentVariables</key>
@@ -18,10 +18,9 @@
     <key>TRACEMATE_BACKUP_RECIPIENT</key>
     <string>REPLACE_WITH_PUBLIC_AGE_RECIPIENT</string>
   </dict>
+  <!-- Every hour at :30. The script makes one backup per night and retries a missed one. -->
   <key>StartCalendarInterval</key>
   <dict>
-    <key>Hour</key>
-    <integer>2</integer>
     <key>Minute</key>
     <integer>30</integer>
   </dict>
