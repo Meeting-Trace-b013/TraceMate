@@ -643,6 +643,8 @@ describe('v1 design contracts', () => {
       'changeMemberRole',
       'removeProjectMember',
       'deleteProject',
+      'archiveProject',
+      'reopenProject',
       'setProjectAiSettings',
       'listMeetings',
       'createMeeting',

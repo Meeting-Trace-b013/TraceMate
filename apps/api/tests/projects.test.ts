@@ -44,6 +44,7 @@ describe('project capability matrix', () => {
         'members.manageRoles',
         'settings.manage',
         'project.delete',
+        'project.archive',
         'meetings.read',
         'meetings.create',
         'meetings.delete',
