@@ -42,7 +42,7 @@ export function recorderDisplay(
   participantId: string,
 ): RecorderDisplay {
   if (
-    view.phase === 'paused' &&
+    view.phase === 'recording' &&
     view.snapshot.reconnecting &&
     view.snapshot.session?.participantId === participantId.toLowerCase()
   )

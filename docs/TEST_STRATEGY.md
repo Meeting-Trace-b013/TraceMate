@@ -212,7 +212,7 @@ Run the built Electron app with isolated profiles against a disposable stack (`n
 4. Repeat recording at 360 × 440 and at 200% zoom with the long titles. Stop is visible without scrolling, and the document does not scroll sideways.
 5. **Retired ([ADR 042](decisions/042-default-mute-only.md)).** Restart with `TRACEMATE_RECORDER_MUTE_MODE=strict`. Recording pauses with the mute status not confirmed. Reach the notice by keyboard with the console stuck, select **I’m unmuted, record anyway**, then **End override**.
 6. Select **System default** and mute the input with the [macOS control](../apps/desktop/tests/native/macos-input-mute.swift) or the [Windows control](../apps/desktop/tests/native/windows-input-mute.cs), as in [Run on macOS and Windows](#run-on-macos-and-windows). Recording pauses and names the check, then resumes after unmute. Restore the input and confirm it.
-7. Reset the proxy's connections for less than the 2.5 s lease. The console shows **Reconnecting**, then **Recording**. Drop it for longer. **Recording unavailable** appears once with a next step, and focus stays on the main button.
+7. Reset the proxy's connections for 30 seconds. The console shows **Recording offline**, then **Recording**, and focus stays on the main button.
 8. Withdraw consent while recording, then start again and reset the participant's password with the API's reset command. Capture stops each time, and the app returns to sign-in after the reset.
 9. As the leader, open **Live status** at 900 × 640, 1280 × 820, 360 × 440 and 200% zoom. Rows match their state, and the table fits 900 × 640. Stop the proxy. The page goes stale and keeps the rows. At 360 × 440, focus the table and scroll it with the arrow keys. The name column stays in view.
 10. Run a screen-reader pass of the console, the sticky collapse and the table when available.
@@ -383,6 +383,8 @@ Both tunnel lanes succeeded, leaving connection reuse and the historical DNS or 
 5. If **Reconnecting** or an unexpected stop occurs, keep only the lines prefixed `[recording-authorization]` from Enable through the outcome and any `late_response`. Record the route type, revision, OS build, Electron version and whether the recorder was paused. Compare the UTC timestamp to cloudflared registration, edge disconnect and origin error events in the same time window. On the API host compare counts, response statuses and completion times for authenticated own-attendance requests. Retain only timestamps, status, protocol and fixed error categories. Keep raw connector logs, API URLs, addresses, credentials, tokens, request paths and participant identifiers out of the report. The public health route is a separate control.
 
 ### Transient recovery acceptance
+
+> **Superseded on 2026-12-25.** A lost connection no longer pauses or ends an open recording. Use the [offline recording checks](#offline-recording-fr-040). The cases and results below record the earlier rule.
 
 Use a disposable account and fresh live meeting for each case. Use synthetic audio or distinctive approved test tones before, during and after the fault. For controlled desktop checks, direct Electron to a loopback HTTP fault proxy forwarding to the disposable API. Alter only `GET /api/v1/meetings/{meetingId}/participants/me` after the first PCM has been accepted. Leave meeting and authentication writes on the real disposable API. Run the automated cases with `npx vitest run apps/desktop/tests/{api-client,recording-authorization,recorder-service,recording-database,recorder-controls}.test.*`.
 
@@ -1126,7 +1128,7 @@ Written for Windows PowerShell 5.1, and the API steps (2 to 5) ran as written on
 
    You can also mute the microphone in **Settings → System → Sound → Input** or the classic **Recording** device properties. Unmute before continuing. Window 3 prints the app's log. `[presence]` lines appear for failures, and for each successful report because `TRACEMATE_RECORDING_DIAGNOSTICS=1` is set. They show no token, device name or button text.
 
-   **Connection loss.** Wi-Fi does not affect an API on the same laptop (`127.0.0.1`), so stop the API (Ctrl+C in window 1) for 30 seconds while recording, then start it again with `npm run dev:api`. With the API on a leader's laptop, disable Wi-Fi on the member's laptop for 30 seconds instead. **Expect, and this is existing behavior from [ADR 024](decisions/024-recording-lifecycle.md), not from presence:** the app shows Reconnecting and then stops recording with the message that consent could not be verified, because recording authorization is rechecked every second and cannot be renewed for longer than about 2.5 seconds. Chunks saved so far stay in the folder (**Open folder**), and nothing new is saved. The watcher shows `no_signal` once the last report is 20 seconds old. After the API or Wi-Fi returns, select **Enable microphone** and **Start recording** again and the watcher shows `idle` then `recording`. The automated recorder test, not this step, shows that a failing report alone never stops recording.
+   **Connection loss.** Wi-Fi does not affect an API on the same laptop (`127.0.0.1`), so stop the API (Ctrl+C in window 1) for 30 seconds while recording, then start it again with `npm run dev:api`. With the API on a leader's laptop, disable Wi-Fi on the member's laptop for 30 seconds instead. **Expect ([ADR 024](decisions/024-recording-lifecycle.md#offline-recording-fr-040-2026-12-25)):** the app shows **Recording offline** and goes on recording. No new chunk appears in the folder until the connection returns, and then all of them do. The watcher shows `no_signal` once the last report is 20 seconds old. After the API or Wi-Fi returns, the watcher shows `recording` again with no click. The automated recorder test, not this step, shows that a failing report alone never stops recording.
 
 7. **Cleanup.** Stop the API (Ctrl+C in window 1) and the watcher (Ctrl+C in window 2), close the desktop windows, then remove the test database and profile.
 
@@ -3806,6 +3808,16 @@ Status: **Implemented, not Verified on two physical devices.** The staging API l
 - [upload-meeting-end.test.ts](../apps/desktop/tests/upload-meeting-end.test.ts): the real recorder and queue upload the audio before the stop, when the poll sees it first and when the meeting page does.
 
 Manual check: with two laptops, stop the group recording in mid-sentence and leave the meeting open. Each participant's final chunk must upload, with no failed chunk in the upload status.
+
+### Offline recording (FR-040)
+
+Status: **Implemented, not Verified on two physical devices.** The staging data of 2026-12-25, read only, showed the cause: one chunk upload took 10.3 s, and the Host's recording has a gap from 183.3 s to 405.1 s. Another participant's has one from 343.3 s to 349.1 s.
+
+- [recorder-service.test.ts](../apps/desktop/tests/recorder-service.test.ts) runs the real recorder, lease and API client: 12 seconds without a server leave no gap, nothing is written before the server confirms it, and audio is cut at the Host's stop or the meeting end after a reconnect. It also covers the kinds of failure, the 10-minute limit, mute and unmute offline, Privacy stop, withdrawal, a rejected sign-in, a sleeping computer and a refused start.
+- [recording-panel.test.tsx](../apps/desktop/tests/recording-panel.test.tsx): the automatic tries, their waits, and none while Privacy stop holds.
+- [upload-seal.test.ts](../apps/desktop/tests/upload-seal.test.ts): a recording closes as soon as its meeting is reported as ended.
+
+Manual check with two laptops: while both record, turn off Wi-Fi on one for 60 seconds and keep talking. It must show **Recording offline**, then upload everything, and the transcript must hold the words spoken offline. Repeat, and stop the recording from the Host while the other laptop is offline. Nothing said after the stop may appear.
 
 ## Acceptance fixes FIX-01, FIX-02 and FIX-04
 

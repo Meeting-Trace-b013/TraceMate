@@ -1,7 +1,6 @@
 import type { ConferenceApp } from '@tracemate/contracts';
 import type { DesktopResult, RecordingScope } from '../../bridge';
 import {
-  attendanceRequestTimeoutMs,
   type AttendanceObservation,
   type createAccountService,
   type RecordingAccount,
@@ -11,8 +10,13 @@ import type { RecordingIdentity } from './recording-store';
 
 export const authorizationCheckIntervalMs = 1_000;
 const authorizationLeaseMs = 2_500;
-const maxRecoveryAttempts = 2;
-const recoveryBackoffMs = 200;
+/**
+ * How long an open recording goes on while the server cannot be reached,
+ * from the last check that succeeded (ADR 024, offline recording). Audio
+ * from that time waits in memory until the server confirms it.
+ */
+export const offlineRecordingLimitMs = 10 * 60_000;
+const suspendedAfterMs = 1_500;
 const unavailable =
   'Recording authorization could not be verified. TraceMate tries again when it reconnects.';
 const expired =
@@ -21,6 +25,8 @@ const unreachable =
   'TraceMate could not reach the server to verify recording consent. TraceMate tries again when it reconnects.';
 const timedOut =
   'The server took too long to verify recording consent. TraceMate tries again when it reconnects.';
+const offlineTooLong =
+  'TraceMate could not reach the server for 10 minutes, so recording stopped. TraceMate tries again when it reconnects.';
 const consentRequired =
   'Recording requires current consent for this live meeting.';
 const signIn =
@@ -29,7 +35,7 @@ const meetingEndedMessage =
   'The meeting is no longer live. The microphone was turned off.';
 
 type RefreshTrigger = 'start' | 'resume' | 'microphone' | 'consent_signal';
-type CheckTrigger = 'enable' | 'poll' | 'recovery' | RefreshTrigger;
+type CheckTrigger = 'enable' | 'poll' | RefreshTrigger;
 export type LossReason =
   | Exclude<AttendanceObservation['outcome'], 'valid_response'>
   | 'lease_expired'
@@ -71,6 +77,10 @@ interface Check {
 interface Lease {
   scope: RecordingScope;
   expiresAt: number;
+  /** When the latest successful check finished. Null before the first. */
+  verifiedAt: number | null;
+  /** The open recording goes on without the server (offline recording). */
+  offline: boolean;
   account: RecordingAccount | null;
   identity: RecordingIdentity | null;
   /** The participant's conferencing app at the latest verification. */
@@ -85,11 +95,6 @@ interface Lease {
   check: Check | null;
   request: Promise<DesktopResult<RecordingIdentity>> | null;
   timer: ReturnType<typeof setTimeout> | null;
-  recovery: {
-    attempts: number;
-    cancellation: AbortController;
-    deadline: ReturnType<typeof setTimeout>;
-  } | null;
 }
 
 /** The group recording window a lease records under (ADR 040). */
@@ -117,9 +122,14 @@ export interface AuthorizationLoss {
   meetingEndedAt: string | null;
 }
 
-interface RecoveryHandlers {
-  suspend(identity: RecordingIdentity): boolean;
-  prepareRetry(identity: RecordingIdentity): () => void;
+interface RecordingHandlers {
+  /**
+   * The server cannot be reached. True when a recording is open for this
+   * identity, which then goes on for at most `offlineRecordingLimitMs`.
+   */
+  offline(identity: RecordingIdentity): boolean;
+  /** The server confirmed the recording again after `offline`. */
+  online(identity: RecordingIdentity): void;
   /**
    * A full verification succeeded. Every sample the recorder accepted before
    * `checkBeganAt` (monotonic) was captured while the server still showed
@@ -134,27 +144,20 @@ interface RecoveryHandlers {
   blocked?(accountId: string): boolean;
 }
 
-const transientTransportCodes = new Set([
-  'UND_ERR_SOCKET',
-  'ECONNRESET',
-  'ECONNABORTED',
-  'EPIPE',
-  'EAI_AGAIN',
-  'ETIMEDOUT',
-  'UND_ERR_CONNECT_TIMEOUT',
-  'UND_ERR_HEADERS_TIMEOUT',
-  'UND_ERR_BODY_TIMEOUT',
-]);
-
-function isTransient(observation: AttendanceObservation | null): boolean {
-  if (observation?.outcome === 'network_timeout') return true;
-  const details = observation?.transportDiagnostic;
-  return (
-    observation?.outcome === 'transport_failure' &&
-    details?.codesComplete === true &&
-    details.errorCodes.length > 0 &&
-    details.errorCodes.every((code) => transientTransportCodes.has(code))
-  );
+/**
+ * The server gave no answer of its own: no complete response, or a gateway
+ * that could not reach it. Any answer from the server itself is final.
+ */
+function isUnreachable(observation: AttendanceObservation | null): boolean {
+  switch (observation?.outcome) {
+    case 'network_timeout':
+    case 'transport_failure':
+      return true;
+    case 'http_error':
+      return [502, 503, 504].includes(observation.httpStatus ?? 0);
+    default:
+      return false;
+  }
 }
 
 function refusal(message: string): DesktopResult<never> {
@@ -170,13 +173,13 @@ export function createRecordingAuthorization(
   onLost: (message: string, loss: AuthorizationLoss) => void,
   now = () => performance.now(),
   diagnostic?: (event: AuthorizationDiagnostic) => void,
-  recoveryHandlers?: RecoveryHandlers,
+  handlers?: RecordingHandlers,
 ) {
   let lease: Lease | null = null;
 
   function withdrawnHere(accountId: string): boolean {
     try {
-      return recoveryHandlers?.blocked?.(accountId) ?? false;
+      return handlers?.blocked?.(accountId) ?? false;
     } catch {
       // An unreadable withdrawal state must not let recording go on.
       return true;
@@ -193,15 +196,6 @@ export function createRecordingAuthorization(
     lease = null;
     if (!target) return;
     cancelTimer(target);
-    target.recovery?.cancellation.abort();
-    clearRecovery(target);
-  }
-
-  function clearRecovery(target: Lease): void {
-    const recovery = target.recovery;
-    if (!recovery) return;
-    target.recovery = null;
-    clearTimeout(recovery.deadline);
   }
 
   function report(
@@ -261,8 +255,13 @@ export function createRecordingAuthorization(
   }
 
   function expiredOrChanged(target: Lease): DesktopResult<never> | null {
-    if (target.expiresAt <= now())
-      return lose(target, 'lease_expired', expired);
+    if (target.expiresAt <= now() && !continueOffline(target))
+      return lose(
+        target,
+        'lease_expired',
+        target.offline ? offlineTooLong : expired,
+      );
+    if (lease !== target) return refusal(consentRequired);
     const { account } = target;
     if (account?.isExpired())
       return lose(target, 'authentication_expired', signIn);
@@ -287,39 +286,33 @@ export function createRecordingAuthorization(
         target.scope.participantId !== participantId.toLowerCase())
     )
       return null;
-    if (expiredOrChanged(target) || target.recovery) return null;
+    if (expiredOrChanged(target)) return null;
     return target.identity;
   }
 
-  function setRecoveryDeadline(target: Lease): ReturnType<typeof setTimeout> {
-    const timer = setTimeout(
-      () => {
-        if (lease !== target || !target.recovery || expiredOrChanged(target))
-          return;
-        target.recovery.deadline = setRecoveryDeadline(target);
-      },
-      Math.max(1, Math.ceil(target.expiresAt - now())),
-    );
-    return timer.unref();
-  }
-
-  function allowRecovery(target: Lease, check: Check): boolean {
-    if (!isTransient(check.observation)) return false;
-    if (target.recovery) return target.recovery.attempts < maxRecoveryAttempts;
-    if (
-      !target.identity ||
-      !recoveryHandlers ||
-      (check.trigger !== 'poll' && check.trigger !== 'resume')
-    )
-      return false;
-    // Inhibit the lease before notifying the recorder. Even a synchronous
-    // callback cannot use the previous grant to accept PCM or open a stream.
-    target.recovery = {
-      attempts: 0,
-      cancellation: new AbortController(),
-      deadline: setRecoveryDeadline(target),
-    };
-    return recoveryHandlers.suspend(target.identity) && lease === target;
+  /**
+   * Whether an open recording may go on although no check succeeded in time.
+   * Only a recording the server has already allowed can: turning on the
+   * microphone and starting always need a successful check. Nothing recorded
+   * meanwhile is written or uploaded before `confirmed`, so audio from after
+   * the Host's stop or the meeting end is still cut there.
+   */
+  function continueOffline(
+    target: Lease,
+    reason: LossReason = 'lease_expired',
+  ): boolean {
+    const { identity, verifiedAt } = target;
+    if (!identity || verifiedAt === null) return false;
+    if (now() >= verifiedAt + offlineRecordingLimitMs) return false;
+    if (target.offline) return true;
+    // Checks and audio arrive several times a second, so an expiry noticed
+    // this late means the computer slept. The recording ends and a new one
+    // starts, because no audio connects the two.
+    if (now() - target.expiresAt >= suspendedAfterMs) return false;
+    if (!handlers?.offline(identity) || lease !== target) return false;
+    target.offline = true;
+    report(target, 'reconnecting', reason);
+    return true;
   }
 
   async function verify(
@@ -343,26 +336,11 @@ export function createRecordingAuthorization(
     const before = expiredOrChanged(target);
     if (before) return before;
 
-    const recovery = target.recovery;
-    const onRecovered =
-      recovery && target.identity
-        ? recoveryHandlers?.prepareRetry(target.identity)
-        : undefined;
-    if (recovery) recovery.attempts += 1;
     const result = await service.getOwnAttendance(
       target.scope.meetingId,
       (observation) => {
         check.observation = observation;
       },
-      recovery
-        ? {
-            timeoutMs: Math.min(
-              attendanceRequestTimeoutMs,
-              Math.max(1, Math.floor(target.expiresAt - now())),
-            ),
-            signal: recovery.cancellation.signal,
-          }
-        : undefined,
     );
     if (lease !== target) {
       report(target, 'late_response', null);
@@ -387,9 +365,13 @@ export function createRecordingAuthorization(
                 reason === 'authentication_unavailable'
               ? signIn
               : unavailable;
-      if (!allowRecovery(target, check)) return lose(target, reason, message);
-      report(target, 'reconnecting', reason);
-      return refusal(message);
+      if (isUnreachable(check.observation)) {
+        if (continueOffline(target, reason))
+          return { ok: true, value: target.identity! };
+        if (lease !== target) return refusal(consentRequired);
+        if (target.offline) return lose(target, reason, offlineTooLong);
+      }
+      return lose(target, reason, message);
     }
     const {
       participant,
@@ -447,8 +429,6 @@ export function createRecordingAuthorization(
       );
     target.recordingStartedAt = recordingStartedAt;
     const verifiedAt = now();
-    if (verifiedAt >= target.expiresAt)
-      return lose(target, 'lease_expired', expired);
     target.identity ??= Object.freeze({
       ...target.scope,
       accountId: account.userId,
@@ -456,26 +436,18 @@ export function createRecordingAuthorization(
     });
     target.conferenceApp = participant.conferenceApp ?? null;
     target.consentId = participant.consentId;
+    target.verifiedAt = verifiedAt;
     target.expiresAt = verifiedAt + authorizationLeaseMs;
-    clearRecovery(target);
-    report(target, recovery ? 'recovered' : 'verified', null);
-    onRecovered?.();
+    const recovered = target.offline;
+    target.offline = false;
+    report(target, recovered ? 'recovered' : 'verified', null);
     try {
-      recoveryHandlers?.confirmed?.(target.identity, check.beganAt);
+      if (recovered) handlers?.online(target.identity);
+      handlers?.confirmed?.(target.identity, check.beganAt);
     } catch {
       // Releasing saved audio must not change the authorization decision.
     }
     return { ok: true, value: target.identity };
-  }
-
-  function scheduleRecovery(target: Lease, attempts: number): void {
-    const delay = attempts === 0 ? 0 : recoveryBackoffMs;
-    if (target.expiresAt - now() <= delay) return;
-    target.timer = setTimeout(() => {
-      target.timer = null;
-      if (lease !== target || expiredOrChanged(target)) return;
-      void checkLease(target, 'recovery');
-    }, delay).unref();
   }
 
   function schedule(target: Lease, beganAt: number): void {
@@ -523,8 +495,7 @@ export function createRecordingAuthorization(
         target.check = null;
         target.request = null;
         if (lease !== target) return;
-        if (target.recovery) scheduleRecovery(target, target.recovery.attempts);
-        else schedule(target, check.beganAt);
+        schedule(target, check.beganAt);
       });
     return target.request;
   }
@@ -540,13 +511,19 @@ export function createRecordingAuthorization(
         target.scope.participantId !== participantId.toLowerCase())
     )
       return refusal(consentRequired);
+    // Offline there is nobody to ask. Polling goes on and can still end it.
+    if (target.offline) {
+      const identity = currentIdentity();
+      return identity
+        ? { ok: true, value: identity }
+        : refusal(consentRequired);
+    }
     // Resume requires a check started after the decision to resume. A poll
     // already in flight can still revoke the lease and prevent that request.
     if (trigger === 'resume' && target.request) await target.request;
     if (lease !== target) return refusal(consentRequired);
     const invalid = expiredOrChanged(target);
     if (invalid) return invalid;
-    if (target.recovery) return refusal(unavailable);
     return checkLease(target, trigger);
   }
 
@@ -562,6 +539,8 @@ export function createRecordingAuthorization(
           participantId: scope.participantId.toLowerCase(),
         },
         expiresAt: now() + authorizationLeaseMs,
+        verifiedAt: null,
+        offline: false,
         account: null,
         identity: null,
         conferenceApp: null,
@@ -570,7 +549,6 @@ export function createRecordingAuthorization(
         check: null,
         request: null,
         timer: null,
-        recovery: null,
       };
       lease = target;
       const result = await checkLease(target, 'enable');

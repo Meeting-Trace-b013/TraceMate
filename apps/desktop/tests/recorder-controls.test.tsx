@@ -198,24 +198,35 @@ describe('recorder controls', () => {
     expect(mainButton(reopened).dataset.action).toBe('record-again');
   });
 
-  it('announces reconnecting with capture paused and preserves the Stop action', () => {
-    const recovery = {
-      status: 'paused',
+  it('announces recording offline and keeps the Stop action (FR-040)', () => {
+    const offline = {
+      status: 'recording',
       session,
+      captureGeneration: 1,
       reconnecting: true,
-      pauseReason: 'authorization_unavailable',
     } as const;
-    const markup = render(view('paused', recovery));
+    const markup = render(view('recording', offline));
     expect(markup).toContain('role="status" aria-atomic="true"');
-    expect(markup).toContain('Reconnecting</p>');
-    expect(markup).toContain(
-      'Audio is paused while TraceMate verifies recording consent.',
-    );
+    expect(markup).toContain('Recording offline</p>');
+    expect(markup).toContain('Recording stops after 10 minutes offline.');
     const host = parse(markup);
     const stop = mainButton(host);
     expect(stop.textContent).toBe('Privacy stop');
     expect(stop.getAttribute('aria-disabled')).toBeNull();
     expect(host.querySelectorAll('button')).toHaveLength(1);
+  });
+
+  it('says muted, not offline, while Smart Mute pauses an offline recording', () => {
+    const markup = render(
+      view('paused', {
+        status: 'paused',
+        session,
+        reconnecting: true,
+        pauseReason: 'mute_detected',
+      }),
+    );
+    expect(markup).toContain('Recording paused</p>');
+    expect(markup).not.toContain('Recording offline');
   });
 
   it('explains an interruption such as an unplugged microphone', () => {

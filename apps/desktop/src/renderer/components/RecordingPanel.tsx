@@ -108,6 +108,9 @@ function MicrophoneReleased({ stopping }: { stopping: boolean }) {
   );
 }
 
+/** Waits before each automatic try after a failed consent check (ADR 034). */
+const retryDelaysMs = [1_000, 2_000, 4_000, 5_000] as const;
+
 type EnableResult = DesktopResult<null> | null;
 
 /**
@@ -143,6 +146,9 @@ export function RecordingPanel({
     null,
   );
   const generation = useRef(0);
+  /** An automatic try runs. The screen keeps the last reason meanwhile. */
+  const retrying = useRef(false);
+  const [retries, setRetries] = useState(0);
   const hasStarted = useRef(false);
   /**
    * Main allowed the microphone and the preview may start capture. A ref,
@@ -187,14 +193,17 @@ export function RecordingPanel({
   /**
    * Asks main to open the microphone lease. `again` is Record again, which
    * lifts the participant's own Privacy stop first. Main refuses a plain
-   * enable while that stop holds.
+   * enable while that stop holds. `quiet` is an automatic try, which changes
+   * the screen only by its outcome.
    */
   const enable = useCallback(
-    async (again = false) => {
+    async (again = false, quiet = false) => {
       const request = ++generation.current;
       const bridge = window.traceMate;
-      setEnabling(true);
-      setAuthorizationError(null);
+      if (!quiet) {
+        setEnabling(true);
+        setAuthorizationError(null);
+      }
       if (again) setHeld(false);
       // A throw, synchronous or not, counts as a refused check, so the
       // automatic start never leaves an unhandled rejection behind.
@@ -212,6 +221,8 @@ export function RecordingPanel({
       setEnabling(false);
       if (result?.ok) {
         allowed.current = true;
+        setAuthorizationError(null);
+        setRetries(0);
         setPreview(true);
       } else if (result?.error.code === privacyHoldCode) {
         setHeld(true);
@@ -231,12 +242,30 @@ export function RecordingPanel({
     void enable();
   }, [enable]);
 
-  // A failed consent check tries again on the next realtime signal, such as
-  // the resync after a reconnect.
+  // A failed consent check tries again by itself, at most every five seconds,
+  // and at once on a realtime signal such as the resync after a reconnect.
+  // A signal alone is not enough: a short outage can leave the stream open.
+  // Main clears the microphone lease until the last recording has closed.
+  const closed = snapshot.status === 'idle';
   useEffect(() => {
-    if (!authorizationError || held || preview || enabling) return undefined;
-    return window.traceMate?.onRealtimeSignal(() => void enable());
-  }, [authorizationError, held, preview, enabling, enable]);
+    if (!authorizationError || held || preview || enabling || !closed)
+      return undefined;
+    const retry = () => {
+      if (retrying.current) return;
+      retrying.current = true;
+      void enable(false, true).finally(() => {
+        retrying.current = false;
+        setRetries((count) => count + 1);
+      });
+    };
+    const delay = retryDelaysMs[Math.min(retries, retryDelaysMs.length - 1)];
+    const timer = window.setTimeout(retry, delay);
+    const unsubscribe = window.traceMate?.onRealtimeSignal(retry);
+    return () => {
+      window.clearTimeout(timer);
+      unsubscribe?.();
+    };
+  }, [authorizationError, held, preview, enabling, closed, retries, enable]);
 
   useEffect(() => {
     if (!hasStarted.current) return;

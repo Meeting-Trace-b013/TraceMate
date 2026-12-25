@@ -251,8 +251,9 @@ export function recorderHeadline(
       };
     case 'reconnecting':
       return {
-        title: 'Reconnecting',
-        detail: 'Audio is paused while TraceMate verifies recording consent.',
+        title: 'Recording offline',
+        detail:
+          'TraceMate cannot reach the server. Your microphone is still being recorded on this computer and uploads when the connection returns. Recording stops after 10 minutes offline.',
         tone: 'warning',
       };
     case 'stopping':

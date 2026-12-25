@@ -166,6 +166,34 @@ describe('sealing the recording manifest', () => {
       expect(h.api.seals()[0]?.body).toEqual(emptyManifest(2));
     });
 
+    it('seals at once when the server says the meeting changed (FR-011)', async () => {
+      const manager = await uploaded(2);
+      h.state.meetingStatus = 'ended';
+      await turn(1_000);
+      expect(h.api.seals()).toHaveLength(0);
+      // Another meeting's change asks nothing.
+      const calls = h.accounts.attendance.mock.calls.length;
+      manager.meetingsChanged(otherUserId);
+      await turn(1_000);
+      expect(h.accounts.attendance.mock.calls).toHaveLength(calls);
+
+      manager.meetingsChanged(meetingId);
+      await settle(() => h.api.seals().length === 1);
+      expect(await seal(manager)).toBe('sealed');
+      // A sealed recording has nothing left to ask.
+      const sealed = h.accounts.attendance.mock.calls.length;
+      manager.meetingsChanged(null);
+      await turn(1_000);
+      expect(h.accounts.attendance.mock.calls).toHaveLength(sealed);
+    });
+
+    it('asks again after a reconnect, for every meeting', async () => {
+      const manager = await uploaded(2);
+      h.state.meetingStatus = 'ended';
+      manager.meetingsChanged(null);
+      await settle(() => h.api.seals().length === 1);
+    });
+
     it('reads the meeting again when a recording stops, not a status read a moment ago', async () => {
       const manager = await uploaded(2);
       h.state.meetingStatus = 'ended';

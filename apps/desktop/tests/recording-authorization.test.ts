@@ -502,8 +502,8 @@ describe('conferencing app for the mute checks (Task 2.15)', () => {
         () => time,
         undefined,
         {
-          suspend: () => true,
-          prepareRetry: () => () => undefined,
+          offline: () => true,
+          online: () => undefined,
           confirmed,
         },
       );
@@ -581,8 +581,8 @@ describe('account recording consent (ADR 037, FEAT-03)', () => {
       () => 0,
       undefined,
       {
-        suspend: () => false,
-        prepareRetry: () => () => undefined,
+        offline: () => false,
+        online: () => undefined,
         ...(blocked ? { blocked } : {}),
       },
     );
