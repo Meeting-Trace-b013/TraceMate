@@ -982,7 +982,8 @@ paths:
         meeting_host_required. Either way only the Host changes: the group
         recording window, recording sessions, attendance and consent stay as
         they were. A takeover is written to the API log as
-        meeting_host_takeover with IDs and times only.
+        meeting_host_takeover with IDs and times only. The server also moves
+        hosting by itself 60 seconds after the Host's last report (FR-048).
       x-tracemate-status: implemented
       x-authorization: >-
         Current Meeting Host, or the project's Leader or Co-Leader taking

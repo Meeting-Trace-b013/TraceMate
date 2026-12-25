@@ -155,6 +155,8 @@ The microphone report takes exactly `{ "microphone": "ready" | "no_permission" |
 
 `PUT /api/v1/users/me/presence/{deviceId}` and `DELETE` on the same path record whether a signed-in TraceMate is running ([ADR 040](../decisions/040-meeting-host-authorization.md#co-leader-meeting-powers-feat-08-2026-12-22)). The device ID is a random UUID the app picks at each launch and never stores. Neither request has a body; both answer `204` with `Cache-Control: no-store`, `400 invalid_input` for a body or a malformed device ID, and `401` without a session. The desktop reports every `appPresenceIntervalMs` (15 s) and removes its report on sign-out, account switch and quit. The server stamps its own receipt time and, on each report, drops the account's reports older than `appStaleAfterMs` (45 s). A roster entry's `online` is true while any device of that member reported within 45 s. No route returns the time.
 
+The Host can also change without a request. 60 s (`hostGoneAfterMs`) after the last report of a live meeting's Host, the server moves hosting to a present, online member: Leader, Co-Leader, then Member ([FR-048](../requirements/SRS.md#fr-048), [ADR 040](../decisions/040-meeting-host-authorization.md#automatic-host-change-fr-048-2026-12-25)). Clients hear the usual `meetings` signal and read the new `hostUserId`. A request by the previous Host then gets `403 meeting_host_required`.
+
 `PUT /api/v1/meetings/{meetingId}/host` keeps its body `{ "userId" }`. The Host names another member to transfer, as before. A Leader or Co-Leader who is not the Host names themselves to take over ([FR-045](../requirements/SRS.md#fr-045)):
 
 | Takeover condition                             | Response                     |

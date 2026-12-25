@@ -4412,6 +4412,22 @@ One run of the built app on Windows 11 against a local API and PostgreSQL, drive
 5. Start TraceMate on A again and open the meeting. **Expect:** A is a participant, its recording continues under the same consent, and B is still the Host.
 6. Repeat from step 1, but turn off A's network instead of quitting. **Expect:** B is offered the takeover only after about 45 s, and if A reconnects first, a takeover is refused with a message that the Host is connected again.
 
+## Automatic Host change (FR-048)
+
+[FR-048](requirements/SRS.md#fr-048) and [ADR 040](decisions/040-meeting-host-authorization.md#automatic-host-change-fr-048-2026-12-25). Status: **Implemented, not Verified** with two laptops.
+
+| Suite                                                                                   | What it checks                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| --------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [host-change.integration.ts](../apps/api/tests/host-change.integration.ts) (PostgreSQL) | One millisecond before 60 s the Host stays; at 60 s the Leader who joined last is Host, with the same recording windows and consent. The former Host returns as a participant and cannot stop recording. Co-Leader before Member, then the first Member who joined. A second device keeps the Host. Someone who left, never joined or stopped reporting is not chosen, and the change happens once an eligible person joins. Sign-out counts from its own time. No change after an outage, during one, or right after a restart. An ended meeting and a Host with no report stay as they are. Three checks at once change the Host once. |
+| [meeting-room.test.tsx](../apps/desktop/tests/meeting-room.test.tsx)                    | A Member who becomes Host sees the notice, the panel and the Host controls. The previous Host is told and loses them. A change between two other people says nothing.                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+
+### Manual check with two laptops
+
+1. Laptop A hosts as a Member and laptop B joins as another Member. Start group recording on A. **Expect:** both record.
+2. Turn off A's Wi-Fi. **Expect:** about a minute later B says "You are now the Meeting Host" and shows **End meeting**. B's recording never stopped.
+3. Turn A's Wi-Fi on again. **Expect:** A says that it is no longer the Host, and its saved audio uploads.
+4. Repeat, but turn A's Wi-Fi on again after 20 s. **Expect:** A is still the Host.
+
 ## Leave meeting (FEAT-09)
 
 [FR-046](requirements/SRS.md#fr-046) and [ADR 040](decisions/040-meeting-host-authorization.md#leave-meeting-feat-09-2026-12-25). [FR-047](requirements/SRS.md#fr-047), the conference-app check, is postponed and has no tests. Status: **Implemented, not Verified** with two laptops.

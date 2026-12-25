@@ -82,6 +82,7 @@ export function registerAppPresence(
   database: ApiDatabase | null,
   clock: () => number,
   events: EventPublisher = noEvents,
+  onReport: (nowMs: number) => void = () => undefined,
 ): void {
   const options = {
     // The report has no body. Anything sent is refused before it is read.
@@ -143,6 +144,7 @@ export function registerAppPresence(
     const accepted = accept(request, reply);
     if (!accepted) return reply;
     const nowMs = clock();
+    onReport(nowMs);
     const seenAt = new Date(nowMs);
     const changes = await accepted.database.transaction(async (tx) => {
       // Every run of this account had gone quiet, so it was disconnected

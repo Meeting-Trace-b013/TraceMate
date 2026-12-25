@@ -1,5 +1,14 @@
 # Documentation change history
 
+## 2026-12-25 · Hosting moves by itself when the Host is gone (FR-048)
+
+A meeting whose Host lost their connection waited for a Leader or Co-Leader to take over. After 60 seconds the server now makes the Leader, a Co-Leader or a Member in the meeting the Host.
+
+- **[SRS](requirements/SRS.md#fr-048)** adds FR-048, and **[TRACEABILITY](requirements/TRACEABILITY.md#project-leadership-adr-039)** its row.
+- **[ADR 040](decisions/040-meeting-host-authorization.md#automatic-host-change-fr-048-2026-12-25)** records the order, the timing and when the server does not trust silence. **[CONTRACT_NOTES](api/CONTRACT_NOTES.md)**, the **[OpenAPI contract](api/openapi.yaml)** and **[TEST_STRATEGY](TEST_STRATEGY.md#automatic-host-change-fr-048)** follow.
+
+The requirements baseline is 0.30.0.
+
 ## 2026-12-25 · A first upload can arrive after the meeting (FR-010)
 
 Someone whose connection dropped before their first upload lost the whole recording when the meeting ended meanwhile, because the server registered recordings only in a live meeting. It now does so for 24 hours after the end.

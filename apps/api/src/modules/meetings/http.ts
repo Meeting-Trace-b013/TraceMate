@@ -1,4 +1,3 @@
-import { appPresenceIntervalMs } from '@tracemate/contracts';
 import { and, eq } from 'drizzle-orm';
 import type {
   FastifyInstance,
@@ -34,6 +33,7 @@ import {
 } from './inputs.js';
 import { announceStays, registerAppPresence } from './app-presence.js';
 import { closeDisconnectedStays } from './attendance.js';
+import { createReportWatch, replaceGoneHosts } from './host-change.js';
 import { reportPresence, systemClock, type Clock } from './presence.js';
 import { listRoster, reportMicrophone } from './roster.js';
 import {
@@ -89,13 +89,16 @@ type ScopedHandler = (
   reply: FastifyReply,
 ) => unknown;
 
+/** How often the API looks for people and Hosts who went quiet. */
+const attendanceSweepMs = 5_000;
+
 export function registerMeetings(
   app: FastifyInstance,
   database: ApiDatabase | null,
   signingKey: Buffer | undefined,
   clock: Clock = systemClock,
   events: EventPublisher = noEvents,
-  { attendanceSweepIntervalMs = appPresenceIntervalMs } = {} as {
+  { attendanceSweepIntervalMs = attendanceSweepMs } = {} as {
     attendanceSweepIntervalMs?: number | undefined;
   },
 ): void {
@@ -104,16 +107,44 @@ export function registerMeetings(
   // those, and one signal per beat per participant would flood the stream.
   const announcedPresence = new Map<string, string>();
   const cursors = signingKey ? createMeetingCursors(signingKey) : undefined;
-  registerAppPresence(app, database, clock, events);
+  const reports = createReportWatch(clock());
+  registerAppPresence(app, database, clock, events, reports.reported);
   if (database && attendanceSweepIntervalMs > 0) {
     // An account whose TraceMate stopped without signing out leaves its live
     // meetings once its last report is older than the stale limit (FEAT-09).
+    // A Host who stays away longer is replaced (FR-048).
+    const moveHosting = async () => {
+      const nowMs = clock();
+      if (!reports.steady(nowMs)) return;
+      const changes = await replaceGoneHosts(database, nowMs, () =>
+        app.log.warn('An automatic Host change failed.'),
+      );
+      for (const change of changes) {
+        // The history of the change: IDs and times only, as for a takeover.
+        app.log.info(
+          {
+            event: 'meeting_host_changed_automatically',
+            meetingId: change.meetingId,
+            previousHostUserId: change.previousHostUserId,
+            newHostUserId: change.newHostUserId,
+            previousSeenAt: change.goneSince.toISOString(),
+          },
+          'Meeting hosting moved from a Host who is gone.',
+        );
+        events.meetingHost(
+          change.projectId,
+          change.meetingId,
+          change.newHostUserId,
+        );
+      }
+    };
     let sweeping = false;
     const timer = setInterval(() => {
       if (sweeping) return;
       sweeping = true;
       closeDisconnectedStays(database, clock())
         .then((changes) => announceStays(events, changes))
+        .then(moveHosting)
         .catch(() => app.log.warn('The attendance sweep failed.'))
         .finally(() => {
           sweeping = false;

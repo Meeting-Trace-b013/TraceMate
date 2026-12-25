@@ -29,6 +29,11 @@ export const microphoneStaleAfterMs = 45_000;
  */
 export const appPresenceIntervalMs = 15_000;
 export const appStaleAfterMs = 45_000;
+/**
+ * How long a live meeting's Host may be silent before the API moves hosting
+ * to someone else in the meeting (FR-048).
+ */
+export const hostGoneAfterMs = 60_000;
 
 /**
  * The most stays in a meeting one attendance read returns (FEAT-09): the
