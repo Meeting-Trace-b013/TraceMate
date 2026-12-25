@@ -133,6 +133,11 @@ export interface UploadManager {
   /** A local recording session closed. Its manifest may now be due. */
   notifyRecordingStopped(sessionId: string): void;
   /**
+   * A meeting changed on the server, or any of them (null). A recording that
+   * only waits for its meeting to end asks again now and closes if it has.
+   */
+  meetingsChanged(meetingId: string | null): void;
+  /**
    * A sign-in, sign-out or account switch is starting. Blocks every send and
    * aborts every request in flight, synchronously, until `accountChanged`.
    */
@@ -1156,6 +1161,19 @@ export function createUploadManager(
 
     notifyChunk: (sessionId) => notify(sessionId),
     notifyRecordingStopped: (sessionId) => notify(sessionId, true),
+
+    meetingsChanged(meetingId) {
+      const journal = journalRef;
+      if (!journal || disposed || suspended) return;
+      for (const state of states.values()) {
+        if (state.meetingEnded) continue;
+        if (meetingId !== null && state.scope.meetingId !== meetingId) continue;
+        // Before a recording has closed there is nothing to finish.
+        if (!journal.readyToSeal(state.scope)) continue;
+        state.lastValidatedAt = null;
+        wake(state.scope);
+      }
+    },
 
     suspend() {
       suspended = true;

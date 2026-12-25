@@ -265,6 +265,90 @@ describe('recording panel (FE-07)', () => {
     expect(bridge.enableMicrophone).toHaveBeenCalledTimes(3);
   });
 
+  it('tries again by itself after a lost connection, quietly and with growing waits', async () => {
+    vi.useFakeTimers();
+    try {
+      render();
+      await granted();
+      mocks.view = capture('recording', { status: 'recording' });
+      render();
+      bridge.enableMicrophone.mockClear();
+      bridge.enableMicrophone.mockImplementation(async () => {
+        // Main reports the loss first, then answers the request.
+        lost.forEach((listener) => listener('No server.'));
+        return {
+          ok: false,
+          error: { kind: 'forbidden', message: 'No server.' },
+        };
+      });
+
+      // Main is still saving the old recording: nothing may start yet.
+      act(() => lost.forEach((listener) => listener('No server.')));
+      mocks.view = capture('stopping', {
+        status: 'stopping',
+        stopReason: 'authorization-lost',
+      });
+      render();
+      await act(async () => vi.advanceTimersByTimeAsync(5_000));
+      expect(bridge.enableMicrophone).not.toHaveBeenCalled();
+
+      mocks.view = capture('idle', {
+        stopReason: 'authorization-lost',
+        error: { kind: 'authorization', message: 'No server.' },
+      });
+      render();
+      const waits = [1_000, 2_000, 4_000, 5_000, 5_000];
+      for (const [index, wait] of waits.entries()) {
+        await act(async () => vi.advanceTimersByTimeAsync(wait - 1));
+        expect(bridge.enableMicrophone).toHaveBeenCalledTimes(index);
+        await act(async () => vi.advanceTimersByTimeAsync(1));
+        expect(bridge.enableMicrophone).toHaveBeenCalledTimes(index + 1);
+        expect(state()).not.toContain('checking your recording consent');
+      }
+
+      // The server is back: recording starts with no click.
+      mocks.start.mockClear();
+      bridge.enableMicrophone.mockImplementation(async () => ({
+        ok: true,
+        value: null,
+      }));
+      await act(async () => vi.advanceTimersByTimeAsync(5_000));
+      expect(mocks.start).toHaveBeenCalledTimes(1);
+      const calls = bridge.enableMicrophone.mock.calls.length;
+      await act(async () => vi.advanceTimersByTimeAsync(20_000));
+      expect(bridge.enableMicrophone).toHaveBeenCalledTimes(calls);
+    } finally {
+      bridge.enableMicrophone.mockImplementation(() => enable.promise);
+      vi.useRealTimers();
+    }
+  });
+
+  it('never tries by itself while Privacy stop holds', async () => {
+    vi.useFakeTimers();
+    try {
+      render();
+      await act(async () =>
+        enable.resolve({
+          ok: false,
+          error: { kind: 'forbidden', message: 'No server.' },
+        }),
+      );
+      act(() => main().click());
+      enable = deferred<DesktopResult<null>>();
+      act(() =>
+        [...container.querySelectorAll('button')]
+          .find((item) => item.dataset.action === 'privacy-stop')
+          ?.click(),
+      );
+      expect(bridge.privacyStop).toHaveBeenCalled();
+      bridge.enableMicrophone.mockClear();
+      await act(async () => vi.advanceTimersByTimeAsync(20_000));
+      expect(bridge.enableMicrophone).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it.each([
     ['blocked', 'Microphone access is blocked for TraceMate.'],
     ['no-device', 'No microphone is connected.'],

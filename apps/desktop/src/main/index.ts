@@ -390,8 +390,8 @@ async function launch(): Promise<void> {
       }
     },
     {
-      suspend: (identity) => recorder.suspendAuthorization(identity),
-      prepareRetry: (identity) => recorder.prepareAuthorizationRetry(identity),
+      offline: (identity) => recorder.goOffline(identity),
+      online: (identity) => recorder.goOnline(identity),
       confirmed: (identity, checkBeganAt) =>
         recorder.confirmCapture(identity, checkBeganAt),
       // A withdrawal made here that the server does not have yet stops
@@ -638,6 +638,12 @@ async function launch(): Promise<void> {
         signal.topic === 'projects'
       )
         void authorization.refresh(undefined, 'consent_signal');
+      // The meeting may have ended: close its recordings now, not at the
+      // queue's next check up to a minute later.
+      if (signal.kind === 'resync' || signal.topic === 'meetings')
+        uploads.meetingsChanged(
+          signal.kind === 'resync' ? null : signal.meetingId,
+        );
       if (
         signal.kind === 'resync' ||
         signal.topic === 'attendance' ||

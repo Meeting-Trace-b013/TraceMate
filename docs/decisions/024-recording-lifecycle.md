@@ -44,6 +44,8 @@ The Electron main log uses `[recording-authorization]` followed by structured fi
 
 ### Transient verification recovery
 
+> **Superseded on 2026-12-25 by [offline recording](#offline-recording-fr-040-2026-12-25).** A lost connection no longer pauses or ends an open recording. The text below records the earlier rule.
+
 **Status** Approved for implementation by the Task 2.11 requester on 2026-12-09 in the review conversation for [PR #37](https://github.com/Meeting-Trace-b013/TraceMate/pull/37). FR-008, FR-009, FR-022 and FR-024 apply. See the test strategy for the verified scope and open platform checks.
 
 1. Recover only for an established, still-valid lease attached to an open recording session, including a paused session. Eligible failures are the existing local request timeout or an explicitly recognized transient runtime code (`UND_ERR_SOCKET`, `ECONNRESET`, `ECONNABORTED`, `EPIPE`, `EAI_AGAIN`, `ETIMEDOUT`, `UND_ERR_CONNECT_TIMEOUT`, `UND_ERR_HEADERS_TIMEOUT`, `UND_ERR_BODY_TIMEOUT`). HTTP error statuses, permanent DNS and TLS failures, redirects, invalid responses and unclassified errors remain terminal. A mixed aggregate with an unknown or permanent cause stays terminal. Enabling the microphone and first Start continue to require a successful check.
@@ -85,6 +87,23 @@ The desktop-only `authorization_unavailable` reason is stored by SQLite v3. The 
 
 Withdrawal, a decline, a sign-in loss and an identity change still cut nothing.
 
+### Offline recording (FR-040, 2026-12-25)
+
+**Status** Implemented, not Verified on two physical devices. The maintainer asked for it on 2026-12-25 with a limit of 10 minutes. [Evidence](../TEST_STRATEGY.md#offline-recording-fr-040)
+
+**Problem.** In the team test of 2026-12-25 the Host's connection was slow for about 10 seconds. The 2.5 s lease ran out, the recording ended, and it started again only after 3 minutes 42 seconds. Another laptop lost 6 seconds. All of that speech was lost. The room tried again only on a realtime signal, and a short outage can leave the stream open, so no signal came.
+
+**Decision.**
+
+1. A recording that is already open goes on while the server cannot be reached, for at most 10 minutes after the last check that succeeded. Unreachable means a timeout, any transport failure, or a gateway's 502, 503 or 504. Every other answer comes from the server and is final, as before. Turning on the microphone and starting a recording still need a successful check.
+2. Main keeps asking once a second. The recorder shows **Recording offline**. Smart Mute, Privacy stop and a withdrawal made on this computer work as usual and take effect at once.
+3. Completed chunks wait in memory until a check that began after them succeeds, the FIX-03 rule. Nothing recorded offline is written or uploaded before that. If the Host stopped or the meeting ended meanwhile, the waiting audio is cut at the server's time.
+4. After 10 minutes the recording ends and the waiting audio is written as captured. The API still refuses any part outside the recording and consent windows.
+5. After any failed check the room tries again by itself after 1, 2, 4 and then every 5 seconds, and at once on a realtime signal. Privacy stop holds this off.
+6. A computer that slept ends the recording and starts a new one, because no audio connects the two.
+
+**Trade-offs.** The microphone can stay on for up to 10 minutes after the Host stopped, or after a withdrawal made on another device, because this laptop cannot know. Audio after the Host's stop is removed before it is saved. After a withdrawal made elsewhere the audio is saved on the person's own computer and the API refuses the part after it. If the app crashes while offline, the audio since the connection was lost is gone, at most 10 minutes (about 19 MB of memory).
+
 ## Amended by ADR 034
 
 [ADR 034](034-leader-orchestrated-recording.md#automatic-start-stop-and-recovery) changes the state table above, in delivery steps 1, 8 and 9:
@@ -94,6 +113,6 @@ Withdrawal, a decline, a sign-in loss and an identity change still cut nothing.
 - **Meeting end** stops with a non-error reason instead of `authorization-lost`.
 - **After a terminal stop the participant did not choose** (device loss or change, lost authorization after the retry budget, a restart that left a session Interrupted), a new session starts automatically once the start conditions hold again. Recovery still marks the old session Interrupted, and no session is ever resumed.
 
-The lease, the transient recovery rules, capture generations, the journal and the timing rules are unchanged. The FE-03 rule that keeps a recording participant in the meeting room still applies.
+The lease, the transient recovery rules (until [offline recording](#offline-recording-fr-040-2026-12-25)), capture generations, the journal and the timing rules are unchanged. The FE-03 rule that keeps a recording participant in the meeting room still applies.
 
 [Manual acceptance](../TEST_STRATEGY.md#recording-lifecycle-manual-check), [macOS physical microphone results](../TEST_STRATEGY.md#macos-physical-microphone-acceptance) and [traceability](../requirements/TRACEABILITY.md#task-211--recording-lifecycle-and-crash-recovery)

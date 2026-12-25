@@ -135,8 +135,13 @@ export const maxJournaledClockSamples = 2_000;
 export interface RecorderService {
   snapshot(accountId?: string | null): RecorderSnapshot;
   policySnapshot(): RecordingPolicySnapshot;
-  suspendAuthorization(identity: RecordingIdentity): boolean;
-  prepareAuthorizationRetry(identity: RecordingIdentity): () => void;
+  /**
+   * The server cannot be reached. Returns whether a recording is open for
+   * this identity. It goes on, and its chunks wait for `confirmCapture`.
+   */
+  goOffline(identity: RecordingIdentity): boolean;
+  /** The server can be reached again. */
+  goOnline(identity: RecordingIdentity): void;
   forgetLastSession(): void;
   checkCaptureGap(): void;
   /**
@@ -262,6 +267,7 @@ interface ActiveSession {
   captureGeneration: number;
   captureEnabledAt: number;
   pauseReason: RecordingPauseReason | null;
+  /** Recording without the server (ADR 024, offline recording). */
   reconnecting: boolean;
   resumeRequest: symbol | null;
   firstBatchAt: number | null;
@@ -687,11 +693,6 @@ export function createRecorderService({
       );
       return;
     }
-    if (active.reconnecting) {
-      if (decision.state === 'paused') active.resumeRequest = null;
-      emit();
-      return;
-    }
     if (decision.state === 'paused' && decision.pauseReason) {
       const entering = status === 'recording';
       status = 'paused';
@@ -994,52 +995,22 @@ export function createRecorderService({
   return {
     snapshot,
     policySnapshot: () => policySnapshot,
-    suspendAuthorization(identity) {
+    goOffline(identity) {
       const active = session;
       if (
         active?.identity !== identity ||
         (status !== 'recording' && status !== 'paused')
       )
         return false;
-      const entering = status === 'recording';
-      status = 'paused';
       active.reconnecting = true;
-      active.resumeRequest = null;
-      if (entering) {
-        active.pauseReason = 'authorization_unavailable';
-        sealSegment(active);
-        if (!boundary(active, 'pause', active.pauseReason, monotonicNow()))
-          return false;
-      }
       emit();
       return true;
     },
-    prepareAuthorizationRetry(identity) {
+    goOnline(identity) {
       const active = session;
-      const policyAllowsCapture =
-        active?.policy.snapshot().decision.state === 'recording';
-      const request = policyAllowsCapture ? Symbol() : null;
-      if (active?.identity === identity) active.resumeRequest = request;
-      return () => {
-        if (
-          session !== active ||
-          active?.identity !== identity ||
-          !active.reconnecting
-        )
-          return;
-        const ready = request !== null && active.resumeRequest === request;
-        active.resumeRequest = null;
-        active.reconnecting = false;
-        if (ready && active.pauseReason) {
-          resumeCapture(active, active.pauseReason);
-          return;
-        }
-        // If policy began allowing capture during this request, require a
-        // check started after that decision, as on any other Resume.
-        const policy = active.policy.snapshot();
-        applyPolicy(active, policy);
-        if (policy.decision.state === 'recording') emit();
-      };
+      if (active?.identity !== identity || !active.reconnecting) return;
+      active.reconnecting = false;
+      emit();
     },
     confirmCapture(identity, checkBeganAt) {
       const active = session;
@@ -1074,10 +1045,6 @@ export function createRecorderService({
     checkCaptureGap() {
       const active = session;
       if (!active || (status !== 'recording' && status !== 'paused')) return;
-      if (active.reconnecting) {
-        emit();
-        return;
-      }
       if (authorization.currentIdentity() !== active.identity) {
         void stop('authorization-lost', active.id);
         return;

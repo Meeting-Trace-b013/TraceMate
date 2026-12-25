@@ -12,7 +12,11 @@ import {
   type RecordingStore,
 } from '../src/main/recorder/recording-store';
 import { readChunkDurationMs } from '../src/main/recorder/config';
-import { createRecordingAuthorization } from '../src/main/recorder/consent-gate';
+import {
+  createRecordingAuthorization,
+  offlineRecordingLimitMs,
+} from '../src/main/recorder/consent-gate';
+import { meetingEndSource } from '../src/main/recorder/meeting-end';
 import { createAccountService } from '../src/main/account-service';
 import { createApiTransport } from '../src/main/api-client';
 
@@ -143,7 +147,7 @@ describe('recorder service', () => {
         fetch,
       }),
       vault: fakeVault(
-        authSession({ expiresAt: new Date(clock + 30_000).toISOString() }),
+        authSession({ expiresAt: new Date(clock + 3_600_000).toISOString() }),
       ),
     });
     const reset = () => {
@@ -157,17 +161,32 @@ describe('recorder service', () => {
     const authorization = createRecordingAuthorization(
       accounts,
       identity.apiOrigin,
-      () => void recorder.stop('authorization-lost'),
+      (_message, loss) =>
+        void recorder.stop(
+          'authorization-lost',
+          undefined,
+          undefined,
+          meetingEndSource(loss, (id, timeoutMs, signal) =>
+            accounts.getOwnAttendance(id, undefined, { timeoutMs, signal }),
+          ),
+        ),
       monotonicNow,
       diagnostic,
       {
-        suspend: (grant) => recorder.suspendAuthorization(grant),
-        prepareRetry: (grant) => recorder.prepareAuthorizationRetry(grant),
+        offline: (grant) => recorder.goOffline(grant),
+        online: (grant) => recorder.goOnline(grant),
+        confirmed: (grant, beganAt) => recorder.confirmCapture(grant, beganAt),
       },
     );
     const result = setup({
       authorization,
       monotonicNow,
+      confirmBeforeWrite: true,
+      clock: {
+        estimate: (mono) => ({ serverTimeMs: clock + mono, uncertaintyMs: 20 }),
+        samples: () => [],
+        onSample: () => () => undefined,
+      },
       ...(createPolicy && { createPolicy }),
     });
     const { recorder } = result;
@@ -197,201 +216,228 @@ describe('recorder service', () => {
     ).toEqual([{ consent_id: grantId }]);
   });
 
-  it('suspends on a socket reset and journals a real gap before resuming the same session', async () => {
+  type Recovery = Awaited<ReturnType<typeof setupRecovery>>;
+
+  /** Speaks for `ms` in real time, 100 ms a batch. Returns what was accepted. */
+  async function speak(recorder: Recovery['recorder'], ms: number) {
+    let accepted = 0;
+    for (let sent = 0; sent < ms; sent += 100) {
+      await vi.advanceTimersByTimeAsync(100);
+      const generation = recorder.snapshot().captureGeneration;
+      if (
+        generation !== null &&
+        recorder.append(sessionId, generation, tone(1_600, 440))
+      )
+        accepted += 100;
+    }
+    return accepted;
+  }
+
+  const boundaries = () => {
+    using db = new DatabaseSync(
+      join(root, 'recordings', 'v1', 'journal.sqlite'),
+      { readOnly: true },
+    );
+    return db.prepare('SELECT event, reason FROM recording_events').all();
+  };
+
+  it('keeps recording without a gap while the server cannot be reached (FR-040)', async () => {
     const { recorder, authorization, diagnostic, fetch, grant, reset, chunks } =
       await setupRecovery();
-    await vi.advanceTimersByTimeAsync(100);
-    expect(recorder.append(sessionId, 1, tone(1_600, 440))).toBe(true);
-    const retry = deferred<Response>();
-    fetch.mockImplementationOnce(reset).mockReturnValueOnce(retry.promise);
-    await vi.advanceTimersByTimeAsync(901);
-    expect(authorization.currentIdentity()).toBeNull();
-    expect(diagnostic).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        event: 'reconnecting',
-        reason: 'transport_failure',
-        trigger: 'poll',
-        transportDiagnostic: {
-          stage: 'response_headers',
-          errorNames: ['TypeError', 'Error'],
-          errorCodes: ['ECONNRESET'],
-          codesComplete: true,
-        },
-      }),
-    );
-    recorder.checkCaptureGap();
-    expect(recorder.snapshot()).toMatchObject({
-      status: 'paused',
-      reconnecting: true,
-      recordedMs: 100,
-      captureGeneration: null,
-    });
-    expect(recorder.append(sessionId, 1, tone(1_600, 2_150))).toBe(false);
-    expect(recorder.append(sessionId, 2, tone(1_600, 2_150))).toBe(false);
-    await vi.advanceTimersByTimeAsync(240);
-    const retrySignal = fetch.mock.lastCall?.[1]?.signal;
-    retry.resolve(Response.json(grant));
-    await vi.advanceTimersByTimeAsync(0);
-    expect(recorder.snapshot()).toMatchObject({
-      status: 'recording',
-      reconnecting: false,
-      captureGeneration: 2,
-      session: { sessionId },
-    });
-    expect(fetch).toHaveBeenCalledTimes(2);
-    expect(retrySignal?.aborted).toBe(false);
-    expect(recorder.append(sessionId, 1, tone(1_600, 2_150))).toBe(false);
-    await vi.advanceTimersByTimeAsync(100);
-    expect(recorder.append(sessionId, 2, tone(1_600, 660))).toBe(true);
-    expect(await recorder.stop('user')).toMatchObject({ recordedMs: 200 });
-    expect(chunks).toHaveLength(2);
-    expect(chunks[1]!.startOffsetMs).toBeGreaterThan(1_000);
-    const journal = join(root, 'recordings', 'v1', 'journal.sqlite');
-    using db = new DatabaseSync(journal, { readOnly: true });
-    expect(
-      db
-        .prepare(
-          'SELECT event, reason, captured_samples FROM recording_events ORDER BY sequence',
-        )
-        .all(),
-    ).toEqual([
-      {
-        event: 'pause',
-        reason: 'authorization_unavailable',
-        captured_samples: 1_600,
-      },
-      {
-        event: 'resume',
-        reason: 'authorization_unavailable',
-        captured_samples: 1_600,
-      },
-    ]);
-  });
-
-  it('stops after two failed recovery attempts and sends no further polls', async () => {
-    const { recorder, diagnostic, fetch, reset } = await setupRecovery();
+    expect(await speak(recorder, 2_000)).toBe(2_000);
     fetch.mockImplementation(reset);
-    await vi.advanceTimersByTimeAsync(1_001);
-    expect(fetch).toHaveBeenCalledTimes(2);
-    expect(recorder.snapshot().reconnecting).toBe(true);
-    await vi.advanceTimersByTimeAsync(199);
-    expect(fetch).toHaveBeenCalledTimes(2);
-    await vi.advanceTimersByTimeAsync(1);
-    expect(await recorder.stop('user')).toMatchObject({
-      stopReason: 'authorization-lost',
+    // Twelve seconds, as in the 2026-12-25 team test, far past the lease.
+    expect(await speak(recorder, 12_000)).toBe(12_000);
+    recorder.checkCaptureGap();
+    expect(authorization.valid()).toBe(true);
+    expect(recorder.snapshot()).toMatchObject({
+      status: 'recording',
+      reconnecting: true,
+      captureGeneration: 1,
+      recordedMs: 14_000,
     });
-    expect(diagnostic).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        event: 'lost',
-        reason: 'transport_failure',
-        trigger: 'recovery',
-      }),
-    );
-    await vi.advanceTimersByTimeAsync(5_000);
-    expect(fetch).toHaveBeenCalledTimes(3);
-  });
+    expect(
+      diagnostic.mock.calls.filter(([event]) => event.event === 'reconnecting'),
+    ).toEqual([
+      [
+        expect.objectContaining({
+          reason: 'transport_failure',
+          trigger: 'poll',
+          transportDiagnostic: {
+            stage: 'response_headers',
+            errorNames: ['TypeError', 'Error'],
+            errorCodes: ['ECONNRESET'],
+            codesComplete: true,
+          },
+        }),
+      ],
+    ]);
+    // Nothing recorded offline is written before the server confirms it.
+    const confirmed = chunks.length;
+    expect(confirmed).toBeLessThanOrEqual(2);
 
-  it('can recover on the second attempt after one transient retry failure', async () => {
-    const { recorder, fetch, grant, reset } = await setupRecovery();
-    fetch
-      .mockImplementationOnce(reset)
-      .mockImplementationOnce(reset)
-      .mockResolvedValueOnce(Response.json(grant));
-    await vi.advanceTimersByTimeAsync(1_001);
-    expect(recorder.snapshot().reconnecting).toBe(true);
-    await vi.advanceTimersByTimeAsync(200);
-    expect(fetch).toHaveBeenCalledTimes(3);
+    fetch.mockImplementation(async () => Response.json(grant));
+    expect(await speak(recorder, 2_000)).toBe(2_000);
     expect(recorder.snapshot()).toMatchObject({
       status: 'recording',
       reconnecting: false,
-      captureGeneration: 2,
+      captureGeneration: 1,
     });
+    expect(diagnostic).toHaveBeenCalledWith(
+      expect.objectContaining({ event: 'recovered' }),
+    );
+    expect(await recorder.stop('user')).toMatchObject({ recordedMs: 16_000 });
+    expect(chunks.map((chunk) => chunk.sequence)).toEqual(
+      Array.from({ length: 16 }, (_, index) => index),
+    );
+    chunks.forEach((chunk, index) =>
+      expect(chunk.startOffsetMs).toBe(index * 1_000),
+    );
+    expect(boundaries()).toEqual([]);
+  });
+
+  it.each([
+    'a request that never answers',
+    'no DNS',
+    'a proxy with another certificate',
+    'an unclassified transport error',
+    'HTTP 502',
+    'HTTP 503',
+  ] as const)('goes on recording through %s', async (failure) => {
+    const { recorder, fetch, grant } = await setupRecovery();
+    fetch.mockImplementation(async () => {
+      const failed = (code: string) =>
+        new TypeError('fetch failed', {
+          cause: Object.assign(new Error(), { code }),
+        });
+      if (failure === 'HTTP 502') return new Response(null, { status: 502 });
+      if (failure === 'HTTP 503') return new Response(null, { status: 503 });
+      if (failure === 'no DNS') throw failed('ENOTFOUND');
+      if (failure === 'a proxy with another certificate')
+        throw failed('ERR_TLS_CERT_ALTNAME_INVALID');
+      if (failure === 'an unclassified transport error')
+        throw new TypeError('fetch failed');
+      // The client gives up after its own timeout, which fake time cannot move.
+      return new Promise((_resolve, reject) => {
+        setTimeout(
+          () => reject(new DOMException('timed out', 'TimeoutError')),
+          1_500,
+        );
+      });
+    });
+    expect(await speak(recorder, 6_000)).toBe(6_000);
+    expect(recorder.snapshot().reconnecting).toBe(true);
+    fetch.mockImplementation(async () => Response.json(grant));
+    expect(await speak(recorder, 3_000)).toBe(3_000);
+    expect(recorder.snapshot().reconnecting).toBe(false);
     await recorder.stop('user');
   });
 
-  it('aborts a stalled retry at the original deadline and ignores a late grant', async () => {
-    const { recorder, authorization, diagnostic, fetch, grant, reset } =
+  it('stops ten minutes after the last check that succeeded', async () => {
+    const { recorder, authorization, diagnostic, fetch, reset, chunks } =
       await setupRecovery();
-    const retry = deferred<Response>();
-    fetch.mockImplementationOnce(reset).mockReturnValueOnce(retry.promise);
-    await vi.advanceTimersByTimeAsync(1_001);
-    const signal = fetch.mock.lastCall?.[1]?.signal;
-    expect(signal?.aborted).toBe(false);
-    await vi.advanceTimersByTimeAsync(1_498);
-    expect(recorder.snapshot().reconnecting).toBe(true);
-    await vi.advanceTimersByTimeAsync(1);
-    expect(signal?.aborted).toBe(true);
+    await speak(recorder, 500);
+    fetch.mockImplementation(reset);
+    await vi.advanceTimersByTimeAsync(offlineRecordingLimitMs - 1_500);
+    expect(authorization.valid()).toBe(true);
+    await vi.advanceTimersByTimeAsync(1_500);
+    expect(authorization.valid()).toBe(false);
     expect(diagnostic).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        event: 'lost',
-        reason: 'lease_expired',
-        leaseRemainingMs: 0,
-      }),
+      expect.objectContaining({ event: 'lost' }),
     );
-    retry.resolve(Response.json(grant));
-    await vi.advanceTimersByTimeAsync(0);
-    expect(diagnostic).toHaveBeenLastCalledWith(
-      expect.objectContaining({ event: 'late_response' }),
-    );
-    expect(authorization.currentIdentity()).toBeNull();
-    expect(await recorder.stop('user')).toMatchObject({
-      stopReason: 'authorization-lost',
-    });
-    expect(recorder.append(sessionId, 2, tone(1_600, 660))).toBe(false);
+    const stopping = recorder.stop('user');
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(await stopping).toMatchObject({ stopReason: 'authorization-lost' });
+    // What was recorded is kept, and nothing polls any more.
+    expect(chunks).toHaveLength(1);
+    const calls = fetch.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(fetch).toHaveBeenCalledTimes(calls);
   });
 
-  it.each(['withdrawal', 'meeting end', 'authentication rejection'] as const)(
-    'stops terminally on %s returned by the first retry',
+  it.each(['the Host’s stop', 'the meeting end'] as const)(
+    'keeps offline audio only up to %s once it reconnects',
+    async (end) => {
+      const { recorder, fetch, grant, reset, chunks } = await setupRecovery();
+      await speak(recorder, 2_000);
+      fetch.mockImplementation(reset);
+      await speak(recorder, 10_000);
+      // The Host stopped 5.5 s into the recording. This laptop could not know.
+      const at = new Date(clock + 5_500).toISOString();
+      fetch.mockImplementation(async () =>
+        Response.json({
+          ...grant,
+          recordingStartedAt: null,
+          recordingStoppedAt: at,
+          ...(end === 'the meeting end' && {
+            meetingStatus: 'ended',
+            meetingEndedAt: at,
+          }),
+        }),
+      );
+      await speak(recorder, 2_000);
+      expect(await recorder.stop('user')).toMatchObject({
+        stopReason: 'authorization-lost',
+      });
+      const last = chunks.at(-1)!;
+      const endOffset = last.startOffsetMs + last.durationMs;
+      expect(endOffset).toBeLessThanOrEqual(5_500);
+      expect(endOffset).toBeGreaterThan(5_200);
+      expect(chunks.map((chunk) => chunk.sequence)).toEqual([0, 1, 2, 3, 4, 5]);
+    },
+  );
+
+  it.each(['withdrawal', 'authentication rejection'] as const)(
+    'stops at once on %s when it reconnects',
     async (terminal) => {
       const { recorder, diagnostic, fetch, grant, reset } =
         await setupRecovery();
-      const response = {
-        withdrawal: () =>
-          Response.json({
-            ...grant,
-            participant: ownParticipant({ consentState: 'withdrawn' }),
-          }),
-        'meeting end': () =>
-          Response.json({ ...grant, meetingStatus: 'ended' }),
-        'authentication rejection': () => new Response(null, { status: 401 }),
-      };
-      fetch
-        .mockImplementationOnce(reset)
-        .mockResolvedValueOnce(response[terminal]());
-      await vi.advanceTimersByTimeAsync(1_001);
+      await speak(recorder, 500);
+      fetch.mockImplementation(reset);
+      await speak(recorder, 5_000);
+      fetch.mockImplementation(async () =>
+        terminal === 'withdrawal'
+          ? Response.json({
+              ...grant,
+              participant: ownParticipant({ consentState: 'withdrawn' }),
+            })
+          : new Response(null, { status: 401 }),
+      );
+      expect(await speak(recorder, 2_000)).toBeLessThanOrEqual(1_000);
       expect(await recorder.stop('user')).toMatchObject({
         stopReason: 'authorization-lost',
       });
       expect(diagnostic).toHaveBeenLastCalledWith(
         expect.objectContaining({
           event: 'lost',
-          reason: {
-            withdrawal: 'consent_withdrawn',
-            'meeting end': 'meeting_ended',
-            'authentication rejection': 'authentication_rejected',
-          }[terminal],
+          reason:
+            terminal === 'withdrawal'
+              ? 'consent_withdrawn'
+              : 'authentication_rejected',
         }),
       );
+      const calls = fetch.mock.calls.length;
       await vi.advanceTimersByTimeAsync(2_500);
-      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(fetch).toHaveBeenCalledTimes(calls);
     },
   );
 
   it.each(['withdrawal', 'Stop'] as const)(
-    'cancels a pending retry on local %s and ignores a late grant',
+    'stops at once on local %s while offline and ignores a late grant',
     async (action) => {
       const { recorder, authorization, diagnostic, fetch, grant, reset } =
         await setupRecovery();
-      const retry = deferred<Response>();
-      fetch.mockImplementationOnce(reset).mockReturnValueOnce(retry.promise);
-      await vi.advanceTimersByTimeAsync(1_001);
-      const signal = fetch.mock.lastCall?.[1]?.signal;
+      await speak(recorder, 500);
+      const late = deferred<Response>();
+      fetch.mockImplementationOnce(reset).mockReturnValueOnce(late.promise);
+      await speak(recorder, 1_600);
+      expect(recorder.snapshot().reconnecting).toBe(true);
       const stopping =
         action === 'withdrawal'
           ? (authorization.revokeConsent('withdrawn'), null)
           : recorder.stop('user');
-      expect(signal?.aborted).toBe(true);
-      retry.resolve(Response.json(grant));
+      expect(recorder.append(sessionId, 1, tone(1_600, 660))).toBe(false);
+      late.resolve(Response.json(grant));
       await vi.advanceTimersByTimeAsync(0);
       expect(authorization.currentIdentity()).toBeNull();
       expect(diagnostic).toHaveBeenLastCalledWith(
@@ -400,116 +446,94 @@ describe('recorder service', () => {
       expect(await (stopping ?? recorder.stop('user'))).toMatchObject({
         stopReason: action === 'Stop' ? 'user' : 'authorization-lost',
       });
-      expect(recorder.append(sessionId, 2, tone(1_600, 660))).toBe(false);
     },
   );
 
   it.each(platforms)(
-    'keeps capture paused when %s reports mute during authorization recovery',
+    'pauses for a mute and resumes after it while offline on %s',
     async (platform) => {
       const helper = new FakeMuteHelper();
-      const { recorder, fetch, grant, reset, authorization } =
-        await setupRecovery((input) =>
-          createRecordingPolicyController({
-            detectors: input
-              ? systemDetectors(platform, helper, input.deviceId)
-              : [],
-            resumeSettleMs: 5,
-          }),
-        );
-      const retry = deferred<Response>();
-      fetch.mockImplementationOnce(reset).mockReturnValueOnce(retry.promise);
-      await vi.advanceTimersByTimeAsync(1_001);
+      const { recorder, fetch, reset } = await setupRecovery((input) =>
+        createRecordingPolicyController({
+          detectors: input
+            ? systemDetectors(platform, helper, input.deviceId)
+            : [],
+          resumeSettleMs: 5,
+        }),
+      );
+      await speak(recorder, 500);
+      fetch.mockImplementation(reset);
+      await speak(recorder, 4_000);
       helper.reply = 'muted\n';
-      await vi.advanceTimersByTimeAsync(49);
-      retry.resolve(Response.json(grant));
-      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(200);
       expect(recorder.snapshot()).toMatchObject({
         status: 'paused',
         pauseReason: 'mute_detected',
-        reconnecting: false,
+        reconnecting: true,
         captureGeneration: null,
       });
-      expect(fetch).toHaveBeenCalledTimes(2);
-      const late = deferred<Response>();
-      fetch.mockReturnValueOnce(late.promise);
+      expect(await speak(recorder, 1_000)).toBe(0);
       helper.reply = 'unmuted\n';
-      await vi.advanceTimersByTimeAsync(155);
-      expect(fetch).toHaveBeenCalledTimes(3);
-      expect(recorder.snapshot().status).toBe('paused');
-      authorization.revokeConsent('withdrawn');
-      late.resolve(Response.json(grant));
-      await vi.advanceTimersByTimeAsync(0);
-      expect(await recorder.stop('user')).toMatchObject({
-        stopReason: 'authorization-lost',
-        captureGeneration: null,
+      await vi.advanceTimersByTimeAsync(200);
+      expect(recorder.snapshot()).toMatchObject({
+        status: 'recording',
+        reconnecting: true,
+        captureGeneration: 2,
       });
-      expect(helper.killed).toBe(true);
+      expect(await speak(recorder, 1_000)).toBe(1_000);
+      await recorder.stop('user');
+      expect(boundaries()).toEqual([
+        { event: 'pause', reason: 'mute_detected' },
+        { event: 'resume', reason: 'mute_detected' },
+      ]);
     },
   );
 
-  it('requires another fresh verification when Smart Mute settles during an in-flight retry', async () => {
-    const detector = createScriptedDetector({
-      id: 'conference',
-      kind: 'desktop-meeting-app',
-    });
-    const { recorder, fetch, grant, reset } = await setupRecovery(() =>
-      createRecordingPolicyController({
-        detectors: [detector],
-      }),
-    );
-    const retry = deferred<Response>();
-    const freshCheck = deferred<Response>();
-    fetch.mockImplementationOnce(reset).mockReturnValueOnce(retry.promise);
-    await vi.advanceTimersByTimeAsync(1_001);
-    detector.report('muted');
-    detector.report('unmuted');
-    await vi.advanceTimersByTimeAsync(250);
-    fetch.mockReturnValueOnce(freshCheck.promise);
-    retry.resolve(Response.json(grant));
-    await vi.advanceTimersByTimeAsync(0);
-    expect(fetch).toHaveBeenCalledTimes(3);
-    expect(recorder.snapshot()).toMatchObject({
-      status: 'paused',
-      captureGeneration: null,
-    });
-    freshCheck.resolve(Response.json(grant));
-    await vi.advanceTimersByTimeAsync(0);
-    expect(recorder.snapshot()).toMatchObject({
-      status: 'recording',
-      captureGeneration: 2,
-    });
+  it('does not start a recording while the server cannot be reached', async () => {
+    const { recorder, authorization, fetch, grant, reset } =
+      await setupRecovery();
     await recorder.stop('user');
+    fetch.mockImplementation(reset);
+    expect((await authorization.enable({ meetingId, participantId })).ok).toBe(
+      false,
+    );
+    // The microphone is on, but the check at Start gets no answer.
+    fetch.mockImplementation(async () => Response.json(grant));
+    expect((await authorization.enable({ meetingId, participantId })).ok).toBe(
+      true,
+    );
+    fetch.mockImplementation(reset);
+    expect(
+      (await recorder.start({ participantId, deviceId: 'default' })).ok,
+    ).toBe(false);
+    expect(authorization.valid()).toBe(false);
   });
 
-  it.each(['unclassified', 'mixed DNS and TLS', 'HTTP 502'] as const)(
-    'preserves the terminal stop for %s with recovery enabled',
-    async (failure) => {
-      const { recorder, diagnostic, fetch } = await setupRecovery();
-      fetch.mockImplementationOnce(async () => {
-        if (failure === 'HTTP 502') return new Response(null, { status: 502 });
-        if (failure === 'mixed DNS and TLS')
-          throw new TypeError('fetch failed', {
-            cause: new AggregateError([
-              Object.assign(new Error(), { code: 'EAI_AGAIN' }),
-              Object.assign(new Error(), {
-                code: 'ERR_TLS_CERT_ALTNAME_INVALID',
-              }),
-            ]),
-          });
-        throw new TypeError('fetch failed');
-      });
-      await vi.advanceTimersByTimeAsync(1_001);
-      expect(await recorder.stop('user')).toMatchObject({
-        stopReason: 'authorization-lost',
-      });
-      expect(diagnostic).toHaveBeenLastCalledWith(
-        expect.objectContaining({ event: 'lost' }),
-      );
-      await vi.advanceTimersByTimeAsync(2_500);
-      expect(fetch).toHaveBeenCalledOnce();
-    },
-  );
+  it('ends the recording when the computer slept instead of going offline', async () => {
+    const { recorder, authorization, diagnostic } = await setupRecovery();
+    await speak(recorder, 500);
+    // Time passes and no timer runs.
+    vi.setSystemTime(Date.now() + 60_000);
+    expect(authorization.valid()).toBe(false);
+    expect(diagnostic).toHaveBeenLastCalledWith(
+      expect.objectContaining({ event: 'lost', reason: 'lease_expired' }),
+    );
+    expect(await recorder.stop('user')).toMatchObject({
+      stopReason: 'authorization-lost',
+    });
+  });
+
+  it('treats an HTTP error from the server itself as final', async () => {
+    const { recorder, diagnostic, fetch } = await setupRecovery();
+    fetch.mockImplementation(async () => new Response(null, { status: 500 }));
+    await vi.advanceTimersByTimeAsync(1_001);
+    const stopping = recorder.stop('user');
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(await stopping).toMatchObject({ stopReason: 'authorization-lost' });
+    expect(diagnostic).toHaveBeenLastCalledWith(
+      expect.objectContaining({ event: 'lost', reason: 'http_error' }),
+    );
+  });
 
   /** Sends a signal in renderer-sized batches of 100 ms. */
   function send(

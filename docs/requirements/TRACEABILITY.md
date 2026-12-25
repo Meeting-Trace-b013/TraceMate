@@ -1,6 +1,6 @@
 # Requirements traceability matrix
 
-**Requirements baseline 0.28.6.** [TraceMate — Features (November 30, 2026)](TraceMate-Features-2026-11-30.pdf) supplies product scope. Page links refer to the PDF's printed page numbers. Foundation entries retain their prior evidence. **Planned** means implementation or acceptance evidence is pending. **Implemented** means inspectable code exists. **Verified** means passing evidence covers the stated acceptance condition.
+**Requirements baseline 0.28.7.** [TraceMate — Features (November 30, 2026)](TraceMate-Features-2026-11-30.pdf) supplies product scope. Page links refer to the PDF's printed page numbers. Foundation entries retain their prior evidence. **Planned** means implementation or acceptance evidence is pending. **Implemented** means inspectable code exists. **Verified** means passing evidence covers the stated acceptance condition.
 
 Implementation work packages below are descriptions for planning. Replace them with issue and PR links as work lands. A passing OpenAPI schema test verifies draft shape consistency. It does not verify the proposed feature. The [test strategy](../TEST_STRATEGY.md) describes the future run conditions.
 
@@ -243,6 +243,8 @@ The upload queue now seals each participant's API recording session ([FR-011](SR
 **Implemented, not Verified on two physical devices.** A remote recorder no longer loses its final chunk when the leader ends the meeting ([FR-010](SRS.md#fr-010), [FR-011](SRS.md#fr-011), [FR-022](SRS.md#fr-022)). The own-attendance read returns `meetingEndedAt`. Completed chunks are written once a check that began after them finds the meeting live. At the end, waiting audio is cut at the end minus the clock bound ([FR-026](SRS.md#fr-026)), so no audio after the end is written. An unknown end leaves coverage incomplete. Withdrawal is never treated as a meeting end ([FR-008](SRS.md#fr-008)). [ADR 024](../decisions/024-recording-lifecycle.md#meeting-end-and-the-final-chunk-fix-03), [evidence and open checks](../TEST_STRATEGY.md#remote-stop-at-meeting-end-fix-03)
 
 **Host stop (FR-040, 2026-12-24).** Implemented, not Verified on two physical devices. The same cut now applies when the Host stops the group recording and the meeting goes on ([ADR 024](../decisions/024-recording-lifecycle.md#host-stop-and-the-final-chunk-fr-040-2026-12-24), [checks](../TEST_STRATEGY.md#host-stop-and-the-final-chunk-fr-040)).
+
+**Offline recording (FR-040, 2026-12-25).** Implemented, not Verified on two physical devices. An open recording goes on for up to 10 minutes while the server cannot be reached, and a failed check is tried again by itself ([ADR 024](../decisions/024-recording-lifecycle.md#offline-recording-fr-040-2026-12-25), [checks](../TEST_STRATEGY.md#offline-recording-fr-040)). The upload queue also closes a recording as soon as the server reports that its meeting ended, instead of up to a minute later ([ADR 027](../decisions/027-upload-queue.md)).
 
 ## FIX-01 · Member display names
 

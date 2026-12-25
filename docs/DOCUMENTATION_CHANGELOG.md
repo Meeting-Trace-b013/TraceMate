@@ -1,5 +1,15 @@
 # Documentation change history
 
+## 2026-12-25 · Recording goes on while the connection is lost (FR-040)
+
+A short outage ended a recording and lost minutes of speech. An open recording now goes on for up to 10 minutes without the server, and a failed check is tried again by itself.
+
+- **[ADR 024](decisions/024-recording-lifecycle.md#offline-recording-fr-040-2026-12-25)** records the cause, the rule and its trade-offs. It supersedes the transient recovery rule, and **[ADR 034](decisions/034-leader-orchestrated-recording.md)** points to it.
+- **[ADR 027](decisions/027-upload-queue.md)** adds that a recording closes as soon as its meeting is reported as ended.
+- **[SRS](requirements/SRS.md#fr-040)** FR-040, **[TRACEABILITY](requirements/TRACEABILITY.md)**, **[TEST_STRATEGY](TEST_STRATEGY.md#offline-recording-fr-040)** and the agent instructions follow.
+
+The requirements baseline is 0.28.7.
+
 ## 2026-12-25 · Extraction repeats, deadlines, models and long summaries (FR-028, FR-029)
 
 Different tasks were merged, some deadlines were wrong or missing, a deadline changed later in the meeting was ignored, two models in the default chain were shut down, long summaries repeated topics, and the Arabic and English summaries could list different next steps.
