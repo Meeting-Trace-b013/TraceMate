@@ -1,6 +1,6 @@
 import { STATUS_CODES } from 'node:http';
 import type { APIError, ProjectRoleKey } from '@tracemate/contracts';
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq, isNotNull, isNull } from 'drizzle-orm';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { ApiDatabase } from '../../db/connection.js';
 import {
@@ -99,6 +99,28 @@ export async function wasDeletedMember(
       and(
         eq(deletedProjectMembers.projectId, projectId),
         eq(deletedProjectMembers.userId, userId),
+      ),
+    );
+  return Boolean(row);
+}
+
+/**
+ * Whether the Leader removed this account from the project, which still
+ * exists (ADR 040). Reinvitation clears the removal.
+ */
+export async function wasRemovedMember(
+  database: ApiDatabase,
+  projectId: string,
+  userId: string,
+): Promise<boolean> {
+  const [row] = await database
+    .select({ userId: projectMembers.userId })
+    .from(projectMembers)
+    .where(
+      and(
+        eq(projectMembers.projectId, projectId),
+        eq(projectMembers.userId, userId),
+        isNotNull(projectMembers.removedAt),
       ),
     );
   return Boolean(row);

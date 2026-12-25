@@ -1,5 +1,14 @@
 # Documentation change history
 
+## 2026-12-25 · A removed member's uploads still finish (FR-044)
+
+When the Leader removed someone whose desktop was still sending a recording of an earlier meeting, the server refused the rest of it with `404`, and that recording stayed incomplete. The removed account can now finish uploading its own recordings, under the same consent and timing rules, and nothing else.
+
+- **[SRS](requirements/SRS.md#fr-044)** FR-044 says so and adds the check; **[TRACEABILITY](requirements/TRACEABILITY.md)** links the test.
+- **[ADR 040](decisions/040-meeting-host-authorization.md#pending-uploads-after-removal-fix-10-2026-12-25)** records the maintainer decision of 2026-12-25, and the **[decision register](decisions/README.md)** its status. **[CONTRACT_NOTES](api/CONTRACT_NOTES.md)**, the **[OpenAPI contract](api/openapi.yaml)** and **[TEST_STRATEGY](TEST_STRATEGY.md#removed-members-pending-uploads-fix-10)** follow.
+
+The requirements baseline is 0.33.0.
+
 ## 2026-12-25 · The Leader archives or deletes a project (FR-050)
 
 A project with meetings or tasks could not be removed, and a finished one stayed on everyone's list. The Leader can now archive it, keeping everything read-only and visible only to them, or delete it with all its history after typing its name.

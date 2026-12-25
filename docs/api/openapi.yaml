@@ -1502,8 +1502,10 @@ paths:
         participant: the desktop keeps that one session across a withdrawal
         and a new grant (FEAT-03). A participant who selected Leave opens no new
         session until they join again (409 participant_left, FEAT-09); one who
-        was only disconnected is not held back. A replay returns the original
-        answer. Unsupported formats return 422.
+        was only disconnected is not held back. The owner keeps this route,
+        the chunk upload and finalization after the Leader removes them from the
+        project, for their own attendance only (FIX-10). A replay returns the
+        original answer. Unsupported formats return 422.
       x-tracemate-status: implemented
       x-authorization: Participant owner
       parameters:

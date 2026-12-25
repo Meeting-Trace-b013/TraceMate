@@ -14,6 +14,7 @@ import {
   meetings,
   meetingRecordingWindows,
   participants,
+  projectMembers,
   recordingSessions,
 } from '../../db/schema.js';
 import {
@@ -24,7 +25,7 @@ import {
   type Outcome,
   type Transaction,
 } from '../idempotency.js';
-import { meetingScope, readActiveMember } from '../meetings/authorization.js';
+import { meetingScope } from '../meetings/authorization.js';
 import { latestStay } from '../meetings/attendance.js';
 import { missingSequenceRanges } from './coverage.js';
 import { lateUploadWindowMs, type ChunkInput } from './inputs.js';
@@ -66,8 +67,22 @@ async function lockOwner(tx: Transaction, scope: OwnerScope) {
     .from(meetings)
     .where(meetingScope(attendance.meetingId, scope.projectId))
     .for('share');
-  if (!meeting || !(await readActiveMember(tx, scope.projectId, scope.userId)))
-    return;
+  if (!meeting) return;
+  // The membership row, active or removed: a member the Leader removed still
+  // finishes the recordings of their own attendance (FIX-10), and the route
+  // decided who may write. Locking it serializes the write with a removal or a
+  // reinvitation.
+  const [member] = await tx
+    .select({ userId: projectMembers.userId })
+    .from(projectMembers)
+    .where(
+      and(
+        eq(projectMembers.projectId, scope.projectId),
+        eq(projectMembers.userId, scope.userId),
+      ),
+    )
+    .for('share');
+  if (!member) return;
   const [participant] = await tx
     .select()
     .from(participants)
