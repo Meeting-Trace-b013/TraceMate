@@ -1831,6 +1831,7 @@ describe(
           droppedEvidenceLines: 2,
           unresolvedOwners: 1,
           linkedDuplicates: 0,
+          statusSuggestions: 0,
         });
         const items = await storedItems(jobId);
         expect(
@@ -1879,6 +1880,51 @@ describe(
           .where(eq(itemEvidence.jobId, jobId));
         expect(evidence).toHaveLength(2);
         expect(items[0]!.original.evidenceSegmentIds).toHaveLength(1);
+      });
+
+      it('suggests a task status from a progress item of the same owner (FR-029)', async () => {
+        const { t, lease, jobId } = await extracting();
+        const [meeting] = await db()
+          .select({ projectId: meetings.projectId })
+          .from(meetings)
+          .where(eq(meetings.id, t.meetingId));
+        const [open] = await db()
+          .insert(tasks)
+          .values({
+            projectId: meeting!.projectId,
+            title: 'Write the synthetic supplier sheet',
+            assigneeId: t.owner.id,
+          })
+          .returning({ id: tasks.id });
+        const report = {
+          type: 'progress',
+          owner: 'Owner',
+          title: 'Finished the synthetic supplier sheet',
+        };
+        const published = await publish(jobId, lease, [
+          item({ ...report, progressStatus: 'done' }),
+          item(report),
+          item({ ...report, owner: 'Leader', progressStatus: 'done' }),
+          item({ ...report, type: 'task', progressStatus: 'done' }),
+        ]);
+        expect(published.status).toBe(200);
+        expect(published.body).toMatchObject({ statusSuggestions: 1 });
+        const items = await storedItems(jobId);
+        expect(
+          items.map((stored) => [
+            stored.progressOfTaskId,
+            stored.suggestedTaskStatus,
+          ]),
+        ).toEqual([
+          [open!.id, 'done'],
+          [null, null],
+          [null, null],
+          [null, null],
+        ]);
+        const refused = await publish(jobId, lease, [
+          item({ ...report, progressStatus: 'finished' }),
+        ]);
+        expect(refused.status).toBe(400);
       });
 
       it('links a task item to an open task of the same owner as a suggested duplicate (Task 3.17)', async () => {
@@ -3000,6 +3046,39 @@ describe(
         expect(held.status).toBe(409);
         expect(held.body.code).toBe('rerun_publication_pending');
         expect(await projectTasks(t)).toEqual(['Send the report']);
+      });
+
+      it('carries a status suggestion unchanged (FR-029)', async () => {
+        const t = await failedAt('summarizing', ['Board task']);
+        const [first] = await itemsOf(t.job.id);
+        const approved = await review(t, first!.id, approve);
+        const taskId = approved.body.task!.id;
+        const [source] = await db()
+          .select()
+          .from(extractedItems)
+          .where(eq(extractedItems.id, first!.id));
+        // A fixture item of the same job, as an earlier publish stored it.
+        const second = await rerun(t, t.job.id);
+        await db()
+          .insert(extractedItems)
+          .values({
+            jobId: second.body.id,
+            typeKey: 'progress',
+            title: 'Board task finished',
+            details: {},
+            original: source!.original,
+            warnings: ['missing_evidence'],
+            progressOfTaskId: taskId,
+            suggestedTaskStatus: 'done',
+          });
+        await work(t, await claimJob(second.body.id), 'summarizing');
+        const third = await rerun(t, second.body.id);
+        expect(
+          (await itemsOf(third.body.id)).map((carried) => [
+            carried.progressOfTaskId,
+            carried.suggestedTaskStatus,
+          ]),
+        ).toEqual([[taskId, 'done']]);
       });
 
       it('carries the summary in both languages when only the last stage failed', async () => {

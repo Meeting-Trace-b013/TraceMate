@@ -10,6 +10,7 @@
       "deadlineText": null,
       "severity": null,
       "confidence": 0.9,
+      "progressStatus": null,
       "status": "proposed",
       "flags": [],
       "aiOriginal": [
@@ -35,6 +36,7 @@
       "deadlineText": null,
       "severity": null,
       "confidence": 0.9,
+      "progressStatus": null,
       "status": "proposed",
       "flags": [],
       "aiOriginal": [
@@ -60,6 +62,7 @@
       "deadlineText": "بعد بكرة",
       "severity": null,
       "confidence": 0.9,
+      "progressStatus": null,
       "status": "proposed",
       "flags": [],
       "aiOriginal": [
@@ -85,6 +88,7 @@
       "deadlineText": null,
       "severity": null,
       "confidence": 0.9,
+      "progressStatus": null,
       "status": "proposed",
       "flags": [],
       "aiOriginal": [
@@ -110,6 +114,7 @@
       "deadlineText": "آخر الأسبوع",
       "severity": null,
       "confidence": 0.9,
+      "progressStatus": null,
       "status": "proposed",
       "flags": [],
       "aiOriginal": [
@@ -135,6 +140,7 @@
       "deadlineText": null,
       "severity": null,
       "confidence": 0.9,
+      "progressStatus": null,
       "status": "proposed",
       "flags": [],
       "aiOriginal": [
@@ -160,6 +166,7 @@
       "deadlineText": "النهارده",
       "severity": null,
       "confidence": 0.9,
+      "progressStatus": null,
       "status": "proposed",
       "flags": [],
       "aiOriginal": [
@@ -185,6 +192,7 @@
       "deadlineText": null,
       "severity": "high",
       "confidence": 0.9,
+      "progressStatus": null,
       "status": "proposed",
       "flags": [],
       "aiOriginal": [
@@ -210,6 +218,7 @@
       "deadlineText": "الأسبوع الجاي",
       "severity": null,
       "confidence": 0.9,
+      "progressStatus": null,
       "status": "proposed",
       "flags": ["owner_missing", "deadline_vague"],
       "aiOriginal": [
@@ -235,6 +244,7 @@
       "deadlineText": null,
       "severity": null,
       "confidence": 0.9,
+      "progressStatus": null,
       "status": "proposed",
       "flags": [],
       "aiOriginal": [
@@ -260,6 +270,7 @@
       "deadlineText": null,
       "severity": null,
       "confidence": 0.4,
+      "progressStatus": null,
       "status": "unclear",
       "flags": ["no_evidence"],
       "aiOriginal": [

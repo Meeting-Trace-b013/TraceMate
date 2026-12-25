@@ -446,7 +446,8 @@ Lines come in line order. Suppressed duplicates are left out (ADR 033 R4). So is
 - Evidence lines map to the lines that [`/transcript`](#transcript) serves. Any other line is dropped. An item left with no evidence is stored with the warning `missing_evidence`.
 - `owner` resolves to a participant of the job by account or speaker name. A task with no resolved owner gets `unclear_owner`.
 - A task item whose owner resolved is compared with the project's open tasks of the same owner (Task 3.17, ADR 035 E5). An equal normalized title or a token overlap of at least 0.8 stores the task as `duplicateOfTaskId`, a suggestion for the reviewer. The existing task does not change.
-- The answer has counts only: `itemCount`, `itemsWithoutEvidence`, `droppedEvidenceLines`, `unresolvedOwners` and `linkedDuplicates`.
+- The answer has counts only: `itemCount`, `itemsWithoutEvidence`, `droppedEvidenceLines`, `unresolvedOwners`, `linkedDuplicates` and `statusSuggestions`.
+- A `progress` item may carry `progressStatus`: `in_progress`, `blocked`, `done` or `null`. Any other value is refused, and it is ignored on other types. The API uses it to suggest a status for the owner's open task ([ADR 035](../decisions/035-extraction-publishing-and-duplicates.md#progress-status-suggestions-fr-029)).
 
 ### Publishing the summary
 

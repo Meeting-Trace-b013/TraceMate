@@ -27,6 +27,7 @@ from .meeting import ITEM_TYPES, Meeting
 from .text import normalize
 
 SEVERITIES = ("low", "medium", "high")
+PROGRESS_STATUSES = ("done", "in_progress", "blocked")
 # Words that do not change which work a title names. Prepositions such as "from" stay important.
 _FILLER_WORDS = frozenset({"a", "an", "the", "of", "please", "ال", "بتاع", "بتاعه"})
 
@@ -55,6 +56,7 @@ class Draft:
     severity: str | None = None
     evidence: list[int] = field(default_factory=list)
     confidence: float | None = None
+    progress_status: str | None = None
     raw: list[dict] = field(default_factory=list)
     deadline_changed: bool = False  # two repeats of this item had different deadlines
 
@@ -72,6 +74,7 @@ class Item:
     deadline_text: str | None = None
     severity: str | None = None
     confidence: float | None = None
+    progress_status: str | None = None
     flags: list[str] = field(default_factory=list)
     ai_original: list[dict] = field(default_factory=list)
 
@@ -91,6 +94,7 @@ class Item:
             "deadlineText": self.deadline_text,
             "severity": self.severity,
             "confidence": self.confidence,
+            "progressStatus": self.progress_status,
             "status": self.status,
             "flags": self.flags,
             "aiOriginal": self.ai_original,
@@ -133,6 +137,7 @@ def drafts_from(data: dict) -> list[Draft]:
             continue
         conf = x.get("confidence")
         severity = (_text(x.get("severity")) or "").lower()
+        progress = (_text(x.get("progress_status")) or "").lower().replace(" ", "_").replace("-", "_")
         drafts.append(
             Draft(
                 type=kind,
@@ -143,6 +148,7 @@ def drafts_from(data: dict) -> list[Draft]:
                 severity=severity if severity in SEVERITIES else None,
                 evidence=_evidence(x.get("evidence")),
                 confidence=max(0.0, min(1.0, float(conf))) if isinstance(conf, int | float) else None,
+                progress_status=progress if kind == "progress" and progress in PROGRESS_STATUSES else None,
                 raw=[x],
             )
         )
@@ -205,6 +211,12 @@ def _merge_deadline(twin: Draft, d: Draft, meeting: Meeting) -> None:
         twin.deadline_text = d.deadline_text
 
 
+def _merge_progress(twin: Draft, d: Draft) -> None:
+    """Keep the progress status that was reported last: "started" and later "finished" is done."""
+    if d.progress_status and (not twin.progress_status or max(d.evidence, default=0) > max(twin.evidence, default=0)):
+        twin.progress_status = d.progress_status
+
+
 def merge_duplicates(drafts: list[Draft], meeting: Meeting) -> list[Draft]:
     """Merge repeats of the same item (for example across transcript parts). Only the same type
     and the same owner can merge: the same work for two people stays two tasks."""
@@ -222,7 +234,9 @@ def merge_duplicates(drafts: list[Draft], meeting: Meeting) -> list[Draft]:
         if twin is None:
             merged.append(d)
             continue
-        _merge_deadline(twin, d, meeting)  # before the evidence is joined: it says which one came last
+        # Both before the evidence is joined: it says which one came last.
+        _merge_deadline(twin, d, meeting)
+        _merge_progress(twin, d)
         twin.evidence = list(dict.fromkeys(twin.evidence + d.evidence))
         twin.severity = twin.severity or d.severity
         twin.confidence = max((c for c in (twin.confidence, d.confidence) if c is not None), default=None)
@@ -284,6 +298,7 @@ def check(draft: Draft, meeting: Meeting) -> Item:
         deadline_text=deadline_text,
         severity=draft.severity if draft.type == "problem" else None,
         confidence=draft.confidence,
+        progress_status=draft.progress_status if draft.type == "progress" else None,
         flags=flags,
         ai_original=draft.raw,
     )

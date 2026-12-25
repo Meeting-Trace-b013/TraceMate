@@ -597,6 +597,8 @@ export async function listReviewQueue(
         details: item.details,
         revision: item.revision,
         duplicateOfTaskId: item.duplicateOfTaskId,
+        progressOfTaskId: item.progressOfTaskId,
+        suggestedTaskStatus: item.suggestedTaskStatus,
         original: item.original,
         reviewStatus: 'pending',
         evidenceSegmentIds: citedBy.get(item.id) ?? [],

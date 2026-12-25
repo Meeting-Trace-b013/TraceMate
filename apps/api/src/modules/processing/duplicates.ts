@@ -50,6 +50,7 @@ export interface OpenTask {
   id: string;
   title: string;
   assigneeId: string;
+  status: string;
 }
 
 /** The project's tasks that are still open and have an owner. */
@@ -58,7 +59,12 @@ export function openTasks(
   projectId: string,
 ): Promise<OpenTask[]> {
   return tx
-    .select({ id: tasks.id, title: tasks.title, assigneeId: tasks.assigneeId })
+    .select({
+      id: tasks.id,
+      title: tasks.title,
+      assigneeId: tasks.assigneeId,
+      status: tasks.status,
+    })
     .from(tasks)
     .where(
       and(
@@ -94,4 +100,52 @@ export function findDuplicate(
     if (!best || score > best.score) best = { id: task.id, score };
   }
   return best?.id ?? null;
+}
+
+/** The task statuses a progress report can suggest (FR-029). */
+export const suggestedTaskStatuses = [
+  'in_progress',
+  'blocked',
+  'done',
+] as const;
+export type SuggestedTaskStatus = (typeof suggestedTaskStatuses)[number];
+
+/**
+ * A progress report rarely repeats its task's words ("I finished the login
+ * page" for "Build the login page"), so its prototype threshold is lower than
+ * the same-task rule. Task 4.23 measures both on real meetings.
+ */
+export const progressTaskOverlap = 0.5;
+
+/**
+ * The open task a progress item reports on, with the status it implies, or
+ * null (FR-029). Only a progress item with a resolved owner and a reported
+ * status is compared, and only with that owner's open tasks. A task already in
+ * the reported status gets no suggestion. An equal title wins, then the
+ * highest overlap; a tie goes to the lowest task ID.
+ */
+export function findProgressTask(
+  item: {
+    type: string;
+    title: string;
+    assigneeId: string | null;
+    progressStatus: SuggestedTaskStatus | null;
+  },
+  candidates: OpenTask[],
+): { taskId: string; status: SuggestedTaskStatus } | null {
+  if (item.type !== 'progress' || !item.assigneeId || !item.progressStatus)
+    return null;
+  const title = normalizeTitle(item.title);
+  let best: { id: string; score: number } | null = null;
+  for (const task of candidates) {
+    if (task.assigneeId !== item.assigneeId) continue;
+    if (task.status === item.progressStatus) continue;
+    const score =
+      normalizeTitle(task.title) === title
+        ? 2
+        : titleOverlap(item.title, task.title);
+    if (score < progressTaskOverlap) continue;
+    if (!best || score > best.score) best = { id: task.id, score };
+  }
+  return best ? { taskId: best.id, status: item.progressStatus } : null;
 }

@@ -23,6 +23,7 @@ import {
   recordingSessions,
   reviews,
   taskAssignmentNotifications,
+  taskChanges,
   tasks,
   taskSourceItems,
   transcriptSegments,
@@ -240,12 +241,16 @@ describe('reviews over HTTP and PostgreSQL', { timeout: 30_000 }, () => {
       details = {},
       forJob = jobId,
       duplicateOfTaskId = null,
+      progressOfTaskId = null,
+      suggestedTaskStatus = null,
     }: {
       typeKey?: ExtractedItem['typeKey'];
       evidenceSegmentIds?: string[];
       details?: ExtractedItem['details'];
       forJob?: string;
       duplicateOfTaskId?: string | null;
+      progressOfTaskId?: string | null;
+      suggestedTaskStatus?: 'in_progress' | 'blocked' | 'done' | null;
     } = {}) {
       const id = randomUUID();
       await db()
@@ -259,6 +264,8 @@ describe('reviews over HTTP and PostgreSQL', { timeout: 30_000 }, () => {
           original: { title: originalTitle, details, evidenceSegmentIds },
           warnings: evidenceSegmentIds.length ? [] : ['missing_evidence'],
           duplicateOfTaskId,
+          progressOfTaskId,
+          suggestedTaskStatus,
         });
       if (evidenceSegmentIds.length)
         await db()
@@ -610,6 +617,120 @@ describe('reviews over HTTP and PostgreSQL', { timeout: 30_000 }, () => {
     });
     expect(refused.statusCode).toBe(422);
     expect(refused.json().code).toBe('invalid_task_deadline');
+  });
+
+  it("lets the reviewer apply or keep a progress item's task status (FR-029)", async () => {
+    const f = await fixture();
+    const details = { assigneeId: f.member.id };
+    const evidence = await f.segment();
+    const approved = await post(
+      await f.item({ details, evidenceSegmentIds: [evidence] }),
+      f.reviewer.token,
+      approve,
+    );
+    const taskId: string = approved.json().task.id;
+
+    const report = () =>
+      f.item({
+        typeKey: 'progress',
+        details,
+        evidenceSegmentIds: [evidence],
+        progressOfTaskId: taskId,
+        suggestedTaskStatus: 'done',
+      });
+    const first = await report();
+    const unchosen = await post(first, f.reviewer.token, approve);
+    expect(unchosen.statusCode).toBe(422);
+    expect(unchosen.json().code).toBe('task_status_choice_required');
+    const invalid = await app.inject({
+      method: 'POST',
+      url: `/api/v1/extracted-items/${first}/reviews`,
+      headers: {
+        authorization: `Bearer ${f.reviewer.token}`,
+        'idempotency-key': randomUUID(),
+      },
+      payload: { ...approve, taskStatus: 'maybe' },
+    });
+    expect(invalid.statusCode).toBe(400);
+
+    // keep approves the report and leaves the task alone.
+    const kept = await post(first, f.reviewer.token, {
+      ...approve,
+      taskStatus: 'keep',
+    });
+    expect(kept.statusCode).toBe(201);
+    expect(kept.json()).toMatchObject({
+      item: {
+        reviewStatus: 'approved',
+        progressOfTaskId: taskId,
+        suggestedTaskStatus: 'done',
+      },
+      task: null,
+    });
+    const [unchanged] = await db()
+      .select()
+      .from(tasks)
+      .where(eq(tasks.id, taskId));
+    expect(unchanged).toMatchObject({ status: 'todo', revision: 1 });
+
+    // apply moves the task to the reported status.
+    const second = await report();
+    const applied = await post(second, f.reviewer.token, {
+      ...approve,
+      taskStatus: 'apply',
+    });
+    expect(applied.statusCode).toBe(201);
+    expect(applied.json().task).toMatchObject({
+      id: taskId,
+      status: 'done',
+      revision: 2,
+      overdue: false,
+    });
+    // The change is in the task's history, with the reviewer (FR-030).
+    const history = await db()
+      .select({ actorId: taskChanges.actorId, changes: taskChanges.changes })
+      .from(taskChanges)
+      .where(eq(taskChanges.taskId, taskId));
+    expect(history).toContainEqual({
+      actorId: f.reviewer.id,
+      changes: { status: { from: 'todo', to: 'done' } },
+    });
+
+    // A closed task cannot take a status, and a plain item has none to apply.
+    const third = await report();
+    const closed = await post(third, f.reviewer.token, {
+      ...approve,
+      taskStatus: 'apply',
+    });
+    expect(closed.statusCode).toBe(409);
+    expect(closed.json().code).toBe('progress_task_closed');
+    const plain = await f.item({
+      typeKey: 'progress',
+      details,
+      evidenceSegmentIds: [evidence],
+    });
+    const nothing = await post(plain, f.reviewer.token, {
+      ...approve,
+      taskStatus: 'apply',
+    });
+    expect(nothing.statusCode).toBe(422);
+    expect(nothing.json().code).toBe('no_task_status_suggestion');
+
+    // The suggestion is fixed once stored, and only a progress item has one.
+    await expect(
+      db()
+        .update(extractedItems)
+        .set({ suggestedTaskStatus: 'blocked' })
+        .where(eq(extractedItems.id, plain)),
+    ).rejects.toThrow();
+    await expect(
+      f.item({
+        details,
+        evidenceSegmentIds: [evidence],
+        progressOfTaskId: taskId,
+        suggestedTaskStatus: 'done',
+      }),
+    ).rejects.toThrow();
   });
 
   it('enforces authentication and project role on history, writes and replay', async () => {

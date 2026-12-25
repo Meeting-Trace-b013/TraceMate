@@ -86,6 +86,16 @@ Approving an item with `duplicate_of_task_id` needs `"duplicate": "link"` or `"d
 
 Rejecting a linked item changes nothing on the task.
 
+### Progress status suggestions (FR-029)
+
+**Proposed**, 2026-12-25. FR-029 also asks for status-change suggestions from progress reports.
+
+- **From the model.** Since prompt `tm-extract-4` a `progress` item carries `progressStatus`: `in_progress`, `blocked`, `done` or `null`. When a report is repeated, the status said last is kept.
+- **Matching.** In the publish transaction, a progress item with a resolved owner and a status is compared with the project's open tasks of the same owner, with the same normalized titles as duplicates and a token overlap of at least 0.5. The threshold is lower than 0.8 because a report rarely repeats the task's words. A task already in that status is skipped. A match stores `progress_of_task_id` and `suggested_task_status` on the item (migration 0030). Publishing changes no task.
+- **Review.** Approving an item with a suggestion needs `"taskStatus": "apply"` or `"taskStatus": "keep"`, or the API answers `422 task_status_choice_required`. The Review page names the task and asks. `apply` sets the status, raises the task's revision and adds a history entry with the reviewer as its actor ([FR-030](../requirements/SRS.md#fr-030)). A task closed since then answers `409 progress_task_closed`. `keep` leaves the task alone. `taskStatus` on any other item answers `422 no_task_status_suggestion`.
+- **Who.** Everyone who may approve suggestions may apply one, also a Member with a review grant, who cannot otherwise change another person's task.
+- **Older desktops** do not send the choice, so they cannot approve these items. They can still reject them.
+
 ### The deadline at approval
 
 Added 2026-12-24 (FR-016). Approving a task whose meeting named a day used to create a task with no deadline unless the reviewer opened Edit first. The approval body now takes an optional `dueAt`, and the desktop sends the end of `details.deadline` in the reviewer's time zone, the rule Edit already used. The Review page shows that day before the reviewer approves. The server still derives no instant from the day. Clearing the date in Edit stores `dueAt: null`, and approving then sets no deadline. A `link` approval leaves the existing task's deadline alone.
@@ -103,6 +113,7 @@ Added 2026-12-24 (FR-016). Approving a task whose meeting named a day used to cr
 ## Open for the team
 
 - Approve E1 to E8, the item route limits and the 0.8 threshold.
+- Approve the progress status suggestions and their 0.5 threshold. Neither threshold is measured on real meetings yet (Task 4.23).
 - Whether `dueAt` uses the meeting's time zone, not the reviewer's, once one is stored.
 - Whether earlier pending items (not only tasks) should be duplicate candidates.
 - Rerun reconciliation stays as ADR 006 leaves it: approving a rerun item answers `409 rerun_publication_pending`, except for most items of a [resumed job](006-reviewer-permissions.md#items-of-a-resumed-job).
