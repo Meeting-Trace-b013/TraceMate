@@ -1,5 +1,16 @@
 # Documentation change history
 
+## 2026-12-25 · Extraction repeats, deadlines, models and long summaries (FR-028, FR-029)
+
+Different tasks were merged, some deadlines were wrong or missing, a deadline changed later in the meeting was ignored, two models in the default chain were shut down, long summaries repeated topics, and the Arabic and English summaries could list different next steps.
+
+- **[ADR 020](decisions/020-extraction-stage.md#code-check-and-long-summary-fixes-2026-12-24)** records the new rules, which are Proposed, and the [retired Groq models](decisions/020-extraction-stage.md#retired-groq-models-2026-12-24).
+- **[ADR 041](decisions/041-summary-language.md#second-language-as-a-translation-2026-12-24)** makes the second language a translation of the main summary. This is Proposed and replaces L2 in the code; the maintainer has not approved it yet.
+- The **[extraction worker README](../services/extraction-worker/README.md#deadlines)** lists the deadline words that are read, the ones that stay without a date and the new flag `deadline_changed`.
+- The **[ADR index](decisions/README.md)**, **[system architecture](architecture/SYSTEM_ARCHITECTURE.md)**, **[TRACEABILITY](requirements/TRACEABILITY.md)**, **[TEST_STRATEGY](TEST_STRATEGY.md#summary-language-per-reader-unassigned-2026-12-23)** and the **[thesis](thesis/05-implementation.md)** follow.
+
+The requirements baseline stays 0.28.6: no requirement wording changed.
+
 ## 2026-12-24 · Summaries are checked for their language (FR-028)
 
 A model could answer in English when asked for the Arabic summary, and the worker stored it as Arabic. The worker now checks each reply and asks again.

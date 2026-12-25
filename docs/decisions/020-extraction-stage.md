@@ -12,8 +12,8 @@ Models share one OpenAI-compatible client. The default chain is Groq `openai/gpt
 
 1. Cited lines that do not exist in this meeting are removed. An item with no valid line left is `unclear`, so invalid evidence never appears verified.
 2. An owner must match a member exactly, after Arabic letter and diacritic normalization, or by a unique first name. Another name is kept as `ownerMention` for the reviewer and the owner stays empty. Decisions, agreements, problems and questions have no owner. A task without an owner is flagged.
-3. Only tasks carry a deadline. Code resolves the spoken words against the meeting's local date: today, tomorrow, the day after, a number of days or weeks, a weekday (the next one after the meeting day), a weekday next week, the end of the Egyptian work week (Thursday) and dates of the month. Vague words give no date. Words the code cannot read give no date and a flag. Words missing from the cited lines and dates before the meeting are flagged.
-4. Repeats merge only when the type, the owner and the normalized title match. The same work for two owners stays two tasks.
+3. Only tasks carry a deadline. Code resolves the spoken words against the meeting's local date: today, tomorrow, the day after, a number of days or weeks, a weekday (the next one after the meeting day), a weekday next week, the end of the Egyptian work week (Thursday) and dates of the month. Vague words give no date. Words the code cannot read give no date and a flag. Words missing from the cited lines and dates before the meeting are flagged. The [2026-12-24 rules](#code-check-and-long-summary-fixes-2026-12-24) read more forms.
+4. Repeats merge only when the type, the owner and the normalized title match, now by [important words and numbers](#code-check-and-long-summary-fixes-2026-12-24). The same work for two owners stays two tasks.
 
 Every item stays `proposed` or `unclear` and keeps the model's original JSON. Only a person can make an item official ([ADR 006](006-reviewer-permissions.md)).
 
@@ -42,3 +42,12 @@ Duplicate-task matching compares titles ([ADR 035](035-extraction-publishing-and
 ## Retired Groq models (2026-12-24)
 
 The default chain of 2026-12-07 also had `llama-3.3-70b-versatile` and `qwen/qwen3-32b` after `openai/gpt-oss-20b`. Groq [shut them down](https://console.groq.com/docs/deprecations) on 2026-08-16 and 2026-07-17, so the chain no longer names them. A `TM_LLM_CHAIN` set by hand still needs the same edit.
+
+## Code check and long summary fixes (2026-12-24)
+
+**Status** Proposed.
+
+- **Repeats.** Titles that were only similar could merge, so "chapter 3" and "chapter 4" became one task. They now merge only when every important word and number is the same, in the same order. A repeat said in other words stays as two items for the reviewer.
+- **Deadlines.** Code reads the words in three steps: Arabic time words become English ones and clock times are removed, each day becomes its date, and then one date is the deadline. A clear count from a clear day is computed ("the day before Thursday", "قبل الخميس بيوم"). A clock time alone, two possible days ("Thursday or Friday"), a day that is only a starting point ("not before Sunday", "after tomorrow") or a repeated day ("every Thursday") gives no date and a flag. The [worker README](../../services/extraction-worker/README.md#deadlines) lists the forms.
+- **A deadline that changes.** When repeats of one task have different deadlines, the one said last in the transcript is kept and the task gets the flag `deadline_changed`. Before, the first one was kept with no warning. When the last one is not clear, the task has no date. The cited lines of both stay. The flag needs no API or database change.
+- **Long summaries.** When more than one part has content, one more model call combines the part summaries (`tm-summary-3`). It may cite only lines that the parts cited, and it follows the [language check](041-summary-language.md#language-check-fr-028-2026-12-24). Every topic and next step of the parts must keep at least one of its lines in the same section. If two different topics share a line, a lost one can still go unnoticed. A reply that fails is asked for once more, then the next model answers. If none is usable, the joined parts are published as before. A long meeting costs at least one more call.
