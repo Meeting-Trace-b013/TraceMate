@@ -9,13 +9,16 @@ import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   createRecordingStore,
+  type HeldAudioCipher,
   type RecordingStore,
 } from '../src/main/recorder/recording-store';
 import { readChunkDurationMs } from '../src/main/recorder/config';
 import {
   createRecordingAuthorization,
+  noInternetRecordingLimitMs,
   offlineRecordingLimitMs,
 } from '../src/main/recorder/consent-gate';
+import { createHeldRecovery } from '../src/main/recorder/held-recovery';
 import { meetingEndSource } from '../src/main/recorder/meeting-end';
 import { createAccountService } from '../src/main/account-service';
 import { createApiTransport } from '../src/main/api-client';
@@ -58,11 +61,15 @@ const digest = (data: Uint8Array) =>
 describe('recorder service', () => {
   let root: string;
   let stores: ReturnType<typeof createRecordingStore>[];
+  /** Set by the tests that keep offline audio on disk. Not real encryption. */
+  let cipher: HeldAudioCipher | undefined;
+  let noInternet = false;
 
   function realStore() {
     const store = createRecordingStore({
       root: join(root, 'recordings'),
       platform: process.platform,
+      cipher,
     });
     stores.push(store);
     return store;
@@ -70,6 +77,8 @@ describe('recorder service', () => {
 
   beforeEach(async () => {
     stores = [];
+    cipher = undefined;
+    noInternet = false;
     root = await mkdtemp(join(tmpdir(), 'tracemate-recorder-'));
   });
 
@@ -176,6 +185,7 @@ describe('recorder service', () => {
         offline: (grant) => recorder.goOffline(grant),
         online: (grant) => recorder.goOnline(grant),
         confirmed: (grant, beganAt) => recorder.confirmCapture(grant, beganAt),
+        noInternet: () => noInternet,
       },
     );
     const result = setup({
@@ -200,7 +210,15 @@ describe('recorder service', () => {
       (await recorder.start({ participantId, deviceId: 'default' })).ok,
     ).toBe(true);
     fetch.mockClear();
-    return { ...result, authorization, diagnostic, fetch, grant, reset };
+    return {
+      ...result,
+      accounts,
+      authorization,
+      diagnostic,
+      fetch,
+      grant,
+      reset,
+    };
   }
 
   it('keeps the grant the recording began under with its local session (ADR 037)', async () => {
@@ -353,6 +371,195 @@ describe('recorder service', () => {
     const calls = fetch.mock.calls.length;
     await vi.advanceTimersByTimeAsync(10_000);
     expect(fetch).toHaveBeenCalledTimes(calls);
+  });
+
+  describe('offline audio on disk', () => {
+    const flip = (bytes: Uint8Array) => bytes.map((byte) => byte ^ 0x5a);
+    const journal = () =>
+      new DatabaseSync(join(root, 'recordings', 'v1', 'journal.sqlite'), {
+        readOnly: true,
+      });
+    const waiting = () => {
+      using db = journal();
+      return db
+        .prepare('SELECT sequence FROM held_chunks ORDER BY sequence')
+        .all()
+        .map((row) => Number(row.sequence));
+    };
+    const saved = () => {
+      using db = journal();
+      return db
+        .prepare(
+          `SELECT sequence, start_offset_ms AS start, duration_ms AS duration
+           FROM recording_chunks WHERE file_state = 'available' ORDER BY sequence`,
+        )
+        .all()
+        .map((row) => ({ ...row }));
+    };
+    const whole = (count: number) =>
+      Array.from({ length: count }, (_, sequence) => ({
+        sequence,
+        start: sequence * 1_000,
+        duration: 1_000,
+      }));
+
+    beforeEach(() => {
+      cipher = { available: () => true, seal: flip, open: flip };
+    });
+
+    /** The app after a crash: a new store on the same files, nothing in memory. */
+    async function relaunch({ accounts }: Recovery) {
+      const store = realStore();
+      await store.initialize();
+      const onRestored = vi.fn();
+      const recovery = createHeldRecovery({
+        store,
+        owner: async () => ({
+          apiOrigin: identity.apiOrigin,
+          accountId: userId,
+        }),
+        readAttendance: (id, timeoutMs, signal) =>
+          accounts.getOwnAttendance(id, undefined, { timeoutMs, signal }),
+        encode: encodeRecordingChunk,
+        onRestored,
+      });
+      return { store, recovery, onRestored };
+    }
+
+    it('restores every finished chunk after a crash while offline', async () => {
+      const run = await setupRecovery();
+      await speak(run.recorder, 2_000);
+      run.fetch.mockImplementation(run.reset);
+      await speak(run.recorder, 10_000);
+      await vi.waitFor(() => expect(waiting().at(-1)).toBeGreaterThan(9));
+      const last = waiting().at(-1)!;
+
+      const { store, recovery, onRestored } = await relaunch(run);
+      const scope = { ...identity };
+      // Offline, nothing is decided and the recording is not sealed without it.
+      await recovery.recover();
+      expect(waiting()).not.toEqual([]);
+      expect(onRestored).not.toHaveBeenCalled();
+      expect((await store.uploadJournal()).readyToSeal(scope)).toBe(false);
+
+      run.fetch.mockImplementation(async () => Response.json(run.grant));
+      await recovery.recover();
+      expect(waiting()).toEqual([]);
+      expect(saved()).toEqual(whole(last + 1));
+      expect(onRestored).toHaveBeenCalledExactlyOnceWith(sessionId);
+      await recovery.recover();
+      expect(onRestored).toHaveBeenCalledOnce();
+    });
+
+    it('removes a waiting copy once the server confirms the chunk', async () => {
+      const { recorder, fetch, grant, reset } = await setupRecovery();
+      await speak(recorder, 1_000);
+      fetch.mockImplementation(reset);
+      await speak(recorder, 6_000);
+      expect(waiting()).not.toEqual([]);
+      fetch.mockImplementation(async () => Response.json(grant));
+      await speak(recorder, 3_000);
+      await recorder.stop('user');
+      expect(waiting()).toEqual([]);
+      expect(saved()).toEqual(whole(10));
+    });
+
+    it.each([
+      ['a computer without internet', true, noInternetRecordingLimitMs],
+      ['an unreachable server', false, offlineRecordingLimitMs],
+    ] as const)('stops %s at its own limit', async (_name, down, limitMs) => {
+      const run = await setupRecovery();
+      await speak(run.recorder, 2_000);
+      noInternet = down;
+      run.fetch.mockImplementation(run.reset);
+      await vi.advanceTimersByTimeAsync(limitMs - 3_000);
+      expect(run.authorization.valid()).toBe(true);
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(run.authorization.valid()).toBe(false);
+    });
+
+    it('starts the two minutes again when the network came back between', async () => {
+      const run = await setupRecovery();
+      await speak(run.recorder, 1_000);
+      noInternet = true;
+      run.fetch.mockImplementation(run.reset);
+      await vi.advanceTimersByTimeAsync(90_000);
+      noInternet = false;
+      await vi.advanceTimersByTimeAsync(2_000);
+      noInternet = true;
+      await vi.advanceTimersByTimeAsync(90_000);
+      expect(run.authorization.valid()).toBe(true);
+    });
+
+    it('deletes what followed a Host stop it could not know about', async () => {
+      const run = await setupRecovery();
+      await speak(run.recorder, 2_000);
+      run.fetch.mockImplementation(run.reset);
+      await speak(run.recorder, 10_000);
+      const stopping = run.recorder.stop('app-quit');
+      await vi.advanceTimersByTimeAsync(3_000);
+      await stopping;
+      expect(waiting().at(-1)).toBe(11);
+
+      const { recovery } = await relaunch(run);
+      const at = new Date(clock + 5_500).toISOString();
+      run.fetch.mockImplementation(async () =>
+        Response.json({
+          ...run.grant,
+          recordingStartedAt: null,
+          recordingStoppedAt: at,
+        }),
+      );
+      await recovery.recover();
+      expect(waiting()).toEqual([]);
+      const last = saved().at(-1)! as { start: number; duration: number };
+      expect(last.start + last.duration).toBeLessThanOrEqual(5_500);
+      expect(last.start + last.duration).toBeGreaterThan(5_200);
+      using db = journal();
+      expect(
+        Date.parse(
+          String(
+            db.prepare('SELECT ended_at FROM recording_sessions').get()!
+              .ended_at,
+          ),
+        ),
+      ).toBeLessThanOrEqual(clock + 5_500);
+    });
+
+    it('settles waiting audio before a new recording opens, even without an answer', async () => {
+      const run = await setupRecovery();
+      await speak(run.recorder, 2_000);
+      run.fetch.mockImplementation(run.reset);
+      await speak(run.recorder, 5_000);
+      await run.recorder.stop('app-quit');
+      expect(waiting()).not.toEqual([]);
+      const { recovery } = await relaunch(run);
+      await recovery.recover(participantId);
+      expect(waiting()).toEqual([]);
+      expect(saved()).toEqual(whole(7));
+    });
+
+    it('loses only the copy that can no longer be decrypted', async () => {
+      const run = await setupRecovery();
+      run.fetch.mockImplementation(run.reset);
+      await speak(run.recorder, 5_000);
+      await run.recorder.stop('app-quit');
+      let opened = 0;
+      cipher = {
+        available: () => true,
+        seal: flip,
+        open(bytes) {
+          opened += 1;
+          if (opened === 2) throw new Error('key changed');
+          return flip(bytes);
+        },
+      };
+      const { recovery } = await relaunch(run);
+      run.fetch.mockImplementation(async () => Response.json(run.grant));
+      await recovery.recover();
+      expect(waiting()).toEqual([]);
+      expect(saved()).toHaveLength(4);
+    });
   });
 
   it.each(['the Host’s stop', 'the meeting end'] as const)(

@@ -168,7 +168,10 @@ export function createUploadJournal(
     );
   }
 
-  /** A chunk still being written has no final state and no API sequence. */
+  /**
+   * A chunk still being written has no final state and no API sequence. One
+   * still waiting for the server's confirmation is not saved at all yet.
+   */
   function chunkStaged(scope: UploadScope): boolean {
     return (
       db
@@ -176,10 +179,21 @@ export function createUploadJournal(
           `SELECT 1 FROM recording_chunks c
            JOIN recording_sessions s ON s.id = c.session_id
            WHERE s.api_origin = ? AND s.account_id = ? AND s.participant_id = ?
-             AND c.file_state = 'staged' LIMIT 1`,
+             AND c.file_state = 'staged'
+           UNION ALL
+           SELECT 1 FROM held_chunks h
+           JOIN recording_sessions s ON s.id = h.session_id
+           WHERE s.api_origin = ? AND s.account_id = ? AND s.participant_id = ?
+           LIMIT 1`,
         )
-        .get(scope.apiOrigin, scope.accountId, scope.participantId) !==
-      undefined
+        .get(
+          scope.apiOrigin,
+          scope.accountId,
+          scope.participantId,
+          scope.apiOrigin,
+          scope.accountId,
+          scope.participantId,
+        ) !== undefined
     );
   }
 

@@ -244,7 +244,7 @@ The upload queue now seals each participant's API recording session ([FR-011](SR
 
 **Host stop (FR-040, 2026-12-24).** Implemented, not Verified on two physical devices. The same cut now applies when the Host stops the group recording and the meeting goes on ([ADR 024](../decisions/024-recording-lifecycle.md#host-stop-and-the-final-chunk-fr-040-2026-12-24), [checks](../TEST_STRATEGY.md#host-stop-and-the-final-chunk-fr-040)).
 
-**Offline recording (FR-040, 2026-12-25).** Implemented, not Verified on two physical devices. An open recording goes on for up to 10 minutes while the server cannot be reached, and a failed check is tried again by itself ([ADR 024](../decisions/024-recording-lifecycle.md#offline-recording-fr-040-2026-12-25), [checks](../TEST_STRATEGY.md#offline-recording-fr-040)). The upload queue also closes a recording as soon as the server reports that its meeting ended, instead of up to a minute later ([ADR 027](../decisions/027-upload-queue.md)).
+**Offline recording (FR-040, 2026-12-25).** Implemented, not Verified on two physical devices. An open recording goes on for up to 10 minutes while the server cannot be reached, or 2 minutes without any network connection, its waiting chunks survive a crash, and a failed check is tried again by itself ([ADR 024](../decisions/024-recording-lifecycle.md#offline-recording-fr-040-2026-12-25), [checks](../TEST_STRATEGY.md#offline-recording-fr-040)). The upload queue also closes a recording as soon as the server reports that its meeting ended, instead of up to a minute later ([ADR 027](../decisions/027-upload-queue.md)).
 
 ## FIX-01 · Member display names
 

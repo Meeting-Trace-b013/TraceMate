@@ -3817,6 +3817,22 @@ Status: **Implemented, not Verified on two physical devices.** The staging data 
 - [recording-panel.test.tsx](../apps/desktop/tests/recording-panel.test.tsx): the automatic tries, their waits, and none while Privacy stop holds.
 - [upload-seal.test.ts](../apps/desktop/tests/upload-seal.test.ts): a recording closes as soon as its meeting is reported as ended.
 
+### Offline chunks on disk (FR-040)
+
+Status: **Implemented, not Verified on two physical devices.** [ADR 024](decisions/024-recording-lifecycle.md#offline-chunks-on-disk-fr-040-2026-12-25) has the rule.
+
+- [recorder-service.test.ts](../apps/desktop/tests/recorder-service.test.ts), with the real journal, files, lease and API client and a stand-in for the system key: a second app instance restores every finished chunk after the first one stops responding offline, nothing is decided while still offline, a copy goes away once its chunk is confirmed, audio after a missed Host stop is deleted, waiting audio is settled before a new recording, and one unreadable copy loses only itself. Both limits and a network that returns in between are covered.
+- [upload-journal.test.ts](../apps/desktop/tests/upload-journal.test.ts): no manifest is sealed while a chunk waits.
+
+**Two-laptop check, not run.** In a live recording, turn Wi-Fi off on one laptop and say a different word every 10 seconds.
+
+1. After 60 seconds, turn Wi-Fi on. Expect no gap.
+2. Turn Wi-Fi off, wait 60 seconds, force the app to close, turn Wi-Fi on and open the app. Expect every word except those of the last 10 seconds.
+3. Turn Wi-Fi off for 3 minutes. Expect recording to end after 2 minutes and to start again by itself on reconnection.
+4. Turn Wi-Fi off, stop the recording as Host, wait 30 seconds and turn Wi-Fi on. Expect nothing from after the stop.
+
+Compare the transcript and the stored chunks with the words. Repeat on Windows.
+
 Manual check with two laptops: while both record, turn off Wi-Fi on one for 60 seconds and keep talking. It must show **Recording offline**, then upload everything, and the transcript must hold the words spoken offline. Repeat, and stop the recording from the Host while the other laptop is offline. Nothing said after the stop may appear.
 
 ## Acceptance fixes FIX-01, FIX-02 and FIX-04

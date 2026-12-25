@@ -4,6 +4,7 @@ import { migrateRecordingDatabase } from '../src/main/recorder/recording-databas
 
 /** Takes a fully migrated test database back to its schema v8 shape. */
 const dropV9 = `
+  DROP TABLE held_chunks;
   DROP TABLE privacy_holds;`;
 
 /** Takes a fully migrated test database back to its schema v7 shape. */
@@ -30,7 +31,7 @@ describe('recording database migrations', () => {
     using db = new DatabaseSync(':memory:');
     migrateRecordingDatabase(db);
     expect(db.prepare('PRAGMA user_version').get()).toEqual({
-      user_version: 9,
+      user_version: 10,
     });
     expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
     expect(db.prepare('PRAGMA foreign_keys').get()).toEqual({
@@ -47,7 +48,7 @@ describe('recording database migrations', () => {
 
     migrateRecordingDatabase(db);
     expect(db.prepare('PRAGMA user_version').get()).toEqual({
-      user_version: 9,
+      user_version: 10,
     });
   });
 
@@ -111,7 +112,7 @@ describe('recording database migrations', () => {
     migrateRecordingDatabase(db);
 
     expect(db.prepare('PRAGMA user_version').get()).toEqual({
-      user_version: 9,
+      user_version: 10,
     });
     // Schemas v5, v7 and v8 each add one nullable column. Every existing
     // value is unchanged.

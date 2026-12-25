@@ -1,5 +1,14 @@
 # Documentation change history
 
+## 2026-12-25 · Offline audio survives a crash (FR-040)
+
+Audio recorded without the server waited in memory, so a crash lost it. It is now also kept on the computer, encrypted, and settled with the server later. Without any network connection, a recording ends after 2 minutes instead of 10.
+
+- **[ADR 024](decisions/024-recording-lifecycle.md#offline-chunks-on-disk-fr-040-2026-12-25)** records the rule, its limits and its trade-offs. **[DATABASE_DESIGN](architecture/DATABASE_DESIGN.md)** adds the local journal's schema v10.
+- **[SRS](requirements/SRS.md#fr-040)** FR-040, **[TRACEABILITY](requirements/TRACEABILITY.md)**, **[TEST_STRATEGY](TEST_STRATEGY.md#offline-chunks-on-disk-fr-040)**, ADR 034 and the agent instructions follow.
+
+The requirements baseline is 0.29.1.
+
 ## 2026-12-25 · Anyone can leave a meeting and join it again (FR-046, FR-047)
 
 The maintainer asked that anyone can leave a meeting, and chose that the Host hands hosting on or ends the meeting first. Rejoining is allowed, closing TraceMate counts as leaving after 45 seconds, and every join and leave is kept. They postponed the check that the person also left the conference call.

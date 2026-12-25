@@ -57,6 +57,23 @@ export function canEncryptSessions(
 }
 
 /**
+ * Encrypts audio that waits for the server's confirmation with the OS key
+ * (ADR 024). `safeStorage` takes text, so the bytes travel as base64.
+ */
+export function createHeldAudioCipher(
+  safeStorage: SafeStorageLike,
+  platform: NodeJS.Platform,
+) {
+  return {
+    available: () => canEncryptSessions(safeStorage, platform),
+    seal: (bytes: Uint8Array): Uint8Array =>
+      safeStorage.encryptString(Buffer.from(bytes).toString('base64')),
+    open: (sealed: Uint8Array): Uint8Array =>
+      Buffer.from(safeStorage.decryptString(Buffer.from(sealed)), 'base64'),
+  };
+}
+
+/**
  * Stores the session encrypted with the OS key in a private file. A file that
  * cannot be read, decrypted or validated is removed and the user signs in.
  */
