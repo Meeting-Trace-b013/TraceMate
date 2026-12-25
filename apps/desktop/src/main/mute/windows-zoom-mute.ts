@@ -107,6 +107,7 @@ export const windowsZoomProtocol: HelperProtocol = {
   // Zoom also answers late when it is briefly busy. Holding the last reading for
   // one second keeps that from pausing the recording.
   holdMs: 1_000,
+  restarts: true,
 };
 
 export function createWindowsZoomMuteDetector(

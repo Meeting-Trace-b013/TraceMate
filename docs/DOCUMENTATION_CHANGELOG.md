@@ -1,5 +1,14 @@
 # Documentation change history
 
+## 2026-12-25 · The Zoom check starts again after it ends (FR-023)
+
+Joining a Zoom call after the recording had started ended the Zoom mute check for the whole recording, so later mutes were missed. A new check now starts by itself.
+
+- **[ADR 002](decisions/002-mute-observations.md#zoom-check-restarts-fr-023-2026-12-25)** records the cause, the rule and its limits.
+- **[TEST_STRATEGY](TEST_STRATEGY.md#zoom-desktop-on-windows-development-prototype)** and **[TRACEABILITY](requirements/TRACEABILITY.md)** follow.
+
+The requirements baseline stays 0.28.7: no requirement wording changed.
+
 ## 2026-12-25 · Recording goes on while the connection is lost (FR-040)
 
 A short outage ended a recording and lost minutes of speech. An open recording now goes on for up to 10 minutes without the server, and a failed check is tried again by itself.

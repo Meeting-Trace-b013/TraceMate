@@ -23,7 +23,7 @@ export type HelperReply =
       /** Lets a known reading stand this long from its request instead. */
       holdMs?: number;
     }
-  /** The binding is no longer valid. The check stays unknown for the run. */
+  /** The binding is no longer valid. This helper ends. See `restarts`. */
   | { invalidate: string };
 
 /** The fixed protocol of one platform's read-only mute helper. */
@@ -59,7 +59,17 @@ export interface HelperProtocol {
    * reply applies at once. Defaults to the freshness limit.
    */
   holdMs?: number;
+  /**
+   * Starts a new helper after one ended, except when the microphone
+   * permission is gone. A meeting app replaces its window when the user joins,
+   * restores or reopens it, so one lost binding must not end the check for the
+   * recording. Without it, the check stays unknown for the run.
+   */
+  restarts?: true;
 }
+
+/** Waits before a new helper. A reading that follows starts them over. */
+const restartDelaysMs = [250, 500, 1_000, 2_000, 5_000] as const;
 
 export interface HelperDetectorOptions {
   helperPath: string;
@@ -88,6 +98,8 @@ interface Run {
   closed?: Promise<void>;
   timer?: ReturnType<typeof setTimeout>;
   expiryTimer?: ReturnType<typeof setTimeout>;
+  /** Helpers that ended since the last reading. */
+  failures: number;
 }
 
 /**
@@ -146,6 +158,28 @@ export function createHelperMuteDetector(
   function stopObserving(run: Run, reason: string): void {
     closeHelper(run);
     report(run, 'unknown', reason);
+    // A listener may have stopped the detector.
+    if (!protocol.restarts || active !== run || reason === reasons.permission)
+      return;
+    const delay =
+      restartDelaysMs[Math.min(run.failures, restartDelaysMs.length - 1)];
+    run.failures += 1;
+    run.timer = setTimeout(() => open(run), delay);
+  }
+
+  function open(run: Run): void {
+    if ('unmapped' in binding) {
+      report(run, 'unknown', binding.unmapped);
+    } else if (!microphoneAllowed()) {
+      report(run, 'unknown', reasons.permission);
+    } else {
+      try {
+        run.child = launch(helperPath, binding.args);
+        watch(run, run.child);
+      } catch {
+        stopObserving(run, reasons.launchFailed);
+      }
+    }
   }
 
   function watch(run: Run, child: Helper): void {
@@ -253,6 +287,7 @@ export function createHelperMuteDetector(
         stopObserving(run, outcome.invalidate);
         return;
       }
+      run.failures = 0;
       const wasStarting = starting;
       starting = false;
       const wasLate = late;
@@ -322,20 +357,10 @@ export function createHelperMuteDetector(
         child: null,
         firstReading,
         ready,
+        failures: 0,
       };
       active = run;
-      if ('unmapped' in binding) {
-        report(run, 'unknown', binding.unmapped);
-      } else if (!microphoneAllowed()) {
-        report(run, 'unknown', reasons.permission);
-      } else {
-        try {
-          run.child = launch(helperPath, binding.args);
-          watch(run, run.child);
-        } catch {
-          stopObserving(run, reasons.launchFailed);
-        }
-      }
+      open(run);
       return run.firstReading;
     },
     async stop() {

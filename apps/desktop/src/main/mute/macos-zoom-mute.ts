@@ -12,6 +12,7 @@ const zoomProtocol: HelperProtocol = {
   kind: 'desktop-meeting-app',
   label: 'Zoom Desktop',
   warmupTimeoutMs: 1_500,
+  restarts: true,
   freshness: { maxAgeMs: 300, reason: 'The Zoom mute reading expired.' },
   replies: {
     muted: {
