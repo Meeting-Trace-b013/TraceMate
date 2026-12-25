@@ -13,6 +13,8 @@ const zoomProtocol: HelperProtocol = {
   label: 'Zoom Desktop',
   warmupTimeoutMs: 1_500,
   restarts: true,
+  keptMuteReason:
+    'Zoom was muted when TraceMate last read it. Recording stays paused until Zoom shows your microphone on.',
   freshness: { maxAgeMs: 300, reason: 'The Zoom mute reading expired.' },
   replies: {
     muted: {
@@ -39,6 +41,11 @@ const zoomProtocol: HelperProtocol = {
       state: 'unknown',
       reason: 'The Zoom meeting window is unavailable or minimized.',
     },
+    'not-in-meeting': {
+      state: 'unknown',
+      reason: 'You are not in a Zoom meeting.',
+      endsMute: true,
+    },
     minimized: {
       state: 'unknown',
       reason: 'The Zoom meeting window is minimized.',
@@ -51,13 +58,16 @@ const zoomProtocol: HelperProtocol = {
       state: 'unknown',
       reason:
         'macOS Accessibility permission is unavailable for the Zoom check.',
+      endsMute: true,
     },
     'app-closed': {
       state: 'unknown',
       reason: 'Zoom Desktop is unavailable.',
+      endsMute: true,
     },
     'app-terminated': {
       invalidate: 'The observed Zoom Desktop process ended.',
+      endsMute: true,
     },
     'binding-changed': {
       invalidate: 'The observed Zoom process or meeting window changed.',
@@ -65,6 +75,7 @@ const zoomProtocol: HelperProtocol = {
     'untrusted-app': {
       state: 'unknown',
       reason: 'TraceMate could not verify the Zoom Desktop process.',
+      endsMute: true,
     },
     unrecognized: {
       state: 'unknown',

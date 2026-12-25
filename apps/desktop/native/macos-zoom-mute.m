@@ -4,6 +4,7 @@
 #include <errno.h>
 #include <libproc.h>
 #include <stdio.h>
+#include <string.h>
 #include <sys/proc.h>
 #include <sys/proc_info.h>
 #include <time.h>
@@ -184,6 +185,81 @@ static const char *readMeeting(AXUIElementRef app, ZoomBinding *binding, uint64_
     return stateForDescription(fields[1]);
 }
 
+// The participant's own item in Zoom's Meeting menu. Host items such as
+// "Mute all" never match. NULL means that the menu has no such item.
+static const char *stateForMenuTitles(NSArray *titles) {
+    const char *state = NULL;
+    for (id title in titles) {
+        const char *found = NULL;
+        if ([title isEqual:@"Unmute audio"]) found = "muted";
+        else if ([title isEqual:@"Mute audio"]) found = "unmuted";
+        else if ([title isEqual:@"Join audio"]) found = "disconnected";
+        if (!found) continue;
+        if (state) return NULL;
+        state = found;
+    }
+    return state;
+}
+
+typedef enum { MenuUnreadable, MenuNoMeeting, MenuInMeeting } MenuRead;
+
+// The menu decides whenever it has the item: it stays when Zoom hides the
+// toolbar or the window. After a failed menu read, a missing button proves
+// nothing about the microphone, so only a real button state counts. Without a
+// Meeting menu and a meeting window the user is not in a meeting.
+static const char *combineReadings(MenuRead read, const char *menu, const char *button) {
+    if (read == MenuInMeeting && menu) return menu;
+    if (read == MenuNoMeeting && strcmp(button, "missing-window") == 0) return "not-in-meeting";
+    if (read != MenuUnreadable) return button;
+    if (strcmp(button, "muted") == 0 || strcmp(button, "unmuted") == 0 ||
+        strcmp(button, "disconnected") == 0) return button;
+    return "read-failed";
+}
+
+// The titles of these elements, or nil if any of them cannot be read.
+static NSArray *readTitles(NSArray *elements, uint64_t deadline) {
+    NSMutableArray *titles = [NSMutableArray arrayWithCapacity:elements.count];
+    NSArray *attributes = @[(__bridge NSString *)kAXTitleAttribute];
+    for (id item in elements) {
+        if (monotonicTime() >= deadline || !isAXElement(item)) return nil;
+        CFArrayRef raw = NULL;
+        if (AXUIElementCopyMultipleAttributeValues((__bridge AXUIElementRef)item, (__bridge CFArrayRef)attributes, 0, &raw) != kAXErrorSuccess) return nil;
+        NSArray *fields = CFBridgingRelease(raw);
+        if (fields.count != 1) return nil;
+        [titles addObject:[fields[0] isKindOfClass:NSString.class] ? fields[0] : @""];
+    }
+    return titles;
+}
+
+// Reads the closed Meeting menu, which Zoom shows only during a meeting. No
+// menu is opened.
+static MenuRead readMenu(AXUIElementRef app, uint64_t deadline, const char **state) {
+    *state = NULL;
+    id bar = readAttribute(app, kAXMenuBarAttribute);
+    if (!bar || !isAXElement(bar)) return MenuUnreadable;
+    NSArray *menus = readBoundedArray((__bridge AXUIElementRef)bar, kAXChildrenAttribute, 16);
+    // The Apple menu and the app menu always exist on a readable menu bar.
+    if (menus.count < 2) return MenuUnreadable;
+    NSArray *titles = readTitles(menus, deadline);
+    if (!titles) return MenuUnreadable;
+    NSUInteger meeting = [titles indexOfObject:@"Meeting"];
+    if (meeting == NSNotFound) return MenuNoMeeting;
+    NSArray *children = readBoundedArray((__bridge AXUIElementRef)menus[meeting], kAXChildrenAttribute, 2);
+    if (children.count != 1 || !isAXElement(children.firstObject)) return MenuUnreadable;
+    NSArray *items = readBoundedArray((__bridge AXUIElementRef)children.firstObject, kAXChildrenAttribute, 64);
+    NSArray *itemTitles = items ? readTitles(items, deadline) : nil;
+    if (!itemTitles) return MenuUnreadable;
+    *state = stateForMenuTitles(itemTitles);
+    return MenuInMeeting;
+}
+
+static const char *readMicrophone(AXUIElementRef app, ZoomBinding *binding, uint64_t deadline) {
+    const char *menu = NULL;
+    MenuRead read = readMenu(app, deadline, &menu);
+    const char *button = menu ? menu : readMeeting(app, binding, deadline);
+    return combineReadings(read, menu, button);
+}
+
 static const char *observe(ZoomBinding *binding) {
     if (!AXIsProcessTrusted()) return "permission-denied";
     uint64_t deadline = monotonicTime() + scanBudgetNs;
@@ -210,7 +286,7 @@ static const char *observe(ZoomBinding *binding) {
     }
 
     AXUIElementRef app = AXUIElementCreateApplication(pid);
-    const char *state = readMeeting(app, binding, deadline);
+    const char *state = readMicrophone(app, binding, deadline);
     CFRelease(app);
     if (!AXIsProcessTrusted()) return "permission-denied";
     // Discard a reading taken while the bound process was exiting.

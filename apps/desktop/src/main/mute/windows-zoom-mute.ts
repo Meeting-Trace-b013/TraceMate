@@ -46,6 +46,7 @@ export const windowsZoomProtocol: HelperProtocol = {
     'missing-window': {
       state: 'unknown',
       reason: 'The Zoom meeting window is unavailable.',
+      endsMute: true,
     },
     minimized: {
       state: 'unknown',
@@ -60,9 +61,11 @@ export const windowsZoomProtocol: HelperProtocol = {
     'app-closed': {
       state: 'unknown',
       reason: 'Zoom Desktop is unavailable.',
+      endsMute: true,
     },
     'app-terminated': {
       invalidate: 'The observed Zoom Desktop process ended.',
+      endsMute: true,
     },
     'binding-changed': {
       invalidate: 'The observed Zoom meeting window changed.',
@@ -70,6 +73,7 @@ export const windowsZoomProtocol: HelperProtocol = {
     'untrusted-app': {
       state: 'unknown',
       reason: 'TraceMate could not verify the Zoom Desktop process.',
+      endsMute: true,
     },
     unrecognized: {
       state: 'unknown',
@@ -108,6 +112,8 @@ export const windowsZoomProtocol: HelperProtocol = {
   // one second keeps that from pausing the recording.
   holdMs: 1_000,
   restarts: true,
+  keptMuteReason:
+    'Zoom was muted when TraceMate last read it. Recording stays paused until Zoom shows your microphone on.',
 };
 
 export function createWindowsZoomMuteDetector(
