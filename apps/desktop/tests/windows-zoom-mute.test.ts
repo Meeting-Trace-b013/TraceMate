@@ -86,6 +86,31 @@ function setup() {
   };
 }
 
+/** The first reply of every helper started from now on. */
+const nextReply = { value: 'unmuted\n' };
+
+/** Every launch gets its own helper, as in the app. */
+function setupRestarts() {
+  nextReply.value = 'unmuted\n';
+  const permission = { allowed: true };
+  const helpers: FakeMuteHelper[] = [];
+  const launch = vi.fn(() => {
+    const helper = new FakeMuteHelper();
+    helper.reply = nextReply.value;
+    helpers.push(helper);
+    return helper;
+  });
+  const detector = createWindowsZoomMuteDetector({
+    helperPath: 'C:\\development\\tracemate-windows-zoom-mute.exe',
+    microphoneAllowed: () => permission.allowed,
+    monotonicNow: () => Date.now(),
+    launch,
+  });
+  const events: MuteDetectorEvent[] = [];
+  detector.subscribe((event) => events.push(event));
+  return { detector, helpers, launch, events, permission };
+}
+
 describeMuteDetectorConformance('Windows Zoom Desktop', () => {
   const { detector, helper } = setup();
   return { detector, trigger: () => helper.output('muted\n') };
@@ -446,35 +471,169 @@ describe('Windows Zoom helper', () => {
     await detector.stop();
   });
 
-  it('invalidates a changed meeting window for the rest of the session', async () => {
-    const { detector, helper, events } = setup();
+  it('binds the new meeting window after the first one was replaced', async () => {
+    // Joining a call replaces Zoom's preview window (team test, 2026-12-25).
+    const { detector, helpers, launch, events } = setupRestarts();
     await detector.start();
-    helper.reply = 'binding-changed\n';
+    helpers[0]!.reply = 'binding-changed\n';
     vi.advanceTimersByTime(150);
     expect(events.at(-1)).toMatchObject({
       state: 'unknown',
       reason: 'The observed Zoom meeting window changed.',
     });
-    vi.advanceTimersByTime(600);
-    expect(helper.requests).toEqual(['r', 'r']);
-    expect(helper.killed).toBe(true);
+    expect(helpers[0]!.killed).toBe(true);
+    vi.advanceTimersByTime(249);
+    expect(launch).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(1);
+    expect(launch).toHaveBeenCalledTimes(2);
+    expect(events.at(-1)).toMatchObject({ state: 'unmuted' });
+    // Every later mute and unmute is seen again.
+    for (const state of ['muted', 'unmuted', 'muted'] as const) {
+      helpers[1]!.reply = `${state}\n`;
+      vi.advanceTimersByTime(150);
+      expect(events.at(-1)).toMatchObject({ state });
+    }
+    // The ended helper is never read again.
+    const count = events.length;
+    helpers[0]!.output('unmuted\n');
+    expect(events).toHaveLength(count);
     await detector.stop();
   });
 
-  it('invalidates the check when the bound Zoom process ended', async () => {
-    const { detector, helper, events } = setup();
+  it.each([
+    'missing-control',
+    'minimized',
+    'disconnected',
+    'read-failed',
+    'moving',
+    'unrecognized',
+    'ambiguous',
+  ])(
+    'stays paused after a mute while Zoom answers %s, until it shows an unmute (ADR 042)',
+    async (code) => {
+      const { detector, helpers, events } = setupRestarts();
+      nextReply.value = 'muted\n';
+      await detector.start();
+      helpers[0]!.reply = `${code}\n`;
+      vi.advanceTimersByTime(60_000);
+      expect(
+        events.every((event) => 'state' in event && event.state === 'muted'),
+      ).toBe(true);
+      expect(events.at(-1)).toMatchObject({
+        reason: expect.stringContaining('last read'),
+      });
+      expect(events.at(-1)).not.toHaveProperty('controlText');
+      helpers[0]!.reply = 'unmuted\n';
+      vi.advanceTimersByTime(150);
+      expect(events.at(-1)).toMatchObject({ state: 'unmuted' });
+      // An unmute is not kept: an unread app is unknown again.
+      helpers[0]!.reply = `${code}\n`;
+      vi.advanceTimersByTime(3_200);
+      expect(events.at(-1)).toMatchObject({ state: 'unknown' });
+      await detector.stop();
+    },
+  );
+
+  it('keeps a mute across a helper that ended and restarted', async () => {
+    const { detector, helpers, launch, events } = setupRestarts();
+    nextReply.value = 'muted\n';
     await detector.start();
-    helper.reply = 'app-terminated\n';
+    nextReply.value = 'missing-control\n';
+    helpers[0]!.reply = 'binding-changed\n';
+    vi.advanceTimersByTime(5_000);
+    expect(launch).toHaveBeenCalledTimes(2);
+    expect(
+      events.every((event) => 'state' in event && event.state === 'muted'),
+    ).toBe(true);
+    await detector.stop();
+  });
+
+  it('forgets a mute two seconds after the user left the call or closed Zoom', async () => {
+    for (const code of ['missing-window', 'app-closed', 'app-terminated']) {
+      const { detector, helpers, events } = setupRestarts();
+      nextReply.value = 'muted\n';
+      await detector.start();
+      nextReply.value = 'app-closed\n';
+      helpers[0]!.reply = `${code}\n`;
+      vi.advanceTimersByTime(1_900);
+      expect(events.at(-1)).toMatchObject({ state: 'muted' });
+      vi.advanceTimersByTime(600);
+      expect(events.at(-1)).toMatchObject({ state: 'unknown' });
+      await detector.stop();
+    }
+  });
+
+  it('does not forget a mute for a window that is gone only briefly', async () => {
+    const { detector, helpers, events } = setupRestarts();
+    nextReply.value = 'muted\n';
+    await detector.start();
+    for (let round = 0; round < 5; round++) {
+      helpers[0]!.reply = 'missing-window\n';
+      vi.advanceTimersByTime(1_500);
+      helpers[0]!.reply = 'missing-control\n';
+      vi.advanceTimersByTime(300);
+    }
+    expect(
+      events.every((event) => 'state' in event && event.state === 'muted'),
+    ).toBe(true);
+    await detector.stop();
+  });
+
+  it('follows Zoom when it is closed and opened again', async () => {
+    const { detector, helpers, events } = setupRestarts();
+    await detector.start();
+    helpers[0]!.reply = 'app-terminated\n';
     vi.advanceTimersByTime(150);
     expect(events.at(-1)).toMatchObject({
       state: 'unknown',
       reason: 'The observed Zoom Desktop process ended.',
     });
     expect(events.at(-1)).not.toHaveProperty('controlText');
-    helper.reply = 'unmuted\n';
-    vi.advanceTimersByTime(600);
-    expect(helper.requests).toEqual(['r', 'r']);
-    expect(helper.killed).toBe(true);
+    nextReply.value = 'app-closed\n';
+    vi.advanceTimersByTime(250);
+    expect(events.at(-1)).toMatchObject({ state: 'unknown' });
+    helpers[1]!.reply = 'muted\n';
+    vi.advanceTimersByTime(150);
+    expect(events.at(-1)).toMatchObject({ state: 'muted' });
+    await detector.stop();
+  });
+
+  it('waits longer after each helper that never answered, and starts over after a reading', async () => {
+    const { detector, helpers, launch } = setupRestarts();
+    await detector.start();
+    nextReply.value = 'binding-changed\n';
+    helpers[0]!.emit('close');
+    let launches = 1;
+    for (const wait of [250, 500, 1_000, 2_000, 5_000, 5_000]) {
+      vi.advanceTimersByTime(wait - 1);
+      expect(launch).toHaveBeenCalledTimes(launches);
+      vi.advanceTimersByTime(1);
+      launches += 1;
+      expect(launch).toHaveBeenCalledTimes(launches);
+    }
+    nextReply.value = 'unmuted\n';
+    vi.advanceTimersByTime(5_000);
+    launches += 1;
+    helpers.at(-1)!.emit('close');
+    vi.advanceTimersByTime(250);
+    expect(launch).toHaveBeenCalledTimes(launches + 1);
+    await detector.stop();
+  });
+
+  it('starts no helper after a stop or without the microphone permission', async () => {
+    const { detector, helpers, launch, permission } = setupRestarts();
+    await detector.start();
+    helpers[0]!.emit('close');
+    await detector.stop();
+    vi.advanceTimersByTime(60_000);
+    expect(launch).toHaveBeenCalledTimes(1);
+
+    await detector.start();
+    expect(launch).toHaveBeenCalledTimes(2);
+    permission.allowed = false;
+    vi.advanceTimersByTime(60_000);
+    expect(helpers[1]!.killed).toBe(true);
+    expect(launch).toHaveBeenCalledTimes(2);
     await detector.stop();
   });
 
