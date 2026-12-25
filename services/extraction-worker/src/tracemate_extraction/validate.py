@@ -12,13 +12,13 @@ The model proposes; this code decides what is kept and flags what a reviewer mus
                 no date (deadline_vague), words the code cannot read give no date
                 (deadline_unresolved), and words not found in the cited lines are flagged
                 (deadline_not_in_evidence). A date before the meeting is flagged deadline_in_past.
-    duplicates  same type, same owner and nearly the same title are merged with all their
-                evidence. Items for different owners are never merged.
+    duplicates  same type, same owner and the same important words are merged with all their
+                evidence. Another number, word or owner keeps both items.
 """
 
 from __future__ import annotations
 
-import difflib
+import re
 from dataclasses import dataclass, field
 from datetime import date
 
@@ -27,13 +27,15 @@ from .meeting import ITEM_TYPES, Meeting
 from .text import normalize
 
 SEVERITIES = ("low", "medium", "high")
-DUPLICATE_TITLE_RATIO = 0.85
+# Words that do not change which work a title names. Prepositions such as "from" stay important.
+_FILLER_WORDS = frozenset({"a", "an", "the", "of", "please", "ال", "بتاع", "بتاعه"})
 
 FLAGS = (
     "no_evidence",
     "evidence_lines_dropped",
     "owner_not_member",
     "owner_missing",
+    "deadline_changed",
     "deadline_vague",
     "deadline_unresolved",
     "deadline_not_in_evidence",
@@ -54,6 +56,7 @@ class Draft:
     evidence: list[int] = field(default_factory=list)
     confidence: float | None = None
     raw: list[dict] = field(default_factory=list)
+    deadline_changed: bool = False  # two repeats of this item had different deadlines
 
 
 @dataclass
@@ -161,12 +164,48 @@ def match_member(name: str | None, members: list[str]) -> str | None:
 
 
 # ---------- duplicates ----------
+def _title_words(title: str) -> list[str]:
+    """The words that say what the work is, in order: no filler words, Arabic "ال" or English plural "s"."""
+    words = []
+    for word in re.split(r"[\s/-]+", normalize(title)):
+        if not word or word in _FILLER_WORDS:
+            continue
+        word = re.sub(r"^و?ال(?=\w{3})", "", word)
+        if re.fullmatch(r"[a-z]{3,}s", word) and not word.endswith("ss"):
+            word = word[:-1]
+        words.append(word)
+    return words
+
+
 def _same_title(a: str, b: str) -> bool:
-    na, nb = normalize(a), normalize(b)
-    return na == nb or difflib.SequenceMatcher(None, na, nb).ratio() >= DUPLICATE_TITLE_RATIO
+    """True only when every important word and number is the same. When unsure, both items stay."""
+    return normalize(a) == normalize(b) or _title_words(a) == _title_words(b) != []
 
 
-def merge_duplicates(drafts: list[Draft]) -> list[Draft]:
+def _said_at(draft: Draft, meeting: Meeting) -> tuple[int, int]:
+    """Where the deadline was said: the last cited line with its words, and the place in that line.
+    When no cited line has the words, the last cited line."""
+    words = normalize(draft.deadline_text)
+    cited = [(x.line, normalize(x.text).rfind(words)) for x in meeting.lines if x.line in draft.evidence]
+    return max([x for x in cited if x[1] >= 0] or cited, default=(0, -1))
+
+
+def _merge_deadline(twin: Draft, d: Draft, meeting: Meeting) -> None:
+    """Keep the deadline that was said last. A different day is a change, so the reviewer is told."""
+    if not d.deadline_text:
+        return
+    if not twin.deadline_text:
+        twin.deadline_text = d.deadline_text
+        return
+    day = resolve_deadline(twin.deadline_text, meeting.meeting_date).date
+    other_day = resolve_deadline(d.deadline_text, meeting.meeting_date).date
+    same = day == other_day if day else normalize(twin.deadline_text) == normalize(d.deadline_text)
+    twin.deadline_changed = twin.deadline_changed or not same
+    if _said_at(d, meeting) > _said_at(twin, meeting):
+        twin.deadline_text = d.deadline_text
+
+
+def merge_duplicates(drafts: list[Draft], meeting: Meeting) -> list[Draft]:
     """Merge repeats of the same item (for example across transcript parts). Only the same type
     and the same owner can merge: the same work for two people stays two tasks."""
     merged: list[Draft] = []
@@ -183,8 +222,8 @@ def merge_duplicates(drafts: list[Draft]) -> list[Draft]:
         if twin is None:
             merged.append(d)
             continue
+        _merge_deadline(twin, d, meeting)  # before the evidence is joined: it says which one came last
         twin.evidence = list(dict.fromkeys(twin.evidence + d.evidence))
-        twin.deadline_text = twin.deadline_text or d.deadline_text
         twin.severity = twin.severity or d.severity
         twin.confidence = max((c for c in (twin.confidence, d.confidence) if c is not None), default=None)
         twin.raw += d.raw
@@ -221,6 +260,8 @@ def check(draft: Draft, meeting: Meeting) -> Item:
     deadline: date | None = None
     deadline_text = draft.deadline_text if draft.type == "task" else None
     if deadline_text:
+        if draft.deadline_changed:
+            flags.append("deadline_changed")
         resolution = resolve_deadline(deadline_text, meeting.meeting_date)
         if resolution.kind == DATE:
             deadline = resolution.date
@@ -249,7 +290,7 @@ def check(draft: Draft, meeting: Meeting) -> Item:
 
 
 def check_all(drafts: list[Draft], meeting: Meeting) -> list[Item]:
-    return [check(d, meeting) for d in merge_duplicates(drafts)]
+    return [check(d, meeting) for d in merge_duplicates(drafts, meeting)]
 
 
 # ---------- expected items (label files) ----------

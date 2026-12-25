@@ -3,7 +3,7 @@
 Python package `tracemate_extraction`:
 
 - **Extraction stage** (Task 2.21): a model proposes tasks, decisions, agreements, problems, questions and progress items from numbered transcript lines. Every item cites its evidence lines. The model chain follows the [system architecture](../../docs/architecture/SYSTEM_ARCHITECTURE.md#processing-and-evidence): Groq, then Gemini, then an optional local Ollama model. [ADR 020](../../docs/decisions/020-extraction-stage.md)
-- **Code checks** (Task 2.22): evidence lines must exist, owners must be meeting members and deadlines are computed in code from the spoken words. Repeats merge only for the same owner. Items without valid evidence are marked `unclear`.
+- **Code checks** (Task 2.22): evidence lines must exist, owners must be meeting members and deadlines are computed in code from the spoken words. Repeats merge only for the same owner and the same important words and numbers, and the deadline said last is kept. Items without valid evidence are marked `unclear`.
 - **Meeting summary** (Task 3.16): an overview, topics and next steps in Arabic or English. Every topic and next step cites transcript lines (FR-028).
 - **Extraction scoring**: precision, recall and F1 against the [Task 2.20 labels](LABELLING.md), with owner, deadline and evidence accuracy.
 
@@ -35,14 +35,14 @@ The tests use scripted model replies and need no key or network.
 
 `--meeting-date` is the local calendar date of the meeting (Africa/Cairo, provisional). `--language` sets the language of the titles: `ar`, `en` or `mixed`. `--chain` overrides the models, for example `--chain groq:openai/gpt-oss-120b` for one model without fallbacks. The output holds transcript-derived titles, so keep it outside Git.
 
-| Variable             | Default                                                                                                                                                                                                                           |
-| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GROQ_API_KEY`       | none: Groq models are skipped with a warning                                                                                                                                                                                      |
-| `GEMINI_API_KEY`     | none: Gemini models are skipped with a warning                                                                                                                                                                                    |
-| `TM_LLM_CHAIN`       | `groq:openai/gpt-oss-120b`, `groq:qwen/qwen3.8-27b`, `groq:openai/gpt-oss-20b`, `groq:llama-3.3-70b-versatile`, `groq:qwen/qwen3-32b`, `gemini:gemini-2.5-flash`, `gemini:gemini-flash-latest`, `gemini:gemini-flash-lite-latest` |
-| `TM_LLM_OLLAMA`      | `0`. `1` adds `ollama:qwen2.5:7b` at the end of the default chain                                                                                                                                                                 |
-| `OLLAMA_BASE_URL`    | `http://localhost:11434/v1`                                                                                                                                                                                                       |
-| `TM_LLM_CHUNK_CHARS` | `12000`: longer transcripts are sent in parts and the parts' items are merged                                                                                                                                                     |
+| Variable             | Default                                                                                                                                                                    |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GROQ_API_KEY`       | none: Groq models are skipped with a warning                                                                                                                               |
+| `GEMINI_API_KEY`     | none: Gemini models are skipped with a warning                                                                                                                             |
+| `TM_LLM_CHAIN`       | `groq:openai/gpt-oss-120b`, `groq:qwen/qwen3.8-27b`, `groq:openai/gpt-oss-20b`, `gemini:gemini-2.5-flash`, `gemini:gemini-flash-latest`, `gemini:gemini-flash-lite-latest` |
+| `TM_LLM_OLLAMA`      | `0`. `1` adds `ollama:qwen2.5:7b` at the end of the default chain                                                                                                          |
+| `OLLAMA_BASE_URL`    | `http://localhost:11434/v1`                                                                                                                                                |
+| `TM_LLM_CHUNK_CHARS` | `12000`: longer transcripts are sent in parts and the parts' items are merged                                                                                              |
 
 ### Output item
 
@@ -59,36 +59,49 @@ Field names follow the Task 2.20 label format, so a run can be scored directly.
 | `flags`                    | What the reviewer should check, below                                                    |
 | `aiOriginal`               | The model's own JSON for the item, kept for review                                       |
 
-| Flag                       | Meaning                                                     |
-| -------------------------- | ----------------------------------------------------------- |
-| `no_evidence`              | No cited line exists. The item is `unclear`                 |
-| `evidence_lines_dropped`   | Some cited lines do not exist and were removed              |
-| `owner_not_member`         | The named owner is not a meeting member. See `ownerMention` |
-| `owner_missing`            | A task with nobody named                                    |
-| `deadline_vague`           | "next week", "soon": no date                                |
-| `deadline_unresolved`      | The code cannot read the deadline words: no date            |
-| `deadline_not_in_evidence` | The deadline words are not in the cited lines               |
-| `deadline_in_past`         | The date is before the meeting                              |
+| Flag                       | Meaning                                                                |
+| -------------------------- | ---------------------------------------------------------------------- |
+| `no_evidence`              | No cited line exists. The item is `unclear`                            |
+| `evidence_lines_dropped`   | Some cited lines do not exist and were removed                         |
+| `owner_not_member`         | The named owner is not a meeting member. See `ownerMention`            |
+| `owner_missing`            | A task with nobody named                                               |
+| `deadline_changed`         | Repeats of the task had different deadlines. The one said last is kept |
+| `deadline_vague`           | "next week", "soon": no date                                           |
+| `deadline_unresolved`      | The code cannot read the deadline words: no date                       |
+| `deadline_not_in_evidence` | The deadline words are not in the cited lines                          |
+| `deadline_in_past`         | The date is before the meeting                                         |
 
 ### Deadlines
 
-The model copies the deadline words. `dates.py` computes the date from the meeting date, so no date arithmetic is left to the model (FR-029). A named date wins over a weekday, and when the two disagree ("الخميس 17 سبتمبر" heard for "الخميس 17 ديسمبر") the reviewer picks the date. Try a phrase with `tm-extract date "بعد بكرة" --meeting-date 2026-12-13`.
+The model copies the deadline words. `dates.py` computes the date from the meeting date, so no date arithmetic is left to the model (FR-029). A named date wins over a weekday, and when the two disagree ("الخميس 17 سبتمبر" heard for "الخميس 17 ديسمبر") the reviewer picks the date. When repeats of one task have different deadlines, the one said last in the meeting wins and the task gets `deadline_changed`; when that one is not clear, there is no date. Try a phrase with `tm-extract date "بعد بكرة" --meeting-date 2026-12-13`.
 
-| Words                                                 | Date                                                                       |
-| ----------------------------------------------------- | -------------------------------------------------------------------------- |
-| today, النهارده / tomorrow, بكرة / بعد بكرة           | meeting day / +1 / +2                                                      |
-| in 3 days, كمان يومين, خلال تلات أيام, كمان أسبوع     | + that many days                                                           |
-| Thursday, next Thursday, يوم الخميس, الخميس الجاي     | the next Thursday after the meeting day; the same weekday is +7            |
-| Thursday next week, الخميس الأسبوع الجاي              | that weekday in the week starting next Sunday                              |
-| end of the week, آخر الأسبوع                          | the coming Thursday, the end of the Egyptian work week                     |
-| the 20th, يوم 20, 20/12, December 20                  | that date, in the next month or year if it has passed                      |
-| سبعتاشر ديسمبر, ثمانية عشر ديسمبر, واحد وعشرين ديسمبر | a day spoken in words before a month name: that date                       |
-| الخميس 17 ديسمبر, Thursday December 17                | the date; when its weekday is another day, no date (`deadline_unresolved`) |
-| next week, soon, later, الأسبوع الجاي, قريب, بعدين    | no date (`deadline_vague`)                                                 |
+| Words                                                                     | Date                                                                                                     |
+| ------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| today, النهارده / tomorrow, بكرة / بعد بكرة                               | meeting day / +1 / +2                                                                                    |
+| in 3 days, كمان يومين, خلال تلات أيام, two weeks from today               | + that many days, weeks or months; hours count only as whole days (48 hours = 2 days)                    |
+| Thursday, next Thursday, يوم الخميس, الخميس الجاي                         | the next Thursday after the meeting day; the same weekday is +7                                          |
+| Thursday next week, الخميس الأسبوع الجاي                                  | that weekday in the week starting next Sunday                                                            |
+| الخميس بعد الجاي, the Monday after next                                   | one week after the next one                                                                              |
+| الحد, الاتنين, التلات, الاربع                                             | Sunday to Wednesday; not "الحد الأقصى" (limit), "الاتنين دول" (both) or "التلات ملفات" (the three files) |
+| end of the week, آخر الأسبوع / end of next week, آخر الأسبوع الجاي        | the coming Thursday, the end of the Egyptian work week / the Thursday of next week                       |
+| start of the week, أول الأسبوع                                            | the coming Sunday                                                                                        |
+| end of the month, آخر الشهر / آخر يناير / آخر السنة                       | the last day of that month or year                                                                       |
+| the 20th, يوم 20, يوم خمسة, 20/12, December 20                            | that date, in the next month or year if it has passed; a year that is said is kept                       |
+| يوم 20 الشهر الجاي, the 20th of next month                                | that day in the next month                                                                               |
+| سبعتاشر ديسمبر, ثمانية عشر ديسمبر, واحد وعشرين ديسمبر                     | a day spoken in words before a month name: that date                                                     |
+| الخميس 17 ديسمبر, Thursday December 17                                    | the date; when its weekday is another day, no date (`deadline_unresolved`)                               |
+| the day before Thursday, قبل الخميس بيوم, a week from Thursday            | counted from that day; no date when the result is before the meeting                                     |
+| from Sunday to Thursday, من الأحد للخميس                                  | the last day                                                                                             |
+| الخميس مش الجمعة, not after Sunday                                        | Thursday / Sunday                                                                                        |
+| end of day, آخر اليوم                                                     | the meeting day, or the other day that is named ("end of day Thursday")                                  |
+| by 3 pm, by 3, الساعة 3, within 5 hours                                   | a clock time alone: no date (`deadline_unresolved`)                                                      |
+| الخميس أو الجمعة, between Sunday and Tuesday, every Thursday              | more than one day: no date (`deadline_unresolved`)                                                       |
+| not before Sunday, after tomorrow, بعد الخميس, a few days before Thursday | only a starting point or an unclear count: no date (`deadline_unresolved`)                               |
+| next week, soon, later, الأسبوع الجاي, قريب, بعدين                        | no date (`deadline_vague`)                                                                               |
 
 ## Summarize a meeting
 
-`summary.summarize(meeting, chain, language="auto")` returns a `MeetingSummary` with an overview, topics and next steps. `language` is `ar`, `en` or `auto`. `auto` counts Arabic and English letters in the transcript, and Arabic wins a tie. Transcripts longer than `chunk_chars` (default 12,000) are sent in parts, with one model call per part. A topic or next step without a cited line that exists in the meeting is dropped. Each reply must be written in the requested language: at least half of the words for English, and a quarter for Arabic, which keeps names and technical terms in English. The overview, the topics and the next steps are checked apart, and a topic summary or next step of four words or more needs at least one word in the language. A reply in the wrong language is asked for once more, then the next model answers. The prompt version is `tm-summary-2`. `tm-extract summarize` runs it as a pipeline stage ([below](#run-the-summary-as-a-pipeline-stage)). The tests use scripted replies.
+`summary.summarize(meeting, chain, language="auto")` returns a `MeetingSummary` with an overview, topics and next steps. `language` is `ar`, `en` or `auto`. `auto` counts Arabic and English letters in the transcript, and Arabic wins a tie. Transcripts longer than `chunk_chars` (default 12,000) are sent in parts, with one model call per part. When more than one part has content, a final call combines the part summaries, so topics and next steps do not repeat. It may cite only lines that the parts cited, and every topic and next step of the parts must keep at least one of its lines, in the topics or the next steps where it was. A reply that breaks this is asked for once more, then the next model answers. If none is usable, the part summaries stay one after the other. A topic or next step without a cited line that exists in the meeting is dropped. Each reply must be written in the requested language: at least half of the words for English, and a quarter for Arabic, which keeps names and technical terms in English. The overview, the topics and the next steps are checked apart, and a topic summary or next step of four words or more needs at least one word in the language. A reply in the wrong language is asked for once more, then the next model answers. The prompt version is `tm-summary-3`. `tm-extract summarize` runs it as a pipeline stage ([below](#run-the-summary-as-a-pipeline-stage)). `summary.translate(summary, chain, language)` writes a finished summary in the other language with one call. It keeps the same topics and next steps, in the same order, with the same evidence lines, and a reply that adds or loses one is refused. The tests use scripted replies.
 
 ## Evaluate extraction
 
@@ -169,4 +182,4 @@ A retry after a crash publishes the saved items without calling a model again. 4
 tm-extract summarize --api http://127.0.0.1:3001 --job <job id> --worker-id <claim name> --fencing-token <n> [--language auto]
 ```
 
-It reads the checkpoints (a completed stage needs nothing more), starts the stage, reads the sealed transcript, writes the main summary with `summarize()` and publishes it (`PUT .../stages/summarizing/summary`), does the same for the other language, then completes the stage, which seals both ([ADR 041](../../docs/decisions/041-summary-language.md)). `--language` names the main one: `auto` (default, the meeting's main language), `ar` or `en`. An empty transcript publishes empty summaries without a model call. A model that keeps writing in the wrong language counts as not answering. When no model answers for the second language, the main summary is kept alone and the stage still completes. A lost lease or a refused token exits with code 3. When no model answers for the main summary, the job fails with `summary_unavailable` (exit code 4). The speech worker runs this command for the `summarizing` stage.
+It reads the checkpoints (a completed stage needs nothing more), starts the stage, reads the sealed transcript, writes the main summary with `summarize()` and publishes it (`PUT .../stages/summarizing/summary`), translates it with `translate()` and publishes that too, then completes the stage, which seals both ([ADR 041](../../docs/decisions/041-summary-language.md)). `--language` names the main one: `auto` (default, the meeting's main language), `ar` or `en`. An empty transcript publishes empty summaries without a model call. A model that keeps writing in the wrong language counts as not answering. When no model answers for the second language, the main summary is kept alone and the stage still completes. A lost lease or a refused token exits with code 3. When no model answers for the main summary, the job fails with `summary_unavailable` (exit code 4). The speech worker runs this command for the `summarizing` stage.
