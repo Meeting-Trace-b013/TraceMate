@@ -14,6 +14,7 @@ export default defineConfig({
       'apps/api/tests/presence.integration.ts',
       'apps/api/tests/roster.integration.ts',
       'apps/api/tests/attendance.integration.ts',
+      'apps/api/tests/host-change.integration.ts',
       'apps/api/tests/meeting-deletion.integration.ts',
       'apps/api/tests/recordings.integration.ts',
       'apps/api/tests/clock.integration.ts',

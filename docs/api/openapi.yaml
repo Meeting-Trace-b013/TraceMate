@@ -208,7 +208,7 @@ paths:
         - Participation
       summary: Report that this TraceMate is running
       description: >-
-        A signed-in TraceMate reports every 15 seconds that it is running
+        A signed-in TraceMate reports every 5 seconds that it is running
         (FEAT-08). The server stamps its own receipt time per device and
         returns nothing; it also drops this account's reports older than 45
         seconds. A member is online while any of their devices reported in the
@@ -218,7 +218,7 @@ paths:
         than 45 seconds, the account's open stays in live meetings first close
         as `disconnected` at its last report (FEAT-09), and the meeting panels
         and the account itself receive `attendance`. The server also closes
-        such stays every 15 seconds for an account that stopped reporting.
+        such stays every 5 seconds for an account that stopped reporting.
       x-tracemate-status: implemented
       x-authorization: Authenticated user, for their own account
       responses:
@@ -474,7 +474,8 @@ paths:
         the account whose recording consent changed, on every device, and names
         no project or meeting. `tasks` reaches every project member and
         `reviews` only the project's reviewers. A comment line (`:
-        keepalive`) arrives every 15 seconds. The stream ends when the
+        keepalive`) arrives every 5 seconds, the pace the `ready` event names
+        in milliseconds as `heartbeatMs`. The stream ends when the
         session is revoked or expires, when the same account opens more than
         eight streams (the oldest ends), when the client reads too slowly, and
         when the server stops. Nothing is replayed: a client reads everything
@@ -1024,7 +1025,8 @@ paths:
         meeting_host_required. Either way only the Host changes: the group
         recording window, recording sessions, attendance and consent stay as
         they were. A takeover is written to the API log as
-        meeting_host_takeover with IDs and times only.
+        meeting_host_takeover with IDs and times only. The server also moves
+        hosting by itself 60 seconds after the Host's last report (FR-049).
       x-tracemate-status: implemented
       x-authorization: >-
         Current Meeting Host, or the project's Leader or Co-Leader taking
@@ -1383,7 +1385,12 @@ paths:
         - Recording
       summary: Open recording session
       description: >-
-        Open a track for an in_progress meeting. `consentId` names a grant
+        Open a track for an in_progress meeting, or in the 24 hours after it
+        ended for a recording that began before the end, as a desktop does
+        whose connection was lost before its first upload (ADR 027). Later it
+        returns 409 upload_window_closed, a start at or after the end 422
+        invalid_recording_timing, and a meeting that has not started 409
+        meeting_not_live. `consentId` names a grant
         that opened one of the attendance's consent windows, and the start
         must fall inside that window (403 otherwise). It need not be the window
         that stands now: audio captured offline before a withdrawal still
@@ -4730,6 +4737,7 @@ components:
         - microphone
         - recorderPresence
         - online
+        - connectionLost
         - present
         - intervals
       properties:
@@ -4775,6 +4783,11 @@ components:
         online:
           type: boolean
           description: Whether a TraceMate of this member is running and signed in (FEAT-08).
+        connectionLost:
+          type: boolean
+          description: >-
+            Still online, but no TraceMate of this member has reported for 12
+            seconds. Information only: takeover and leaving use online.
         present:
           type: boolean
           description: >-

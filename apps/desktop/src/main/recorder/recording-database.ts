@@ -274,6 +274,24 @@ const migrations = [
     removed_at TEXT NOT NULL,
     PRIMARY KEY (api_origin, account_id, meeting_id)
   ) STRICT;`,
+  // v11 (FR-040, offline recording): audio recorded while the server could not
+  // be reached, until the server confirms it or says where recording stopped.
+  // `audio` is the chunk's PCM, encrypted with the operating system's key. A
+  // row is removed when its chunk is saved as FLAC or cut away. The window is
+  // the group recording the session began under, which places the cut.
+  `CREATE TABLE held_chunks (
+    session_id TEXT NOT NULL REFERENCES recording_sessions(id),
+    sequence INTEGER NOT NULL CHECK (sequence >= 0),
+    start_offset_ms INTEGER NOT NULL CHECK (start_offset_ms >= 0),
+    duration_ms INTEGER NOT NULL CHECK (duration_ms BETWEEN 1 AND 25000),
+    started_at TEXT NOT NULL,
+    clock_uncertainty_ms INTEGER NOT NULL CHECK (clock_uncertainty_ms >= 0),
+    clock_source TEXT NOT NULL CHECK (clock_source IN ('assumed', 'measured')),
+    elapsed_ms INTEGER NOT NULL CHECK (elapsed_ms >= 0),
+    window_started_at TEXT,
+    audio BLOB NOT NULL,
+    PRIMARY KEY (session_id, sequence)
+  ) STRICT;`,
 ];
 
 /** The schema version this build writes. */

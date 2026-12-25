@@ -734,6 +734,64 @@ describe('meetings and the meeting room', () => {
     });
   });
 
+  describe('a Host change seen in the open room (FR-049)', () => {
+    async function changeHost(
+      state: ReturnType<typeof server>['state'],
+      hostUserId: string,
+    ) {
+      state.meetings.set(live.id, { ...live, hostUserId });
+      await act(async () => {
+        for (const listener of state.realtime)
+          listener({
+            kind: 'signal',
+            topic: 'meetings',
+            projectId: live.projectId,
+            meetingId: live.id,
+          } as RealtimeSignal);
+      });
+    }
+
+    it('tells a Member that hosting moved to them and gives them the controls', async () => {
+      const { fake, state } = server({
+        role: 'member',
+        meetings: [{ ...live, hostUserId: 'another-host' }, scheduled, ended],
+        attendance: [ownParticipant({ meetingId: live.id })],
+      });
+      await start(fake);
+      await openMeeting('Weekly sync');
+      expect(text()).not.toContain('You are now the Meeting Host.');
+      expect(panel()).toBeNull();
+      // Hosting moving between two other people says nothing here.
+      await changeHost(state, 'third-person');
+      expect(text()).not.toContain('Meeting Host.');
+
+      await changeHost(state, user.id);
+      expect(
+        main().querySelector('.meeting-live-region')?.textContent,
+      ).toContain('You are now the Meeting Host.');
+      expect(text()).toContain('Meeting role: Host');
+      expect(panel()).not.toBeNull();
+      expect(find('End meeting')).toBeTruthy();
+    });
+
+    it('tells a Host who was disconnected that hosting moved on', async () => {
+      const { fake, state } = server({
+        role: 'member',
+        attendance: [ownParticipant({ meetingId: live.id })],
+      });
+      await start(fake);
+      await openMeeting('Weekly sync');
+      expect(text()).toContain('Meeting role: Host');
+      expect(text()).not.toContain('You are now the Meeting Host.');
+      await changeHost(state, 'another-host');
+      expect(main().querySelector('[role="alert"]')?.textContent).toContain(
+        'You are no longer the Meeting Host.',
+      );
+      expect(text()).toContain('Meeting role: Participant');
+      expect(find('End meeting')).toBeUndefined();
+    });
+  });
+
   describe('emergency Host takeover (FEAT-08)', () => {
     const otherHost = { ...live, hostUserId: 'another-host' };
     const note = () =>

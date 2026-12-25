@@ -1,5 +1,35 @@
 # Documentation change history
 
+## 2026-12-25 · Lost connections and stops show faster (FR-039)
+
+The panel could keep Recording for 20 seconds after the Host's stop, and a dead connection froze a screen for up to 45. Both now show within seconds.
+
+- **[ADR 038](decisions/038-realtime-events.md#faster-notice-of-lost-connections-2026-12-25)** records the old and new times and what did not change. **[ADR 028](decisions/028-recorder-presence.md)** and **[ADR 040](decisions/040-meeting-host-authorization.md)** follow.
+- **[SRS](requirements/SRS.md#fr-039)** FR-039, **[CONTRACT_NOTES](api/CONTRACT_NOTES.md)**, the **[OpenAPI contract](api/openapi.yaml)** and **[TEST_STRATEGY](TEST_STRATEGY.md#faster-notice-of-lost-connections-2026-12-25)** follow.
+
+The requirements baseline is 0.31.0, for this and the three entries below.
+
+## 2026-12-25 · Hosting moves by itself when the Host is gone (FR-049)
+
+A meeting whose Host lost their connection waited for a Leader or Co-Leader to take over. After 60 seconds the server now makes the Leader, a Co-Leader or a Member in the meeting the Host.
+
+- **[SRS](requirements/SRS.md#fr-049)** adds FR-049, and **[TRACEABILITY](requirements/TRACEABILITY.md#project-leadership-adr-039)** its row.
+- **[ADR 040](decisions/040-meeting-host-authorization.md#automatic-host-change-fr-049-2026-12-25)** records the order, the timing and when the server does not trust silence. **[CONTRACT_NOTES](api/CONTRACT_NOTES.md)**, the **[OpenAPI contract](api/openapi.yaml)** and **[TEST_STRATEGY](TEST_STRATEGY.md#automatic-host-change-fr-049)** follow.
+
+## 2026-12-25 · A first upload can arrive after the meeting (FR-010)
+
+Someone whose connection dropped before their first upload lost the whole recording when the meeting ended meanwhile, because the server registered recordings only in a live meeting. It now does so for 24 hours after the end.
+
+- **[ADR 027](decisions/027-upload-queue.md#late-upload-sessions-fr-010-2026-12-25)** records the rule and its limits. **[ADR 018](decisions/018-audio-chunk-intake.md)**, **[ADR 024](decisions/024-recording-lifecycle.md)**, **[CONTRACT_NOTES](api/CONTRACT_NOTES.md)** and the **[OpenAPI contract](api/openapi.yaml)** follow.
+- **[SRS](requirements/SRS.md#fr-010)** FR-010, **[TRACEABILITY](requirements/TRACEABILITY.md)** and **[TEST_STRATEGY](TEST_STRATEGY.md#late-upload-sessions-fr-010)** follow.
+
+## 2026-12-25 · Offline audio survives a crash (FR-040)
+
+Audio recorded without the server waited in memory, so a crash lost it. It is now also kept on the computer, encrypted, and settled with the server later. Without any network connection, a recording ends after 2 minutes instead of 10.
+
+- **[ADR 024](decisions/024-recording-lifecycle.md#offline-chunks-on-disk-fr-040-2026-12-25)** records the rule, its limits and its trade-offs. **[DATABASE_DESIGN](architecture/DATABASE_DESIGN.md)** adds the local journal's schema v11.
+- **[SRS](requirements/SRS.md#fr-040)** FR-040, **[TRACEABILITY](requirements/TRACEABILITY.md)**, **[TEST_STRATEGY](TEST_STRATEGY.md#offline-chunks-on-disk-fr-040)**, ADR 034 and the agent instructions follow.
+
 ## 2026-12-25 · Progress reports suggest a task's new status (FR-029)
 
 When someone reports progress on their own open task, the suggestion now names the task and the status the report implies. The reviewer changes the task or leaves it as it is when they approve. Prompt `tm-extract-4` adds only this status and has not been scored yet.

@@ -3,6 +3,7 @@ import {
   BrowserWindow,
   clipboard,
   ipcMain,
+  net,
   powerMonitor,
   safeStorage,
   session,
@@ -73,6 +74,10 @@ import {
   type AuthorizationLoss,
 } from './recorder/consent-gate';
 import {
+  createHeldRecovery,
+  type HeldRecoveryReport,
+} from './recorder/held-recovery';
+import {
   meetingEndSource,
   userStopEndSource,
   type ReadAttendance,
@@ -89,6 +94,7 @@ import {
 import { createRecordingLibraryHandlers } from './recorder/recording-library-ipc';
 import {
   createRecorderService,
+  encodeRecordingChunk,
   type CaptureEndReport,
   type RecorderService,
 } from './recorder/recorder-service';
@@ -113,6 +119,7 @@ import {
 } from './realtime/realtime-client';
 import {
   canEncryptSessions,
+  createHeldAudioCipher,
   createEncryptedVault,
   createMemoryVault,
 } from './session-vault';
@@ -244,7 +251,8 @@ function logRecordingEnd(
         /** Server time now minus the server's meeting end, when measurable. */
         observationLatencyMs: number | null;
         clockUncertaintyMs: number | null;
-      },
+      }
+    | ({ event: 'held_audio_recovery' } & HeldRecoveryReport),
 ): void {
   console.info('[recording-end]', JSON.stringify(event));
 }
@@ -367,7 +375,9 @@ async function launch(): Promise<void> {
     apiOrigin?.origin ?? null,
     (message, loss) => {
       broadcast(microphoneAuthorizationLostChannel, message);
-      presence.stop();
+      // After the Host's stop the meeting goes on, so the panel hears at once
+      // that this laptop stopped. Any other loss the server knows or refuses.
+      presence.stop({ final: loss.reason === 'group_recording_stopped' });
       observeMeetingEnd(loss);
       clockSync.deactivate();
       // Capture stops now. Audio still waiting for confirmation is cut at
@@ -399,11 +409,13 @@ async function launch(): Promise<void> {
       // A withdrawal made here that the server does not have yet stops
       // recording, although the server still shows consent (FEAT-03).
       blocked: (accountId) => consentOutbox.pending(accountId),
+      noInternet: () => !net.isOnline(),
     },
   );
   const store = createRecordingStore({
     root: join(app.getPath('userData'), 'recordings'),
     platform: process.platform,
+    cipher: createHeldAudioCipher(safeStorage, process.platform),
   });
   // Allow sign-in and meeting access even if recording storage is unavailable.
   // Starting a recording retries initialization and returns a storage error.
@@ -462,8 +474,24 @@ async function launch(): Promise<void> {
     assertTrustedSender,
   );
 
+  // Audio left waiting by a crash, a quit or the offline limit (ADR 024).
+  const heldRecovery = createHeldRecovery({
+    store,
+    async owner() {
+      const account = await signedInAccounts.getUploadAccount();
+      return apiOrigin && account?.isCurrent()
+        ? { apiOrigin: apiOrigin.origin, accountId: account.userId }
+        : null;
+    },
+    readAttendance: readFinalAttendance,
+    encode: encodeRecordingChunk,
+    onRestored: (sessionId) => uploads.notifyRecordingStopped(sessionId),
+    log: (report) =>
+      logRecordingEnd({ event: 'held_audio_recovery', ...report }),
+  });
   const recorder = createRecorderService({
     store,
+    restoreHeld: (participantId) => heldRecovery.recover(participantId),
     authorization,
     chunkDuration: readChunkDurationMs(process.env.TRACEMATE_RECORDER_CHUNK_MS),
     createPolicy: (input) => {
@@ -602,6 +630,7 @@ async function launch(): Promise<void> {
       await uploads.start();
       // A meeting deleted while this computer was off is found now.
       void localPurge.check(null);
+      await heldRecovery.recover();
     })
     .catch(() => {
       // Reason code only. A dead queue must not be silent.
@@ -648,6 +677,9 @@ async function launch(): Promise<void> {
     account: () => signedInAccounts.getUploadAccount(),
     publish: (signal) => {
       broadcast(realtimeSignalChannel, signal);
+      // The server can be reached again: settle audio recorded offline.
+      if (signal.kind === 'resync' || signal.topic === 'meetings')
+        void heldRecovery.recover();
       // A consent change made on another device or in another meeting is
       // checked now, so the microphone turns off at once (ADR 037).
       if (
@@ -913,9 +945,20 @@ async function launch(): Promise<void> {
     assertTrustedSender,
   );
 
+  const networkIsBack = () => {
+    uploads.hintNetworkOnline();
+    consentOutbox.hintNetworkOnline();
+    clockSync.resample('network');
+    realtime.nudge();
+  };
+  let online = net.isOnline();
   const monitor = setInterval(() => {
     authorization.valid();
     recorder.checkCaptureGap();
+    // Whatever page is open, everything reconnects as soon as it can.
+    const wasOnline = online;
+    online = net.isOnline();
+    if (online && !wasOnline) networkIsBack();
   }, authorizationCheckIntervalMs);
   app.once('will-quit', () => clearInterval(monitor));
 
@@ -936,8 +979,8 @@ async function launch(): Promise<void> {
     previousRecorderStatus = snapshot.status;
     if (snapshot.status === 'stopping') {
       // A Stop the participant chose, or a device or storage failure on this
-      // laptop, ends with one last idle report. A sign-out, quit or lost
-      // authorization sends nothing more.
+      // laptop, ends with one last idle report. A sign-out or quit sends
+      // nothing more, and a lost authorization has already sent its own.
       presence.stop({
         final:
           snapshot.stopReason !== null &&
@@ -965,12 +1008,7 @@ async function launch(): Promise<void> {
       {
         status: uploads.status,
         retryNow: uploads.retryNow,
-        hintNetworkOnline() {
-          uploads.hintNetworkOnline();
-          consentOutbox.hintNetworkOnline();
-          clockSync.resample('network');
-          realtime.nudge();
-        },
+        hintNetworkOnline: networkIsBack,
       },
       localPurge,
     ),

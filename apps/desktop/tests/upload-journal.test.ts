@@ -39,7 +39,9 @@ const chunk = (
 const a = 'aaaaaaaa-0000-4000-8000-00000000000a';
 const b = 'bbbbbbbb-0000-4000-8000-00000000000b';
 
-const dropV10 = `
+const dropV11 = `
+  DROP TABLE held_chunks;`;
+const dropV10 = `${dropV11}
   DROP TABLE local_removals;`;
 const dropV9 = `${dropV10}
   DROP TABLE privacy_holds;`;
@@ -71,7 +73,7 @@ describe('schema v5 migration', () => {
     migrateRecordingDatabase(db);
 
     expect(db.prepare('PRAGMA user_version').get()).toEqual({
-      user_version: 10,
+      user_version: 11,
     });
     expect(
       db.prepare('SELECT * FROM recording_chunks ORDER BY sequence').all(),
@@ -109,7 +111,7 @@ describe('schema v5 migration', () => {
     db.exec(chunk(a, 1, 'x/1.flac', 'pending'));
     migrateRecordingDatabase(db);
     expect(db.prepare('PRAGMA user_version').get()).toEqual({
-      user_version: 10,
+      user_version: 11,
     });
     expect(
       db
@@ -523,7 +525,7 @@ describe('schema v6 migration', () => {
     migrateRecordingDatabase(db);
 
     expect(db.prepare('PRAGMA user_version').get()).toEqual({
-      user_version: 10,
+      user_version: 11,
     });
     // Schemas v7 and v8 add recording_sessions.clock_source and consent_id,
     // NULL for older rows. Schema v8 turns the held decline into a
@@ -609,6 +611,13 @@ describe('schema v6 migration', () => {
     // The chunk has no API sequence yet.
     expect(journal.prepareManifest(scope)).toBeNull();
     journal.enqueue(origin, userId);
+    // Audio recorded offline and not settled yet must not be left out (ADR 024).
+    db.exec(
+      `INSERT INTO held_chunks VALUES ('${a}', 1, 1000, 1000,
+         '2026-12-10T10:00:00Z', 50, 'measured', 2000, NULL, x'00')`,
+    );
+    expect(journal.prepareManifest(scope)).toBeNull();
+    db.exec('DELETE FROM held_chunks');
     db.exec("UPDATE recording_chunks SET file_state = 'staged'");
     expect(journal.prepareManifest(scope)).toBeNull();
     db.exec("UPDATE recording_chunks SET file_state = 'available'");
@@ -676,7 +685,7 @@ describe('schema v8 migration (FEAT-03, ADR 037)', () => {
     migrateRecordingDatabase(db);
 
     expect(db.prepare('PRAGMA user_version').get()).toEqual({
-      user_version: 10,
+      user_version: 11,
     });
     // Each account's earliest decision, with a new key and no decision time:
     // the hold's laptop time could be days old and would close the windows of
@@ -797,6 +806,11 @@ describe('removing a deleted meeting (FR-048, ADR 043)', () => {
     db.exec(
       `INSERT INTO recording_events VALUES ('${a}', 0, 'pause', 'manual', 1, 1, 'now')`,
     );
+    // Audio recorded offline still waits for both meetings (FR-040).
+    for (const id of [a, b])
+      db.exec(
+        `INSERT INTO held_chunks VALUES ('${id}', 1, 1000, 1000, 'now', 0, 'measured', 2000, NULL, x'00')`,
+      );
     expect(journal.heldMeetings(origin, userId).sort()).toEqual(
       [meetingId, otherMeeting].sort(),
     );
@@ -808,6 +822,8 @@ describe('removing a deleted meeting (FR-048, ADR 043)', () => {
     expect(count('recording_chunks', `session_id = '${a}'`)).toBe(0);
     expect(count('recording_events', `session_id = '${a}'`)).toBe(0);
     expect(count('upload_chunks', `session_id = '${a}'`)).toBe(0);
+    expect(count('held_chunks', `session_id = '${a}'`)).toBe(0);
+    expect(count('held_chunks', `session_id = '${b}'`)).toBe(1);
     expect(journal.privacyHeld(origin, userId, meetingId)).toBe(false);
     await expect(readFile(join(gone, '000000.flac'))).rejects.toThrow();
     // The other meeting keeps its recording, queue, file and Privacy stop.

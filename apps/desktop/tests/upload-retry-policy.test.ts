@@ -163,6 +163,7 @@ describe('recording session open response classes', () => {
     [201, undefined, { kind: 'received' }],
     [200, undefined, { kind: 'received' }],
     [409, 'meeting_not_live', { kind: 'session', reason: 'meeting_not_live' }],
+    [409, 'upload_window_closed', { kind: 'session', reason: 'window_closed' }],
     [
       409,
       'recording_already_open',

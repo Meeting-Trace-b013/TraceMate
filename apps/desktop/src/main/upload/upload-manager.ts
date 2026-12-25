@@ -1192,6 +1192,8 @@ export function createUploadManager(
       journalRef = await options.journal();
       pendingNotify.clear();
       stoppedNotify.clear();
+      // Once per launch, so an older server is not asked over and over.
+      if (apiOrigin) journalRef.retryNotLive(apiOrigin);
       await resumeAll();
     },
 

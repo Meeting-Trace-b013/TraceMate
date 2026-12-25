@@ -23,13 +23,18 @@ import {
 type Reader = Pick<ApiDatabase, 'select' | 'selectDistinct'>;
 
 /** The oldest report that still counts at `nowMs`: one at the limit does. */
-const onlineSince = (nowMs: number) => new Date(nowMs - appStaleAfterMs);
+const onlineSince = (nowMs: number, withinMs = appStaleAfterMs) =>
+  new Date(nowMs - withinMs);
 
-/** The accounts among `userIds` with a running TraceMate at `nowMs`. */
+/**
+ * The accounts among `userIds` with a running TraceMate at `nowMs`: one that
+ * reported within `withinMs`.
+ */
 export async function readOnline(
   database: Reader,
   userIds: readonly string[],
   nowMs: number,
+  withinMs = appStaleAfterMs,
 ): Promise<Set<string>> {
   if (userIds.length === 0) return new Set();
   const rows = await database
@@ -38,7 +43,7 @@ export async function readOnline(
     .where(
       and(
         inArray(appPresence.userId, [...userIds]),
-        gte(appPresence.seenAt, onlineSince(nowMs)),
+        gte(appPresence.seenAt, onlineSince(nowMs, withinMs)),
       ),
     );
   return new Set(rows.map((row) => row.userId));
@@ -82,6 +87,7 @@ export function registerAppPresence(
   database: ApiDatabase | null,
   clock: () => number,
   events: EventPublisher = noEvents,
+  onReport: (nowMs: number) => void = () => undefined,
 ): void {
   const options = {
     // The report has no body. Anything sent is refused before it is read.
@@ -143,6 +149,7 @@ export function registerAppPresence(
     const accepted = accept(request, reply);
     if (!accepted) return reply;
     const nowMs = clock();
+    onReport(nowMs);
     const seenAt = new Date(nowMs);
     const changes = await accepted.database.transaction(async (tx) => {
       // Every run of this account had gone quiet, so it was disconnected

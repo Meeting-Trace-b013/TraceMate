@@ -168,7 +168,10 @@ export function createUploadJournal(
     );
   }
 
-  /** A chunk still being written has no final state and no API sequence. */
+  /**
+   * A chunk still being written has no final state and no API sequence. One
+   * still waiting for the server's confirmation is not saved at all yet.
+   */
   function chunkStaged(scope: UploadScope): boolean {
     return (
       db
@@ -176,10 +179,21 @@ export function createUploadJournal(
           `SELECT 1 FROM recording_chunks c
            JOIN recording_sessions s ON s.id = c.session_id
            WHERE s.api_origin = ? AND s.account_id = ? AND s.participant_id = ?
-             AND c.file_state = 'staged' LIMIT 1`,
+             AND c.file_state = 'staged'
+           UNION ALL
+           SELECT 1 FROM held_chunks h
+           JOIN recording_sessions s ON s.id = h.session_id
+           WHERE s.api_origin = ? AND s.account_id = ? AND s.participant_id = ?
+           LIMIT 1`,
         )
-        .get(scope.apiOrigin, scope.accountId, scope.participantId) !==
-      undefined
+        .get(
+          scope.apiOrigin,
+          scope.accountId,
+          scope.participantId,
+          scope.apiOrigin,
+          scope.accountId,
+          scope.participantId,
+        ) !== undefined
     );
   }
 
@@ -355,6 +369,7 @@ export function createUploadJournal(
           db.prepare('DELETE FROM upload_chunks WHERE session_id = ?').run(id);
         db.prepare(`DELETE FROM upload_sessions WHERE ${where}`).run(...scope);
         for (const table of [
+          'held_chunks',
           'recording_chunks',
           'recording_events',
           'recording_overrides',
@@ -656,6 +671,19 @@ export function createUploadJournal(
          WHERE api_origin = ? AND account_id = ? AND participant_id = ?
            AND blocked_reason IS NULL`,
       ).run(reason, scope.apiOrigin, scope.accountId, scope.participantId);
+    },
+
+    /**
+     * Lets recordings that were refused because their meeting had ended ask
+     * again. The server now opens a session for 24 hours after the end
+     * (ADR 027). The saved request and its key are sent unchanged.
+     */
+    retryNotLive(apiOrigin: string) {
+      db.prepare(
+        `UPDATE upload_sessions SET blocked_reason = NULL
+         WHERE api_origin = ? AND blocked_reason = 'meeting_not_live'
+           AND api_session_id IS NULL`,
+      ).run(apiOrigin);
     },
 
     // --- Outcomes -----------------------------------------------------------

@@ -3,7 +3,7 @@ import type {
   Meeting,
   ProjectRoleKey,
 } from '@tracemate/contracts';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { MeetingTransitionTarget } from '../../bridge';
 import type { AuthController } from '../auth/auth-controller';
 import { InterruptedRecordings } from '../components/InterruptedRecordings';
@@ -151,6 +151,32 @@ export function JoinPage({
     id: string;
     count: number;
   } | null>(null);
+
+  // Hosting can arrive or go while the room is open: a transfer, a takeover,
+  // or the automatic change after the Host was gone for a minute (FR-049).
+  // Only a change seen in an open room is told, not the role it opened with.
+  const hosting = ready && live ? manage : null;
+  const wasHosting = useRef<boolean | null>(null);
+  const gaveHostingAway = useRef(false);
+  useEffect(() => {
+    if (hosting === null) return;
+    const before = wasHosting.current;
+    wasHosting.current = hosting;
+    const own = gaveHostingAway.current;
+    gaveHostingAway.current = false;
+    if (before === null || before === hosting || own) return;
+    setMessage(
+      hosting
+        ? {
+            tone: 'success',
+            text: 'You are now the Meeting Host. You control recording and can end the meeting.',
+          }
+        : {
+            tone: 'warning',
+            text: 'You are no longer the Meeting Host. Hosting moved to someone else in the meeting while your TraceMate was disconnected.',
+          },
+    );
+  }, [hosting]);
 
   // The control that completed a step unmounts with it, so focus moves to
   // where the page continues: the title after a start or end, the consent
@@ -441,7 +467,8 @@ export function JoinPage({
               <p>
                 <bdi dir="auto">{host.displayName}</bdi>’s TraceMate is closed,
                 signed out, or has not reached the server for over 45 seconds.
-                Recording continues on each member’s computer.
+                Recording continues on each member’s computer. If nobody takes
+                over, TraceMate soon moves hosting to someone in the meeting.
               </p>
               {participant ? (
                 <div className="project-row-actions">
@@ -603,7 +630,7 @@ export function JoinPage({
             setTakeOverOpen(false);
             setMessage({
               tone: 'success',
-              text: 'You are now the Meeting Host.',
+              text: 'You are now the Meeting Host. You control recording and can end the meeting.',
             });
             moveFocus(titleId);
           }}
@@ -634,6 +661,7 @@ export function JoinPage({
             setTransferAndLeave(false);
           }}
           onTransferred={(updated) => {
+            gaveHostingAway.current = true;
             room.updateMeeting(updated);
             setTransferOpen(false);
             if (transferAndLeave) {

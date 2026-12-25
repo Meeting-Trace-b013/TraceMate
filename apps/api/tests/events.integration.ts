@@ -297,7 +297,12 @@ describe('realtime event stream (ADR 038, FIX-07)', () => {
     const stream = await listen(user.token);
     expect(stream.status).toBe(200);
     expect(stream.contentType).toContain('text/event-stream');
-    await stream.next((frame) => frame.event === 'ready', 'ready');
+    const ready = await stream.next(
+      (frame) => frame.event === 'ready',
+      'ready',
+    );
+    // The desktop notices a dead stream from this pace.
+    expect(ready.data).toEqual({ heartbeatMs: 5_000 });
   }, 30_000);
 
   it('pushes a new meeting and its start to every member and to nobody else', async () => {

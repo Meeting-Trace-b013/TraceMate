@@ -27,8 +27,19 @@ export const microphoneStaleAfterMs = 45_000;
  * older than the stale limit as offline. A meeting Host who is offline may
  * be replaced by the project Leader or Co-Leader; an online one may not.
  */
-export const appPresenceIntervalMs = 15_000;
+export const appPresenceIntervalMs = 5_000;
 export const appStaleAfterMs = 45_000;
+/**
+ * The panel marks an account whose last report is older than this as having
+ * lost its connection, so people see it long before `appStaleAfterMs`. One
+ * missed report is not a lost connection. The mark decides nothing.
+ */
+export const connectionLostAfterMs = 12_000;
+/**
+ * How long a live meeting's Host may be silent before the API moves hosting
+ * to someone else in the meeting (FR-049).
+ */
+export const hostGoneAfterMs = 60_000;
 
 /**
  * The most stays in a meeting one attendance read returns (FEAT-09): the

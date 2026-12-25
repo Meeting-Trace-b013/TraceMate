@@ -97,12 +97,28 @@ Withdrawal, a decline, a sign-in loss and an identity change still cut nothing.
 
 1. A recording that is already open goes on while the server cannot be reached, for at most 10 minutes after the last check that succeeded. Unreachable means a timeout, any transport failure, or a gateway's 502, 503 or 504. Every other answer comes from the server and is final, as before. Turning on the microphone and starting a recording still need a successful check.
 2. Main keeps asking once a second. The recorder shows **Recording offline**. Smart Mute, Privacy stop and a withdrawal made on this computer work as usual and take effect at once.
-3. Completed chunks wait in memory until a check that began after them succeeds, the FIX-03 rule. Nothing recorded offline is written or uploaded before that. If the Host stopped or the meeting ended meanwhile, the waiting audio is cut at the server's time.
+3. Completed chunks wait in memory (and, since the [next section](#offline-chunks-on-disk-fr-040-2026-12-25), encrypted on disk) until a check that began after them succeeds, the FIX-03 rule. Nothing recorded offline is written or uploaded before that. If the Host stopped or the meeting ended meanwhile, the waiting audio is cut at the server's time.
 4. After 10 minutes the recording ends and the waiting audio is written as captured. The API still refuses any part outside the recording and consent windows.
 5. After any failed check the room tries again by itself after 1, 2, 4 and then every 5 seconds, and at once on a realtime signal. Privacy stop holds this off.
 6. A computer that slept ends the recording and starts a new one, because no audio connects the two.
 
 **Trade-offs.** The microphone can stay on for up to 10 minutes after the Host stopped, or after a withdrawal made on another device, because this laptop cannot know. Audio after the Host's stop is removed before it is saved. After a withdrawal made elsewhere the audio is saved on the person's own computer and the API refuses the part after it. If the app crashes while offline, the audio since the connection was lost is gone, at most 10 minutes (about 19 MB of memory).
+
+### Offline chunks on disk (FR-040, 2026-12-25)
+
+**Status** Implemented, not Verified on two physical devices. The maintainer approved the plan on 2026-12-25. It amends points 1, 3 and 4 and the crash trade-off above. [Evidence](../TEST_STRATEGY.md#offline-chunks-on-disk-fr-040)
+
+**Problem.** Offline audio waited in memory only, so a crash lost all of it. At the 10-minute limit the audio was saved without knowing whether the Host had stopped. A person whose internet drops also leaves the online meeting, so nobody hears what a long offline recording keeps.
+
+**Decision.**
+
+1. While the server cannot be reached, each finished chunk is also stored in the local journal (`held_chunks`, schema v11), encrypted with the operating system's key as the sign-in is ([ADR 017](017-desktop-sessions.md)). It is not a saved chunk: it is never uploaded or shown as saved. The row is removed when the server confirms the chunk and it is saved.
+2. When a recording ends offline and nobody can say where recording stopped, the chunks stay there. This covers a crash, a quit, a stop and the limit.
+3. They are settled when the realtime stream reconnects or a meeting changes, when the app starts, and before the same participant's next recording opens, because chunks upload in the order they were recorded. The server is asked where recording stopped. Audio from after that is deleted. The rest is saved and uploaded. Without an answer they wait, except before a new recording, when they are saved as captured. The API still refuses what is outside the recording and consent windows.
+4. The recording manifest is not sealed while a chunk waits.
+5. An open recording ends after 2 minutes without any network connection, counted from when the operating system reports none. A connection that returns in between starts the count again. When the system reports a connection, as on Wi-Fi without internet, the 10-minute limit applies. A new recording starts by itself when the server answers.
+
+**Trade-offs.** A crash still loses the unfinished chunk, up to 10 seconds. Where the system offers no real encryption, waiting audio stays in memory only, as before. If the system key changes, the waiting chunks cannot be read and are dropped. People who sit in one room can still hear someone whose internet dropped, and that speech is not recorded after 2 minutes. A computer whose first upload had not reached the server when the meeting ended can still register it for 24 hours ([ADR 027](027-upload-queue.md#late-upload-sessions-fr-010-2026-12-25)).
 
 ## Amended by ADR 034
 

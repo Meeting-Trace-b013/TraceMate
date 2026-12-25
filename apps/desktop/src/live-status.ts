@@ -75,6 +75,8 @@ export interface LiveStatusRow {
   conferenceApp: ConferenceApp | null;
   /** Whether this member's TraceMate is running and signed in (FEAT-08). */
   online: boolean;
+  /** Online, but its reports stopped a few seconds ago. */
+  connectionLost: boolean;
   recorder: RecorderStatusKey;
   pauseReason: LivePauseReason | null;
   muteMode: StoredMuteMode | null;
@@ -132,6 +134,7 @@ export function toLiveStatusRow(entry: MeetingRosterEntry): LiveStatusRow {
     microphone: entry.microphone,
     conferenceApp: entry.conferenceApp,
     online: entry.online,
+    connectionLost: entry.connectionLost ?? false,
   };
   if (!presence)
     return {

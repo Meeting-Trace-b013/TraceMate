@@ -33,7 +33,7 @@ A later local session of the same participant and meeting (Stop, then Start agai
 
 **Waiting for a measured start (Task 3.7).** While a local session is still recording and its start came from the laptop's own clock because no server sample existed yet, the queue neither opens the API session on it nor sends its chunks. It checks again every second for up to 60 seconds from the first audio sample. Nothing is sent that a measured start could still change. After 60 seconds, or for a session that is no longer recording, the stored start is used. [ADR 010](010-clock-alignment.md#use) A chunk whose mapped offset would fall before the API session start fails with `timing_rejected` and keeps its audio.
 
-A failed open request blocks the participant's session and is reported once, with no retry, when it is permanent: 409 `meeting_not_live` gives `meeting_not_live`, any other 409 (including `recording_already_open`) gives `session_conflict`, 422 gives `invalid_audio` (unsupported format), or `timing_rejected` after the retries described under [Clock and timing rejections](#clock-and-timing-rejections-implemented-choice), and 400 or 415 gives `rejected`. A 404 and 401 are handled as for a chunk. A 403 `recording_consent_required` (the start is outside the grant's window) blocks the session as `outside_consent_window`, and any other 403 as `not_permitted`. Transient failures (network, timeout, 408, 429, 5xx) retry with the same key. `consent_reference_missing` comes from the local check before any request (no stored grant for the session), not from the open response.
+A failed open request blocks the participant's session and is reported once, with no retry, when it is permanent: 409 `meeting_not_live` gives `meeting_not_live`, 409 `upload_window_closed` gives `window_closed`, any other 409 (including `recording_already_open`) gives `session_conflict`, 422 gives `invalid_audio` (unsupported format), or `timing_rejected` after the retries described under [Clock and timing rejections](#clock-and-timing-rejections-implemented-choice), and 400 or 415 gives `rejected`. A 404 and 401 are handled as for a chunk. A 403 `recording_consent_required` (the start is outside the grant's window) blocks the session as `outside_consent_window`, and any other 403 as `not_permitted`. Transient failures (network, timeout, 408, 429, 5xx) retry with the same key. `consent_reference_missing` comes from the local check before any request (no stored grant for the session), not from the open response.
 
 ## Response handling
 
@@ -188,14 +188,14 @@ Events carry IDs, sequence numbers, status classes, attempt counts, delays and r
 ## Known risks
 
 - **Clock skew. Mitigated by Task 3.7.** The session start is measured against the server clock ([ADR 010](010-clock-alignment.md)), so the laptop's own clock no longer decides admission. Two cases remain. A session that started offline and never got a server sample within 60 seconds keeps the laptop's start and can still be refused (`timing_rejected` after the bounded retries). A start within its uncertainty of the consent grant is refused because the API admits only bounds after the grant. The queue reports the reason and keeps the audio.
-- **No session after the meeting ends.** The API opens a session only while the meeting is in progress. Audio recorded before a long outage cannot start a session afterwards.
+- **No session after the meeting ends. Resolved on 2026-12-25** by [late-upload sessions](#late-upload-sessions-fr-010-2026-12-25), up to 24 hours after the end.
 - **An unknown open session.** If the open response is lost and the local key is also lost, the API has no read route for the open session and a second open returns `recording_already_open`. The queue reports `session_conflict` and keeps the audio.
 - **Receipt without journal update.** Covered by the 200 replay rule above.
 
 ## Proposed details (accepted 2026-12-23)
 
 1. **Expose the current consent record. Implemented by FEAT-02 and FEAT-03.** The own-attendance read returns the current grant ID (`consentId`), the consent lease pins it, and each local session stores it. `upload_grants` remains only for sessions recorded before schema v8.
-2. **Late-upload sessions.** Allow opening a session during the 24-hour window after a meeting ends, so a long outage does not lose the track.
+2. **Late-upload sessions. Implemented on 2026-12-25** ([below](#late-upload-sessions-fr-010-2026-12-25)). Allow opening a session during the 24-hour window after a meeting ends, so a long outage does not lose the track.
 3. **Find or replace an open session.** A read for the participant's open session, or an explicit close, would let a reinstalled client recover instead of reporting `session_conflict`.
 4. **Session finalization and manifest sealing. Implemented on 2026-12-13** as desktop manifest sealing (unassigned). The server side is Task 3.2 ([ADR 030](030-processing-jobs.md)). The queue seals each API session after the meeting ends and gives `409 outside_recording_manifest` its own non-retryable chunk outcome ([Manifest sealing](#manifest-sealing-desktop-manifest-sealing-unassigned)). The choices that still need approval are listed there.
 5. **Re-grant after withdrawal. Resolved by the [ADR 037 amendment](037-account-recording-consent.md#amendment-one-recording-across-consent-windows-2026-12-17) and implemented by FEAT-03.** A new grant reuses the open API session: the server accepts a chunk inside any consent window, so audio recorded after a withdrawal and a new grant uploads into the same recording. Until FEAT-03 it stayed on the computer as `consent_withdrawn`.
@@ -219,3 +219,17 @@ Events carry IDs, sequence numbers, status classes, attempt counts, delays and r
 ## Amended by ADR 034
 
 The queue does not change. Withdrawal keeps its synchronous, durable hold and is delivered before any further upload (until FEAT-03, which replaces the hold with the consent outbox, [above](#amended-by-adr-037)). The new privacy stop is not a consent change: it creates no upload hold, and chunks saved before it keep uploading. A participant who wants their recording excluded withdraws ([ADR 034](034-leader-orchestrated-recording.md#privacy-stop-and-privacy-hold)).
+
+## Late-upload sessions (FR-010, 2026-12-25)
+
+**Status** Implemented, not Verified on two physical devices. The maintainer approved it on 2026-12-25 as a step of the plan that no recorded chunk is lost. [Evidence](../TEST_STRATEGY.md#late-upload-sessions-fr-010)
+
+**Problem.** The API opened a session only while the meeting was live. Someone whose connection dropped before their first upload, and came back after the end, got `409 meeting_not_live`. The desktop then blocked that recording for good, although the audio was safe on the computer and the API takes chunks for 24 hours.
+
+**Decision.**
+
+1. The API also opens a session in the 24 hours after the meeting ended, by the same server clock as the chunks. After that it answers `409 upload_window_closed`. A meeting that has not started still answers `409 meeting_not_live`.
+2. The recording must have begun before the end (`422 invalid_recording_timing` otherwise). Ownership, project membership, the consent window, the Host's recording window and the Leave rule ([ADR 040](040-meeting-host-authorization.md#leave-meeting-feat-09-2026-12-25)) are checked as in a live meeting, and each chunk as before.
+3. A desktop that an older server refused asks again once each time the app starts, with the saved request and key. No journal change is needed.
+
+**Limits.** The Host sees the person as missing until the recording arrives. If the Host has already chosen to process the meeting without them, the late audio is stored and changes no job, and no rerun adds a participant who was left out ([ADR 030](030-processing-jobs.md#late-audio-only-through-a-rerun)). A person who chose Leave before their first upload still cannot register that recording. Update the server before the desktops.

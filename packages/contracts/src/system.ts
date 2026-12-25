@@ -300,6 +300,11 @@ export interface MeetingRosterEntry {
   /** Whether this member's TraceMate is running and signed in (FEAT-08). */
   online: boolean;
   /**
+   * Still online, but silent for more than `connectionLostAfterMs`. Older
+   * servers omit it.
+   */
+  connectionLost?: boolean;
+  /**
    * Whether the member is in the meeting now (FEAT-09). False for one who
    * has not joined. Servers before FEAT-09 omit it.
    */

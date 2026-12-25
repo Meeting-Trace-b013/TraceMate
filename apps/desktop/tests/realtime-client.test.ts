@@ -3,6 +3,7 @@ import type { RealtimeSignal } from '../src/realtime';
 import type { UploadAccount } from '../src/main/account-service';
 import {
   createRealtimeClient,
+  realtimeConnectTimeoutMs,
   realtimeInactivityMs,
   type RealtimeLogEvent,
 } from '../src/main/realtime/realtime-client';
@@ -213,7 +214,7 @@ describe('realtime client', () => {
       times.push(Date.now() - startedAt);
     }
     const gaps = times.slice(1).map((time, index) => time - times[index]!);
-    expect(gaps).toEqual([8_000, 15_000, 15_000, 15_000, 15_000]);
+    expect(gaps).toEqual([3_000, 3_000, 3_000, 3_000, 3_000]);
     client.stop();
   });
 
@@ -271,6 +272,62 @@ describe('realtime client', () => {
       event: 'disconnected',
       outcome: 'silent',
     });
+    await vi.advanceTimersByTimeAsync(1_000);
+    await settle();
+    expect(calls).toHaveLength(2);
+    client.stop();
+  });
+
+  it('notices a dead stream after two and a half missed lines of the server’s pace', async () => {
+    const { client, calls, streams, logs } = setup();
+    client.start();
+    await settle();
+    streams[0]?.write('event: ready\ndata: {"heartbeatMs":5000}\n\n');
+    await settle();
+    await vi.advanceTimersByTimeAsync(12_000);
+    streams[0]?.write(': keepalive\n\n');
+    await settle();
+    await vi.advanceTimersByTimeAsync(12_499);
+    expect(client.connected()).toBe(true);
+    await vi.advanceTimersByTimeAsync(1);
+    await settle();
+    expect(client.connected()).toBe(false);
+    expect(logs.at(-1)).toMatchObject({ outcome: 'silent' });
+    await vi.advanceTimersByTimeAsync(1_000);
+    await settle();
+    expect(calls).toHaveLength(2);
+    client.stop();
+  });
+
+  it.each(['{"heartbeatMs":0}', '{"heartbeatMs":"5"}', 'null', 'nonsense'])(
+    'keeps the long limit for a pace it cannot use: %s',
+    async (data) => {
+      const { client, streams } = setup();
+      client.start();
+      await settle();
+      streams[0]?.write(`event: ready\ndata: ${data}\n\n`);
+      await settle();
+      await vi.advanceTimersByTimeAsync(realtimeInactivityMs - 1);
+      expect(client.connected()).toBe(true);
+      client.stop();
+    },
+  );
+
+  it('gives up an attempt that gets no answer and tries again', async () => {
+    const { client, calls } = setup({
+      answer: (_call, signal) =>
+        new Promise((_resolve, reject) => {
+          signal.addEventListener('abort', () => reject(new Error('aborted')));
+        }),
+    });
+    client.start();
+    await settle();
+    await vi.advanceTimersByTimeAsync(realtimeConnectTimeoutMs - 1);
+    await settle();
+    expect(calls[0]?.init.signal?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await settle();
+    expect(calls[0]?.init.signal?.aborted).toBe(true);
     await vi.advanceTimersByTimeAsync(1_000);
     await settle();
     expect(calls).toHaveLength(2);
