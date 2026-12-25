@@ -1,5 +1,15 @@
 # Documentation change history
 
+## 2026-12-25 · Anyone can leave a meeting and join it again (FR-046, FR-047)
+
+The maintainer asked that anyone can leave a meeting, and chose that the Host hands hosting on or ends the meeting first. Rejoining is allowed, closing TraceMate counts as leaving after 45 seconds, and every join and leave is kept. They postponed the check that the person also left the conference call.
+
+- **[SRS](requirements/SRS.md#fr-046)** adds FR-046 (leave and rejoin) and FR-047 (the conference-app check, Postponed). **[TRACEABILITY](requirements/TRACEABILITY.md#project-leadership-adr-039)** adds both rows.
+- **[ADR 040](decisions/040-meeting-host-authorization.md#leave-meeting-feat-09-2026-12-25)** records the stays, the disconnect sweep, the Host's choice and why a quit TraceMate is `disconnected` rather than `app_closed`.
+- **[CONTRACT_NOTES](api/CONTRACT_NOTES.md#leaving-a-meeting-feat-09)**, the **[OpenAPI contract](api/openapi.yaml)**, **[DATABASE_DESIGN](architecture/DATABASE_DESIGN.md)** (migration 0028) and **[TEST_STRATEGY](TEST_STRATEGY.md#leave-meeting-feat-09)** follow.
+
+The requirements baseline is 0.29.0.
+
 ## 2026-12-25 · Recording goes on while the connection is lost (FR-040)
 
 A short outage ended a recording and lost minutes of speech. An open recording now goes on for up to 10 minutes without the server, and a failed check is tried again by itself.

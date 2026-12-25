@@ -48,6 +48,11 @@ export interface ServerOptions {
   workerClock?: () => Date;
   /** The lease sweep period. Zero turns the timer off. */
   workerSweepIntervalMs?: number;
+  /**
+   * How often stays of disconnected accounts close (FEAT-09). Zero turns the
+   * timer off; tests run the sweep themselves.
+   */
+  attendanceSweepIntervalMs?: number;
   /** Test seams in the audio read route. Never set in production. */
   workerAudioHooks?: AudioReadHooks;
   /** Timings and limits of the realtime stream. Tests shorten them. */
@@ -99,7 +104,9 @@ export function buildServer(
   registerRecordingConsent(app, database, events);
   registerPreferences(app, database);
   registerProjects(app, database, events);
-  registerMeetings(app, database, signingKey, options.clock, events);
+  registerMeetings(app, database, signingKey, options.clock, events, {
+    attendanceSweepIntervalMs: options.attendanceSweepIntervalMs,
+  });
   registerProcessing(app, database, events);
   registerReviews(app, database, events);
   registerTasks(app, database, events);

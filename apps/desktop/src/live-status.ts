@@ -8,6 +8,7 @@
  * and times. It never receives a token, a user ID or a raw response.
  */
 import type {
+  AttendanceInterval,
   ConferenceApp,
   MeetingRosterEntry,
   StoredMuteMode,
@@ -60,7 +61,15 @@ export interface LiveStatusRow {
   displayName: string;
   projectRole: ProjectRoleKey;
   isHost: boolean;
+  /** Has attendance in this meeting: joined at least once. */
   joined: boolean;
+  /**
+   * In the meeting now: joined and the latest stay is open (FEAT-09). An
+   * older server sends no stays, so it reads as `joined`.
+   */
+  present: boolean;
+  /** Every stay, oldest first; empty for a member who has not joined. */
+  intervals: AttendanceInterval[];
   consent: RosterConsent;
   microphone: MeetingRosterEntry['microphone'];
   conferenceApp: ConferenceApp | null;
@@ -117,6 +126,8 @@ export function toLiveStatusRow(entry: MeetingRosterEntry): LiveStatusRow {
     projectRole: entry.projectRole,
     isHost: entry.isHost,
     joined: entry.participantId !== null,
+    present: entry.present ?? entry.participantId !== null,
+    intervals: entry.intervals ?? [],
     consent: entry.consent,
     microphone: entry.microphone,
     conferenceApp: entry.conferenceApp,

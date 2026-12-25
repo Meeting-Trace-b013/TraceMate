@@ -1,7 +1,10 @@
 // @vitest-environment happy-dom
 
 import type {
+  AttendanceInterval,
   Meeting,
+  MeetingRosterPage,
+  OwnAttendance,
   ProcessingJob,
   MeetingSummary,
   ProjectRoleKey,
@@ -25,9 +28,11 @@ import { ResultsPage } from '../src/renderer/pages/ResultsPage';
 import {
   meeting,
   otherParticipantId,
+  ownParticipant,
   participantId,
   processingJob,
   project,
+  rosterEntry,
   user,
   answeredAgreements,
 } from './fakes/api';
@@ -45,6 +50,49 @@ const ended = meeting({
   endedAt: '2026-12-06T12:00:00.000Z',
 });
 const succeeded = processingJob({ status: 'succeeded', progressPercent: 100 });
+
+/** Mona left once and came back; Omar stayed until the end (FEAT-09). */
+const monaStays: AttendanceInterval[] = [
+  {
+    joinedAt: '2026-12-06T11:05:00.000Z',
+    leftAt: '2026-12-06T11:20:00.000Z',
+    leaveReason: 'left',
+  },
+  {
+    joinedAt: '2026-12-06T11:30:00.000Z',
+    leftAt: '2026-12-06T12:00:00.000Z',
+    leaveReason: 'meeting_ended',
+  },
+];
+const roster: MeetingRosterPage = {
+  items: [
+    rosterEntry({
+      displayName: 'Mona Adel',
+      present: false,
+      intervals: monaStays,
+    }),
+    rosterEntry({
+      userId: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
+      participantId: otherParticipantId,
+      displayName: 'Omar Hany',
+      present: false,
+      intervals: [
+        {
+          joinedAt: '2026-12-06T11:06:00.000Z',
+          leftAt: '2026-12-06T12:00:00.000Z',
+          leaveReason: 'meeting_ended',
+        },
+      ],
+    }),
+    // A member who never joined is not part of the attendance.
+    rosterEntry({
+      userId: 'ffffffff-ffff-4fff-8fff-ffffffffffff',
+      participantId: null,
+      displayName: 'Sara Absent',
+    }),
+  ],
+  nextCursor: null,
+};
 
 function ready(
   overrides: Partial<MeetingResults> = {},
@@ -96,6 +144,16 @@ function fakeBridge(
     ),
     resumeProcessing: vi.fn(async (): Promise<DesktopResult<ProcessingJob>> =>
       ok(processingJob()),
+    ),
+    listMeetingRoster: vi.fn(
+      async (): Promise<DesktopResult<MeetingRosterPage>> => ok(roster),
+    ),
+    getOwnAttendance: vi.fn(async (): Promise<DesktopResult<OwnAttendance>> =>
+      ok({
+        meetingStatus: 'ended',
+        recordingStartedAt: null,
+        participant: ownParticipant({ present: false, intervals: monaStays }),
+      } as OwnAttendance),
     ),
   };
 }
@@ -160,6 +218,62 @@ describe('meeting results screen', () => {
   const segments = () => [
     ...container.querySelectorAll<HTMLLIElement>('.results-segment'),
   ];
+
+  const time = (value: string) =>
+    new Intl.DateTimeFormat(undefined, { timeStyle: 'short' }).format(
+      new Date(value),
+    );
+  const monaTimeline = `Joined ${time('2026-12-06T11:05:00.000Z')} · left ${time('2026-12-06T11:20:00.000Z')} · rejoined ${time('2026-12-06T11:30:00.000Z')}`;
+  const attendanceSection = () =>
+    container.querySelector('[aria-labelledby="results-attendance"]');
+
+  it.each(['leader', 'co_leader'] as const)(
+    'shows a %s when each participant joined and left (FEAT-09)',
+    async (role) => {
+      const fake = fakeBridge();
+      await show(fake, {
+        role,
+        shown: { ...ended, hostUserId: 'another-host' },
+      });
+      expect(attendanceSection()?.querySelector('h2')?.textContent).toBe(
+        'Attendance',
+      );
+      const rows = [...(attendanceSection()?.querySelectorAll('li') ?? [])].map(
+        (row) => row.textContent,
+      );
+      expect(rows).toEqual([
+        `Mona Adel${monaTimeline}`,
+        `Omar HanyJoined ${time('2026-12-06T11:06:00.000Z')}`,
+      ]);
+      expect(fake.listMeetingRoster).toHaveBeenCalledWith(ended.id, null);
+      expect(fake.getOwnAttendance).not.toHaveBeenCalled();
+    },
+  );
+
+  it('shows a Member only their own joins and leaves (FEAT-09)', async () => {
+    const fake = fakeBridge();
+    await show(fake);
+    expect(attendanceSection()?.querySelector('h2')?.textContent).toBe(
+      'Your attendance',
+    );
+    expect(attendanceSection()?.textContent).toContain(monaTimeline);
+    expect(attendanceSection()?.textContent).not.toContain('Omar');
+    expect(fake.listMeetingRoster).not.toHaveBeenCalled();
+
+    fake.getOwnAttendance.mockResolvedValue(
+      ok({
+        meetingStatus: 'ended',
+        recordingStartedAt: null,
+        participant: null,
+      } as unknown as OwnAttendance),
+    );
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    await show(fake);
+    expect(attendanceSection()?.textContent).toContain(
+      'You did not join this meeting.',
+    );
+  });
 
   it('shows the summary, key topics, next steps and the speaker-attributed transcript', async () => {
     await show(fakeBridge());

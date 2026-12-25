@@ -10,6 +10,7 @@ import type {
   MeetingTransition,
   OwnAttendance,
   MeetingParticipantPage,
+  MeetingRosterPage,
   OwnParticipant,
   PolicySet,
   PolicyVersions,
@@ -483,8 +484,10 @@ export const transferMeetingHostChannel = 'tracemate:transfer-meeting-host';
 export const setGroupRecordingChannel = 'tracemate:set-group-recording';
 export const listMeetingParticipantsChannel =
   'tracemate:list-meeting-participants';
+export const listMeetingRosterChannel = 'tracemate:list-meeting-roster';
 export const getMeetingChannel = 'tracemate:get-meeting';
 export const attendMeetingChannel = 'tracemate:attend-meeting';
+export const leaveMeetingChannel = 'tracemate:leave-meeting';
 export const getRecordingConsentChannel = 'tracemate:get-recording-consent';
 export const changeRecordingConsentChannel =
   'tracemate:change-recording-consent';
@@ -668,6 +671,15 @@ export interface AccountBridge {
     meetingId: string,
     cursor: string | null,
   ): Promise<DesktopResult<MeetingParticipantPage>>;
+  /**
+   * One page of the meeting roster: every current project member, with each
+   * join and leave (FR-039, FEAT-09). Only the current Host, the project
+   * Leader and its Co-Leaders may read it; anyone else gets `forbidden`.
+   */
+  listMeetingRoster(
+    meetingId: string,
+    cursor: string | null,
+  ): Promise<DesktopResult<MeetingRosterPage>>;
   getMeeting(meetingId: string): Promise<DesktopResult<Meeting>>;
   getOwnAttendance(meetingId: string): Promise<DesktopResult<OwnAttendance>>;
   /**
@@ -680,6 +692,12 @@ export interface AccountBridge {
     meetingId: string,
     conferenceApp: ConferenceApp,
   ): Promise<DesktopResult<OwnParticipant>>;
+  /**
+   * Leaves a live meeting (FEAT-09). Close the meeting microphone first: the
+   * server then opens no new recording until the person joins again. The
+   * current Host transfers hosting or ends the meeting instead.
+   */
+  leaveMeeting(meetingId: string): Promise<DesktopResult<null>>;
   /** Settings → Privacy & recording: the account's recording consent. */
   getRecordingConsent(): Promise<DesktopResult<RecordingConsentView>>;
   /**

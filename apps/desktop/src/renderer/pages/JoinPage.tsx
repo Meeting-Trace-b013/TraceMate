@@ -10,6 +10,7 @@ import { InterruptedRecordings } from '../components/InterruptedRecordings';
 import { ParticipantRecorder } from '../components/RecordingPanel';
 import { UploadStatusPanel } from '../components/UploadStatusPanel';
 import { formatDateTime } from '../meetings/labels';
+import { LeaveMeetingDialog } from '../meetings/LeaveMeetingDialog';
 import { LifecycleDialog } from '../meetings/LifecycleDialog';
 import { isMeetingHost } from '../meetings/useMeetingHost';
 import { TransferHostDialog } from '../meetings/TransferHostDialog';
@@ -49,7 +50,9 @@ const transitionDone: Record<MeetingTransitionTarget, string> = {
  * elsewhere shows here at once. The current Host can start or end it.
  * While it is live, the Host, the project Leader and its Co-Leaders see every
  * member beside the room (FR-039). If the Host's TraceMate is gone, the
- * Leader or Co-Leader can take over hosting (FEAT-08).
+ * Leader or Co-Leader can take over hosting (FEAT-08). Anyone in the live
+ * meeting can leave it and join again later; the Host hands hosting on or
+ * ends the meeting first (FEAT-09).
  */
 export function JoinPage({
   controller,
@@ -84,6 +87,15 @@ export function JoinPage({
   const live = meeting.status === 'in_progress';
   const ready = load.status === 'ready';
   const projectManager = role === 'leader' || role === 'co_leader';
+  // In the meeting now. An older server sends no presence, so a participant
+  // counts as present.
+  const present = !!participant && participant.present !== false;
+  // Chose Leave meeting. A disconnected computer did not choose anything:
+  // its open recording goes on and the room joins again by itself.
+  const left =
+    live &&
+    participant?.present === false &&
+    participant.intervals?.at(-1)?.leaveReason === 'left';
   const showPanel = ready && live && (manage || projectManager);
   // The Host as the panel last read them, for an emergency takeover.
   const [host, setHost] = useState<PanelHost | null>(null);
@@ -103,9 +115,13 @@ export function JoinPage({
   useEffect(() => () => onPanelChange?.(false), [onPanelChange]);
 
   // Only someone who joined a live meeting has a microphone that matters.
-  useMicrophoneReadiness(live && participant ? meeting.id : null);
+  useMicrophoneReadiness(live && participant && !left ? meeting.id : null);
 
   const [transferOpen, setTransferOpen] = useState(false);
+  // The Host chose Transfer hosting and leave (FEAT-09).
+  const [transferAndLeave, setTransferAndLeave] = useState(false);
+  const [leaveOpen, setLeaveOpen] = useState(false);
+  const [leaveError, setLeaveError] = useState<string | null>(null);
   const [recordingBusy, setRecordingBusy] = useState(false);
   async function toggleRecording() {
     setMessage(null);
@@ -163,6 +179,78 @@ export function JoinPage({
         ? 'This meeting is no longer live, so you cannot join it.'
         : result.error.message,
     );
+  }
+
+  /** Joins again after a leave or a disconnect, with the same app. */
+  async function rejoin() {
+    setJoinError(null);
+    const result = await room.attend(participant?.conferenceApp ?? 'other');
+    if (result && !result.ok)
+      setJoinError(
+        result.error.code === 'meeting_not_live'
+          ? 'This meeting is no longer live, so you cannot join it.'
+          : result.error.message,
+      );
+  }
+
+  function openLeave() {
+    setLeaveError(null);
+    setMessage(null);
+    setLeaveOpen(true);
+  }
+
+  /** After a leave the room has nothing left to do: back to the list. */
+  function leftMeeting() {
+    setLeaveOpen(false);
+    if (onBack) onBack();
+    else {
+      setMessage({ tone: 'success', text: 'You left the meeting.' });
+      moveFocus(titleId);
+    }
+  }
+
+  /** Leaves from the dialog (FEAT-09). */
+  async function leave() {
+    setLeaveError(null);
+    const result = await room.leave();
+    if (!result) return;
+    if (result.ok) {
+      leftMeeting();
+      return;
+    }
+    const { error } = result;
+    if (error.code === 'host_must_transfer') {
+      // Hosting came to this account meanwhile, so the choice changes.
+      setLeaveError(
+        'You are the Meeting Host now. Transfer hosting or end the meeting before you leave.',
+      );
+    } else if (error.code === 'meeting_not_live' || meetingUnavailable(error)) {
+      setLeaveOpen(false);
+      setMessage({
+        tone: 'warning',
+        text:
+          error.code === 'meeting_not_live'
+            ? 'This meeting has already ended.'
+            : error.message,
+      });
+      moveFocus(titleId);
+    } else setLeaveError(error.message);
+  }
+
+  /** The second half of Transfer hosting and leave. */
+  async function leaveAfterTransfer() {
+    const result = await room.leave();
+    if (!result) return;
+    if (result.ok) {
+      leftMeeting();
+      return;
+    }
+    // The transfer stands even when the leave failed.
+    setMessage({
+      tone: 'warning',
+      text: `Hosting transferred, but you are still in the meeting. ${result.error.message} Select Leave meeting to try again.`,
+    });
+    moveFocus(titleId);
   }
 
   async function confirmTransition(target: MeetingTransitionTarget) {
@@ -273,6 +361,9 @@ export function JoinPage({
               >
                 Finalize & process
               </Button>
+            )}
+            {ready && live && present && (
+              <Button onClick={openLeave}>Leave meeting</Button>
             )}
             {lifecycleAction}
           </>
@@ -435,6 +526,7 @@ export function JoinPage({
                   setJoinError(null);
                 }}
                 onJoin={() => void join()}
+                onRejoin={() => void rejoin()}
               />
               <ConsentStep
                 meeting={meeting}
@@ -457,6 +549,7 @@ export function JoinPage({
                 recorder={
                   participant &&
                   live &&
+                  !left &&
                   meeting.recordingStartedAt && (
                     <ParticipantRecorder
                       key={meeting.recordingStartedAt}
@@ -535,15 +628,45 @@ export function JoinPage({
         <TransferHostDialog
           controller={controller}
           meeting={meeting}
-          onDismiss={() => setTransferOpen(false)}
+          andLeave={transferAndLeave}
+          onDismiss={() => {
+            setTransferOpen(false);
+            setTransferAndLeave(false);
+          }}
           onTransferred={(updated) => {
             room.updateMeeting(updated);
             setTransferOpen(false);
+            if (transferAndLeave) {
+              setTransferAndLeave(false);
+              void leaveAfterTransfer();
+              return;
+            }
             setMessage({ tone: 'success', text: 'Hosting transferred.' });
             moveFocus(titleId);
           }}
         />
       )}
+      <LeaveMeetingDialog
+        open={leaveOpen && ready && live && present}
+        host={manage}
+        pending={room.writing === 'leave'}
+        error={leaveError}
+        onLeave={() => void leave()}
+        onTransfer={() => {
+          setLeaveOpen(false);
+          setTransferAndLeave(true);
+          setTransferOpen(true);
+        }}
+        onEnd={() => {
+          setLeaveOpen(false);
+          openConfirm('ended');
+        }}
+        onDismiss={() => {
+          if (room.writing === 'leave') return;
+          setLeaveOpen(false);
+          setLeaveError(null);
+        }}
+      />
       <LifecycleDialog
         target={manage ? confirming : null}
         pending={room.transitioning !== null}

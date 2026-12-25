@@ -199,16 +199,38 @@ export interface ParticipantJoin {
   conferenceApp: ConferenceApp;
 }
 
+/**
+ * Why a stay in a live meeting ended (FEAT-09): the person chose Leave, no
+ * TraceMate of theirs reported for `appStaleAfterMs`, or the meeting ended.
+ */
+export type AttendanceLeaveReason = 'left' | 'disconnected' | 'meeting_ended';
+
+/** One stay in the meeting, from a join to the matching leave (FEAT-09). */
+export interface AttendanceInterval {
+  joinedAt: UtcTimestamp;
+  /** Null while the person is still present. */
+  leftAt: UtcTimestamp | null;
+  leaveReason: AttendanceLeaveReason | null;
+}
+
 export interface MeetingParticipant {
   id: EntityId;
   meetingId: EntityId;
   userId: EntityId;
   /** The account's display name (Task 3.8, ADR 029). */
   displayName: string;
+  /** The first join. Later stays are in `intervals`. */
   joinedAt: UtcTimestamp;
   consentState: MeetingConsentState;
   conferenceApp: ConferenceApp | null;
   recorderPresence: RecorderPresence | null;
+  /**
+   * Whether the person is in the meeting now: their latest stay is open
+   * (FEAT-09). Servers before FEAT-09 omit it, which reads as present.
+   */
+  present?: boolean;
+  /** The latest stays, oldest first, at most `attendanceIntervalLimit`. */
+  intervals?: AttendanceInterval[];
 }
 
 export interface OwnAttendance {
@@ -277,6 +299,13 @@ export interface MeetingRosterEntry {
   recorderPresence: RecorderPresence | null;
   /** Whether this member's TraceMate is running and signed in (FEAT-08). */
   online: boolean;
+  /**
+   * Whether the member is in the meeting now (FEAT-09). False for one who
+   * has not joined. Servers before FEAT-09 omit it.
+   */
+  present?: boolean;
+  /** The member's stays, oldest first; empty for one who has not joined. */
+  intervals?: AttendanceInterval[];
 }
 
 export interface MeetingRosterPage {

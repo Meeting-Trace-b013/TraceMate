@@ -10,10 +10,12 @@ import { useLiveStatus, useNow } from '../hooks/useLiveStatus';
 import { Badge } from '../ui';
 import { roleLabels } from './labels';
 import {
+  absenceText,
   attendanceText,
   conferenceAppLabel,
   consentLabels,
   formatClockTime,
+  leaveReasonNotes,
   liveRowTone,
   microphoneLabels,
   microphoneNotes,
@@ -21,6 +23,7 @@ import {
   pauseReasonText,
   recorderStatusNotes,
   reportAgeLabel,
+  stayTimelineText,
   waitingUploadsNote,
 } from './live-status-labels';
 import './live-status.css';
@@ -239,6 +242,14 @@ export function MeetingPanelView({
                 <dd>{appClosedNote}</dd>
               </div>
               <div>
+                <dt>Left</dt>
+                <dd>{leaveReasonNotes.left}</dd>
+              </div>
+              <div>
+                <dt>Disconnected</dt>
+                <dd>{leaveReasonNotes.disconnected}</dd>
+              </div>
+              <div>
                 <dt>Not recorded</dt>
                 <dd>
                   Their account does not agree to recording, or they withdrew
@@ -269,7 +280,7 @@ function MemberRow({ row, nowMs }: { row: LiveStatusRow; nowMs: number }) {
       <p className="live-status-sub">
         {roleLabels[row.projectRole]} ·{' '}
         {row.joined
-          ? `Joined · ${conferenceAppLabel(row.conferenceApp)}`
+          ? `${(!row.present && absenceText(row.intervals)) || 'Joined'} · ${conferenceAppLabel(row.conferenceApp)}`
           : 'Not joined'}
         {!row.online && (
           <>
@@ -321,6 +332,13 @@ function MemberRow({ row, nowMs }: { row: LiveStatusRow; nowMs: number }) {
           </>
         )}
       </dl>
+      {(row.intervals.length > 1 ||
+        (row.joined && !row.present && row.intervals.length > 0)) && (
+        <details className="meeting-panel-stays">
+          <summary>Attendance</summary>
+          <p>{stayTimelineText(row.intervals)}</p>
+        </details>
+      )}
     </li>
   );
 }

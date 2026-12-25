@@ -204,6 +204,8 @@ const examples = {
     consentState: 'pending',
     conferenceApp: 'google_meet',
     recorderPresence: null,
+    present: true,
+    intervals: [{ joinedAt: now, leftAt: null, leaveReason: null }],
   } satisfies MeetingParticipant,
   RecordingSession: {
     id,
@@ -495,10 +497,42 @@ describe('v1 design contracts', () => {
       microphone: 'unknown',
       recorderPresence: null,
       online: false,
+      present: false,
+      intervals: [],
     };
     expect(
       validate('MeetingRosterPage', { items: [notJoined], nextCursor: null }),
     ).toBe(true);
+    // FEAT-09: each stay names why it ended, or nothing while it is open.
+    const left = {
+      ...notJoined,
+      participantId: '0f8fad5b-d9cb-469f-a165-70867728950f',
+      joinedAt: '2026-12-25T10:00:00.000Z',
+      conferenceApp: 'zoom',
+      intervals: [
+        {
+          joinedAt: '2026-12-25T10:00:00.000Z',
+          leftAt: '2026-12-25T10:15:00.000Z',
+          leaveReason: 'disconnected',
+        },
+      ],
+    };
+    expect(validate('MeetingRosterEntry', left)).toBe(true);
+    expect(
+      validate('MeetingRosterEntry', {
+        ...left,
+        intervals: [{ ...left.intervals[0], leaveReason: 'kicked' }],
+      }),
+    ).toBe(false);
+    expect(
+      validate('MeetingRosterEntry', {
+        ...left,
+        intervals: [{ joinedAt: '2026-12-25T10:00:00.000Z' }],
+      }),
+    ).toBe(false);
+    expect(
+      validate('MeetingRosterEntry', { ...notJoined, present: undefined }),
+    ).toBe(false);
     // FEAT-08: online is a plain flag, never the report time.
     expect(
       validate('MeetingRosterEntry', { ...notJoined, online: undefined }),
@@ -614,6 +648,7 @@ describe('v1 design contracts', () => {
       'transferMeetingHost',
       'changeGroupRecording',
       'joinMeeting',
+      'leaveMeeting',
       'getOwnAttendance',
       'listParticipants',
       'getMeetingRoster',

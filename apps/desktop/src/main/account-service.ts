@@ -36,6 +36,7 @@ import {
   isMeeting,
   isMeetingPage,
   isMeetingRecordingCoverage,
+  isMeetingRosterPage,
   isMeetingSummaryFor,
   isOptionalMeetingEnd,
   isOwnParticipant,
@@ -892,6 +893,16 @@ export function createAccountService({
       );
     },
 
+    leaveMeeting(meetingId) {
+      return projectRequest(
+        {
+          method: 'DELETE',
+          path: `/api/v1/meetings/${encodeURIComponent(meetingId)}/participants/me`,
+        },
+        (body): body is null => body === null,
+      );
+    },
+
     async attendMeeting(meetingId, conferenceApp) {
       const account = await activeSession();
       if (!account) return fail('signed-out', signedOutMessage);
@@ -979,6 +990,16 @@ export function createAccountService({
           path: `${meetingPath(meetingId)}/participants${query}`,
         },
         isListedParticipantPage,
+      );
+    },
+
+    listMeetingRoster(meetingId, cursor) {
+      return authed(
+        {
+          method: 'GET',
+          path: `${meetingPath(meetingId)}/roster${cursorQuery(cursor)}`,
+        },
+        isMeetingRosterPage,
       );
     },
 

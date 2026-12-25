@@ -272,6 +272,12 @@ describe(
         microphone: 'unknown',
         recorderPresence: null,
         online: false,
+        present: false,
+        intervals: [],
+      });
+      expect(host).toMatchObject({
+        present: true,
+        intervals: [{ leftAt: null, leaveReason: null }],
       });
       expect(rows.get('co-leader')?.projectRole).toBe('co_leader');
       expect((read.body as MeetingRosterPage).nextCursor).toBeNull();

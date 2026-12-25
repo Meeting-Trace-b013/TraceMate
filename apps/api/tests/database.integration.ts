@@ -1009,6 +1009,102 @@ describe('PostgreSQL persistence', () => {
     }
   });
 
+  it('upgrades attendance (0027) to stays: one per attendance, closed at the meeting end or open while live (FEAT-09)', async () => {
+    const folder = await mkdtemp(join(tmpdir(), 'tracemate-pre-stays-'));
+    const client = new Client({ connectionString: config.connectionString });
+    try {
+      await mkdir(join(folder, 'meta'));
+      const journal = JSON.parse(
+        await readFile(join(migrationsFolder, 'meta', '_journal.json'), 'utf8'),
+      ) as { entries: { tag: string }[] };
+      const previous = journal.entries.slice(0, 28);
+      expect(previous.at(-1)?.tag).toBe('0027_rerun_carry_over');
+      await writeFile(
+        join(folder, 'meta', '_journal.json'),
+        JSON.stringify({ ...journal, entries: previous }),
+      );
+      for (const { tag } of previous)
+        await copyFile(
+          join(migrationsFolder, `${tag}.sql`),
+          join(folder, `${tag}.sql`),
+        );
+      await applyMigrations(config, folder);
+
+      // Rows of the previous release, written without their project and
+      // members, so the foreign keys are off for this one session.
+      const [ended, live, joinedEnded, joinedLive, lateJoin] = [
+        randomUUID(),
+        randomUUID(),
+        randomUUID(),
+        randomUUID(),
+        randomUUID(),
+      ];
+      const project = randomUUID();
+      await client.connect();
+      await client.query('SET session_replication_role = replica');
+      await client.query(
+        `INSERT INTO meetings (id, project_id, title, host_user_id, starts_at, status, started_at, ended_at)
+         VALUES ($1, $3, 'Ended', $4, '2026-12-20T10:00:00Z', 'ended', '2026-12-20T10:00:00Z', '2026-12-20T11:00:00Z'),
+                ($2, $3, 'Live', $4, '2026-12-25T10:00:00Z', 'in_progress', '2026-12-25T10:00:00Z', NULL)`,
+        [ended, live, project, randomUUID()],
+      );
+      await client.query(
+        `INSERT INTO participants (id, meeting_id, project_id, user_id, joined_at, conference_app)
+         VALUES ($1, $4, $6, $7, '2026-12-20T10:05:00Z', 'zoom'),
+                ($2, $5, $6, $7, '2026-12-25T10:05:00Z', 'zoom'),
+                ($3, $4, $6, $8, '2026-12-20T10:10:00Z', 'teams')`,
+        [
+          joinedEnded,
+          joinedLive,
+          lateJoin,
+          ended,
+          live,
+          project,
+          randomUUID(),
+          randomUUID(),
+        ],
+      );
+      await client.query('RESET session_replication_role');
+
+      await applyMigrations(config);
+      await expectAllMigrationsApplied();
+      const { rows } = await client.query(
+        `SELECT participant_id, joined_at, left_at, leave_reason
+         FROM attendance_intervals ORDER BY joined_at`,
+      );
+      expect(rows).toEqual([
+        {
+          participant_id: joinedEnded,
+          joined_at: new Date('2026-12-20T10:05:00Z'),
+          left_at: new Date('2026-12-20T11:00:00Z'),
+          leave_reason: 'meeting_ended',
+        },
+        {
+          participant_id: lateJoin,
+          joined_at: new Date('2026-12-20T10:10:00Z'),
+          left_at: new Date('2026-12-20T11:00:00Z'),
+          leave_reason: 'meeting_ended',
+        },
+        {
+          participant_id: joinedLive,
+          joined_at: new Date('2026-12-25T10:05:00Z'),
+          left_at: null,
+          leave_reason: null,
+        },
+      ]);
+      // At most one stay stays open per attendance.
+      await expect(
+        client.query(
+          `INSERT INTO attendance_intervals (participant_id, joined_at) VALUES ($1, now())`,
+          [joinedLive],
+        ),
+      ).rejects.toThrow(/attendance_intervals_one_open_idx/);
+    } finally {
+      await client.end().catch(() => undefined);
+      await rm(folder, { recursive: true, force: true });
+    }
+  });
+
   it('fails a migration command safely when PostgreSQL cannot open the target database', async () => {
     const url = new URL(config.connectionString);
     url.pathname = '/tracemate_does_not_exist';

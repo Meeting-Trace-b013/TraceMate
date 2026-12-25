@@ -12,11 +12,14 @@ const identify = (participant: MeetingParticipant) => participant.id;
 export function TransferHostDialog({
   controller,
   meeting,
+  andLeave = false,
   onDismiss,
   onTransferred,
 }: {
   controller: AuthController;
   meeting: Meeting;
+  /** The Host leaves right after the transfer (FEAT-09). */
+  andLeave?: boolean;
   onDismiss: () => void;
   onTransferred: (meeting: Meeting) => void;
 }) {
@@ -33,7 +36,11 @@ export function TransferHostDialog({
   const [error, setError] = useState<string>();
   const candidates =
     page?.items.filter(
-      (participant) => participant.userId !== meeting.hostUserId,
+      (participant) =>
+        participant.userId !== meeting.hostUserId &&
+        // While live, hosting goes only to someone in the meeting now
+        // (FEAT-09). An older server sends no presence.
+        (meeting.status !== 'in_progress' || participant.present !== false),
     ) ?? [];
 
   async function transfer(event: FormEvent<HTMLFormElement>) {
@@ -52,7 +59,7 @@ export function TransferHostDialog({
   return (
     <Dialog
       open
-      title="Transfer hosting"
+      title={andLeave ? 'Transfer hosting and leave' : 'Transfer hosting'}
       onDismiss={() => {
         if (!saving) onDismiss();
       }}
@@ -61,6 +68,8 @@ export function TransferHostDialog({
         <p>
           The participant you choose will control this meeting and its group
           recording.
+          {andLeave &&
+            ' Then you leave the meeting, and recording stops on this computer.'}
         </p>
         <ProjectListFeedback
           label="participants"
@@ -90,7 +99,11 @@ export function TransferHostDialog({
               )}
             </FormField>
           ) : page && !page.nextCursor ? (
-            <p>No other participants have joined this meeting.</p>
+            <p>
+              {meeting.status === 'in_progress'
+                ? 'No other participant is in this meeting now.'
+                : 'No other participants have joined this meeting.'}
+            </p>
           ) : null}
         </ProjectListFeedback>
         <div className="meeting-dialog-actions">
@@ -103,7 +116,7 @@ export function TransferHostDialog({
             loading={saving}
             disabled={!selected}
           >
-            Transfer hosting
+            {andLeave ? 'Transfer and leave' : 'Transfer hosting'}
           </Button>
         </div>
       </form>

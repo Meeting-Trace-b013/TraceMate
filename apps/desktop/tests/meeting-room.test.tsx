@@ -1,7 +1,9 @@
 // @vitest-environment happy-dom
 
 import type {
+  AttendanceInterval,
   Meeting,
+  MeetingParticipant,
   OwnParticipant,
   ProjectRoleKey,
   RecordingConsentStatus,
@@ -22,7 +24,10 @@ import { App } from '../src/renderer/pages/App';
 import {
   grantId,
   meeting,
+  otherParticipantId,
+  otherUserId,
   ownParticipant,
+  participant as listedParticipant,
   policySet,
   project,
   projectId,
@@ -82,6 +87,23 @@ const ended = meeting({
 const roles = ['leader', 'co_leader', 'member'] as const;
 
 const laterGrant = '77777777-7777-4777-8777-77777777aaaa';
+
+/** One join and leave (FEAT-09). */
+const joinedAt = '2026-12-06T11:05:00.000Z';
+const leftAt = '2026-12-06T11:20:00.000Z';
+const rejoinedAt = '2026-12-06T11:30:00.000Z';
+const openStay: AttendanceInterval = {
+  joinedAt,
+  leftAt: null,
+  leaveReason: null,
+};
+const closedStay = (
+  leaveReason: 'left' | 'disconnected',
+): AttendanceInterval => ({ joinedAt, leftAt, leaveReason });
+const stayTime = (value: string) =>
+  new Intl.DateTimeFormat(undefined, { timeStyle: 'short' }).format(
+    new Date(value),
+  );
 const consentSignal: RealtimeSignal = {
   kind: 'signal',
   topic: 'consent',
@@ -99,6 +121,7 @@ function server({
   meetings = [live, scheduled, ended] as Meeting[],
   attendance = [] as OwnParticipant[],
   consent = 'consented' as RecordingConsentStatus['state'],
+  others = [] as MeetingParticipant[],
 } = {}) {
   const state = {
     /** The caller's role on the server. An owner may change it mid-test. */
@@ -270,6 +293,21 @@ function server({
         const current = find(meetingId);
         if (!current) return missing();
         const existing = state.attendance.get(meetingId);
+        if (existing && existing.present === false) {
+          if (current.status !== 'in_progress')
+            return fail('conflict', 'Not live.', 'meeting_not_live');
+          // Joining again opens a new stay (FEAT-09).
+          const back: OwnParticipant = {
+            ...existing,
+            present: true,
+            intervals: [
+              ...(existing.intervals ?? []),
+              { joinedAt: rejoinedAt, leftAt: null, leaveReason: null },
+            ],
+          };
+          state.attendance.set(meetingId, back);
+          return ok(back);
+        }
         if (existing) return ok(existing);
         if (current.status !== 'in_progress') {
           return fail(
@@ -287,6 +325,42 @@ function server({
         });
         state.attendance.set(meetingId, joined);
         return ok(joined);
+      },
+    ),
+    leaveMeeting: vi.fn<AccountBridge['leaveMeeting']>(async (meetingId) => {
+      const current = find(meetingId);
+      if (!current) return missing();
+      if (current.status !== 'in_progress')
+        return fail('conflict', 'Not live.', 'meeting_not_live');
+      if (current.hostUserId === user.id)
+        return fail(
+          'conflict',
+          'Transfer hosting or end the meeting before you leave.',
+          'host_must_transfer',
+        );
+      const existing = state.attendance.get(meetingId);
+      if (!existing)
+        return fail('not-found', 'Not joined.', 'participant_not_found');
+      const stays = existing.intervals ?? [openStay];
+      const latest = stays.at(-1)!;
+      if (latest.leftAt === null)
+        state.attendance.set(meetingId, {
+          ...existing,
+          present: false,
+          intervals: [
+            ...stays.slice(0, -1),
+            { ...latest, leftAt, leaveReason: 'left' },
+          ],
+        });
+      return ok(null);
+    }),
+    listMeetingParticipants: vi.fn<AccountBridge['listMeetingParticipants']>(
+      async (meetingId) => {
+        const own = state.attendance.get(meetingId);
+        return ok({
+          items: [...(own ? [own] : []), ...others],
+          nextCursor: null,
+        });
       },
     ),
     onMicrophoneAuthorizationLost: (listener: (message: string) => void) => {
@@ -1629,6 +1703,200 @@ describe('meetings and the meeting room', () => {
         expect(dialog()).toBeNull();
       },
     );
+  });
+
+  describe('leaving a live meeting (FEAT-09)', () => {
+    /** The caller is a Member who joined someone else's live meeting. */
+    const hostedElsewhere = { ...live, hostUserId: otherUserId };
+    const joined = (over: Partial<OwnParticipant> = {}) =>
+      ownParticipant({
+        meetingId: live.id,
+        consentState: 'granted',
+        conferenceApp: 'zoom',
+        present: true,
+        intervals: [openStay],
+        ...over,
+      });
+
+    it('confirms from the safe choice, closes the microphone, leaves and goes back to the meetings', async () => {
+      const { fake } = server({
+        role: 'member',
+        meetings: [hostedElsewhere],
+        attendance: [joined()],
+      });
+      await start(fake);
+      await openMeeting('Weekly sync');
+      expect(recorderPanel()).toBeTruthy();
+
+      await click('Leave meeting', actions());
+      expect(dialog()?.textContent).toContain('Leave this meeting?');
+      expect(dialog()?.textContent).toContain(
+        'You can join again while the meeting is live.',
+      );
+      expect(document.activeElement).toBe(button('Stay in meeting', dialog()!));
+      await click('Stay in meeting', dialog()!);
+      expect(dialog()).toBeNull();
+      expect(fake.leaveMeeting).not.toHaveBeenCalled();
+
+      await click('Leave meeting', actions());
+      const before = fake.disableMicrophone.mock.calls.length;
+      await click('Leave meeting', dialog()!);
+      expect(fake.leaveMeeting).toHaveBeenCalledTimes(1);
+      expect(fake.leaveMeeting).toHaveBeenCalledWith(live.id);
+      // The normal stop comes first, so no Privacy stop hold is written.
+      expect(fake.disableMicrophone.mock.calls[before]).toEqual([
+        { meetingId: live.id, participantId: joined().id },
+      ]);
+      expect(
+        fake.disableMicrophone.mock.invocationCallOrder[before]!,
+      ).toBeLessThan(fake.leaveMeeting.mock.invocationCallOrder[0]!);
+      expect(fake.privacyStop).not.toHaveBeenCalled();
+      expect(heading()).toBe('Graduation project');
+    });
+
+    it('keeps the recorder off after a leave until Join again, with the same app', async () => {
+      const { fake } = server({
+        role: 'member',
+        meetings: [hostedElsewhere],
+        attendance: [
+          joined({ present: false, intervals: [closedStay('left')] }),
+        ],
+      });
+      await start(fake);
+      await openMeeting('Weekly sync');
+      expect(find('Leave meeting', actions())).toBeUndefined();
+      expect(step('join').textContent).toContain(
+        `You left at ${stayTime(leftAt)}. Join again to take part and record.`,
+      );
+      expect(step('join').textContent).toContain('With Zoom, as before.');
+      expect(recorderPanel()).toBeNull();
+      expect(step('recording').textContent).toContain(
+        'Recording is off because you left the meeting.',
+      );
+      expect(fake.enableMicrophone).not.toHaveBeenCalled();
+      // Leaving is a choice: the room never joins again by itself.
+      expect(fake.attendMeeting).not.toHaveBeenCalled();
+
+      await click('Join again', step('join'));
+      expect(fake.attendMeeting).toHaveBeenCalledWith(live.id, 'zoom');
+      expect(recorderPanel()).toBeTruthy();
+      expect(step('join').textContent).toContain(
+        `Joined ${stayTime(joinedAt)} · left ${stayTime(leftAt)} · rejoined ${stayTime(rejoinedAt)}`,
+      );
+      expect(find('Leave meeting', actions())).toBeTruthy();
+    });
+
+    it('joins again by itself, once, after this computer was disconnected', async () => {
+      const { fake } = server({
+        role: 'member',
+        meetings: [hostedElsewhere],
+        attendance: [
+          joined({ present: false, intervals: [closedStay('disconnected')] }),
+        ],
+      });
+      await start(fake);
+      await openMeeting('Weekly sync');
+      expect(fake.attendMeeting).toHaveBeenCalledTimes(1);
+      expect(fake.attendMeeting).toHaveBeenCalledWith(live.id, 'zoom');
+      expect(step('join').textContent).not.toContain('Disconnected at');
+      expect(recorderPanel()).toBeTruthy();
+      await click('Refresh', actions());
+      expect(fake.attendMeeting).toHaveBeenCalledTimes(1);
+    });
+
+    it('offers the Host a handover or the end instead of a plain leave', async () => {
+      const present = listedParticipant({
+        id: otherParticipantId,
+        userId: otherUserId,
+        meetingId: live.id,
+        displayName: 'Omar Hany',
+        present: true,
+        intervals: [openStay],
+      });
+      const gone = listedParticipant({
+        id: id(70),
+        userId: id(71),
+        meetingId: live.id,
+        displayName: 'Sara Left',
+        present: false,
+        intervals: [closedStay('left')],
+      });
+      const { fake } = server({
+        attendance: [joined()],
+        others: [present, gone],
+      });
+      await start(fake);
+      await openMeeting('Weekly sync');
+
+      await click('Leave meeting', actions());
+      expect(dialog()?.textContent).toContain('You are the Meeting Host.');
+      expect(find('Leave meeting', dialog()!)).toBeUndefined();
+      expect(document.activeElement).toBe(button('Stay in meeting', dialog()!));
+
+      // Ending uses the usual confirmation, from its safe default.
+      await click('End meeting for everyone', dialog()!);
+      expect(dialog()?.textContent).toContain('End this meeting?');
+      await click('Keep meeting live', dialog()!);
+      expect(fake.transitionMeeting).not.toHaveBeenCalled();
+
+      await click('Leave meeting', actions());
+      await click('Transfer hosting and leave', dialog()!);
+      expect(dialog()?.textContent).toContain(
+        'Then you leave the meeting, and recording stops on this computer.',
+      );
+      const select = dialog()!.querySelector('select')!;
+      const offered = [...select.options].map((option) => option.textContent);
+      // Only someone in the meeting now can take hosting.
+      expect(offered.join(' ')).toContain('Omar Hany');
+      expect(offered.join(' ')).not.toContain('Sara Left');
+      expect(offered.join(' ')).not.toContain('Mona');
+      await act(async () => {
+        select.value = otherUserId;
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      await click('Transfer and leave', dialog()!);
+      expect(fake.transferMeetingHost).toHaveBeenCalledWith(
+        live.id,
+        otherUserId,
+      );
+      expect(fake.leaveMeeting).toHaveBeenCalledWith(live.id);
+      expect(
+        fake.transferMeetingHost.mock.invocationCallOrder[0]!,
+      ).toBeLessThan(fake.leaveMeeting.mock.invocationCallOrder[0]!);
+      expect(heading()).toBe('Graduation project');
+    });
+
+    it('keeps the transfer when the leave after it fails', async () => {
+      const { fake } = server({
+        attendance: [joined()],
+        others: [
+          listedParticipant({
+            id: otherParticipantId,
+            userId: otherUserId,
+            meetingId: live.id,
+            displayName: 'Omar Hany',
+            present: true,
+            intervals: [openStay],
+          }),
+        ],
+      });
+      fake.leaveMeeting.mockResolvedValueOnce(fail('network', 'Offline.'));
+      await start(fake);
+      await openMeeting('Weekly sync');
+      await click('Leave meeting', actions());
+      await click('Transfer hosting and leave', dialog()!);
+      const select = dialog()!.querySelector('select')!;
+      await act(async () => {
+        select.value = otherUserId;
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      await click('Transfer and leave', dialog()!);
+      expect(heading()).toBe('Weekly sync');
+      expect(text()).toContain(
+        'Hosting transferred, but you are still in the meeting. Offline. Select Leave meeting to try again.',
+      );
+      expect(find('Leave meeting', actions())).toBeTruthy();
+    });
   });
 
   describe('loading and availability', () => {

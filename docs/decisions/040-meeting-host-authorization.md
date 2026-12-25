@@ -108,3 +108,23 @@ This delivers the review's "Start Recording needs no participant action" ([FR-04
 - **Kept for history.** The local journal's `manual` pause reason and `manual_pause` override end reason stay in its CHECK constraints for old rows, and the API keeps the `manual` pause reason and its panel label for older desktops. No API route or server migration changes.
 
 Verification is in the [FR-040 row](../requirements/TRACEABILITY.md#account-recording-consent-adr-037).
+
+## Leave meeting (FEAT-09, 2026-12-25)
+
+On 2026-12-25 the maintainer asked that anyone can leave a meeting ([FR-046](../requirements/SRS.md#fr-046)). In planning they chose:
+
+- the Host hands hosting on, or ends the meeting, before leaving;
+- rejoining is allowed;
+- closing TraceMate counts as leaving after the 45-second presence limit;
+- every join and leave is kept as a timeline.
+
+They postponed the check that the person also left the conference call ([FR-047](../requirements/SRS.md#fr-047)).
+
+- **Stays.** Migration 0028 adds `attendance_intervals`. Each row is one stay of a participant: when it opened, when it closed and why (`left`, `disconnected` or `meeting_ended`). A partial unique index allows one open stay per participant. The migration fills one stay per existing participant: open while the meeting is live, otherwise closed at the meeting end. `participants.joined_at` still means the first join. The participant and roster responses add `present` (the latest stay is open) and `intervals` (at most 50, oldest first).
+- **Leave.** `DELETE /meetings/{id}/participants/me` closes the caller's open stay as `left` and forgets their microphone report. It needs the same `meetings.join` capability as joining. A second call changes nothing. It is refused when the meeting is not live (`409 meeting_not_live`), when the caller never joined (`404 participant_not_found`) and when the caller is the current Host (`409 host_must_transfer`). Joining again opens a new stay on the same participant row and copies consent as joining does.
+- **Recording after a leave.** The desktop closes the microphone first with the normal stop, never the Privacy stop, so no hold is written and saved audio keeps uploading. After an explicit leave, the server refuses a new recording session (`409 participant_left`), and the desktop's consent gate refuses capture with the same words. Chunks and the closing of a session that was already open are still accepted.
+- **Disconnected, not left.** The server cannot tell a quit TraceMate from a lost network. The planned reason `app_closed` is therefore named `disconnected`. Every 15 s the API closes the open stays in live meetings of anyone none of whose TraceMates has reported for 45 s, at that last report time. A report that arrives after a longer gap first closes the reporter's own stays the same way. Signing out of the last device closes them at once. A disconnected stay never stops recording, because an open recording may go on offline for 10 minutes ([ADR 024](024-recording-lifecycle.md#offline-recording-fr-040-2026-12-25)). Whenever the meeting room of a live meeting is open, it joins again by itself. Someone with no presence report at all, such as an older desktop, is never closed by the sweep. A disconnected Host stays the Host, and [FR-045](../requirements/SRS.md#fr-045) takeover covers them.
+- **Hosting.** A transfer during a live meeting goes only to someone in the meeting now (`409 host_target_ineligible`), and so does a takeover. The Host's Leave offers **Transfer hosting and leave**, which leaves only after the transfer succeeded, and **End meeting for everyone**, which uses the usual end confirmation. Every version starts on **Stay in meeting**.
+- **Screens.** Moving to another screen in TraceMate is not leaving. The recorder pauses as before and the stay stays open. The panel reads "Left at 10:15" or "Disconnected at 10:15" and counts only people in the meeting now. Each row with more than one stay expands to "Joined 10:02 · left 10:15 · rejoined 10:20". Results shows everyone's timeline to the panel's readers from the roster, and every other member their own from their own attendance. A leave tells the panel's readers through the `attendance` signal, and a sign-out that ends a stay tells the person's own devices too.
+
+Migration 0028 is additive and needs the maintainer's approval in the PR. Verification is in the [FR-046 row](../requirements/TRACEABILITY.md#project-leadership-adr-039).

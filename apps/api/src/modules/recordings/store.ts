@@ -25,6 +25,7 @@ import {
   type Transaction,
 } from '../idempotency.js';
 import { meetingScope, readActiveMember } from '../meetings/authorization.js';
+import { latestStay } from '../meetings/attendance.js';
 import { missingSequenceRanges } from './coverage.js';
 import { lateUploadWindowMs, type ChunkInput } from './inputs.js';
 import { lockAudioWrite, type AudioStorage } from './storage.js';
@@ -284,6 +285,15 @@ export function openRecordingSession(
           409,
           'meeting_not_live',
           'The meeting must be live to open a recording session.',
+        );
+      // Someone who chose Leave records again only after joining again
+      // (FEAT-09). A desktop that was only disconnected is back, since it
+      // sends this, so its recording goes on.
+      if ((await latestStay(tx, scope.participantId))?.leaveReason === 'left')
+        return failure(
+          409,
+          'participant_left',
+          'You left this meeting. Join it again to record.',
         );
       // The session names the grant that opened one of this attendance's
       // consent windows, and starts inside that window. Not necessarily the

@@ -9,6 +9,7 @@ import { RecordingConsentPanel } from '../consent/RecordingConsentPanel';
 import type { RecordingConsentController } from '../consent/useRecordingConsent';
 import { Button, Icon } from '../ui';
 import { conferenceAppOptions, formatDateTime } from './labels';
+import { formatStayTime, stayTimelineText } from './live-status-labels';
 
 type Progress = 'done' | 'current' | 'upcoming' | 'off';
 
@@ -73,6 +74,7 @@ export function JoinStep({
   error,
   onAppChange,
   onJoin,
+  onRejoin,
 }: {
   meeting: Meeting;
   participant: MeetingParticipant | null;
@@ -81,9 +83,57 @@ export function JoinStep({
   error: string | null;
   onAppChange: (app: ConferenceApp) => void;
   onJoin: () => void;
+  /** Joins again with the same app after a leave or disconnect (FEAT-09). */
+  onRejoin: () => void;
 }) {
   const firstChoice = useRef<HTMLInputElement>(null);
   const errorId = useId();
+  const stays = participant?.intervals ?? [];
+  const latest = stays.at(-1);
+
+  // Out of the live meeting: either they chose Leave, or this computer lost
+  // the server for a while and the room is joining again by itself.
+  if (
+    participant &&
+    meeting.status === 'in_progress' &&
+    participant.present === false &&
+    latest?.leftAt &&
+    (latest.leaveReason === 'left' || latest.leaveReason === 'disconnected')
+  ) {
+    const disconnected = latest.leaveReason === 'disconnected';
+    return (
+      <MeetingStep
+        index={1}
+        progress="current"
+        title="Join"
+        status={disconnected ? 'Disconnected' : 'Left'}
+        data-step="join"
+      >
+        <p className="meeting-step-text">
+          {disconnected ? 'Disconnected at ' : 'You left at '}
+          <time dateTime={latest.leftAt}>{formatStayTime(latest.leftAt)}</time>
+          {disconnected
+            ? '. TraceMate is joining again by itself.'
+            : '. Join again to take part and record.'}
+        </p>
+        {error && (
+          <p className="tm-field-error" role="alert">
+            {error}
+          </p>
+        )}
+        <div className="meeting-step-actions">
+          <Button variant="primary" loading={busy} onClick={onRejoin}>
+            {busy ? 'Joining…' : 'Join again'}
+          </Button>
+          {participant.conferenceApp && (
+            <p className="meeting-step-hint">
+              With {appLabels[participant.conferenceApp]}, as before.
+            </p>
+          )}
+        </div>
+      </MeetingStep>
+    );
+  }
 
   if (participant) {
     return (
@@ -102,6 +152,9 @@ export function JoinStep({
           {participant.conferenceApp &&
             ` · ${appLabels[participant.conferenceApp]}`}
         </p>
+        {stays.length > 1 && (
+          <p className="meeting-step-hint">{stayTimelineText(stays)}</p>
+        )}
       </MeetingStep>
     );
   }
@@ -260,6 +313,11 @@ export function RecordingStep({
 }) {
   const live = meeting.status === 'in_progress';
   const granted = participant?.consentState === 'granted';
+  // Chose Leave meeting (FEAT-09). A disconnect is not a leave.
+  const left =
+    live &&
+    participant?.present === false &&
+    participant.intervals?.at(-1)?.leaveReason === 'left';
   const notice = authorizationNotice && live && (
     <p className="meeting-step-alert" role="alert">
       <Icon name="alert" />
@@ -269,7 +327,7 @@ export function RecordingStep({
 
   // The mounted recorder reports a lost authorization in its own console
   // (FE-07), so the step notice is only for when the recorder is gone.
-  if (granted && live && !blocked && meeting.recordingStartedAt) {
+  if (granted && live && !left && !blocked && meeting.recordingStartedAt) {
     return (
       <MeetingStep index={3} progress="current" data-step="recording">
         {recorder}
@@ -283,20 +341,22 @@ export function RecordingStep({
     ? granted
       ? 'The meeting has ended, so your microphone is off. Audio already saved on this computer keeps uploading.'
       : 'Recording is off.'
-    : granted && !meeting.recordingStartedAt
-      ? 'Waiting for the Host to start recording.'
-      : blocked && granted
-        ? 'Recording is off on this computer.'
-        : state === 'withdrawn'
-          ? 'Recording is off because you withdrew consent. If you agree again in Privacy & recording, recording starts here by itself while the Host has recording on.'
-          : !participant
-            ? 'Join the meeting first. If your account agreed to recording, it starts here by itself while the Host has recording on.'
-            : 'Recording is off because your account has not agreed to recording. If you agree in Privacy & recording, recording starts here by itself while the Host has recording on.';
+    : left
+      ? 'Recording is off because you left the meeting. Audio already saved on this computer keeps uploading. Join again to record.'
+      : granted && !meeting.recordingStartedAt
+        ? 'Waiting for the Host to start recording.'
+        : blocked && granted
+          ? 'Recording is off on this computer.'
+          : state === 'withdrawn'
+            ? 'Recording is off because you withdrew consent. If you agree again in Privacy & recording, recording starts here by itself while the Host has recording on.'
+            : !participant
+              ? 'Join the meeting first. If your account agreed to recording, it starts here by itself while the Host has recording on.'
+              : 'Recording is off because your account has not agreed to recording. If you agree in Privacy & recording, recording starts here by itself while the Host has recording on.';
 
   return (
     <MeetingStep
       index={3}
-      progress={!live || blocked || refused ? 'off' : 'upcoming'}
+      progress={!live || left || blocked || refused ? 'off' : 'upcoming'}
       title="Local recording"
       status="Off"
       data-step="recording"

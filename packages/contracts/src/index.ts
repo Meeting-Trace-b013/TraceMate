@@ -30,6 +30,12 @@ export const microphoneStaleAfterMs = 45_000;
 export const appPresenceIntervalMs = 15_000;
 export const appStaleAfterMs = 45_000;
 
+/**
+ * The most stays in a meeting one attendance read returns (FEAT-09): the
+ * latest ones, oldest first. A flaky connection can add many.
+ */
+export const attendanceIntervalLimit = 50;
+
 export interface HealthResponseV1 {
   status: 'ok';
   version: string;

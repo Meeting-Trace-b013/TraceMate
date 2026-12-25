@@ -1,4 +1,5 @@
 import type {
+  AttendanceInterval,
   MeetingParticipant,
   MeetingRosterEntry,
   PauseReason,
@@ -19,8 +20,12 @@ import {
   isRecorderPresence,
 } from '../src/main/api-validation';
 import {
+  absenceText,
   conferenceAppLabel,
   consentLabels,
+  formatStayTime,
+  leaveReasonNotes,
+  stayTimelineText,
   pauseReasonCopy,
   pauseReasonText,
   recorderStatusLabels,
@@ -46,6 +51,20 @@ const presence = (over: Partial<RecorderPresence> = {}): RecorderPresence =>
     lastHeartbeatAt: heartbeat,
     ...over,
   }) as RecorderPresence;
+
+const joinedAt = '2026-12-06T11:05:00.000Z';
+const leftAt = '2026-12-06T11:20:00.000Z';
+const rejoinedAt = '2026-12-06T11:30:00.000Z';
+const openStay: AttendanceInterval = {
+  joinedAt,
+  leftAt: null,
+  leaveReason: null,
+};
+const leftStay: AttendanceInterval = {
+  joinedAt,
+  leftAt,
+  leaveReason: 'left',
+};
 
 const pauseReasons: PauseReason[] = [
   'mute_detected',
@@ -124,6 +143,9 @@ describe('live status row mapping', () => {
       projectRole: 'member',
       isHost: true,
       joined: true,
+      // An older server sends no stays: a participant counts as present.
+      present: true,
+      intervals: [],
       consent: 'consented',
       microphone: 'ready',
       conferenceApp: 'zoom',
@@ -327,10 +349,17 @@ describe('live status summary', () => {
       ),
     );
     expect(attendanceText(rows)).toBe(
-      '2 of 5 joined. Recording consent: 2 consented, 2 no consent, 1 withdrawn.',
+      '2 of 5 in the meeting. Recording consent: 2 consented, 2 no consent, 1 withdrawn.',
     );
     expect(attendanceText([])).toBe(
-      '0 of 0 joined. Recording consent: 0 consented.',
+      '0 of 0 in the meeting. Recording consent: 0 consented.',
+    );
+    // Someone who left still has attendance, but is not in the meeting now.
+    const gone = toLiveStatusRow(
+      rosterEntry({ present: false, intervals: [leftStay] }),
+    );
+    expect(attendanceText([...rows, gone])).toBe(
+      '2 of 6 in the meeting. Recording consent: 3 consented, 2 no consent, 1 withdrawn.',
     );
   });
 
@@ -585,6 +614,147 @@ describe('roster validation for the panel (FR-039)', () => {
         ...rosterEntry(over as Partial<MeetingRosterEntry>),
         ...over,
       }),
+    ).toBe(false);
+  });
+});
+
+describe('leaving and joining again (FEAT-09)', () => {
+  it('maps presence and stays, and greys out only a member who chose Leave', () => {
+    const left = toLiveStatusRow(
+      rosterEntry({
+        present: false,
+        intervals: [leftStay],
+        recorderPresence: presence({ status: 'idle' }),
+      }),
+    );
+    expect(left).toMatchObject({
+      joined: true,
+      present: false,
+      intervals: [leftStay],
+    });
+    expect(liveRowTone(left)).toBe('absent');
+    // A disconnected desktop may still be recording on its own.
+    const disconnected = toLiveStatusRow(
+      rosterEntry({
+        present: false,
+        intervals: [{ ...leftStay, leaveReason: 'disconnected' }],
+        recorderPresence: presence(),
+      }),
+    );
+    expect(liveRowTone(disconnected)).toBe('recording');
+    const back = toLiveStatusRow(
+      rosterEntry({
+        present: true,
+        intervals: [leftStay, { ...openStay, joinedAt: rejoinedAt }],
+      }),
+    );
+    expect(back.present).toBe(true);
+    expect(summarizeLiveStatus([left, back]).joined).toBe(2);
+  });
+
+  it('says why and when a member is out, and every join and leave in order', () => {
+    expect(absenceText([leftStay])).toBe(`Left at ${formatStayTime(leftAt)}`);
+    expect(absenceText([{ ...leftStay, leaveReason: 'disconnected' }])).toBe(
+      `Disconnected at ${formatStayTime(leftAt)}`,
+    );
+    expect(absenceText([openStay])).toBeNull();
+    expect(absenceText([])).toBeNull();
+    expect(
+      absenceText([{ ...leftStay, leaveReason: 'meeting_ended' }]),
+    ).toBeNull();
+
+    expect(
+      stayTimelineText([
+        leftStay,
+        {
+          joinedAt: rejoinedAt,
+          leftAt: '2026-12-06T12:00:00.000Z',
+          leaveReason: 'meeting_ended',
+        },
+      ]),
+    ).toBe(
+      `Joined ${formatStayTime(joinedAt)} · left ${formatStayTime(leftAt)} · rejoined ${formatStayTime(rejoinedAt)}`,
+    );
+    expect(
+      stayTimelineText([{ ...leftStay, leaveReason: 'disconnected' }]),
+    ).toBe(
+      `Joined ${formatStayTime(joinedAt)} · disconnected ${formatStayTime(leftAt)}`,
+    );
+    expect(leaveReasonNotes.disconnected).toMatch(/45 seconds/u);
+  });
+
+  it('accepts stays from a current server and still reads an older one', () => {
+    expect(
+      isMeetingRosterEntry(
+        rosterEntry({ present: true, intervals: [openStay] }),
+      ),
+    ).toBe(true);
+    expect(
+      isMeetingRosterEntry(
+        rosterEntry({ participantId: null, present: false, intervals: [] }),
+      ),
+    ).toBe(true);
+    expect(
+      isMeetingParticipant(
+        participant({
+          present: false,
+          intervals: [leftStay, openStay].slice(0, 1),
+        }),
+      ),
+    ).toBe(true);
+    expect(isMeetingParticipant(participant())).toBe(true);
+  });
+
+  it.each([
+    [
+      'present with a closed latest stay',
+      { present: true, intervals: [leftStay] },
+    ],
+    [
+      'away with an open latest stay',
+      { present: false, intervals: [openStay] },
+    ],
+    ['presence without stays', { present: true }],
+    ['stays without presence', { intervals: [openStay] }],
+    [
+      'an unknown reason',
+      { present: false, intervals: [{ ...leftStay, leaveReason: 'kicked' }] },
+    ],
+    [
+      'a closed stay without a reason',
+      { present: false, intervals: [{ ...leftStay, leaveReason: null }] },
+    ],
+    [
+      'an open stay with a reason',
+      { present: true, intervals: [{ ...openStay, leaveReason: 'left' }] },
+    ],
+    [
+      'too many stays',
+      { present: false, intervals: Array.from({ length: 51 }, () => leftStay) },
+    ],
+  ] as const)('rejects %s', (_name, over) => {
+    expect(isMeetingRosterEntry({ ...rosterEntry(), ...over })).toBe(false);
+    expect(isMeetingParticipant({ ...participant(), ...over })).toBe(false);
+  });
+
+  it('rejects stays or presence for a member who has not joined', () => {
+    expect(
+      isMeetingRosterEntry(
+        rosterEntry({
+          participantId: null,
+          present: true,
+          intervals: [openStay],
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      isMeetingRosterEntry(
+        rosterEntry({
+          participantId: null,
+          present: false,
+          intervals: [leftStay],
+        }),
+      ),
     ).toBe(false);
   });
 });

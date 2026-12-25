@@ -1,6 +1,8 @@
 import {
   microphoneStaleAfterMs,
   recorderNoSignalAfterMs,
+  type AttendanceInterval,
+  type AttendanceLeaveReason,
   type ConferenceApp,
   type MeetingRosterEntry,
   type PauseReason,
@@ -174,6 +176,10 @@ export type LiveRowTone =
 
 export function liveRowTone(row: LiveStatusRow): LiveRowTone {
   if (!row.joined) return 'absent';
+  // Someone who chose Leave is out of the meeting. A disconnected desktop
+  // may still be recording, so its recorder state still shows.
+  if (!row.present && row.intervals.at(-1)?.leaveReason === 'left')
+    return 'absent';
   if (row.consent !== 'consented') return 'unavailable';
   switch (row.recorder) {
     case 'recording':
@@ -201,7 +207,7 @@ const consentOrder: readonly string[] = [
  * named and empty ones left out.
  */
 export function attendanceText(rows: readonly LiveStatusRow[]): string {
-  const joined = rows.filter((row) => row.joined).length;
+  const present = rows.filter((row) => row.present).length;
   const counts = new Map<string, number>();
   for (const row of rows) {
     const label = consentLabels[row.consent];
@@ -211,7 +217,7 @@ export function attendanceText(rows: readonly LiveStatusRow[]): string {
     .filter((label) => label === 'Consented' || (counts.get(label) ?? 0) > 0)
     .map((label) => `${counts.get(label) ?? 0} ${label.toLowerCase()}`)
     .join(', ');
-  return `${joined} of ${rows.length} joined. Recording consent: ${consent}.`;
+  return `${present} of ${rows.length} in the meeting. Recording consent: ${consent}.`;
 }
 
 export function pausedReasonsText(summary: LiveStatusSummary): string | null {
@@ -219,4 +225,60 @@ export function pausedReasonsText(summary: LiveStatusSummary): string | null {
   return summary.pausedByReason
     .map(({ reason, count }) => `${count} ${pauseReasonText(reason).summary}`)
     .join(', ');
+}
+
+/** Why a stay ended, in the words the panel and Results use (FEAT-09). */
+export const leaveReasonLabels: Record<AttendanceLeaveReason, string> = {
+  left: 'Left',
+  disconnected: 'Disconnected',
+  meeting_ended: 'Meeting ended',
+};
+
+/** What each way of leaving means, for the panel's key. */
+export const leaveReasonNotes: Record<
+  Exclude<AttendanceLeaveReason, 'meeting_ended'>,
+  string
+> = {
+  left: 'They selected Leave meeting. They can join again while it is live.',
+  disconnected:
+    'Their TraceMate closed, signed out or lost its connection for over 45 seconds. It joins again by itself when it is back, and a recording it had open goes on meanwhile.',
+};
+
+/** A stay time as hours and minutes, in this computer's time zone. */
+export function formatStayTime(value: string): string {
+  return new Intl.DateTimeFormat(undefined, { timeStyle: 'short' }).format(
+    new Date(value),
+  );
+}
+
+/**
+ * Why a member who joined is not in the meeting now, with the time: "Left
+ * at 10:15". Null while they are present or after the meeting end.
+ */
+export function absenceText(
+  stays: readonly AttendanceInterval[],
+): string | null {
+  const latest = stays.at(-1);
+  if (!latest?.leftAt || !latest.leaveReason) return null;
+  if (latest.leaveReason === 'meeting_ended') return null;
+  return `${leaveReasonLabels[latest.leaveReason]} at ${formatStayTime(latest.leftAt)}`;
+}
+
+/**
+ * Every join and leave in one line, oldest first: "Joined 10:02 · left
+ * 10:15 · rejoined 10:20". The meeting end closes the last stay without a
+ * word of its own.
+ */
+export function stayTimelineText(stays: readonly AttendanceInterval[]): string {
+  const parts: string[] = [];
+  stays.forEach((stay, index) => {
+    parts.push(
+      `${index === 0 ? 'Joined' : 'rejoined'} ${formatStayTime(stay.joinedAt)}`,
+    );
+    if (stay.leftAt && stay.leaveReason && stay.leaveReason !== 'meeting_ended')
+      parts.push(
+        `${leaveReasonLabels[stay.leaveReason].toLowerCase()} ${formatStayTime(stay.leftAt)}`,
+      );
+  });
+  return parts.join(' · ');
 }

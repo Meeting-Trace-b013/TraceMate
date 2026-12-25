@@ -313,6 +313,43 @@ export const participants = pgTable(
   ],
 );
 
+/**
+ * When someone was in a live meeting (FEAT-09): one row from each join to
+ * the matching leave. `participants.joined_at` stays the first join. A row
+ * is open while the person is present; at most one is open per attendance.
+ * It closes when they leave, when no TraceMate of theirs reports for
+ * `appStaleAfterMs` (disconnected), or when the meeting ends.
+ */
+export const attendanceIntervals = pgTable(
+  'attendance_intervals',
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    participantId: uuid('participant_id')
+      .notNull()
+      .references(() => participants.id),
+    joinedAt: timestamp('joined_at', { withTimezone: true }).notNull(),
+    leftAt: timestamp('left_at', { withTimezone: true }),
+    leaveReason: text('leave_reason', {
+      enum: ['left', 'disconnected', 'meeting_ended'],
+    }),
+  },
+  (table) => [
+    uniqueIndex('attendance_intervals_one_open_idx')
+      .on(table.participantId)
+      .where(sql`${table.leftAt} IS NULL`),
+    index('attendance_intervals_participant_idx').on(
+      table.participantId,
+      table.joinedAt,
+    ),
+    check(
+      'attendance_intervals_closed_valid',
+      sql`(${table.leftAt} IS NULL AND ${table.leaveReason} IS NULL)
+        OR (${table.leftAt} >= ${table.joinedAt}
+          AND ${table.leaveReason} IN ('left', 'disconnected', 'meeting_ended'))`,
+    ),
+  ],
+);
+
 export const consentNotices = pgTable('consent_notices', {
   version: text().primaryKey(),
   text: text().notNull(),
