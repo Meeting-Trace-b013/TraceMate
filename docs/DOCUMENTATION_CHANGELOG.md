@@ -1,5 +1,14 @@
 # Documentation change history
 
+## 2026-12-25 · A first upload can arrive after the meeting (FR-010)
+
+Someone whose connection dropped before their first upload lost the whole recording when the meeting ended meanwhile, because the server registered recordings only in a live meeting. It now does so for 24 hours after the end.
+
+- **[ADR 027](decisions/027-upload-queue.md#late-upload-sessions-fr-010-2026-12-25)** records the rule and its limits. **[ADR 018](decisions/018-audio-chunk-intake.md)**, **[ADR 024](decisions/024-recording-lifecycle.md)**, **[CONTRACT_NOTES](api/CONTRACT_NOTES.md)** and the **[OpenAPI contract](api/openapi.yaml)** follow.
+- **[SRS](requirements/SRS.md#fr-010)** FR-010, **[TRACEABILITY](requirements/TRACEABILITY.md)** and **[TEST_STRATEGY](TEST_STRATEGY.md#late-upload-sessions-fr-010)** follow.
+
+The requirements baseline is 0.29.2.
+
 ## 2026-12-25 · Offline audio survives a crash (FR-040)
 
 Audio recorded without the server waited in memory, so a crash lost it. It is now also kept on the computer, encrypted, and settled with the server later. Without any network connection, a recording ends after 2 minutes instead of 10.

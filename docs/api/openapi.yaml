@@ -1341,7 +1341,12 @@ paths:
         - Recording
       summary: Open recording session
       description: >-
-        Open a track for an in_progress meeting. `consentId` names a grant
+        Open a track for an in_progress meeting, or in the 24 hours after it
+        ended for a recording that began before the end, as a desktop does
+        whose connection was lost before its first upload (ADR 027). Later it
+        returns 409 upload_window_closed, a start at or after the end 422
+        invalid_recording_timing, and a meeting that has not started 409
+        meeting_not_live. `consentId` names a grant
         that opened one of the attendance's consent windows, and the start
         must fall inside that window (403 otherwise). It need not be the window
         that stands now: audio captured offline before a withdrawal still

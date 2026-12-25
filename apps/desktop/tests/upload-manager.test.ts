@@ -1054,6 +1054,53 @@ describe('upload manager', () => {
       },
     );
 
+    it('uploads and seals a recording whose first request comes after the meeting ended', async () => {
+      h.state.meetingStatus = 'ended';
+      h.api.meetingEndedAtMs = Date.parse(firstStart) + 60_000;
+      await start(3);
+      await settle(() => h.api.manifests.size === 1);
+      expect(h.api.posts()).toHaveLength(1);
+      expect(h.api.stored().map(({ sequence }) => sequence)).toEqual([0, 1, 2]);
+      expect([...h.api.manifests.values()].map((m) => JSON.parse(m))).toEqual([
+        expect.objectContaining({ expectedChunkCount: 3 }),
+      ]);
+    });
+
+    it('asks again after a restart when an older server refused the ended meeting', async () => {
+      h.state.meetingStatus = 'ended';
+      h.api.scriptWhen(isPost, err(409, 'meeting_not_live'));
+      const first = await start(2);
+      await drainAll(3);
+      expect(await first.status(scopeInput)).toMatchObject({
+        phase: 'blocked',
+        reason: 'meeting_not_live',
+      });
+      await h.restart();
+      await h.manager().start();
+      await settle(() => h.api.manifests.size === 1);
+      expect(h.api.stored()).toHaveLength(2);
+      const [one, two] = h.api.posts();
+      expect(two?.idempotencyKey).toBe(one?.idempotencyKey);
+      expect(two?.body).toEqual(one?.body);
+    });
+
+    it('does not ask again after a restart once the upload window has closed', async () => {
+      h.state.meetingStatus = 'ended';
+      h.api.scriptWhen(isPost, err(409, 'upload_window_closed'));
+      await start(2);
+      await drainAll(3);
+      await h.restart();
+      const second = h.manager();
+      await second.start();
+      await drainAll(3);
+      expect(h.api.posts()).toHaveLength(1);
+      expect(await second.status(scopeInput)).toMatchObject({
+        phase: 'blocked',
+        reason: 'window_closed',
+      });
+      await expect(readFile(chunkPath(0))).resolves.toBeDefined();
+    });
+
     it('retries an open request that failed transiently with the same key', async () => {
       h.api.scriptWhen(isPost, err(503, 'audio_storage_unavailable'));
       await h.record({ sessionId: sessionOne, count: 1 });

@@ -1379,6 +1379,126 @@ describe.skipIf(!audioVolumeSupported)(
       expect((await upload(opened.body.id, 0, owner.token)).status).toBe(201);
     });
 
+    describe('a first upload after the meeting ended (ADR 027)', () => {
+      const day = 24 * 60 * 60 * 1_000;
+      /** Ends the meeting, with its recording window, at `endedAt`. */
+      async function end(meetingId: string, endedAt: Date) {
+        await db()
+          .update(meetings)
+          .set({ status: 'ended', endedAt })
+          .where(eq(meetings.id, meetingId));
+        await db()
+          .update(meetingRecordingWindows)
+          .set({ stoppedAt: endedAt })
+          .where(eq(meetingRecordingWindows.meetingId, meetingId));
+      }
+
+      it('opens the session, takes the audio up to the end and counts it complete', async () => {
+        const { owner, meeting, participantId, input } = await prepare();
+        const started = Date.parse(input.startedAt);
+        await end(meeting.id, new Date(started + 1_000));
+        const key = randomUUID();
+        const opened = await openSession(
+          participantId,
+          owner.token,
+          input,
+          key,
+        );
+        expect(opened.status).toBe(201);
+        // A lost answer is replayed, as in a live meeting.
+        expect(
+          (await openSession(participantId, owner.token, input, key)).body,
+        ).toEqual(opened.body);
+
+        expect((await upload(opened.body.id, 0, owner.token)).status).toBe(201);
+        const at = (ms: number) => ({ 'x-chunk-start-ms': String(ms) });
+        expect(
+          (await upload(opened.body.id, 1, owner.token, flac, at(900))).status,
+        ).toBe(201);
+        // Audio from after the end is still refused.
+        expect(
+          (await upload(opened.body.id, 2, owner.token, flac, at(901))).status,
+        ).toBe(422);
+        expect((await seal(opened.body.id, owner.token, 2)).status).toBe(200);
+        const coverage = await request<MeetingRecordingCoverage>(
+          'GET',
+          `/meetings/${meeting.id}/recording-coverage`,
+          owner.token,
+        );
+        expect(coverage.body).toMatchObject({
+          eligibleForFinalization: true,
+          expectedParticipants: [{ participantId, uploadStatus: 'complete' }],
+        });
+      });
+
+      it('refuses a recording that began at or after the end', async () => {
+        const { owner, meeting, participantId, input } = await prepare();
+        const ended = new Date(Date.parse(input.startedAt) + 1_000);
+        await end(meeting.id, ended);
+        for (const late of [0, 5_000])
+          expect(
+            await openSession(participantId, owner.token, {
+              ...input,
+              startedAt: new Date(ended.getTime() + late).toISOString(),
+            }),
+          ).toMatchObject({
+            status: 422,
+            body: { code: 'invalid_recording_timing' },
+          });
+        expect(await db().select().from(recordingSessions)).toEqual([]);
+      });
+
+      it('refuses audio recorded outside the Host’s window or without consent', async () => {
+        const { owner, meeting, participantId, input } = await prepare();
+        const started = Date.parse(input.startedAt);
+        await end(meeting.id, new Date(started + 60_000));
+        await db()
+          .update(meetingRecordingWindows)
+          .set({ stoppedAt: new Date(started + 1_000) })
+          .where(eq(meetingRecordingWindows.meetingId, meeting.id));
+        const at = (ms: number) => ({
+          ...input,
+          startedAt: new Date(started + ms).toISOString(),
+        });
+        expect(
+          await openSession(participantId, owner.token, at(2_000)),
+        ).toMatchObject({
+          status: 403,
+          body: { code: 'group_recording_inactive' },
+        });
+        expect(
+          await openSession(participantId, owner.token, {
+            ...input,
+            consentId: randomUUID(),
+          }),
+        ).toMatchObject({
+          status: 403,
+          body: { code: 'recording_consent_required' },
+        });
+        const stranger = await account();
+        expect(
+          (await openSession(participantId, stranger.token, input)).status,
+        ).toBeGreaterThanOrEqual(403);
+        expect(await db().select().from(recordingSessions)).toEqual([]);
+      });
+
+      it('closes 24 hours after the end', async () => {
+        const old = new Date(Date.now() - 2 * day);
+        const { owner, meeting, participantId, input } = await prepare(old);
+        await end(meeting.id, new Date(Date.now() - day - 5_000));
+        expect(
+          await openSession(participantId, owner.token, input),
+        ).toMatchObject({
+          status: 409,
+          body: { code: 'upload_window_closed' },
+        });
+        await end(meeting.id, new Date(Date.now() - day + 60_000));
+        expect(
+          (await openSession(participantId, owner.token, input)).status,
+        ).toBe(201);
+      });
+    });
+
     it('opens a linked session after a new grant in the same meeting and counts both (ADR 037)', async () => {
       const { owner, meeting, participantId, session } = await setReady();
       expect((await upload(session.id, 0, owner.token)).status).toBe(201);

@@ -573,6 +573,19 @@ export function createUploadJournal(
       ).run(reason, scope.apiOrigin, scope.accountId, scope.participantId);
     },
 
+    /**
+     * Lets recordings that were refused because their meeting had ended ask
+     * again. The server now opens a session for 24 hours after the end
+     * (ADR 027). The saved request and its key are sent unchanged.
+     */
+    retryNotLive(apiOrigin: string) {
+      db.prepare(
+        `UPDATE upload_sessions SET blocked_reason = NULL
+         WHERE api_origin = ? AND blocked_reason = 'meeting_not_live'
+           AND api_session_id IS NULL`,
+      ).run(apiOrigin);
+    },
+
     // --- Outcomes -----------------------------------------------------------
 
     recordFailure(

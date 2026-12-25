@@ -3833,6 +3833,15 @@ Status: **Implemented, not Verified on two physical devices.** [ADR 024](decisio
 
 Compare the transcript and the stored chunks with the words. Repeat on Windows.
 
+### Late-upload sessions (FR-010)
+
+Status: **Implemented, not Verified on two physical devices.** [ADR 027](decisions/027-upload-queue.md#late-upload-sessions-fr-010-2026-12-25) has the rule.
+
+- [recordings.integration.ts](../apps/api/tests/recordings.integration.ts) (PostgreSQL): a session opened after the end takes audio up to the end and counts as complete, a lost answer replays, and a start at or after the end, outside the Host's window, without consent or by another account is refused, as is any request 24 hours after the end.
+- [upload-manager.test.ts](../apps/desktop/tests/upload-manager.test.ts): a first upload after the end is sent and sealed, a recording that an older server refused is asked for again after a restart with the same request, and a closed window is not. [upload-retry-policy.test.ts](../apps/desktop/tests/upload-retry-policy.test.ts) covers the class of the new answer.
+
+**Two-laptop check, not run.** On the member's laptop, turn Wi-Fi off within 5 seconds of the Host's start, before the first chunk uploads, and speak for a minute. End the meeting as Host, then turn Wi-Fi on. Expect the member's words from before the end to upload, and the Host to see the recording as complete.
+
 Manual check with two laptops: while both record, turn off Wi-Fi on one for 60 seconds and keep talking. It must show **Recording offline**, then upload everything, and the transcript must hold the words spoken offline. Repeat, and stop the recording from the Host while the other laptop is offline. Nothing said after the stop may appear.
 
 ## Acceptance fixes FIX-01, FIX-02 and FIX-04

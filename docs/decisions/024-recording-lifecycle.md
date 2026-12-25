@@ -118,7 +118,7 @@ Withdrawal, a decline, a sign-in loss and an identity change still cut nothing.
 4. The recording manifest is not sealed while a chunk waits.
 5. An open recording ends after 2 minutes without any network connection, counted from when the operating system reports none. A connection that returns in between starts the count again. When the system reports a connection, as on Wi-Fi without internet, the 10-minute limit applies. A new recording starts by itself when the server answers.
 
-**Trade-offs.** A crash still loses the unfinished chunk, up to 10 seconds. Where the system offers no real encryption, waiting audio stays in memory only, as before. If the system key changes, the waiting chunks cannot be read and are dropped. People who sit in one room can still hear someone whose internet dropped, and that speech is not recorded after 2 minutes. A computer whose first upload had not reached the server when the meeting ended still cannot open its upload session ([ADR 027](027-upload-queue.md)).
+**Trade-offs.** A crash still loses the unfinished chunk, up to 10 seconds. Where the system offers no real encryption, waiting audio stays in memory only, as before. If the system key changes, the waiting chunks cannot be read and are dropped. People who sit in one room can still hear someone whose internet dropped, and that speech is not recorded after 2 minutes. A computer whose first upload had not reached the server when the meeting ended can still register it for 24 hours ([ADR 027](027-upload-queue.md#late-upload-sessions-fr-010-2026-12-25)).
 
 ## Amended by ADR 034
 

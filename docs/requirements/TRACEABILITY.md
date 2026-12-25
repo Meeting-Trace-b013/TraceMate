@@ -246,6 +246,8 @@ The upload queue now seals each participant's API recording session ([FR-011](SR
 
 **Offline recording (FR-040, 2026-12-25).** Implemented, not Verified on two physical devices. An open recording goes on for up to 10 minutes while the server cannot be reached, or 2 minutes without any network connection, its waiting chunks survive a crash, and a failed check is tried again by itself ([ADR 024](../decisions/024-recording-lifecycle.md#offline-recording-fr-040-2026-12-25), [checks](../TEST_STRATEGY.md#offline-recording-fr-040)). The upload queue also closes a recording as soon as the server reports that its meeting ended, instead of up to a minute later ([ADR 027](../decisions/027-upload-queue.md)).
 
+**Late first upload (FR-010, 2026-12-25).** Implemented, not Verified on two physical devices. Someone whose connection dropped before their first upload can register the recording for 24 hours after the meeting ended ([ADR 027](../decisions/027-upload-queue.md#late-upload-sessions-fr-010-2026-12-25), [checks](../TEST_STRATEGY.md#late-upload-sessions-fr-010)).
+
 ## FIX-01 · Member display names
 
 **Implemented, not Verified on two physical devices.** The member list, adding a member and changing a role return each member's display name, and the Members page, its role dialog and its controls show names instead of account IDs ([FR-004](SRS.md#fr-004)). The authorization rules are unchanged and no email is returned ([NFR-002](SRS.md#nfr-002)). Arabic, long and duplicate names are covered: a duplicate name shows the role and join date. [Evidence](../TEST_STRATEGY.md#acceptance-fixes-fix-01-fix-02-and-fix-04)
