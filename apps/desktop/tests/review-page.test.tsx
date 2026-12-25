@@ -219,7 +219,13 @@ function makeServer(role: Role, { grant = false } = {}) {
                 sourceItemId: itemId,
                 title: current.title,
               }
-          : null;
+          : input.action === 'approve' && input.taskStatus === 'apply'
+            ? {
+                ...existingTask,
+                status: current.suggestedTaskStatus!,
+                revision: 2,
+              }
+            : null;
       const result: ReviewResult = {
         review: {
           id: 'dddddddd-dddd-4ddd-8ddd-000000000001',
@@ -641,6 +647,54 @@ describe('Review page (FR-015)', () => {
       expect.objectContaining({ action: 'approve', duplicate: 'link' }),
     );
     expect(text()).toContain('Approved and added to “Book the usability lab”.');
+  });
+
+  it.each([
+    ['apply', 'Approved. “Book the usability lab” is now Completed.'],
+    ['keep', 'Approved progress.'],
+  ])(
+    'asks whether a progress report updates its task and sends the choice (%s)',
+    async (choice, notice) => {
+      const server = makeServer('leader');
+      const report = item({
+        title: 'The lab is booked',
+        typeKey: 'progress',
+        progressOfTaskId: existingTask.id,
+        suggestedTaskStatus: 'done',
+      });
+      server.state.queue = [entry(report)];
+      await openReview(server);
+      expect(card('The lab is booked').textContent).toContain(
+        'May change the task “Book the usability lab” to Completed.',
+      );
+      await click('Approve', card('The lab is booked'));
+      expect(server.bridge.reviewItem).not.toHaveBeenCalled();
+      expect(dialog()?.textContent).toContain('It is To do now.');
+      const choices = [
+        ...dialog()!.querySelectorAll<HTMLInputElement>('input[type="radio"]'),
+      ];
+      expect(choices.map((option) => [option.value, option.checked])).toEqual([
+        ['apply', true],
+        ['keep', false],
+      ]);
+      if (choice === 'keep') await act(async () => choices[1]!.click());
+      await submit();
+      expect(server.bridge.reviewItem).toHaveBeenCalledWith(
+        report.id,
+        expect.objectContaining({ action: 'approve', taskStatus: choice }),
+      );
+      expect(text()).toContain(notice);
+    },
+  );
+
+  it('approves a progress report without a suggestion at once', async () => {
+    const server = makeServer('leader');
+    const report = item({ title: 'The lab is booked', typeKey: 'progress' });
+    server.state.queue = [entry(report)];
+    await openReview(server);
+    await click('Approve', card('The lab is booked'));
+    expect(dialog()).toBeNull();
+    expect(server.bridge.reviewItem).toHaveBeenCalledOnce();
   });
 
   it('rejects with a reason and leaves the other suggestions', async () => {

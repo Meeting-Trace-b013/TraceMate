@@ -2,7 +2,15 @@ import pytest
 
 from tests.helpers import MANIFEST, meeting
 from tracemate_extraction.meeting import load_manifest
-from tracemate_extraction.validate import Draft, check, check_all, check_labels, drafts_from, match_member
+from tracemate_extraction.validate import (
+    Draft,
+    check,
+    check_all,
+    check_labels,
+    drafts_from,
+    match_member,
+    merge_duplicates,
+)
 
 LINES = [
     ("Sara", "Lina, can you write the tests by Thursday?"),
@@ -247,3 +255,33 @@ def test_a_deadline_corrected_in_the_same_line():
     m = meeting([("Sara", "Lina, the tests by Thursday, no wait, by Sunday.")])
     [item] = check_all([task_due("by Sunday", 1), task_due("by Thursday", 1)], m)
     assert (item.deadline, item.flags) == ("2026-12-13", ["deadline_changed"])
+
+
+def test_reads_the_progress_status_of_progress_items_only():
+    # FR-029: the status a progress report implies, for the server's status suggestion.
+    drafts = drafts_from(
+        {
+            "items": [
+                {"type": "progress", "title": "Login page", "progress_status": "Done", "evidence": [1]},
+                {"type": "progress", "title": "Report", "progress_status": "in progress", "evidence": [1]},
+                {"type": "progress", "title": "Design", "progress_status": "finished", "evidence": [1]},
+                {"type": "task", "title": "Slides", "progress_status": "done", "evidence": [1]},
+            ]
+        }
+    )
+    assert [d.progress_status for d in drafts] == ["done", "in_progress", None, None]
+    m = meeting([("Omar", "I finished the login page")])
+    assert check(drafts[0], m).to_dict()["progressStatus"] == "done"
+    assert check(drafts[3], m).to_dict()["progressStatus"] is None
+
+
+def test_a_repeated_progress_report_keeps_the_status_said_last():
+    m = meeting([("Omar", "I started the login page"), ("Mona", "OK"), ("Omar", "The login page is finished")])
+
+    def report(status, line):
+        item = {"type": "progress", "title": "Login page", "owner": "Omar", "evidence": [line]}
+        return {**item, "progress_status": status}
+
+    for items in ([report("in_progress", 1), report("done", 3)], [report("done", 3), report("in_progress", 1)]):
+        [merged] = merge_duplicates(drafts_from({"items": items}), m)
+        assert merged.progress_status == "done"

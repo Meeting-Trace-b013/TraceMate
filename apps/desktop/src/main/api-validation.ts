@@ -43,6 +43,7 @@ import type {
   ReviewResult,
   SummaryLanguagePreference,
   SummaryLanguageTag,
+  SuggestedTaskStatus,
   Task,
   TaskChange,
   TaskChangePage,
@@ -865,6 +866,12 @@ export const extractionTypes = [
   'question',
   'progress',
 ] as const satisfies readonly ExtractionTypeKey[];
+const suggestedTaskStatuses = [
+  'in_progress',
+  'blocked',
+  'done',
+] as const satisfies readonly SuggestedTaskStatus[];
+
 const itemWarnings = [
   'missing_evidence',
   'unclear_owner',
@@ -896,6 +903,18 @@ function isIdList(value: unknown): value is string[] {
   );
 }
 
+/** A task and the status a progress report implies for it: both or neither (FR-029). */
+function isStatusSuggestion(value: Record<string, unknown>) {
+  const taskId = value.progressOfTaskId ?? null;
+  const status = value.suggestedTaskStatus ?? null;
+  if (taskId === null && status === null) return true;
+  return (
+    value.typeKey === 'progress' &&
+    isEntityId(taskId) &&
+    isOneOf(suggestedTaskStatuses, status)
+  );
+}
+
 /**
  * An extracted item (FR-014, FR-015). Approval needs evidence, so an approved
  * item always cites a line, and a pending one without evidence says so.
@@ -914,6 +933,7 @@ export function isExtractedItem(value: unknown): value is ExtractedItem {
       value.duplicateOfTaskId === undefined ||
       isNullableEntityId(value.duplicateOfTaskId)
     ) ||
+    !isStatusSuggestion(value) ||
     !isObject(value.original) ||
     !isString(value.original.title) ||
     !isDetails(value.original.details) ||

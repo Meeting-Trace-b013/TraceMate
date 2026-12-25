@@ -47,7 +47,7 @@ def test_the_models_that_answered_are_recorded():
     result = Extractor(chain).run(m)
     assert result.models == ["gemini:b"]
     assert result.to_dict()["models"] == ["gemini:b"]
-    assert result.to_dict()["prompt"] == "tm-extract-3"
+    assert result.to_dict()["prompt"] == "tm-extract-4"
 
 
 def test_the_committed_example_predictions_match_the_pipeline():

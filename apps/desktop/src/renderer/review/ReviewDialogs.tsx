@@ -4,6 +4,8 @@ import type {
   ProjectMember,
   ReviewResult,
   ReviewWrite,
+  SuggestedTaskStatus,
+  Task,
   TaskPriority,
   TranscriptSegment,
 } from '@tracemate/contracts';
@@ -23,6 +25,7 @@ import {
   hasForbiddenCharacters,
   maxDescriptionLength,
   priorityLabels,
+  statusLabels,
   taskPriorities,
 } from '../tasks/task-model';
 import { Button, Dialog, FormField, Input, LoadingState, Select } from '../ui';
@@ -101,6 +104,8 @@ function staleMessage(error: DesktopError): string | null {
     return 'This meeting was processed again. TraceMate refreshed the list.';
   if (error.code === 'duplicate_choice_required')
     return 'This suggestion may repeat a task now. TraceMate refreshed it. Check it and try again.';
+  if (error.code === 'task_status_choice_required')
+    return 'This suggestion may update a task now. TraceMate refreshed it. Check it and try again.';
   return null;
 }
 
@@ -115,6 +120,10 @@ export function reviewFailureText(error: DesktopError): string {
       return 'The task it repeats is now closed. Create a separate task instead.';
     case 'no_duplicate_suggestion':
       return 'This suggestion no longer repeats a task. Approve it as a new task.';
+    case 'progress_task_closed':
+      return 'That task is now closed. Leave the task as it is instead.';
+    case 'no_task_status_suggestion':
+      return 'This suggestion no longer updates a task. Close this and approve it again.';
     case 'rerun_publication_pending':
       return 'This meeting is being processed again. Try again when it finishes.';
     case 'invalid_task_assignee':
@@ -345,6 +354,116 @@ export function DuplicateDialog({
               Create a separate task
               <span className="review-choice-help">
                 Both tasks stay on the board.
+              </span>
+            </span>
+          </label>
+        </fieldset>
+        <FormError text={error} />
+        <div className="project-form-actions">
+          <Button disabled={saving} onClick={onDismiss}>
+            Cancel
+          </Button>
+          <Button type="submit" variant="primary" loading={saving}>
+            {saving ? 'Approving…' : 'Approve'}
+          </Button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
+/**
+ * Approves a progress report that suggests a task's new status (FR-029). The
+ * reviewer chooses: change the task, or leave it as it is.
+ */
+export function StatusDialog({
+  item,
+  status,
+  task,
+  controller,
+  outcome,
+  onDismiss,
+}: {
+  item: ExtractedItem;
+  status: SuggestedTaskStatus;
+  task: Task | null;
+  controller: AuthController;
+  outcome: ReviewOutcome;
+  onDismiss: () => void;
+}) {
+  const [choice, setChoice] = useState<'apply' | 'keep'>('apply');
+  const first = useRef<HTMLInputElement>(null);
+  const { send, saving, error } = useReviewSubmission(
+    item,
+    controller,
+    outcome,
+  );
+
+  return (
+    <Dialog
+      open
+      title="Approve a progress report"
+      description={
+        <>
+          “<bdi dir="auto">{item.title}</bdi>” may update{' '}
+          {task ? (
+            <>
+              the task “<bdi dir="auto">{task.title}</bdi>”
+            </>
+          ) : (
+            'a task on the board'
+          )}
+          .
+        </>
+      }
+      initialFocus={first}
+      dismissDisabled={saving}
+      onDismiss={onDismiss}
+    >
+      <form
+        className="project-form"
+        noValidate
+        onSubmit={(event) => {
+          event.preventDefault();
+          void send({
+            action: 'approve',
+            expectedRevision: item.revision,
+            taskStatus: choice,
+          });
+        }}
+      >
+        <fieldset className="task-status-choices" disabled={saving}>
+          <legend className="tm-label">Task status</legend>
+          <label className="task-status-choice">
+            <input
+              ref={first}
+              type="radio"
+              name="task-status"
+              value="apply"
+              checked={choice === 'apply'}
+              onChange={() => setChoice('apply')}
+            />
+            <span>
+              Change it to {statusLabels[status]}
+              {task && (
+                <span className="review-choice-help">
+                  It is {statusLabels[task.status]} now.
+                </span>
+              )}
+            </span>
+          </label>
+          <label className="task-status-choice">
+            <input
+              type="radio"
+              name="task-status"
+              value="keep"
+              checked={choice === 'keep'}
+              onChange={() => setChoice('keep')}
+            />
+            <span>
+              Leave the task as it is
+              <span className="review-choice-help">
+                Only the progress report is approved.
               </span>
             </span>
           </label>

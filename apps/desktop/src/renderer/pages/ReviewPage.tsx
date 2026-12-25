@@ -16,6 +16,7 @@ import { useProjectList } from '../projects/useProjectList';
 import { useRealtime } from '../realtime/useRealtime';
 import {
   DuplicateDialog,
+  StatusDialog,
   EditSuggestionDialog,
   RejectDialog,
   useReviewSubmission,
@@ -36,6 +37,7 @@ import {
   memberNames,
   ownerName,
   priorityLabels,
+  statusLabels,
   type MemberNames,
 } from '../tasks/task-model';
 import { PageStrip } from '../shell/PageStrip';
@@ -46,7 +48,8 @@ import '../review/review.css';
 type Open =
   | { type: 'edit'; item: ExtractedItem }
   | { type: 'reject'; item: ExtractedItem }
-  | { type: 'duplicate'; item: ExtractedItem };
+  | { type: 'duplicate'; item: ExtractedItem }
+  | { type: 'status'; item: ExtractedItem };
 
 type Notice = {
   tone: 'success' | 'warning';
@@ -106,7 +109,7 @@ export function ReviewPage({
   );
   const members = useProjectList(readMembers, identifyMember);
 
-  // Only to name the task a suggestion may repeat.
+  // Only to name the task a suggestion may repeat or update.
   const readTasks = useCallback(
     () =>
       readAll((cursor) =>
@@ -131,13 +134,10 @@ export function ReviewPage({
     () => memberNames(members.page?.items ?? []),
     [members.page],
   );
-  const taskTitles = useMemo(
+  const tasksById = useMemo(
     () =>
       new Map(
-        (tasks.page?.items ?? []).map((task) => [
-          task.id.toLowerCase(),
-          task.title,
-        ]),
+        (tasks.page?.items ?? []).map((task) => [task.id.toLowerCase(), task]),
       ),
     [tasks.page],
   );
@@ -175,28 +175,39 @@ export function ReviewPage({
         setNotice(
           review.action === 'reject'
             ? { tone: 'success', text: 'Suggestion rejected.' }
-            : task
+            : task && item.typeKey === 'progress'
               ? {
                   tone: 'success',
-                  text:
-                    task.sourceItemId?.toLowerCase() ===
-                    item.id.toLowerCase() ? (
-                      <>
-                        Approved. “<bdi dir="auto">{task.title}</bdi>” is on the
-                        Tasks page.
-                      </>
-                    ) : (
-                      <>
-                        Approved and added to “
-                        <bdi dir="auto">{task.title}</bdi>”.
-                      </>
-                    ),
+                  text: (
+                    <>
+                      Approved. “<bdi dir="auto">{task.title}</bdi>” is now{' '}
+                      {statusLabels[task.status]}.
+                    </>
+                  ),
                   openTasks: true,
                 }
-              : {
-                  tone: 'success',
-                  text: `Approved ${typeLabels[item.typeKey].toLowerCase()}.`,
-                },
+              : task
+                ? {
+                    tone: 'success',
+                    text:
+                      task.sourceItemId?.toLowerCase() ===
+                      item.id.toLowerCase() ? (
+                        <>
+                          Approved. “<bdi dir="auto">{task.title}</bdi>” is on
+                          the Tasks page.
+                        </>
+                      ) : (
+                        <>
+                          Approved and added to “
+                          <bdi dir="auto">{task.title}</bdi>”.
+                        </>
+                      ),
+                    openTasks: true,
+                  }
+                : {
+                    tone: 'success',
+                    text: `Approved ${typeLabels[item.typeKey].toLowerCase()}.`,
+                  },
         );
         focusHeading();
       }
@@ -288,7 +299,7 @@ export function ReviewPage({
                     key={entry.item.id}
                     entry={entry}
                     names={names}
-                    taskTitles={taskTitles}
+                    tasksById={tasksById}
                     controller={controller}
                     outcome={outcome}
                     onEdit={() => {
@@ -302,6 +313,10 @@ export function ReviewPage({
                     onDuplicate={() => {
                       setNotice(null);
                       setOpen({ type: 'duplicate', item: entry.item });
+                    }}
+                    onStatus={() => {
+                      setNotice(null);
+                      setOpen({ type: 'status', item: entry.item });
                     }}
                   />
                 ))}
@@ -335,10 +350,21 @@ export function ReviewPage({
           item={open.item}
           taskTitle={
             open.item.duplicateOfTaskId
-              ? (taskTitles.get(open.item.duplicateOfTaskId.toLowerCase()) ??
-                null)
+              ? (tasksById.get(open.item.duplicateOfTaskId.toLowerCase())
+                  ?.title ?? null)
               : null
           }
+          controller={controller}
+          outcome={outcome}
+          onDismiss={close}
+        />
+      )}
+      {open?.type === 'status' && open.item.suggestedTaskStatus && (
+        <StatusDialog
+          key={`${open.item.id}:${open.item.revision}`}
+          item={open.item}
+          status={open.item.suggestedTaskStatus}
+          task={progressTaskOf(open.item, tasksById)}
           controller={controller}
           outcome={outcome}
           onDismiss={close}
@@ -348,24 +374,36 @@ export function ReviewPage({
   );
 }
 
+/** The task a progress report may update, when the board has loaded it. */
+function progressTaskOf(
+  item: ExtractedItem,
+  tasksById: ReadonlyMap<string, Task>,
+): Task | null {
+  return item.progressOfTaskId
+    ? (tasksById.get(item.progressOfTaskId.toLowerCase()) ?? null)
+    : null;
+}
+
 function SuggestionCard({
   entry,
   names,
-  taskTitles,
+  tasksById,
   controller,
   outcome,
   onEdit,
   onReject,
   onDuplicate,
+  onStatus,
 }: {
   entry: ReviewQueueItem;
   names: MemberNames;
-  taskTitles: ReadonlyMap<string, string>;
+  tasksById: ReadonlyMap<string, Task>;
   controller: AuthController;
   outcome: ReviewOutcome;
   onEdit: () => void;
   onReject: () => void;
   onDuplicate: () => void;
+  onStatus: () => void;
 }) {
   const { item, evidence } = entry;
   const { send, saving, error } = useReviewSubmission(
@@ -377,8 +415,9 @@ function SuggestionCard({
   const task = isTask ? taskSuggestion(item) : null;
   const severity = item.typeKey === 'problem' ? severityOf(item) : null;
   const repeats = item.duplicateOfTaskId
-    ? (taskTitles.get(item.duplicateOfTaskId.toLowerCase()) ?? null)
+    ? (tasksById.get(item.duplicateOfTaskId.toLowerCase())?.title ?? null)
     : null;
+  const updates = progressTaskOf(item, tasksById);
   const hidden = item.evidenceSegmentIds.length - evidence.length;
   const approvable = canApprove(item);
   const hintId = `review-hint-${item.id}`;
@@ -465,6 +504,19 @@ function SuggestionCard({
           .
         </p>
       )}
+      {item.suggestedTaskStatus && (
+        <p className="review-repeat">
+          May change{' '}
+          {updates ? (
+            <>
+              the task “<bdi dir="auto">{updates.title}</bdi>”
+            </>
+          ) : (
+            'a task on the board'
+          )}{' '}
+          to {statusLabels[item.suggestedTaskStatus]}.
+        </p>
+      )}
       <div className="review-evidence">
         <p className="review-evidence-label">Evidence</p>
         {evidence.length > 0 && (
@@ -509,11 +561,13 @@ function SuggestionCard({
           onClick={() =>
             item.duplicateOfTaskId
               ? onDuplicate()
-              : void send({
-                  action: 'approve',
-                  expectedRevision: item.revision,
-                  ...approvalDeadline(item),
-                })
+              : item.progressOfTaskId
+                ? onStatus()
+                : void send({
+                    action: 'approve',
+                    expectedRevision: item.revision,
+                    ...approvalDeadline(item),
+                  })
           }
         >
           {saving ? 'Approving…' : 'Approve'}

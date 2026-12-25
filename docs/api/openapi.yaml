@@ -4140,6 +4140,24 @@ components:
             An open task of the same owner that this task item seems to repeat,
             suggested at extraction (ADR 035, E5 and E6). The reviewer decides at
             approval.
+        progressOfTaskId:
+          oneOf:
+            - '$ref': '#/components/schemas/EntityId'
+            - type: 'null'
+          description: >-
+            An open task of the same owner that this progress item reports on,
+            suggested at extraction (FR-029). Set together with suggestedTaskStatus.
+        suggestedTaskStatus:
+          oneOf:
+            - type: string
+              enum:
+                - in_progress
+                - blocked
+                - done
+            - type: 'null'
+          description: >-
+            The status the progress report implies for progressOfTaskId. The
+            reviewer applies it or keeps the task as it is at approval.
       allOf:
         - if:
             properties:
@@ -4229,6 +4247,18 @@ components:
             meeting named to an instant in the reviewer's time zone. It replaces
             details.dueAt. On an item that is not a task the answer is 422
             invalid_task_deadline; with duplicate link it is 400 invalid_input.
+        taskStatus:
+          type: string
+          enum:
+            - apply
+            - keep
+          description: >-
+            Required when the item has a progressOfTaskId (FR-029), or the answer
+            is 422 task_status_choice_required. apply moves that task to
+            suggestedTaskStatus and returns it as task (409 progress_task_closed
+            when the task is done or cancelled). keep approves the item and leaves
+            the task as it is. taskStatus on an item with no suggestion is 422
+            no_task_status_suggestion.
     ReviewReject:
       type: object
       additionalProperties: false

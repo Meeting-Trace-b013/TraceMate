@@ -48,16 +48,17 @@ The tests use scripted model replies and need no key or network.
 
 Field names follow the Task 2.20 label format, so a run can be scored directly.
 
-| Field                      | Meaning                                                                                  |
-| -------------------------- | ---------------------------------------------------------------------------------------- |
-| `type`, `title`            | One of the six types. The title is in the meeting language                               |
-| `owner`                    | A member name exactly as in the member list, or `null`. Only tasks and progress have one |
-| `ownerMention`             | A responsible person named who is not a member, kept for the reviewer                    |
-| `deadline`, `deadlineText` | Tasks only. The date computed in code and the words as spoken                            |
-| `evidenceLines`            | Transcript line numbers that exist in this meeting                                       |
-| `status`                   | `proposed`, or `unclear` when no valid evidence line is left                             |
-| `flags`                    | What the reviewer should check, below                                                    |
-| `aiOriginal`               | The model's own JSON for the item, kept for review                                       |
+| Field                      | Meaning                                                                                                 |
+| -------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `type`, `title`            | One of the six types. The title is in the meeting language                                              |
+| `owner`                    | A member name exactly as in the member list, or `null`. Only tasks and progress have one                |
+| `ownerMention`             | A responsible person named who is not a member, kept for the reviewer                                   |
+| `deadline`, `deadlineText` | Tasks only. The date computed in code and the words as spoken                                           |
+| `progressStatus`           | Progress only: `in_progress`, `blocked`, `done` or `null`. The API suggests it on the owner's open task |
+| `evidenceLines`            | Transcript line numbers that exist in this meeting                                                      |
+| `status`                   | `proposed`, or `unclear` when no valid evidence line is left                                            |
+| `flags`                    | What the reviewer should check, below                                                                   |
+| `aiOriginal`               | The model's own JSON for the item, kept for review                                                      |
 
 | Flag                       | Meaning                                                                |
 | -------------------------- | ---------------------------------------------------------------------- |
@@ -141,7 +142,7 @@ A predicted item matches an expected item when both have the same type and share
 | Deadline acc. % | Matched tasks with the same deadline                                           |
 | Evidence P / R  | Shared lines / predicted lines and / expected lines, over matched items        |
 
-Counts are summed over meetings before dividing. A second table gives precision, recall and F1 per type. `--out` writes `summary.csv`, `types.csv`, `meetings.csv`, `summary.md` and `run.json`, which hold numbers only. `--details` prints missed, extra and partly wrong items on screen only, because they contain transcript text. Report the dataset, the prompt version (`tm-extract-3`) and the models from `run.json` with every score.
+Counts are summed over meetings before dividing. A second table gives precision, recall and F1 per type. `--out` writes `summary.csv`, `types.csv`, `meetings.csv`, `summary.md` and `run.json`, which hold numbers only. `--details` prints missed, extra and partly wrong items on screen only, because they contain transcript text. Report the dataset, the prompt version (`tm-extract-4`) and the models from `run.json` with every score.
 
 ## Synthetic example
 

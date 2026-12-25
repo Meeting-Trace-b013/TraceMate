@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from .meeting import Line, Meeting
 
-PROMPT_VERSION = "tm-extract-3"
+PROMPT_VERSION = "tm-extract-4"
 
 LANGUAGE_NAMES = {
     "en": "English",
@@ -50,10 +50,12 @@ Rules:
    come back to it", "نأجلها للمرة الجاية") is still open: it is a question, not a decision.
 9. Write each title in {language}, at most about ten words. Keep names and technical terms as spoken.
 10. severity: problems only, "low", "medium" or "high"; otherwise null.
+11. progress_status: progress only. "done" when the person says the work is finished, "in_progress"
+    when it has started, "blocked" when it is stuck. When the transcript does not say, null.
 
 Return ONLY a JSON object:
 {{"items": [{{"type": "task", "title": "", "owner": null, "owner_mention": null, "deadline_text": null,
-"severity": null, "evidence": [1], "confidence": 0.9}}]}}
+"severity": null, "progress_status": null, "evidence": [1], "confidence": 0.9}}]}}
 Return {{"items": []}} when the transcript has nothing to extract."""
 
 
