@@ -153,7 +153,7 @@ export function JoinPage({
   } | null>(null);
 
   // Hosting can arrive or go while the room is open: a transfer, a takeover,
-  // or the automatic change after the Host was gone for a minute (FR-048).
+  // or the automatic change after the Host was gone for a minute (FR-049).
   // Only a change seen in an open room is told, not the role it opened with.
   const hosting = ready && live ? manage : null;
   const wasHosting = useRef<boolean | null>(null);

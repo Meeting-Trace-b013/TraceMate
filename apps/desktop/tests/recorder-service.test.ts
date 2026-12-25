@@ -451,6 +451,31 @@ describe('recorder service', () => {
       expect(onRestored).toHaveBeenCalledOnce();
     });
 
+    it.each([undefined, participantId])(
+      'writes nothing out for a meeting the Leader deleted (%s)',
+      async (participant) => {
+        const run = await setupRecovery();
+        run.fetch.mockImplementation(run.reset);
+        await speak(run.recorder, 6_000);
+        expect(waiting()).not.toEqual([]);
+        const before = [waiting(), saved()];
+
+        const { recovery, onRestored } = await relaunch(run);
+        run.fetch.mockImplementation(async () =>
+          Response.json(
+            {
+              error: { code: 'meeting_deleted', message: 'x', requestId: 'r' },
+            },
+            { status: 410 },
+          ),
+        );
+        await recovery.recover(participant);
+        // The local purge removes the rows. Nothing becomes a file first.
+        expect([waiting(), saved()]).toEqual(before);
+        expect(onRestored).not.toHaveBeenCalled();
+      },
+    );
+
     it('removes a waiting copy once the server confirms the chunk', async () => {
       const { recorder, fetch, grant, reset } = await setupRecovery();
       await speak(recorder, 1_000);

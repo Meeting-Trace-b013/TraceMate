@@ -1,5 +1,5 @@
 /**
- * Automatic Host change (FR-048) over HTTP against disposable PostgreSQL.
+ * Automatic Host change (FR-049) over HTTP against disposable PostgreSQL.
  * The sweep runs on its real timer, and the clock it judges silence by is
  * moved by the tests, in steps as short as the desktop's own reports.
  */
@@ -58,7 +58,7 @@ interface User {
 }
 
 // Each test registers several accounts, and every registration hashes a password.
-describe('automatic Host change (FR-048)', { timeout: 60_000 }, () => {
+describe('automatic Host change (FR-049)', { timeout: 60_000 }, () => {
   let databaseName: string;
   let app: ReturnType<typeof buildServer>;
   let origin: string;

@@ -71,7 +71,8 @@ export interface UploadLogEvent {
     | 'signed_out'
     | 'sealed'
     | 'seal_retry'
-    | 'seal_blocked';
+    | 'seal_blocked'
+    | 'meeting_deleted';
   sessionId?: string;
   apiSessionId?: string;
   expectedChunkCount?: number;
@@ -123,6 +124,11 @@ export interface UploadManagerOptions {
    * and a measured start may replace it. Null when nothing is pending.
    */
   clockPending?: (localSessionId: string) => number | null;
+  /**
+   * The server answered 410 `meeting_deleted` for this participant's meeting
+   * (FR-048, ADR 043). The queue stops; the caller removes the local copy.
+   */
+  onMeetingDeleted?: (scope: UploadScope) => void;
 }
 
 export interface UploadManager {
@@ -170,6 +176,8 @@ interface ScopeState {
   meetingEnded: boolean;
   /** Consecutive sealing failures, for backoff. */
   sealFailures: number;
+  /** The Leader deleted the meeting (FR-048): nothing is ever sent again. */
+  deleted: boolean;
 }
 
 const maxRetryNowSpacingMs = 2_000;
@@ -276,6 +284,7 @@ export function createUploadManager(
         lastValidatedAt: null,
         meetingEnded: false,
         sealFailures: 0,
+        deleted: false,
       };
       states.set(key, state);
     }
@@ -463,7 +472,13 @@ export function createUploadManager(
   async function pass(state: ScopeState): Promise<void> {
     const journal = journalRef;
     const { scope } = state;
-    if (!journal || !apiOrigin || scope.apiOrigin !== apiOrigin || suspended)
+    if (
+      !journal ||
+      !apiOrigin ||
+      scope.apiOrigin !== apiOrigin ||
+      suspended ||
+      state.deleted
+    )
       return;
     const passGeneration = generation;
     const account = await accounts.current();
@@ -711,6 +726,10 @@ export function createUploadManager(
       retry(state.offline ? 'offline' : 'server_unavailable', null);
       return;
     }
+    if (response.status === 410) {
+      meetingDeleted(state, response.status);
+      return;
+    }
     const result = classifySealResponse(response.status, response.error?.code);
     switch (result.kind) {
       case 'transient':
@@ -791,6 +810,10 @@ export function createUploadManager(
       const kind = result.error.kind;
       if (kind === 'signed-out') {
         state.gate = 'signed_out';
+        return { kind: 'blocked' };
+      }
+      if (kind === 'gone') {
+        meetingDeleted(state);
         return { kind: 'blocked' };
       }
       // Only a definite answer about this participant blocks the queue. Every
@@ -990,6 +1013,10 @@ export function createUploadManager(
     }
     const code = response.error?.code;
     const logged = safeErrorCode(code);
+    if (response.status === 410) {
+      meetingDeleted(state, response.status);
+      return 'session';
+    }
     if (
       response.status === 422 &&
       code === 'invalid_recording_timing' &&
@@ -1068,6 +1095,15 @@ export function createUploadManager(
       case 'received':
         return 'chunk';
     }
+  }
+
+  /** Nothing more is sent for a deleted meeting; its copy here goes too. */
+  function meetingDeleted(state: ScopeState, httpStatus = 410) {
+    if (state.deleted) return;
+    state.deleted = true;
+    clearTimer(state);
+    emitLog({ event: 'meeting_deleted', httpStatus });
+    options.onMeetingDeleted?.(state.scope);
   }
 
   function failTransient(

@@ -171,7 +171,13 @@ def test_gives_up_after_five_tries():
 
 
 @pytest.mark.parametrize(
-    "answer", [Response(409, {"code": "lease_lost"}), Response(401, {"code": "worker_unauthorized"})]
+    "answer",
+    [
+        Response(409, {"code": "lease_lost"}),
+        Response(401, {"code": "worker_unauthorized"}),
+        # The Leader deleted the meeting while the job ran (ADR 043).
+        Response(404, {"code": "processing_job_not_found"}),
+    ],
 )
 def test_stops_at_once_when_the_lease_is_lost(answer):
     fake = FakeApi({"PUT stages/extracting/items": [answer]})

@@ -965,6 +965,48 @@ describe('meetings and joining', () => {
     expect(signedOut.requests).toHaveLength(0);
   });
 
+  it('deletes a meeting and reads a deleted one as gone (FR-048)', async () => {
+    const deletePath = `DELETE /api/v1/meetings/${meetingId}`;
+    const { accounts, requests } = await signedIn({
+      [deletePath]: ok(null, 204),
+    });
+    expect(await accounts.deleteMeeting(meetingId)).toEqual({
+      ok: true,
+      value: null,
+    });
+    expect(requests).toEqual([
+      expect.objectContaining({
+        method: 'DELETE',
+        path: `/api/v1/meetings/${meetingId}`,
+        token: secretToken,
+      }),
+    ]);
+
+    const live = await signedIn({
+      [deletePath]: apiError(409, 'meeting_live'),
+    });
+    const refused = await live.accounts.deleteMeeting(meetingId);
+    expect(!refused.ok && refused.error).toEqual({
+      kind: 'conflict',
+      code: 'meeting_live',
+      message: 'This meeting is live. End it before you delete it.',
+    });
+
+    const member = await signedIn({ [deletePath]: apiError(403, 'forbidden') });
+    const denied = await member.accounts.deleteMeeting(meetingId);
+    expect(!denied.ok && denied.error.kind).toBe('forbidden');
+
+    const deleted = await signedIn({
+      [`GET /api/v1/meetings/${meetingId}`]: apiError(410, 'meeting_deleted'),
+    });
+    const read = await deleted.accounts.getMeeting(meetingId);
+    expect(!read.ok && read.error).toEqual({
+      kind: 'gone',
+      code: 'meeting_deleted',
+      message: 'The project Leader deleted this meeting.',
+    });
+  });
+
   it('reads one roster page with each join and leave (FEAT-09)', async () => {
     const rosterPath = `GET /api/v1/meetings/${meetingId}/roster`;
     const stays = [

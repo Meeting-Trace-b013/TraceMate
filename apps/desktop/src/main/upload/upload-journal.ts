@@ -7,11 +7,11 @@
  * The journal keeps IDs, sequence numbers, timestamps and reason codes. It
  * never keeps a token, a header, a raw response, audio or meeting content.
  */
-import { open, lstat } from 'node:fs/promises';
+import { open, lstat, rm } from 'node:fs/promises';
 import { join, resolve, sep } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import type { StoredMuteMode } from '@tracemate/contracts';
-import { sha256 } from '../recorder/chunk-store';
+import { recordingFolderId, sha256 } from '../recorder/chunk-store';
 import { recordingTransaction } from '../recorder/recording-database';
 import type { UploadReason, UploadSealState } from '../../upload';
 import { buildManifest, type ManifestClockSample } from './manifest';
@@ -327,6 +327,106 @@ export function createUploadJournal(
     clearPrivacyHold(origin: string, accountId: string, meetingId: string) {
       db.prepare(
         `DELETE FROM privacy_holds
+         WHERE api_origin = ? AND account_id = ? AND meeting_id = ?`,
+      ).run(origin, accountId, meetingId);
+    },
+
+    // --- A meeting the project Leader deleted (FR-048, ADR 043) -------------
+
+    /** Meetings this account has any local recording of, on this server. */
+    heldMeetings(origin: string, accountId: string): string[] {
+      return db
+        .prepare(
+          `SELECT DISTINCT meeting_id FROM recording_sessions
+           WHERE api_origin = ? AND account_id = ? ORDER BY meeting_id`,
+        )
+        .all(origin, accountId)
+        .map((row) => text(row.meeting_id));
+    },
+
+    /**
+     * Removes every local trace of one meeting for this account: its queue,
+     * manifests, grants, holds and Privacy stop, its recording sessions with
+     * their chunks, events and clock samples, then its audio folders. It
+     * leaves one removal notice when anything was removed. A folder that
+     * cannot be removed is counted; its files are no longer referenced.
+     */
+    async purgeMeeting(
+      origin: string,
+      accountId: string,
+      meetingId: string,
+      notify = true,
+    ): Promise<{ sessions: number; failedFolders: number }> {
+      const sessions = recordingTransaction(db, () => {
+        const scope = [origin, accountId, meetingId] as const;
+        const where = 'api_origin = ? AND account_id = ? AND meeting_id = ?';
+        const ids = db
+          .prepare(`SELECT id FROM recording_sessions WHERE ${where}`)
+          .all(...scope)
+          .map((row) => text(row.id));
+        db.prepare(`DELETE FROM upload_manifests WHERE ${where}`).run(...scope);
+        for (const id of ids)
+          db.prepare('DELETE FROM upload_chunks WHERE session_id = ?').run(id);
+        db.prepare(`DELETE FROM upload_sessions WHERE ${where}`).run(...scope);
+        for (const table of [
+          'held_chunks',
+          'recording_chunks',
+          'recording_events',
+          'recording_overrides',
+          'recording_clock_samples',
+        ])
+          for (const id of ids)
+            db.prepare(`DELETE FROM ${table} WHERE session_id = ?`).run(id);
+        for (const id of ids)
+          db.prepare('DELETE FROM recording_sessions WHERE id = ?').run(id);
+        db.prepare(`DELETE FROM upload_grants WHERE ${where}`).run(...scope);
+        db.prepare(`DELETE FROM upload_holds WHERE ${where}`).run(...scope);
+        db.prepare(`DELETE FROM privacy_holds WHERE ${where}`).run(...scope);
+        if (ids.length && notify)
+          db.prepare(
+            `INSERT OR IGNORE INTO local_removals
+               (api_origin, account_id, meeting_id, removed_at)
+             VALUES (?, ?, ?, ?)`,
+          ).run(...scope, now());
+        return ids;
+      });
+      let failedFolders = 0;
+      if (recordingFolderId.test(accountId)) {
+        for (const id of sessions) {
+          if (!recordingFolderId.test(id)) continue;
+          const folder = resolve(
+            join(audioRoot, sha256(origin), accountId, id),
+          );
+          if (!folder.startsWith(audioBase)) continue;
+          try {
+            await rm(folder, { recursive: true, force: true });
+          } catch {
+            failedFolders += 1;
+          }
+        }
+      }
+      return { sessions: sessions.length, failedFolders };
+    },
+
+    localRemovals(
+      origin: string,
+      accountId: string,
+    ): { meetingId: string; removedAt: string }[] {
+      return db
+        .prepare(
+          `SELECT meeting_id, removed_at FROM local_removals
+           WHERE api_origin = ? AND account_id = ? ORDER BY removed_at`,
+        )
+        .all(origin, accountId)
+        .map((row) => ({
+          meetingId: text(row.meeting_id),
+          removedAt: text(row.removed_at),
+        }));
+    },
+
+    dismissLocalRemoval(origin: string, accountId: string, meetingId: string) {
+      db.prepare(
+        `DELETE FROM local_removals
          WHERE api_origin = ? AND account_id = ? AND meeting_id = ?`,
       ).run(origin, accountId, meetingId);
     },

@@ -15,7 +15,7 @@ import type {
 } from './recording-store';
 
 export interface HeldRecoveryReport {
-  /** `kept`: nothing is known yet, so everything still waits. */
+  /** `kept`: nothing is written out. It still waits, or the purge removes it. */
   outcome: 'restored' | 'kept' | 'failed';
   chunks: number;
   trimmed: number;
@@ -98,8 +98,14 @@ export function createHeldRecovery({
         );
         const current = await owner();
         if (current?.accountId !== account.accountId) return;
-        // An answer that will not change, such as a deleted meeting, keeps the
-        // audio on this computer. The API decides what it still accepts.
+        // The Leader deleted the meeting (ADR 043). The local purge removes
+        // this audio, so none of it is written out first.
+        if (!read.ok && read.error.kind === 'gone') {
+          log?.({ outcome: 'kept', ...nothing });
+          continue;
+        }
+        // Another answer that will not change keeps the audio on this
+        // computer. The API decides what it still accepts.
         const final =
           read.ok ||
           read.error.kind === 'forbidden' ||

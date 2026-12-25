@@ -1,5 +1,5 @@
 /**
- * Automatic Host change (FR-048). When no TraceMate of a live meeting's Host
+ * Automatic Host change (FR-049). When no TraceMate of a live meeting's Host
  * has reported for `hostGoneAfterMs`, hosting moves to someone who is in the
  * meeting and connected: the Leader first, then a Co-Leader, then a Member,
  * and within a role whoever joined first. As with a takeover (FR-045) only

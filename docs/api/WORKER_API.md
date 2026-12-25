@@ -48,7 +48,7 @@ The API accepts a call only when all of these hold: the job exists, it is not fi
 
 ## Routes
 
-`{jobId}` is a UUID. A bad ID or a missing lease header is `400 invalid_input`. An unknown job is `404 processing_job_not_found`.
+`{jobId}` is a UUID. A bad ID or a missing lease header is `400 invalid_input`. An unknown job is `404 processing_job_not_found`. A job is also unknown once the project Leader deletes its meeting ([FR-048](../requirements/SRS.md#fr-048), [ADR 043](../decisions/043-meeting-and-project-deletion.md)): **treat `processing_job_not_found` like `lease_lost`**, stop, throw away local results and claim again. Both bundled workers do.
 
 | Route                                            | Purpose                                                                                        |
 | ------------------------------------------------ | ---------------------------------------------------------------------------------------------- |

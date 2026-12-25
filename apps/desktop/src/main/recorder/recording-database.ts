@@ -263,7 +263,18 @@ const migrations = [
     held_at TEXT NOT NULL,
     PRIMARY KEY (api_origin, account_id, meeting_id)
   ) STRICT;`,
-  // v10 (FR-040, offline recording): audio recorded while the server could not
+  // v10 (FR-048, ADR 043): a meeting the project Leader deleted. Its local
+  // recording rows and audio files are removed; this row only tells the
+  // person once that the recording left this computer, until they dismiss
+  // it. IDs and a time only: no title, audio or content.
+  `CREATE TABLE local_removals (
+    api_origin TEXT NOT NULL,
+    account_id TEXT NOT NULL,
+    meeting_id TEXT NOT NULL,
+    removed_at TEXT NOT NULL,
+    PRIMARY KEY (api_origin, account_id, meeting_id)
+  ) STRICT;`,
+  // v11 (FR-040, offline recording): audio recorded while the server could not
   // be reached, until the server confirms it or says where recording stopped.
   // `audio` is the chunk's PCM, encrypted with the operating system's key. A
   // row is removed when its chunk is saved as FLAC or cut away. The window is

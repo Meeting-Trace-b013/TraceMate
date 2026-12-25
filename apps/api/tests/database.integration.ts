@@ -519,6 +519,8 @@ describe('PostgreSQL persistence', () => {
       expect(triggers.rows.map(({ tgname }) => tgname)).toEqual([
         'item_evidence_canonical_line',
         'item_evidence_protect_decided',
+        // Split from the guard above for meeting deletion (migration 0029).
+        'item_evidence_protect_decided_delete',
       ]);
     } finally {
       await client.end().catch(() => undefined);

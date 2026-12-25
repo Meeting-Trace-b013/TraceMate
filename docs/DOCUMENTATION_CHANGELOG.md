@@ -7,16 +7,14 @@ The panel could keep Recording for 20 seconds after the Host's stop, and a dead 
 - **[ADR 038](decisions/038-realtime-events.md#faster-notice-of-lost-connections-2026-12-25)** records the old and new times and what did not change. **[ADR 028](decisions/028-recorder-presence.md)** and **[ADR 040](decisions/040-meeting-host-authorization.md)** follow.
 - **[SRS](requirements/SRS.md#fr-039)** FR-039, **[CONTRACT_NOTES](api/CONTRACT_NOTES.md)**, the **[OpenAPI contract](api/openapi.yaml)** and **[TEST_STRATEGY](TEST_STRATEGY.md#faster-notice-of-lost-connections-2026-12-25)** follow.
 
-The requirements baseline is 0.30.1.
+The requirements baseline is 0.31.0, for this and the three entries below.
 
-## 2026-12-25 · Hosting moves by itself when the Host is gone (FR-048)
+## 2026-12-25 · Hosting moves by itself when the Host is gone (FR-049)
 
 A meeting whose Host lost their connection waited for a Leader or Co-Leader to take over. After 60 seconds the server now makes the Leader, a Co-Leader or a Member in the meeting the Host.
 
-- **[SRS](requirements/SRS.md#fr-048)** adds FR-048, and **[TRACEABILITY](requirements/TRACEABILITY.md#project-leadership-adr-039)** its row.
-- **[ADR 040](decisions/040-meeting-host-authorization.md#automatic-host-change-fr-048-2026-12-25)** records the order, the timing and when the server does not trust silence. **[CONTRACT_NOTES](api/CONTRACT_NOTES.md)**, the **[OpenAPI contract](api/openapi.yaml)** and **[TEST_STRATEGY](TEST_STRATEGY.md#automatic-host-change-fr-048)** follow.
-
-The requirements baseline is 0.30.0.
+- **[SRS](requirements/SRS.md#fr-049)** adds FR-049, and **[TRACEABILITY](requirements/TRACEABILITY.md#project-leadership-adr-039)** its row.
+- **[ADR 040](decisions/040-meeting-host-authorization.md#automatic-host-change-fr-049-2026-12-25)** records the order, the timing and when the server does not trust silence. **[CONTRACT_NOTES](api/CONTRACT_NOTES.md)**, the **[OpenAPI contract](api/openapi.yaml)** and **[TEST_STRATEGY](TEST_STRATEGY.md#automatic-host-change-fr-049)** follow.
 
 ## 2026-12-25 · A first upload can arrive after the meeting (FR-010)
 
@@ -25,16 +23,22 @@ Someone whose connection dropped before their first upload lost the whole record
 - **[ADR 027](decisions/027-upload-queue.md#late-upload-sessions-fr-010-2026-12-25)** records the rule and its limits. **[ADR 018](decisions/018-audio-chunk-intake.md)**, **[ADR 024](decisions/024-recording-lifecycle.md)**, **[CONTRACT_NOTES](api/CONTRACT_NOTES.md)** and the **[OpenAPI contract](api/openapi.yaml)** follow.
 - **[SRS](requirements/SRS.md#fr-010)** FR-010, **[TRACEABILITY](requirements/TRACEABILITY.md)** and **[TEST_STRATEGY](TEST_STRATEGY.md#late-upload-sessions-fr-010)** follow.
 
-The requirements baseline is 0.29.2.
-
 ## 2026-12-25 · Offline audio survives a crash (FR-040)
 
 Audio recorded without the server waited in memory, so a crash lost it. It is now also kept on the computer, encrypted, and settled with the server later. Without any network connection, a recording ends after 2 minutes instead of 10.
 
-- **[ADR 024](decisions/024-recording-lifecycle.md#offline-chunks-on-disk-fr-040-2026-12-25)** records the rule, its limits and its trade-offs. **[DATABASE_DESIGN](architecture/DATABASE_DESIGN.md)** adds the local journal's schema v10.
+- **[ADR 024](decisions/024-recording-lifecycle.md#offline-chunks-on-disk-fr-040-2026-12-25)** records the rule, its limits and its trade-offs. **[DATABASE_DESIGN](architecture/DATABASE_DESIGN.md)** adds the local journal's schema v11.
 - **[SRS](requirements/SRS.md#fr-040)** FR-040, **[TRACEABILITY](requirements/TRACEABILITY.md)**, **[TEST_STRATEGY](TEST_STRATEGY.md#offline-chunks-on-disk-fr-040)**, ADR 034 and the agent instructions follow.
 
-The requirements baseline is 0.29.1.
+## 2026-12-25 · The Leader can delete a meeting (FR-048)
+
+The maintainer asked that the Leader can delete meetings, with the desktop following. They chose that only the Leader deletes, only a scheduled or ended meeting, that approved tasks stay without their link, that desktops remove their copy with a one-time notice, and that viewers return to a safe screen with a notice.
+
+- **[ADR 043](decisions/043-meeting-and-project-deletion.md)** records the authority, the purge, the trigger split, the tombstones and `410`, the audio queue and the desktop removal. **[ADR 007](decisions/007-retention-deletion.md#risks-and-open-details)** points to it.
+- **[SRS](requirements/SRS.md#fr-048)** adds FR-048, and **[TRACEABILITY](requirements/TRACEABILITY.md)** its row.
+- **[CONTRACT_NOTES](api/CONTRACT_NOTES.md#deleting-a-meeting-feat-10)**, the **[OpenAPI contract](api/openapi.yaml)**, the **[worker API](api/WORKER_API.md)**, **[DATABASE_DESIGN](architecture/DATABASE_DESIGN.md)** (migration 0029, journal v10) and **[TEST_STRATEGY](TEST_STRATEGY.md#delete-meeting-feat-10)** follow.
+
+The requirements baseline is 0.30.0.
 
 ## 2026-12-25 · Anyone can leave a meeting and join it again (FR-046, FR-047)
 

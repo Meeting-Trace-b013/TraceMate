@@ -114,6 +114,20 @@ export const retryUploadsChannel = 'tracemate:retry-uploads';
 export const networkOnlineChannel = 'tracemate:network-online';
 /** Main to renderer only: a changed upload status for the signed-in account. */
 export const uploadStatusChangedChannel = 'tracemate:upload-status-changed';
+export const listLocalRemovalsChannel = 'tracemate:list-local-removals';
+export const dismissLocalRemovalChannel = 'tracemate:dismiss-local-removal';
+/** Main to renderer only: a deleted meeting's recording left this computer. */
+export const localRemovalsChangedChannel = 'tracemate:local-removals-changed';
+
+/**
+ * A meeting the project Leader deleted whose recording this computer held
+ * (FR-048, ADR 043). Its audio and journal entries were removed here. The
+ * notice is shown once, until the person dismisses it.
+ */
+export interface LocalRemoval {
+  meetingId: string;
+  removedAt: string;
+}
 
 /**
  * The upload queue (Task 3.6, ADR 027). The renderer reads counts and a short
@@ -129,6 +143,10 @@ export interface UploadBridge {
   /** A hint that the browser reports the network is back. */
   reportNetworkOnline(): Promise<DesktopResult<null>>;
   onUploadStatusChanged(listener: (status: UploadStatus) => void): () => void;
+  /** Deleted meetings whose local recording was removed, not yet dismissed. */
+  listLocalRemovals(): Promise<DesktopResult<LocalRemoval[]>>;
+  dismissLocalRemoval(meetingId: string): Promise<DesktopResult<null>>;
+  onLocalRemovalsChanged(listener: () => void): () => void;
 }
 
 export const watchLiveStatusChannel = 'tracemate:watch-live-status';
@@ -488,6 +506,7 @@ export const listMeetingRosterChannel = 'tracemate:list-meeting-roster';
 export const getMeetingChannel = 'tracemate:get-meeting';
 export const attendMeetingChannel = 'tracemate:attend-meeting';
 export const leaveMeetingChannel = 'tracemate:leave-meeting';
+export const deleteMeetingChannel = 'tracemate:delete-meeting';
 export const getRecordingConsentChannel = 'tracemate:get-recording-consent';
 export const changeRecordingConsentChannel =
   'tracemate:change-recording-consent';
@@ -502,6 +521,8 @@ export type DesktopErrorKind =
   | 'email-in-use'
   | 'signed-out'
   | 'not-found'
+  /** The project Leader deleted the meeting (HTTP 410, FR-048). */
+  | 'gone'
   | 'forbidden'
   | 'conflict'
   | 'network'
@@ -698,6 +719,12 @@ export interface AccountBridge {
    * current Host transfers hosting or ends the meeting instead.
    */
   leaveMeeting(meetingId: string): Promise<DesktopResult<null>>;
+  /**
+   * Deletes a scheduled or ended meeting with everything recorded or
+   * suggested from it (FR-048). Only the project Leader may. Approved tasks
+   * stay. A live meeting is refused.
+   */
+  deleteMeeting(meetingId: string): Promise<DesktopResult<null>>;
   /** Settings → Privacy & recording: the account's recording consent. */
   getRecordingConsent(): Promise<DesktopResult<RecordingConsentView>>;
   /**

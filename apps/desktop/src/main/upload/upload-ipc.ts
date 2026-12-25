@@ -1,11 +1,15 @@
 import {
+  dismissLocalRemovalChannel,
   getUploadStatusChannel,
+  listLocalRemovalsChannel,
   networkOnlineChannel,
   retryUploadsChannel,
   type DesktopResult,
+  type LocalRemoval,
 } from '../../bridge';
 import type { UploadScopeInput, UploadStatus } from '../../upload';
 import { isEntityId, type IpcHandler } from '../account-ipc';
+import type { LocalPurge } from './local-purge';
 import type { UploadManager } from './upload-manager';
 
 /** Exactly the two IDs, nothing more. Lowercased so scopes compare equal. */
@@ -39,8 +43,23 @@ const invalid = {
  */
 export function createUploadHandlers(
   uploads: Pick<UploadManager, 'status' | 'retryNow' | 'hintNetworkOnline'>,
+  purge?: Pick<LocalPurge, 'removals' | 'dismiss'>,
 ): Record<string, IpcHandler> {
   return {
+    // Deleted meetings whose recording left this computer (FR-048).
+    [listLocalRemovalsChannel]: async (
+      ...args
+    ): Promise<DesktopResult<LocalRemoval[]>> => {
+      if (args.length > 0) return invalid;
+      return purge ? purge.removals() : { ok: true, value: [] };
+    },
+    [dismissLocalRemovalChannel]: async (
+      ...args
+    ): Promise<DesktopResult<null>> => {
+      const [meetingId] = args;
+      if (args.length !== 1 || !isEntityId(meetingId)) return invalid;
+      return purge ? purge.dismiss(meetingId) : { ok: true, value: null };
+    },
     [getUploadStatusChannel]: async (
       value,
     ): Promise<DesktopResult<UploadStatus>> => {

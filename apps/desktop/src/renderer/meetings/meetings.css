@@ -405,6 +405,13 @@ button.meeting-open > .tm-icon {
   margin-block-start: var(--space-3);
 }
 
+/* The meeting a dialog acts on, such as the one being deleted (FR-048). */
+.meeting-dialog-subject {
+  margin: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
 .meeting-dialog-actions {
   display: flex;
   flex-wrap: wrap;

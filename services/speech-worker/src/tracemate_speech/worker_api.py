@@ -7,6 +7,7 @@ audio volume. A claim gives a lease that every later call proves with ``X-Worker
 Retries:
 - 429, 503 and connection errors are retried with ``Retry-After`` or 1, 2, 4, 8 s of backoff, 5 tries.
 - ``lease_lost`` and ``job_finished`` raise ``LeaseLost``: stop work on the job and discard it.
+  So does ``processing_job_not_found``: the project Leader deleted the meeting (ADR 043).
 - 401 raises ``Unauthorized``: the worker token is wrong, so no job can be worked.
 
 Nothing here logs the worker token, a fencing token, audio or transcript text.
@@ -148,7 +149,7 @@ class WorkerApi:
             code, message = _error_of(response)
             if status == 401:
                 raise Unauthorized(status, code, message)
-            if code in ("lease_lost", "job_finished"):
+            if code in ("lease_lost", "job_finished", "processing_job_not_found"):
                 raise LeaseLost(status, code, message)
             raise ApiError(status, code, message)
         raise AssertionError("unreachable")  # pragma: no cover

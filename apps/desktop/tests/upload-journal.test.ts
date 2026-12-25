@@ -39,8 +39,11 @@ const chunk = (
 const a = 'aaaaaaaa-0000-4000-8000-00000000000a';
 const b = 'bbbbbbbb-0000-4000-8000-00000000000b';
 
-const dropV9 = `
-  DROP TABLE held_chunks;
+const dropV11 = `
+  DROP TABLE held_chunks;`;
+const dropV10 = `${dropV11}
+  DROP TABLE local_removals;`;
+const dropV9 = `${dropV10}
   DROP TABLE privacy_holds;`;
 const dropV8 = `${dropV9}
   DROP TABLE consent_withdrawals;
@@ -70,7 +73,7 @@ describe('schema v5 migration', () => {
     migrateRecordingDatabase(db);
 
     expect(db.prepare('PRAGMA user_version').get()).toEqual({
-      user_version: 10,
+      user_version: 11,
     });
     expect(
       db.prepare('SELECT * FROM recording_chunks ORDER BY sequence').all(),
@@ -108,7 +111,7 @@ describe('schema v5 migration', () => {
     db.exec(chunk(a, 1, 'x/1.flac', 'pending'));
     migrateRecordingDatabase(db);
     expect(db.prepare('PRAGMA user_version').get()).toEqual({
-      user_version: 10,
+      user_version: 11,
     });
     expect(
       db
@@ -522,7 +525,7 @@ describe('schema v6 migration', () => {
     migrateRecordingDatabase(db);
 
     expect(db.prepare('PRAGMA user_version').get()).toEqual({
-      user_version: 10,
+      user_version: 11,
     });
     // Schemas v7 and v8 add recording_sessions.clock_source and consent_id,
     // NULL for older rows. Schema v8 turns the held decline into a
@@ -682,7 +685,7 @@ describe('schema v8 migration (FEAT-03, ADR 037)', () => {
     migrateRecordingDatabase(db);
 
     expect(db.prepare('PRAGMA user_version').get()).toEqual({
-      user_version: 10,
+      user_version: 11,
     });
     // Each account's earliest decision, with a new key and no decision time:
     // the hold's laptop time could be days old and would close the windows of
@@ -748,5 +751,109 @@ describe('schema v8 migration (FEAT-03, ADR 037)', () => {
     );
     expect(db.prepare('SELECT * FROM recording_chunks').all()).toEqual(chunks);
     expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+  });
+});
+
+describe('removing a deleted meeting (FR-048, ADR 043)', () => {
+  const otherMeeting = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+  let root: string;
+  let db: DatabaseSync;
+  beforeEach(async () => {
+    root = await mkdtemp(join(tmpdir(), 'tracemate-purge-'));
+    db = new DatabaseSync(':memory:');
+    migrateRecordingDatabase(db);
+  });
+  afterEach(async () => {
+    db.close();
+    await rm(root, { recursive: true, force: true });
+  });
+
+  /** One recorded, queued and held session of `meeting`, with its file. */
+  async function recorded(id: string, meeting: string) {
+    const folder = [sha256(origin), userId, id].join('/');
+    const file = `${folder}/000000.flac`;
+    db.exec(
+      session(id, '2026-12-10T10:00:00Z').replace(
+        `'${meetingId}'`,
+        `'${meeting}'`,
+      ),
+    );
+    db.exec(chunk(id, 0, file));
+    await mkdir(join(root, ...folder.split('/')), { recursive: true });
+    await writeFile(join(root, ...file.split('/')), 'flac');
+    await writeFile(
+      join(root, ...folder.split('/'), '000001.flac.partial'),
+      'x',
+    );
+    return join(root, ...folder.split('/'));
+  }
+
+  const count = (table: string, where = '1 = 1') =>
+    (
+      db.prepare(`SELECT count(*) AS n FROM ${table} WHERE ${where}`).get() as {
+        n: number;
+      }
+    ).n;
+
+  it('removes every row and file of that meeting only, and leaves one notice', async () => {
+    const gone = await recorded(a, meetingId);
+    const kept = await recorded(b, otherMeeting);
+    let tick = 0;
+    const journal = createUploadJournal(db, root, () => `t${(tick += 1)}`);
+    journal.enqueue(origin, userId);
+    journal.setPrivacyHold(origin, userId, meetingId);
+    journal.setPrivacyHold(origin, userId, otherMeeting);
+    db.exec(
+      `INSERT INTO recording_events VALUES ('${a}', 0, 'pause', 'manual', 1, 1, 'now')`,
+    );
+    // Audio recorded offline still waits for both meetings (FR-040).
+    for (const id of [a, b])
+      db.exec(
+        `INSERT INTO held_chunks VALUES ('${id}', 1, 1000, 1000, 'now', 0, 'measured', 2000, NULL, x'00')`,
+      );
+    expect(journal.heldMeetings(origin, userId).sort()).toEqual(
+      [meetingId, otherMeeting].sort(),
+    );
+
+    const result = await journal.purgeMeeting(origin, userId, meetingId);
+
+    expect(result).toEqual({ sessions: 1, failedFolders: 0 });
+    expect(count('recording_sessions', `id = '${a}'`)).toBe(0);
+    expect(count('recording_chunks', `session_id = '${a}'`)).toBe(0);
+    expect(count('recording_events', `session_id = '${a}'`)).toBe(0);
+    expect(count('upload_chunks', `session_id = '${a}'`)).toBe(0);
+    expect(count('held_chunks', `session_id = '${a}'`)).toBe(0);
+    expect(count('held_chunks', `session_id = '${b}'`)).toBe(1);
+    expect(journal.privacyHeld(origin, userId, meetingId)).toBe(false);
+    await expect(readFile(join(gone, '000000.flac'))).rejects.toThrow();
+    // The other meeting keeps its recording, queue, file and Privacy stop.
+    expect(count('recording_sessions', `id = '${b}'`)).toBe(1);
+    expect(count('upload_chunks', `session_id = '${b}'`)).toBe(1);
+    expect(journal.privacyHeld(origin, userId, otherMeeting)).toBe(true);
+    expect(await readFile(join(kept, '000000.flac'), 'utf8')).toBe('flac');
+    expect(journal.heldMeetings(origin, userId)).toEqual([otherMeeting]);
+    expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+
+    expect(journal.localRemovals(origin, userId)).toEqual([
+      { meetingId, removedAt: expect.any(String) },
+    ]);
+    // Another account on this computer is told nothing.
+    expect(journal.localRemovals(origin, otherUserId)).toEqual([]);
+    journal.dismissLocalRemoval(origin, userId, meetingId);
+    expect(journal.localRemovals(origin, userId)).toEqual([]);
+    // A second removal finds nothing and leaves no new notice.
+    expect(await journal.purgeMeeting(origin, userId, meetingId)).toEqual({
+      sessions: 0,
+      failedFolders: 0,
+    });
+    expect(journal.localRemovals(origin, userId)).toEqual([]);
+  });
+
+  it('removes quietly for the person who deleted it', async () => {
+    await recorded(a, meetingId);
+    const journal = createUploadJournal(db, root);
+    const result = await journal.purgeMeeting(origin, userId, meetingId, false);
+    expect(result.sessions).toBe(1);
+    expect(journal.localRemovals(origin, userId)).toEqual([]);
   });
 });

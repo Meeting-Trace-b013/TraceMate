@@ -103,7 +103,7 @@ try {
       try {
         using db = new DatabaseSync(journal, { readOnly: true });
         version = db.prepare('PRAGMA user_version').get()?.user_version;
-        if (version === 10) {
+        if (version === 11) {
           assert.equal(
             db.prepare('SELECT count(*) AS count FROM recording_events').get()
               ?.count,
@@ -141,6 +141,7 @@ try {
             'upload_manifests',
             'recording_clock_samples',
             'consent_withdrawals',
+            'local_removals',
           ]) {
             assert.equal(
               db.prepare(`SELECT count(*) AS count FROM ${table}`).get()?.count,

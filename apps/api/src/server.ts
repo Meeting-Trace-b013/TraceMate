@@ -38,6 +38,8 @@ declare module 'fastify' {
     /** The private worker listener's app (ADR 030), or null when it is off. */
     workerApp: FastifyInstance | null;
     workerApi: WorkerApi | null;
+    /** Removes the queued audio of deleted meetings now (ADR 043). */
+    purgeAudio: () => Promise<unknown>;
   }
 }
 
@@ -53,6 +55,11 @@ export interface ServerOptions {
    * timer off; tests run the sweep themselves.
    */
   attendanceSweepIntervalMs?: number;
+  /**
+   * How often the audio of deleted meetings is removed (ADR 043). Zero turns
+   * the timer off; tests run a pass with `app.purgeAudio()`.
+   */
+  audioPurgeIntervalMs?: number;
   /** Test seams in the audio read route. Never set in production. */
   workerAudioHooks?: AudioReadHooks;
   /** Timings and limits of the realtime stream. Tests shorten them. */
@@ -117,7 +124,9 @@ export function buildServer(
     config.audioUploadSlots ?? audioUploadDefaults.slots,
     config.audioBodyTimeoutMs ?? audioUploadDefaults.bodyTimeoutMs,
     events,
+    { audioPurgeIntervalMs: options.audioPurgeIntervalMs },
   );
+  app.decorate('purgeAudio', recordings.purgeAudio);
   // The worker listener is a second Fastify instance in this process. It shares
   // the pool and has no route on the public app. It is built only when the
   // token and database allow it, and it never opens a second audio owner.

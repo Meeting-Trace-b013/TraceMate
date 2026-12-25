@@ -24,6 +24,7 @@ import {
   recordingChunkSavedChannel,
   requestMicrophoneAccessChannel,
   uploadStatusChangedChannel,
+  localRemovalsChangedChannel,
   liveStatusChangedChannel,
   realtimeSignalChannel,
 } from '../bridge';
@@ -98,6 +99,7 @@ import {
   type RecorderService,
 } from './recorder/recorder-service';
 import { createRecordingStore } from './recorder/recording-store';
+import { createLocalPurge } from './upload/local-purge';
 import { createUploadHandlers } from './upload/upload-ipc';
 import { createMicrophoneReadinessHandlers } from './microphone-readiness';
 import { createLiveStatusHandlers } from './live-status/live-status-ipc';
@@ -562,6 +564,8 @@ async function launch(): Promise<void> {
     },
     transport: apiTransport,
     clockPending: (sessionId) => recorder.clockPending(sessionId),
+    onMeetingDeleted: (scope) =>
+      void localPurge.meetingDeleted(scope.meetingId),
     onStatus: (status) => broadcast(uploadStatusChangedChannel, status),
     log: (event) => {
       // IDs, sequence numbers, counts, status classes and reason codes only.
@@ -579,6 +583,17 @@ async function launch(): Promise<void> {
         console.warn('[upload]', JSON.stringify(event));
       }
     },
+  });
+  // A meeting the project Leader deleted leaves this computer too (FR-048,
+  // ADR 043): its journal rows and audio go, and the person is told once.
+  const localPurge = createLocalPurge({
+    apiOrigin: apiOrigin?.origin ?? null,
+    journal: () => store.uploadJournal(),
+    account: () => signedInAccounts.getUploadAccount(),
+    readMeeting: (meetingId) => signedInAccounts.getMeeting(meetingId),
+    recorder,
+    onChanged: () => broadcast(localRemovalsChangedChannel, null),
+    log: (event) => console.warn('[local-purge]', JSON.stringify(event)),
   });
   // A withdrawal of recording consent made on this computer (ADR 037,
   // FEAT-03). It is kept until the server has it, and never waits for the
@@ -611,8 +626,12 @@ async function launch(): Promise<void> {
     });
   void store
     .initialize()
-    .then(() => uploads.start())
-    .then(() => heldRecovery.recover())
+    .then(async () => {
+      await uploads.start();
+      // A meeting deleted while this computer was off is found now.
+      void localPurge.check(null);
+      await heldRecovery.recover();
+    })
     .catch(() => {
       // Reason code only. A dead queue must not be silent.
       console.warn('[upload]', JSON.stringify({ event: 'start_failed' }));
@@ -676,6 +695,10 @@ async function launch(): Promise<void> {
         uploads.meetingsChanged(
           signal.kind === 'resync' ? null : signal.meetingId,
         );
+      // A deletion names its meeting. Only a meeting held here is asked about.
+      if (signal.kind === 'resync') void localPurge.check(null);
+      else if (signal.topic === 'meetings' && signal.meetingId)
+        void localPurge.check(signal.meetingId);
       if (
         signal.kind === 'resync' ||
         signal.topic === 'attendance' ||
@@ -764,6 +787,19 @@ async function launch(): Promise<void> {
       ),
       ...createAccountHandlers({
         ...signedInAccounts,
+        async deleteMeeting(meetingId) {
+          // The Leader who deletes it needs no notice; their copy goes too,
+          // even when the realtime signal reaches this computer first.
+          const release = localPurge.deletingHere(meetingId);
+          try {
+            const result = await signedInAccounts.deleteMeeting(meetingId);
+            if (result.ok || result.error.kind === 'gone')
+              await localPurge.meetingDeleted(meetingId, { quiet: true });
+            return result;
+          } finally {
+            release();
+          }
+        },
         async transitionMeeting(meetingId, status) {
           const result = await signedInAccounts.transitionMeeting(
             meetingId,
@@ -968,11 +1004,14 @@ async function launch(): Promise<void> {
   });
   registerTrustedHandlers(
     ipcMain,
-    createUploadHandlers({
-      status: uploads.status,
-      retryNow: uploads.retryNow,
-      hintNetworkOnline: networkIsBack,
-    }),
+    createUploadHandlers(
+      {
+        status: uploads.status,
+        retryNow: uploads.retryNow,
+        hintNetworkOnline: networkIsBack,
+      },
+      localPurge,
+    ),
     assertTrustedSender,
   );
   registerTrustedHandlers(

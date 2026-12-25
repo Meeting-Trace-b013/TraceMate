@@ -734,7 +734,7 @@ describe('meetings and the meeting room', () => {
     });
   });
 
-  describe('a Host change seen in the open room (FR-048)', () => {
+  describe('a Host change seen in the open room (FR-049)', () => {
     async function changeHost(
       state: ReturnType<typeof server>['state'],
       hostUserId: string,

@@ -11,6 +11,7 @@ import {
   updateProjectSettingsChannel,
   attendMeetingChannel,
   leaveMeetingChannel,
+  deleteMeetingChannel,
   createMeetingChannel,
   transitionMeetingChannel,
   removeProjectMemberChannel,
@@ -67,6 +68,9 @@ import {
   retryUploadsChannel,
   networkOnlineChannel,
   uploadStatusChangedChannel,
+  listLocalRemovalsChannel,
+  dismissLocalRemovalChannel,
+  localRemovalsChangedChannel,
   watchLiveStatusChannel,
   unwatchLiveStatusChannel,
   liveStatusChangedChannel,
@@ -160,6 +164,8 @@ const bridge: DesktopBridge = {
     ipcRenderer.invoke(attendMeetingChannel, meetingId, conferenceApp),
   leaveMeeting: (meetingId) =>
     ipcRenderer.invoke(leaveMeetingChannel, meetingId),
+  deleteMeeting: (meetingId) =>
+    ipcRenderer.invoke(deleteMeetingChannel, meetingId),
   getRecordingConsent: () => ipcRenderer.invoke(getRecordingConsentChannel),
   changeRecordingConsent: (input) =>
     ipcRenderer.invoke(changeRecordingConsentChannel, input),
@@ -267,6 +273,11 @@ const bridge: DesktopBridge = {
   reportNetworkOnline: () => ipcRenderer.invoke(networkOnlineChannel),
   onUploadStatusChanged: (listener) =>
     subscribe<UploadStatus>(uploadStatusChangedChannel, listener),
+  listLocalRemovals: () => ipcRenderer.invoke(listLocalRemovalsChannel),
+  dismissLocalRemoval: (meetingId) =>
+    ipcRenderer.invoke(dismissLocalRemovalChannel, meetingId),
+  onLocalRemovalsChanged: (listener) =>
+    subscribe<null>(localRemovalsChangedChannel, listener),
   watchLiveStatus: (meetingId) =>
     ipcRenderer.invoke(watchLiveStatusChannel, meetingId),
   unwatchLiveStatus: () => ipcRenderer.invoke(unwatchLiveStatusChannel),

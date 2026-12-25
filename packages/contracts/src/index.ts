@@ -37,7 +37,7 @@ export const appStaleAfterMs = 45_000;
 export const connectionLostAfterMs = 12_000;
 /**
  * How long a live meeting's Host may be silent before the API moves hosting
- * to someone else in the meeting (FR-048).
+ * to someone else in the meeting (FR-049).
  */
 export const hostGoneAfterMs = 60_000;
 

@@ -112,7 +112,7 @@ Withdrawal, a decline, a sign-in loss and an identity change still cut nothing.
 
 **Decision.**
 
-1. While the server cannot be reached, each finished chunk is also stored in the local journal (`held_chunks`, schema v10), encrypted with the operating system's key as the sign-in is ([ADR 017](017-desktop-sessions.md)). It is not a saved chunk: it is never uploaded or shown as saved. The row is removed when the server confirms the chunk and it is saved.
+1. While the server cannot be reached, each finished chunk is also stored in the local journal (`held_chunks`, schema v11), encrypted with the operating system's key as the sign-in is ([ADR 017](017-desktop-sessions.md)). It is not a saved chunk: it is never uploaded or shown as saved. The row is removed when the server confirms the chunk and it is saved.
 2. When a recording ends offline and nobody can say where recording stopped, the chunks stay there. This covers a crash, a quit, a stop and the limit.
 3. They are settled when the realtime stream reconnects or a meeting changes, when the app starts, and before the same participant's next recording opens, because chunks upload in the order they were recorded. The server is asked where recording stopped. Audio from after that is deleted. The rest is saved and uploaded. Without an answer they wait, except before a new recording, when they are saved as captured. The API still refuses what is outside the recording and consent windows.
 4. The recording manifest is not sealed while a chunk waits.
