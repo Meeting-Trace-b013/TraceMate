@@ -28,7 +28,7 @@ import requests
 from .extract import Extractor
 from .llm import AllModelsUnavailable, ModelChain
 from .meeting import Line, Meeting
-from .summary import resolve_language, summarize
+from .summary import resolve_language, summarize, translate
 
 log = logging.getLogger("tracemate.extraction.pipeline")
 
@@ -222,7 +222,8 @@ class SummaryOutcome:
 
 def run_summarizing_stage(api: WorkerApi, job_id: str, chain: ModelChain, language: str = "auto") -> SummaryOutcome:
     """Run the summarizing stage of a claimed job (ADR 033, ADR 041): read the sealed transcript,
-    write the summary in Arabic and in English with the model chain, publish both and complete the
+    write the main summary with the model chain, translate it into the other language so that both have
+    the same entries and evidence, publish both and complete the
     stage, which seals them. ``language`` names the main one: "auto" (the meeting's main language,
     FR-028), "ar" or "en". The main summary is published first. A model that keeps writing in the wrong
     language counts as not answering. If none answers for the other language, the job keeps the main
@@ -256,7 +257,7 @@ def run_summarizing_stage(api: WorkerApi, job_id: str, chain: ModelChain, langua
     other_language = ""
     if not (result or {}).get("withheld"):  # a withheld summary is withheld in both languages
         try:
-            other = summarize(meeting, chain, "en" if summary.language == "ar" else "ar")
+            other = translate(summary, chain, "en" if summary.language == "ar" else "ar")
         except AllModelsUnavailable:
             log.warning("No summary model gave a usable answer in the second language; keeping the main summary alone.")
         else:

@@ -13,7 +13,7 @@
 | ID  | Decision                                                                                                                                                                                                                                                                              |
 | --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | L1  | Every job has up to two summaries, Arabic (`ar`) and English (`en`). The language is part of the key of `meeting_summaries`, `summary_entries` and `summary_evidence`. `is_main` marks the one in the meeting's main language, and a job has at most one main summary.                |
-| L2  | The worker writes each summary from the transcript, not one as a translation of the other, so every topic and next step in both cites its own transcript lines.                                                                                                                       |
+| L2  | The worker writes each summary from the transcript, not one as a translation of the other, so every topic and next step in both cites its own transcript lines. Replaced on 2026-12-25 by the [translation rule](#second-language-as-a-translation-2026-12-24).                       |
 | L3  | The worker publishes the main summary first. Publishing it removes everything an earlier attempt left. The other language then replaces only itself. Both are sealed together when the summarizing stage completes.                                                                   |
 | L4  | If no model answers for the main summary, the job fails as before. If none answers for the other language, the job keeps the main summary alone and still succeeds.                                                                                                                   |
 | L5  | A withdrawal that withholds a summary (ADR 033, R13) withholds both languages, also when it comes between the two uploads.                                                                                                                                                            |
@@ -27,7 +27,20 @@
 - The prompt (`tm-summary-2`) asks for the overview and every entry in the summary's language, even when the transcript is in another one.
 - The worker checks each reply by counting words: at least half must be English for `en`, and at least a quarter Arabic for `ar`, because an Arabic summary keeps names and technical terms in English. The overview, the topics and the next steps are checked apart, and a topic summary or next step of four words or more needs at least one word in the language. An earlier version judged topics and next steps together, and a check in the app showed English next steps under Arabic topics.
 - A reply that fails is asked for once more, naming the parts in the wrong language, then the next model answers. If no model writes in the language, L4 applies: the main summary fails the job, and the second one is left out.
+- `tm-summary-3` adds a call that combines the parts of a long meeting ([ADR 020](020-extraction-stage.md#code-check-and-long-summary-fixes-2026-12-24)). The same language check applies to it. If no reply is usable, the checked part summaries are kept.
 - Summaries already stored are not checked or changed. A rerun from the start writes them again.
+
+## Second language as a translation (2026-12-24)
+
+**Status** Accepted by the team on 2026-12-25. It replaces L2, which was accepted on 2026-12-23.
+
+Under L2 the model read the transcript once per language and chose the topics and next steps each time. In an app test, the Arabic and English summaries of one meeting listed different next steps.
+
+- The worker writes the main summary from the transcript and then translates the finished summary, after the parts of a long meeting are combined.
+- The model translates text only. Code matches each entry by number and copies its evidence lines, so both languages have the same topics and next steps, in the same order, with the same evidence.
+- A translation that adds, loses or empties an entry, or is in the wrong language, is asked for once more, then the next model answers. If none is usable, L4 keeps the main summary alone.
+- What is empty in the main summary stays empty in the translation.
+- A mistake in the main summary now appears in both languages. Code does not check that names, dates and numbers were translated correctly.
 
 ## Alternatives
 
@@ -37,7 +50,7 @@
 
 ## Consequences
 
-- The summarizing stage makes about twice as many model calls, which matters on the free tiers.
-- The two summaries are written separately, so they can differ in wording and in which topics they list.
+- Under L2 the summarizing stage made about twice as many model calls, which matters on the free tiers. The translation takes one call, also for a long meeting, unless a reply is asked for again.
+- Under L2 the two summaries were written separately, so they could differ in wording and in which topics they list. The translation keeps the same entries.
 - Summaries stored before migration 0022 stay as they are, marked as the main one. Those meetings have one language and the desktop shows no switch for them. A rerun from the start writes both.
 - The migration turns the summary guards off while it fills the new columns, then on again in the same transaction. It stops if a stored summary has a language other than `ar` or `en`.
