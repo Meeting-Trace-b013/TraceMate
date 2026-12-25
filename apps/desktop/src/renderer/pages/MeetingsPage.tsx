@@ -56,7 +56,8 @@ export function MeetingsPage({
   // Only the Leader deletes a meeting, and never a live one (FR-048).
   const [deleting, setDeleting] = useState<Meeting | null>(null);
   const [deleted, setDeleted] = useState<string | null>(null);
-  // An archived project is read-only (FR-050): no new or deleted meetings.
+  // An archived project is read-only (FR-050): no new, deleted or finalized
+  // meetings.
   const archived = project.archivedAt !== null;
   const leader = role === 'leader' && !archived;
   const [openings, setOpenings] = useState(0);
@@ -159,7 +160,8 @@ export function MeetingsPage({
             <ul className="project-rows meeting-rows">
               {meetings.map((meeting) => {
                 const host = isMeetingHost(controller, meeting);
-                const finalize = host ? onFinalize : undefined;
+                // Finalizing starts processing, a change an archived project refuses.
+                const finalize = host && !archived ? onFinalize : undefined;
                 const deletable = leader && meeting.status !== 'in_progress';
                 const deleteButton = deletable && (
                   <Button

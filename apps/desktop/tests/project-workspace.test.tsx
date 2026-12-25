@@ -13,6 +13,7 @@ import type {
 import { App } from '../src/renderer/pages/App';
 import { parseVocabulary } from '../src/renderer/projects/project-fields';
 import {
+  meeting,
   otherUserId,
   project,
   projectId,
@@ -525,11 +526,20 @@ describe('project workspace', () => {
         page([{ project: archived, role: 'leader' }]),
       );
       bridge.getProject.mockResolvedValue(ok(archived));
+      const ended = meeting({
+        status: 'ended',
+        endedAt: '2026-12-06T12:00:00.000Z',
+      });
+      bridge.listMeetings.mockResolvedValue(page([ended]));
       await start(bridge);
       await click('Archived projects');
       await open();
       expect(text()).toContain('This project is archived. It is read-only');
       expect(text()).not.toContain('New meeting');
+      // The ended meeting this Leader hosted can be read, not finalized.
+      expect(text()).toContain('Results');
+      expect(text()).not.toContain('Finalize & process');
+      expect(text()).not.toContain('Delete');
       await click('Members', nav());
       expect(text()).not.toContain('Add member');
       expect(text()).not.toContain('Change role');
