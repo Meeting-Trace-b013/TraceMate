@@ -46,6 +46,15 @@ Return ONLY JSON:
 "next_steps": [{{"text": "", "evidence": [1]}}]}}
 Every "overview", "title", "summary" and "text" value is in {language}."""
 
+TRANSLATE = """You translate one finished meeting summary for TraceMate. The summary is given as JSON.
+Rules:
+1. Write the overview and every title, summary and next step in {language}.
+2. Translate every entry and keep its "id". Never add, drop, join or split entries.
+3. Keep the meaning, names, dates and numbers. Add nothing.
+Return ONLY JSON:
+{{"overview": "", "topics": [{{"id": 1, "title": "", "summary": ""}}], "next_steps": [{{"id": 1, "text": ""}}]}}
+Every "overview", "title", "summary" and "text" value is in {language}."""
+
 
 def _count_letters(text: str) -> tuple[int, int]:
     arabic = sum(1 for c in text if "؀" <= c <= "ۿ")
@@ -112,6 +121,10 @@ def system_prompt(language: str) -> str:
 
 def combine_prompt(language: str) -> str:
     return COMBINE.format(language=LANGUAGE_NAMES[language])
+
+
+def translate_prompt(language: str) -> str:
+    return TRANSLATE.format(language=LANGUAGE_NAMES[language])
 
 
 @dataclass
@@ -224,4 +237,61 @@ def summarize(meeting: Meeting, chain: ModelChain, language: str = "auto", chunk
     result.overview = "\n\n".join(overviews)
     if len(replies) > 1:
         _combine(result, overviews, replies, chain)
+    return result
+
+
+def _translated(entries: list[dict], values, keys: tuple[str, ...]) -> list[dict] | None:
+    """The entries with their translated texts, in the same order and with the same evidence. A text that is
+    empty in the main summary stays empty. None when an entry is missing, added, repeated or not translated."""
+    values = [x for x in values if isinstance(x, dict)] if isinstance(values, list) else []
+    texts = {str(x.get("id")): {k: str(x.get(k) or "").strip() for k in keys} for x in values}
+    if len(values) != len(entries) or set(texts) != {str(i) for i in range(1, len(entries) + 1)}:
+        return None
+    out = []
+    for i, entry in enumerate(entries, 1):
+        new = {k: texts[str(i)][k] if entry[k] else "" for k in keys}
+        if any(entry[k] and not new[k] for k in keys):
+            return None
+        out.append(new | {"evidence": entry["evidence"]})
+    return out
+
+
+def translate(summary: MeetingSummary, chain: ModelChain, language: str) -> MeetingSummary:
+    """The same summary in the other language (FR-028): the same topics and next steps, in the same order,
+    with the same evidence lines. Raises AllModelsUnavailable when no model gives a usable reply."""
+    result = MeetingSummary(summary.meeting_id, language, parts=summary.parts)
+    if not (summary.overview or summary.topics or summary.next_steps):
+        return result
+
+    def read(data: dict) -> tuple[str, list[dict] | None, list[dict] | None]:
+        return (
+            str(data.get("overview") or "").strip() if summary.overview else "",
+            _translated(summary.topics, data.get("topics"), ("title", "summary")),
+            _translated(summary.next_steps, data.get("next_steps"), ("text",)),
+        )
+
+    def check(data: dict) -> str | None:
+        correction = language_correction(data, language)
+        if correction:
+            return correction
+        overview, topics, next_steps = read(data)
+        if topics is not None and next_steps is not None and (overview or not summary.overview):
+            return None
+        return (
+            "Your last reply did not have the same entries as the summary. Translate the overview and every "
+            'entry, each once with its own "id". Return the whole JSON object again.'
+        )
+
+    def numbered(entries: list[dict]) -> list[dict]:
+        return [{"id": i} | {k: v for k, v in x.items() if k != "evidence"} for i, x in enumerate(entries, 1)]
+
+    source = {
+        "overview": summary.overview,
+        "topics": numbered(summary.topics),
+        "next_steps": numbered(summary.next_steps),
+    }
+    user = "Summary:\n" + json.dumps(source, ensure_ascii=False)
+    reply = chain.chat_json(translate_prompt(language), user, check=check)
+    result.overview, result.topics, result.next_steps = read(reply.data)
+    result.models.append(reply.model)
     return result

@@ -277,13 +277,26 @@ SUMMARY_REPLY_AR = {
 }
 
 
+# Translations of the main summary: entries are matched by "id" and carry no evidence of their own.
+TRANSLATED_AR = {
+    "overview": "خطط الفريق للتقرير.",
+    "topics": [{"id": 1, "title": "التقرير", "summary": "سارة ترسله يوم الجمعة."}],
+    "next_steps": [{"id": 1, "text": "إرسال التقرير"}],
+}
+TRANSLATED_EN = {
+    "overview": "The team planned the report.",
+    "topics": [{"id": 1, "title": "Report", "summary": "Sara sends it on Friday."}],
+    "next_steps": [],
+}
+
+
 def published_summaries(fake: FakeApi) -> list[dict]:
     return [b for _, p, b, _ in fake.calls if p == "stages/summarizing/summary"]
 
 
 def test_summarizes_in_both_languages_publishes_and_completes_the_stage():
     fake = FakeApi()
-    models, model = chain(SUMMARY_REPLY, SUMMARY_REPLY_AR)
+    models, model = chain(SUMMARY_REPLY, TRANSLATED_AR)
     outcome = run_summarizing_stage(api(fake), JOB, models, language="en")
     assert outcome.status == "published"
     assert (outcome.language, outcome.other_language) == ("en", "ar")
@@ -310,9 +323,53 @@ def test_summarizes_in_both_languages_publishes_and_completes_the_stage():
 def test_the_main_summary_follows_the_meeting_language():
     lines = [{"line": 1, "speaker": "Sara", "text": "هبعت التقرير يوم الجمعة"}]
     fake = FakeApi({"GET transcript": [Response(200, {"jobId": JOB, "lines": lines, "withheldLineCount": 0})]})
-    outcome = run_summarizing_stage(api(fake), JOB, chain(SUMMARY_REPLY_AR, SUMMARY_REPLY)[0])
+    outcome = run_summarizing_stage(api(fake), JOB, chain(SUMMARY_REPLY_AR, TRANSLATED_EN)[0])
     assert (outcome.language, outcome.other_language) == ("ar", "en")
     assert [(b["language"], b["isMain"]) for b in published_summaries(fake)] == [("ar", True), ("en", False)]
+
+
+def test_both_languages_have_the_same_entries_order_and_evidence():
+    steps = [{"text": "Send the report", "evidence": [1]}, {"text": "Use the plan", "evidence": [3]}]
+    swapped = [{"id": 2, "text": "استخدام الخطة"}, {"id": 1, "text": "إرسال التقرير"}]
+    fake = FakeApi()
+    models, model = chain(SUMMARY_REPLY | {"next_steps": steps}, TRANSLATED_AR | {"next_steps": swapped})
+    run_summarizing_stage(api(fake), JOB, models, language="en")
+    main, other = published_summaries(fake)
+    assert main["nextSteps"] == steps
+    assert other["nextSteps"] == [
+        {"text": "إرسال التقرير", "evidence": [1]},
+        {"text": "استخدام الخطة", "evidence": [3]},
+    ]
+    assert other["topics"] == [{"title": "التقرير", "summary": "سارة ترسله يوم الجمعة.", "evidence": [1]}]
+    # The second call sees the finished summary, not the transcript.
+    assert "Use the plan" in model.calls[1][1] and "We agreed to use the synthetic plan." not in model.calls[1][1]
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [
+        {"next_steps": []},  # lost a next step
+        {"next_steps": [{"id": 1, "text": "إرسال التقرير"}, {"id": 2, "text": "حجز الغرفة"}]},  # added one
+        {"next_steps": [{"id": 1, "text": ""}]},
+        {"overview": ""},
+    ],
+)
+def test_a_translation_that_changes_the_entries_is_not_published(broken):
+    fake = FakeApi()
+    models, model = chain(SUMMARY_REPLY, TRANSLATED_AR | broken, TRANSLATED_AR | broken)
+    outcome = run_summarizing_stage(api(fake), JOB, models, language="en")
+    assert (outcome.status, outcome.language, outcome.other_language) == ("published", "en", "")
+    assert [b["language"] for b in published_summaries(fake)] == ["en"]
+    assert len(model.calls) == 3  # asked once more
+
+
+def test_a_translation_cannot_fill_in_what_the_main_summary_left_empty():
+    empty = {"overview": "", "topics": [{"title": "Report", "summary": "", "evidence": [1]}]}
+    fake = FakeApi()
+    run_summarizing_stage(api(fake), JOB, chain(SUMMARY_REPLY | empty, TRANSLATED_AR)[0], language="en")
+    main, other = published_summaries(fake)
+    assert (main["overview"], main["topics"][0]["summary"]) == ("", "")
+    assert (other["overview"], other["topics"]) == ("", [{"title": "التقرير", "summary": "", "evidence": [1]}])
 
 
 def test_keeps_the_main_summary_when_no_model_answers_for_the_other_language():
