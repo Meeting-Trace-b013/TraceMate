@@ -489,6 +489,9 @@ export const getProjectChannel = 'tracemate:get-project';
 export const getProjectSummaryChannel = 'tracemate:get-project-summary';
 export const listProjectMembersChannel = 'tracemate:list-project-members';
 export const deleteProjectChannel = 'tracemate:delete-project';
+export const archiveProjectChannel = 'tracemate:archive-project';
+export const reopenProjectChannel = 'tracemate:reopen-project';
+export const listArchivedProjectsChannel = 'tracemate:list-archived-projects';
 export const addProjectMemberChannel = 'tracemate:add-project-member';
 export const updateProjectMemberRoleChannel =
   'tracemate:update-project-member-role';
@@ -521,7 +524,10 @@ export type DesktopErrorKind =
   | 'email-in-use'
   | 'signed-out'
   | 'not-found'
-  /** The project Leader deleted the meeting (HTTP 410, FR-048). */
+  /**
+   * The project Leader deleted the meeting (HTTP 410 `meeting_deleted`,
+   * FR-048) or the whole project (`project_deleted`, FR-050).
+   */
   | 'gone'
   | 'forbidden'
   | 'conflict'
@@ -657,7 +663,22 @@ export interface AccountBridge {
     projectId: string,
     userId: string,
   ): Promise<DesktopResult<null>>;
+  /**
+   * The Leader deletes the project with all its history (FR-050). Refused
+   * while a meeting is live (`project_has_live_meeting`).
+   */
   deleteProject(projectId: string): Promise<DesktopResult<null>>;
+  /**
+   * The Leader archives the project: it keeps its history, becomes read-only
+   * and only its Leader sees it (FR-050). Refused while a meeting is live.
+   */
+  archiveProject(projectId: string): Promise<DesktopResult<Project>>;
+  /** The Leader reopens an archived project for all its members (FR-050). */
+  reopenProject(projectId: string): Promise<DesktopResult<Project>>;
+  /** The archived projects the account leads, for the Archived projects page. */
+  listArchivedProjects(
+    cursor: string | null,
+  ): Promise<DesktopResult<ProjectSummaryPage>>;
   updateProjectSettings(
     projectId: string,
     settings: ProjectAiSettings,

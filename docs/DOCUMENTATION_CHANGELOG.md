@@ -1,5 +1,14 @@
 # Documentation change history
 
+## 2026-12-25 · The Leader archives or deletes a project (FR-050)
+
+A project with meetings or tasks could not be removed, and a finished one stayed on everyone's list. The Leader can now archive it, keeping everything read-only and visible only to them, or delete it with all its history after typing its name.
+
+- **[SRS](requirements/SRS.md#fr-050)** adds FR-050 and rewrites FR-004's retention clause and the Leader's actor row; **[TRACEABILITY](requirements/TRACEABILITY.md)** adds its row.
+- **[ADR 043](decisions/043-meeting-and-project-deletion.md#project-archive-and-deletion-feat-11)** records D11 to D16 and the **[decision register](decisions/README.md)** its status. **[CONTRACT_NOTES](api/CONTRACT_NOTES.md#archiving-and-deleting-a-project-feat-11)**, the **[OpenAPI contract](api/openapi.yaml)**, **[DATABASE_DESIGN](architecture/DATABASE_DESIGN.md)** (migration 0031) and **[TEST_STRATEGY](TEST_STRATEGY.md#archive-or-delete-a-project-feat-11)** follow.
+
+The requirements baseline is 0.32.0.
+
 ## 2026-12-25 · The team server restarts and retries its backup
 
 The team server's database did not start again with Docker, and a nightly backup was lost whenever Docker was closed at 02:30.

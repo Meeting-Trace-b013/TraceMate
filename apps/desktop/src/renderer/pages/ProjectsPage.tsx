@@ -1,4 +1,10 @@
-import { useCallback, useRef, useState, type FormEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+} from 'react';
 import type { ProjectSummary } from '../../bridge';
 import type { AuthController } from '../auth/auth-controller';
 import { validateProjectName } from '../auth/validation';
@@ -28,12 +34,15 @@ export function ProjectsPage({
   notice,
   onOpen,
   onCreated,
+  onOpenArchived,
 }: {
   controller: AuthController;
   /** Why the open project was closed, when it was. */
   notice?: string | null;
   onOpen: (project: ProjectSummary) => void;
   onCreated: (project: ProjectSummary) => void;
+  /** Opens the archived projects the account leads (FR-050). */
+  onOpenArchived: () => void;
 }) {
   const read = useCallback(
     (cursor: string | null) =>
@@ -46,7 +55,11 @@ export function ProjectsPage({
   );
   // A project you are added to, or a role that changes, shows at once. So does
   // a project that is created on another of your devices (ADR 038).
-  useRealtime(['projects', 'members'], {}, reload);
+  const archived = useLeadsArchived(controller);
+  useRealtime(['projects', 'members'], {}, () => {
+    reload();
+    archived.recheck();
+  });
   const [open, setOpen] = useState(false);
   const projects = page?.items.toSorted(
     (a, b) => Date.parse(b.project.createdAt) - Date.parse(a.project.createdAt),
@@ -66,6 +79,11 @@ export function ProjectsPage({
         }
         actions={
           <>
+            {archived.shown && (
+              <Button variant="ghost" icon="archive" onClick={onOpenArchived}>
+                Archived projects
+              </Button>
+            )}
             <Button
               variant="ghost"
               icon="refresh"
@@ -96,6 +114,15 @@ export function ProjectsPage({
             disabled: pending === 'more',
             onSelect: () => load('refresh'),
           },
+          ...(archived.shown
+            ? [
+                {
+                  icon: 'archive' as const,
+                  label: 'Archived projects',
+                  onSelect: onOpenArchived,
+                },
+              ]
+            : []),
         ]}
       />
       <section className="project-section" aria-labelledby="projects-title">
@@ -155,6 +182,28 @@ export function ProjectsPage({
       />
     </>
   );
+}
+
+/**
+ * Whether the account leads any archived project, so the link to them shows
+ * only when there is something behind it (FR-050). A failed read hides it.
+ */
+function useLeadsArchived(controller: AuthController) {
+  const [shown, setShown] = useState(false);
+  const [check, setCheck] = useState(0);
+  useEffect(() => {
+    let current = true;
+    void runProjectRequest(controller, (bridge) =>
+      bridge.listArchivedProjects(null),
+    ).then((result) => {
+      if (current) setShown(result.ok && result.value.items.length > 0);
+    });
+    return () => {
+      current = false;
+    };
+  }, [controller, check]);
+  const recheck = useCallback(() => setCheck((count) => count + 1), []);
+  return { shown, recheck };
 }
 
 function CreateProjectDialog({

@@ -509,11 +509,25 @@ paths:
       summary: List projects
       description: >-
         List the projects where the actor is a member, ordered by project ID in
-        pages of 50. Projects the actor does not belong to never appear.
+        pages of 50. Projects the actor does not belong to never appear, and
+        archived projects are left out (FEAT-11). With `archived=true` the list
+        holds instead the archived projects the actor leads.
       x-tracemate-status: implemented
       x-authorization: Authenticated user
       parameters:
         - '$ref': '#/components/parameters/Cursor'
+        - name: archived
+          in: query
+          required: false
+          schema:
+            type: string
+            enum:
+              - 'true'
+              - 'false'
+            default: 'false'
+          description: >-
+            `true` lists the archived projects the actor leads, for the
+            Archived projects page (FEAT-11, ADR 043).
       responses:
         '200':
           description: Success.
@@ -585,7 +599,13 @@ paths:
       summary: Get project
       description: >-
         Read one project. A caller outside the project receives 404, the same
-        as for an unknown project.
+        as for an unknown project. Every project route answers 410
+        project_deleted to an account that was a member when the Leader
+        deleted the project. In an archived project every route answers 403
+        project_archived to a Co-Leader or Member, and its Leader may only read
+        it, reopen it or delete it: any other change answers 409
+        project_archived. A recording already made still uploads (FEAT-11,
+        ADR 043).
       x-tracemate-status: implemented
       x-authorization: Project member with read access
       responses:
@@ -603,6 +623,8 @@ paths:
           '$ref': '#/components/responses/Forbidden'
         '404':
           '$ref': '#/components/responses/NotFound'
+        '410':
+          '$ref': '#/components/responses/ProjectDeleted'
         '503':
           '$ref': '#/components/responses/Unavailable'
         default:
@@ -611,10 +633,14 @@ paths:
       operationId: deleteProject
       tags:
         - Projects
-      summary: Delete an empty project
+      summary: Delete a project and its history
       description: >-
-        Remove the project and its memberships. A project with meeting or task
-        history returns 409 project_has_history.
+        Permanently remove the project with every meeting, through the meeting
+        deletion of FR-048, and every task with its history, then its
+        memberships (FEAT-11, ADR 043). A project with a live meeting answers
+        409 project_has_live_meeting. An archived project can be deleted. Its
+        active members hear projects; afterwards the project answers 410
+        project_deleted to them, and its meetings 410 meeting_deleted.
       x-tracemate-status: implemented
       x-authorization: Project Leader
       responses:
@@ -630,8 +656,85 @@ paths:
           '$ref': '#/components/responses/NotFound'
         '409':
           '$ref': '#/components/responses/Conflict'
+        '410':
+          '$ref': '#/components/responses/ProjectDeleted'
         '503':
           '$ref': '#/components/responses/Unavailable'
+  '/projects/{projectId}/archive':
+    parameters:
+      - name: projectId
+        in: path
+        required: true
+        schema:
+          '$ref': '#/components/schemas/EntityId'
+    post:
+      operationId: archiveProject
+      tags:
+        - Projects
+      summary: Archive a project
+      description: >-
+        Keep the project's meetings, recordings and tasks, make it read-only
+        and hide it from everyone but its Leader, who finds it with
+        `archived=true` (FEAT-11, ADR 043). A live meeting answers 409
+        project_has_live_meeting. Archiving an archived project changes
+        nothing. Active members hear projects.
+      x-tracemate-status: implemented
+      x-authorization: Project Leader
+      responses:
+        '200':
+          description: The archived project.
+          content:
+            application/json:
+              schema:
+                '$ref': '#/components/schemas/Project'
+        '400':
+          '$ref': '#/components/responses/BadRequest'
+        '401':
+          '$ref': '#/components/responses/Unauthenticated'
+        '403':
+          '$ref': '#/components/responses/Forbidden'
+        '404':
+          '$ref': '#/components/responses/NotFound'
+        '409':
+          '$ref': '#/components/responses/Conflict'
+        '410':
+          '$ref': '#/components/responses/ProjectDeleted'
+        '503':
+          '$ref': '#/components/responses/Unavailable'
+        default:
+          '$ref': '#/components/responses/Unexpected'
+    delete:
+      operationId: reopenProject
+      tags:
+        - Projects
+      summary: Reopen an archived project
+      description: >-
+        Make an archived project open and editable again for all its members
+        (FEAT-11, ADR 043). Reopening an open project changes nothing. Active
+        members hear projects.
+      x-tracemate-status: implemented
+      x-authorization: Project Leader
+      responses:
+        '200':
+          description: The reopened project.
+          content:
+            application/json:
+              schema:
+                '$ref': '#/components/schemas/Project'
+        '400':
+          '$ref': '#/components/responses/BadRequest'
+        '401':
+          '$ref': '#/components/responses/Unauthenticated'
+        '403':
+          '$ref': '#/components/responses/Forbidden'
+        '404':
+          '$ref': '#/components/responses/NotFound'
+        '410':
+          '$ref': '#/components/responses/ProjectDeleted'
+        '503':
+          '$ref': '#/components/responses/Unavailable'
+        default:
+          '$ref': '#/components/responses/Unexpected'
   '/projects/{projectId}/members':
     parameters:
       - name: projectId
@@ -2935,6 +3038,15 @@ components:
         application/json:
           schema:
             '$ref': '#/components/schemas/MeetingDeletedError'
+    ProjectDeleted:
+      description: >-
+        The project Leader deleted this project while the caller was a member
+        (FEAT-11, ADR 043). The desktop returns to the project list with a
+        notice.
+      content:
+        application/json:
+          schema:
+            '$ref': '#/components/schemas/APIError'
     Conflict:
       description:
         State, revision, idempotency key, sequence or manifest conflicts
@@ -3153,6 +3265,7 @@ components:
         - name
         - createdAt
         - aiSettings
+        - archivedAt
       properties:
         id:
           '$ref': '#/components/schemas/EntityId'
@@ -3163,6 +3276,12 @@ components:
           '$ref': '#/components/schemas/UtcTimestamp'
         aiSettings:
           '$ref': '#/components/schemas/ProjectAiSettings'
+        archivedAt:
+          description: >-
+            When the Leader archived the project, or null (FEAT-11, ADR 043).
+          oneOf:
+            - '$ref': '#/components/schemas/UtcTimestamp'
+            - type: 'null'
     ProjectCreate:
       type: object
       additionalProperties: false

@@ -4,10 +4,9 @@ import type {
   ProjectMember,
   ProjectRoleKey,
 } from '@tracemate/contracts';
-import { and, asc, eq, gt, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, isNotNull, isNull, sql } from 'drizzle-orm';
 import type { ApiDatabase } from '../../db/connection.js';
 import {
-  tasks,
   participants,
   meetings,
   projectMembers,
@@ -44,6 +43,7 @@ export function toProject(row: ProjectRow): Project {
         row.summaryLanguage as ProjectAiSettings['summaryLanguage'],
       vocabulary: row.vocabulary,
     },
+    archivedAt: row.archivedAt?.toISOString() ?? null,
   };
 }
 
@@ -115,10 +115,15 @@ export async function isProjectMember(
   return Boolean(membership);
 }
 
+/**
+ * The account's open projects, or with `archived` the archived projects it
+ * leads (FEAT-11, ADR 043). Only its Leader sees an archived project.
+ */
 export async function listProjects(
   database: ApiDatabase,
   userId: string,
   after: string | null,
+  archived = false,
 ) {
   const rows = await database
     .select({ project: projects })
@@ -128,6 +133,12 @@ export async function listProjects(
       and(
         eq(projectMembers.userId, userId),
         isNull(projectMembers.removedAt),
+        archived
+          ? and(
+              isNotNull(projects.archivedAt),
+              eq(projectMembers.roleKey, 'leader'),
+            )
+          : isNull(projects.archivedAt),
         after ? gt(projects.id, after) : undefined,
       ),
     )
@@ -256,7 +267,7 @@ export async function lockProjectForCapability(
   capability: Capability,
 ) {
   const [project] = await tx
-    .select({ id: projects.id })
+    .select({ id: projects.id, archivedAt: projects.archivedAt })
     .from(projects)
     .where(eq(projects.id, projectId))
     .for('update');
@@ -273,6 +284,26 @@ export async function lockProjectForCapability(
       ),
     );
   if (!isProjectRole(actor?.role)) return projectNotFound();
+  // Every caller of this lock writes, even one gated by a read capability
+  // such as the Host transfer. An archived project takes no write but its own
+  // reopening or deletion; rechecked here, an archive that commits first wins
+  // (FEAT-11, ADR 043).
+  if (
+    project.archivedAt &&
+    capability !== 'project.archive' &&
+    capability !== 'project.delete'
+  )
+    return actor.role === 'leader'
+      ? failure(
+          409,
+          'project_archived',
+          'Reopen the project before you change it.',
+        )
+      : failure(
+          403,
+          'project_archived',
+          'The project Leader archived this project.',
+        );
   if (!hasCapability(actor.role, capability)) return forbidden();
 }
 
@@ -419,44 +450,77 @@ export function removeMember(
   });
 }
 
-export function deleteProject(
+/**
+ * Archives the project, or reopens it (FEAT-11, ADR 043). Archiving keeps
+ * every meeting, recording and task, makes the project read-only and hides it
+ * from everyone but its Leader. Never while a meeting is live. Returns the
+ * project and its active members, who hear the change.
+ */
+export function setProjectArchived(
   database: ApiDatabase,
   projectId: string,
   actorId: string,
-) {
-  return database.transaction(async (tx): Promise<Outcome<string[]>> => {
+  archived: boolean,
+): Promise<Outcome<{ project: Project; memberIds: string[] }>> {
+  return database.transaction(async (tx) => {
     const denied = await lockProjectForCapability(
       tx,
       projectId,
       actorId,
-      'project.delete',
+      'project.archive',
     );
     if (denied) return denied;
-    const [meeting] = await tx
-      .select({ id: meetings.id })
-      .from(meetings)
-      .where(eq(meetings.projectId, projectId))
-      .limit(1);
-    const [item] = await tx
-      .select({ id: tasks.id })
-      .from(tasks)
-      .where(eq(tasks.projectId, projectId))
-      .limit(1);
-    if (meeting || item)
-      return failure(
-        409,
-        'project_has_history',
-        'Projects with meeting or task history cannot be deleted.',
-      );
+    if (archived) {
+      // Meetings start and end under the project lock's meeting rows; a
+      // meeting that starts first is seen here.
+      const [live] = await tx
+        .select({ id: meetings.id })
+        .from(meetings)
+        .where(
+          and(
+            eq(meetings.projectId, projectId),
+            eq(meetings.status, 'in_progress'),
+          ),
+        )
+        .limit(1)
+        .for('share');
+      if (live)
+        return failure(
+          409,
+          'project_has_live_meeting',
+          'End the live meeting before you archive the project.',
+        );
+    }
+    const [updated] = await tx
+      .update(projects)
+      .set(
+        archived
+          ? {
+              // Archiving again keeps the first time and actor.
+              archivedAt: sql`coalesce(${projects.archivedAt}, clock_timestamp())`,
+              archivedBy: sql`coalesce(${projects.archivedBy}, ${actorId}::uuid)`,
+            }
+          : { archivedAt: null, archivedBy: null },
+      )
+      .where(eq(projects.id, projectId))
+      .returning();
+    if (!updated) throw new Error('Locked project was not updated.');
     const members = await tx
       .select({ userId: projectMembers.userId })
       .from(projectMembers)
-      .where(eq(projectMembers.projectId, projectId));
-    await tx.delete(projects).where(eq(projects.id, projectId));
+      .where(
+        and(
+          eq(projectMembers.projectId, projectId),
+          isNull(projectMembers.removedAt),
+        ),
+      );
     return {
       kind: 'success',
       status: 200,
-      body: members.map(({ userId }) => userId),
+      body: {
+        project: toProject(updated),
+        memberIds: members.map(({ userId }) => userId),
+      },
     };
   });
 }

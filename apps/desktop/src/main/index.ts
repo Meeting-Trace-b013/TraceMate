@@ -696,7 +696,9 @@ async function launch(): Promise<void> {
           signal.kind === 'resync' ? null : signal.meetingId,
         );
       // A deletion names its meeting. Only a meeting held here is asked about.
-      if (signal.kind === 'resync') void localPurge.check(null);
+      // A deleted project names no meeting, so every held one is (FR-050).
+      if (signal.kind === 'resync' || signal.topic === 'projects')
+        void localPurge.check(null);
       else if (signal.topic === 'meetings' && signal.meetingId)
         void localPurge.check(signal.meetingId);
       if (
@@ -795,6 +797,19 @@ async function launch(): Promise<void> {
             const result = await signedInAccounts.deleteMeeting(meetingId);
             if (result.ok || result.error.kind === 'gone')
               await localPurge.meetingDeleted(meetingId, { quiet: true });
+            return result;
+          } finally {
+            release();
+          }
+        },
+        async deleteProject(projectId) {
+          // The Leader who deletes the project needs no notice either; every
+          // recording of it on this computer goes (FR-050).
+          const release = localPurge.deletingProjectHere();
+          try {
+            const result = await signedInAccounts.deleteProject(projectId);
+            if (result.ok || result.error.kind === 'gone')
+              await localPurge.check(null, { quiet: true });
             return result;
           } finally {
             release();

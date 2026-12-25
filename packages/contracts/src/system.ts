@@ -109,6 +109,11 @@ export interface Project {
   name: string;
   createdAt: UtcTimestamp;
   aiSettings: ProjectAiSettings;
+  /**
+   * When the Leader archived the project, or null (FEAT-11, ADR 043). An
+   * archived project is read-only and only its Leader sees it.
+   */
+  archivedAt: UtcTimestamp | null;
 }
 
 export interface ProjectAiSettings {

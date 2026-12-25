@@ -49,6 +49,7 @@ export function project(overrides: Partial<Project> = {}): Project {
       summaryLanguage: 'meeting_language',
       vocabulary: [],
     },
+    archivedAt: null,
     ...overrides,
   };
 }

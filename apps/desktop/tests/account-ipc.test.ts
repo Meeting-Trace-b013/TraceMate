@@ -48,6 +48,9 @@ const accountChannels = [
   bridgeModule.listProjectMembersChannel,
   bridgeModule.addProjectMemberChannel,
   bridgeModule.deleteProjectChannel,
+  bridgeModule.archiveProjectChannel,
+  bridgeModule.reopenProjectChannel,
+  bridgeModule.listArchivedProjectsChannel,
   bridgeModule.updateProjectMemberRoleChannel,
   bridgeModule.removeProjectMemberChannel,
   bridgeModule.updateProjectSettingsChannel,
@@ -98,6 +101,9 @@ function fakeService(): AccountService &
     listProjectMembers: vi.fn(async () => result),
     addProjectMember: vi.fn(async () => result),
     deleteProject: vi.fn(async () => result),
+    archiveProject: vi.fn(async () => result),
+    reopenProject: vi.fn(async () => result),
+    listArchivedProjects: vi.fn(async () => result),
     updateProjectMemberRole: vi.fn(async () => result),
     removeProjectMember: vi.fn(async () => result),
     updateProjectSettings: vi.fn(async () => result),
@@ -316,6 +322,11 @@ describe('account IPC handlers', () => {
       [bridgeModule.getProjectSummaryChannel, projectId, 'extra'],
       [bridgeModule.listProjectMembersChannel, projectId, ''],
       [bridgeModule.deleteProjectChannel, 'invalid'],
+      [bridgeModule.archiveProjectChannel, 'invalid'],
+      [bridgeModule.archiveProjectChannel, projectId, 'extra'],
+      [bridgeModule.reopenProjectChannel, 'invalid'],
+      [bridgeModule.listArchivedProjectsChannel, ''],
+      [bridgeModule.listArchivedProjectsChannel, null, 'extra'],
       [
         bridgeModule.addProjectMemberChannel,
         projectId,
@@ -366,6 +377,12 @@ describe('account IPC handlers', () => {
     );
     await call(bridgeModule.deleteProjectChannel, projectId);
     expect(service.deleteProject).toHaveBeenCalledWith(projectId);
+    await call(bridgeModule.archiveProjectChannel, projectId);
+    expect(service.archiveProject).toHaveBeenCalledWith(projectId);
+    await call(bridgeModule.reopenProjectChannel, projectId);
+    expect(service.reopenProject).toHaveBeenCalledWith(projectId);
+    await call(bridgeModule.listArchivedProjectsChannel, null);
+    expect(service.listArchivedProjects).toHaveBeenCalledWith(null);
     await call(bridgeModule.updateProjectSettingsChannel, projectId, settings);
     expect(service.getProject).toHaveBeenCalledWith(projectId);
     expect(service.listProjectMembers).toHaveBeenCalledWith(
@@ -1195,6 +1212,9 @@ describe('preload bridge', () => {
     await bridge.updateProjectMemberRole(projectId, userId, 'leader');
     await bridge.removeProjectMember(projectId, userId);
     await bridge.deleteProject(projectId);
+    await bridge.archiveProject(projectId);
+    await bridge.reopenProject(projectId);
+    await bridge.listArchivedProjects(null);
     await bridge.updateProjectSettings(projectId, settings);
     await bridge.changeRecordingConsent(validWithdrawal as never);
     await bridge.createMeeting(projectId, validMeeting as never);
@@ -1248,6 +1268,9 @@ describe('preload bridge', () => {
       ],
       [bridgeModule.removeProjectMemberChannel, projectId, userId],
       [bridgeModule.deleteProjectChannel, projectId],
+      [bridgeModule.archiveProjectChannel, projectId],
+      [bridgeModule.reopenProjectChannel, projectId],
+      [bridgeModule.listArchivedProjectsChannel, null],
       [bridgeModule.updateProjectSettingsChannel, projectId, settings],
       [bridgeModule.changeRecordingConsentChannel, validWithdrawal],
       [bridgeModule.createMeetingChannel, projectId, validMeeting],

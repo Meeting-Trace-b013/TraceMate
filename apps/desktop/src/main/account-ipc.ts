@@ -10,6 +10,9 @@ import {
   listProjectMembersChannel,
   addProjectMemberChannel,
   deleteProjectChannel,
+  archiveProjectChannel,
+  reopenProjectChannel,
+  listArchivedProjectsChannel,
   updateProjectMemberRoleChannel,
   updateProjectSettingsChannel,
   type AddProjectMemberInput,
@@ -630,6 +633,24 @@ export function createAccountHandlers(
       const [projectId] = args;
       return args.length === 1 && isEntityId(projectId)
         ? service.deleteProject(projectId)
+        : invalidInput();
+    },
+    [archiveProjectChannel]: async (...args) => {
+      const [projectId] = args;
+      return args.length === 1 && isEntityId(projectId)
+        ? service.archiveProject(projectId)
+        : invalidInput();
+    },
+    [reopenProjectChannel]: async (...args) => {
+      const [projectId] = args;
+      return args.length === 1 && isEntityId(projectId)
+        ? service.reopenProject(projectId)
+        : invalidInput();
+    },
+    [listArchivedProjectsChannel]: async (...args) => {
+      const [cursor] = args;
+      return args.length === 1 && isCursor(cursor)
+        ? service.listArchivedProjects(cursor)
         : invalidInput();
     },
     [updateProjectSettingsChannel]: async (projectId, value) => {

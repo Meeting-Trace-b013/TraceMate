@@ -214,7 +214,8 @@ export function isProject(value: unknown): value is Project {
     isText(value.id) &&
     isText(value.name) &&
     isTimestamp(value.createdAt) &&
-    isProjectAiSettings(value.aiSettings)
+    isProjectAiSettings(value.aiSettings) &&
+    (value.archivedAt === null || isTimestamp(value.archivedAt))
   );
 }
 

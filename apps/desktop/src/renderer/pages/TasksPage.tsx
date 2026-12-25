@@ -63,7 +63,9 @@ export function TasksPage({
   user: AccountUser;
 }) {
   const projectId = summary.project.id;
-  const manager = managesTasks(summary.role);
+  // An archived project is read-only (FR-050): no task is made or changed.
+  const archived = summary.project.archivedAt !== null;
+  const manager = managesTasks(summary.role) && !archived;
   const [mine, setMine] = useState(false);
   const [showCancelled, setShowCancelled] = useState(false);
   const [open, setOpen] = useState<Open | null>(null);
@@ -189,7 +191,7 @@ export function TasksPage({
       key={task.id}
       task={task}
       names={names}
-      allowed={allowedStatuses(task, summary.role, user.id)}
+      allowed={archived ? [] : allowedStatuses(task, summary.role, user.id)}
       own={isOwnTask(task, user.id)}
       onOpen={() => setOpen({ type: 'details', task })}
       onStatus={() => {

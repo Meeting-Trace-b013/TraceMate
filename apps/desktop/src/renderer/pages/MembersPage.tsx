@@ -92,9 +92,13 @@ export function MembersPage({
   const [removing, setRemoving] = useState<ProjectMember | null>(null);
   const [success, setSuccess] = useState<string>();
   const addAttempt = useRef<{ body: string; key: string } | null>(null);
-  const manage = summary.role === 'leader' && !!page;
+  // An archived project is read-only (FR-050): its members stay as they are.
+  const editable = summary.project.archivedAt === null;
+  const manage = summary.role === 'leader' && !!page && editable;
   const invite =
-    (summary.role === 'leader' || summary.role === 'co_leader') && !!page;
+    (summary.role === 'leader' || summary.role === 'co_leader') &&
+    !!page &&
+    editable;
   const roleOrder = { leader: 0, co_leader: 1, member: 2 };
   const members = page?.items.toSorted(
     (a, b) => roleOrder[a.roleKey] - roleOrder[b.roleKey],

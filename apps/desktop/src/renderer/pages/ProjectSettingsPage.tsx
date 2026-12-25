@@ -1,15 +1,18 @@
-import type { ProjectAiSettings } from '@tracemate/contracts';
+import type { Project, ProjectAiSettings } from '@tracemate/contracts';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { DesktopError } from '../../bridge';
 import type { AuthController } from '../auth/auth-controller';
 import { parseVocabulary } from '../projects/project-fields';
+import {
+  ArchiveProjectDialog,
+  DeleteProjectDialog,
+} from '../projects/ProjectLifecycleDialogs';
 import {
   deniesProjectAccess,
   runProjectRequest,
 } from '../projects/project-requests';
 import {
   Button,
-  Dialog,
   ErrorState,
   FormField,
   LoadingState,
@@ -33,38 +36,48 @@ const summaryLanguages = {
 
 type SettingsState =
   | { status: 'loading' }
-  | { status: 'ready'; settings: ProjectAiSettings }
+  | { status: 'ready'; project: Project }
   | { status: 'error'; error: DesktopError };
 
+/**
+ * The Leader's project settings: the AI settings, and closing the project by
+ * archiving or deleting it (FR-050). An archived project's settings are
+ * read-only; it offers Reopen instead of Archive.
+ */
 export function ProjectSettingsPage({
   controller,
   projectId,
   onDeleted,
+  onArchived,
+  onReopened,
 }: {
   controller: AuthController;
   projectId: string;
-  onDeleted: () => void;
+  onDeleted: (project: Project) => void;
+  onArchived: (project: Project) => void;
+  onReopened: (project: Project) => void;
 }) {
   const [state, setState] = useState<SettingsState>({ status: 'loading' });
   const [attempt, setAttempt] = useState(0);
-  const [confirmDelete, setConfirmDelete] = useState(false);
-  const [deleting, setDeleting] = useState(false);
-  const [deleteError, setDeleteError] = useState<string>();
-  const cancelDelete = useRef<HTMLButtonElement>(null);
-  const sendingDelete = useRef(false);
+  const [closing, setClosing] = useState<'archive' | 'delete' | null>(null);
+  const [reopening, setReopening] = useState(false);
+  const [reopenError, setReopenError] = useState<string>();
+  const sendingReopen = useRef(false);
 
-  async function removeProject() {
-    if (sendingDelete.current) return;
-    sendingDelete.current = true;
-    setDeleting(true);
-    setDeleteError(undefined);
+  async function reopen(project: Project) {
+    if (sendingReopen.current) return;
+    sendingReopen.current = true;
+    setReopening(true);
+    setReopenError(undefined);
     const result = await runProjectRequest(controller, (bridge) =>
-      bridge.deleteProject(projectId),
+      bridge.reopenProject(project.id),
     );
-    sendingDelete.current = false;
-    setDeleting(false);
-    if (result.ok) onDeleted();
-    else setDeleteError(result.error.message);
+    sendingReopen.current = false;
+    setReopening(false);
+    if (result.ok) {
+      setState({ status: 'ready', project: result.value });
+      onReopened(result.value);
+    } else setReopenError(result.error.message);
   }
 
   useEffect(() => {
@@ -75,7 +88,7 @@ export function ProjectSettingsPage({
       if (!active) return;
       setState(
         result.ok
-          ? { status: 'ready', settings: result.value.aiSettings }
+          ? { status: 'ready', project: result.value }
           : { status: 'error', error: result.error },
       );
     });
@@ -84,23 +97,12 @@ export function ProjectSettingsPage({
     };
   }, [controller, projectId, attempt]);
 
+  const project = state.status === 'ready' ? state.project : null;
+  const archived = project?.archivedAt != null;
+
   return (
     <>
-      <PageHeader
-        title="Project settings"
-        id="project-settings-title"
-        actions={
-          <Button
-            variant="danger"
-            onClick={() => {
-              setDeleteError(undefined);
-              setConfirmDelete(true);
-            }}
-          >
-            Delete project
-          </Button>
-        }
-      />
+      <PageHeader title="Project settings" id="project-settings-title" />
       <section
         className="project-section"
         aria-labelledby="project-settings-title"
@@ -124,46 +126,100 @@ export function ProjectSettingsPage({
             }
           />
         )}
-        {state.status === 'ready' && (
+        {project && (
           <SettingsForm
+            key={archived ? 'archived' : 'open'}
             controller={controller}
             projectId={projectId}
-            settings={state.settings}
+            settings={project.aiSettings}
+            readOnly={archived}
             onAccessLost={(error) => setState({ status: 'error', error })}
           />
         )}
       </section>
-      {confirmDelete && (
-        <Dialog
-          open
-          title="Delete project"
-          description="Deleting this project removes access for all its members. Projects with meeting or task history are kept."
-          initialFocus={cancelDelete}
-          dismissDisabled={deleting}
-          onDismiss={() => setConfirmDelete(false)}
+      {project && (
+        <section
+          className="project-section project-closing"
+          aria-labelledby="project-closing-title"
         >
-          {deleteError && (
-            <p className="tm-field-error" role="alert">
-              {deleteError}
-            </p>
-          )}
-          <div className="project-form-actions">
-            <Button
-              ref={cancelDelete}
-              disabled={deleting}
-              onClick={() => setConfirmDelete(false)}
-            >
-              Cancel
-            </Button>
-            <Button
-              variant="danger"
-              loading={deleting}
-              onClick={() => void removeProject()}
-            >
-              Delete project
-            </Button>
-          </div>
-        </Dialog>
+          <h2 id="project-closing-title" className="project-section-title">
+            Close the project
+          </h2>
+          <ul className="project-closing-rows">
+            <li>
+              {archived ? (
+                <>
+                  <div>
+                    <h3>Reopen project</h3>
+                    <p>
+                      Members see the project again, and everyone can change it
+                      as before.
+                    </p>
+                    {reopenError && (
+                      <p className="tm-field-error" role="alert">
+                        {reopenError}
+                      </p>
+                    )}
+                  </div>
+                  <Button
+                    variant="primary"
+                    loading={reopening}
+                    onClick={() => void reopen(project)}
+                  >
+                    {reopening ? 'Reopening…' : 'Reopen project'}
+                  </Button>
+                </>
+              ) : (
+                <>
+                  <div>
+                    <h3>Archive project</h3>
+                    <p>
+                      Keep everything, but make it read-only and hide it from
+                      members. You can reopen it at any time.
+                    </p>
+                  </div>
+                  <Button onClick={() => setClosing('archive')}>
+                    Archive project
+                  </Button>
+                </>
+              )}
+            </li>
+            <li>
+              <div>
+                <h3>Delete project</h3>
+                <p>
+                  Permanently delete every meeting, recording, transcript and
+                  task, for everyone.
+                </p>
+              </div>
+              <Button variant="danger" onClick={() => setClosing('delete')}>
+                Delete project
+              </Button>
+            </li>
+          </ul>
+        </section>
+      )}
+      {project && closing === 'archive' && (
+        <ArchiveProjectDialog
+          project={project}
+          controller={controller}
+          onArchived={(next) => {
+            setClosing(null);
+            onArchived(next);
+          }}
+          onDismiss={() => setClosing(null)}
+        />
+      )}
+      {project && closing === 'delete' && (
+        <DeleteProjectDialog
+          project={project}
+          controller={controller}
+          onDeleted={(gone) => {
+            setClosing(null);
+            onDeleted(gone);
+          }}
+          onDismiss={() => setClosing(null)}
+        />
       )}
     </>
   );
@@ -173,11 +229,14 @@ function SettingsForm({
   controller,
   projectId,
   settings,
+  readOnly,
   onAccessLost,
 }: {
   controller: AuthController;
   projectId: string;
   settings: ProjectAiSettings;
+  /** An archived project's settings are shown, not changed (FR-050). */
+  readOnly: boolean;
   onAccessLost: (error: DesktopError) => void;
 }) {
   const [saved, setSaved] = useState(settings);
@@ -259,7 +318,7 @@ function SettingsForm({
             <Select
               {...field}
               name="speechLanguage"
-              disabled={saving}
+              disabled={saving || readOnly}
               value={speech}
               onChange={(event) => {
                 setSpeech(
@@ -284,7 +343,7 @@ function SettingsForm({
             <Select
               {...field}
               name="summaryLanguage"
-              disabled={saving}
+              disabled={saving || readOnly}
               value={summary}
               onChange={(event) => {
                 setSummary(
@@ -318,7 +377,7 @@ function SettingsForm({
             spellCheck={false}
             autoComplete="off"
             value={vocabulary}
-            readOnly={saving}
+            readOnly={saving || readOnly}
             onChange={(event) => {
               setVocabulary(event.target.value);
               setVocabularyError(undefined);
@@ -332,24 +391,26 @@ function SettingsForm({
           {saveError}
         </p>
       )}
-      <div className="project-form-actions">
-        {savedNotice && (
-          <StatusIndicator tone="success" announce>
-            Settings saved.
-          </StatusIndicator>
-        )}
-        <Button disabled={!dirty || saving} onClick={() => fill(saved)}>
-          Discard changes
-        </Button>
-        <Button
-          type="submit"
-          variant="primary"
-          aria-disabled={!dirty}
-          loading={saving}
-        >
-          {saving ? 'Saving…' : 'Save settings'}
-        </Button>
-      </div>
+      {!readOnly && (
+        <div className="project-form-actions">
+          {savedNotice && (
+            <StatusIndicator tone="success" announce>
+              Settings saved.
+            </StatusIndicator>
+          )}
+          <Button disabled={!dirty || saving} onClick={() => fill(saved)}>
+            Discard changes
+          </Button>
+          <Button
+            type="submit"
+            variant="primary"
+            aria-disabled={!dirty}
+            loading={saving}
+          >
+            {saving ? 'Saving…' : 'Save settings'}
+          </Button>
+        </div>
+      )}
     </form>
   );
 }

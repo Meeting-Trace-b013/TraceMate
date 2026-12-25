@@ -4,7 +4,9 @@
  * and audio files. It runs when the server answers 410 `meeting_deleted` to
  * any call about the meeting, and when a meetings signal names a meeting this
  * computer still holds and the server says it is gone. Nothing runs for an
- * archived project or a removed member: only a deletion discards audio.
+ * archived project or a removed member: only a deletion discards audio. A
+ * deleted project (FR-050) reaches it as a projects signal, which checks
+ * every meeting held here.
  *
  * It logs counts and reason codes only: never a title, path or audio.
  */
@@ -45,14 +47,20 @@ export interface LocalPurge {
   ): Promise<void>;
   /**
    * Asks the server about one held meeting, or about every one (null), and
-   * removes each that is gone. A failed read changes nothing.
+   * removes each that is gone. A failed read changes nothing. `quiet` leaves
+   * no notice: the person deleted the project themselves.
    */
-  check(meetingId: string | null): Promise<void>;
+  check(meetingId: string | null, options?: { quiet?: boolean }): Promise<void>;
   /**
    * This person is deleting the meeting now. Until the returned release, a
    * removal of it leaves no notice, even one a realtime signal starts first.
    */
   deletingHere(meetingId: string): () => void;
+  /**
+   * This person is deleting a whole project now (FR-050). Until the returned
+   * release, no removal leaves a notice.
+   */
+  deletingProjectHere(): () => void;
   removals(): Promise<DesktopResult<LocalRemoval[]>>;
   dismiss(meetingId: string): Promise<DesktopResult<null>>;
 }
@@ -70,6 +78,7 @@ export function createLocalPurge(options: LocalPurgeOptions): LocalPurge {
   const log = options.log ?? (() => {});
   const running = new Map<string, Promise<void>>();
   const deletingHere = new Map<string, number>();
+  let deletingProjects = 0;
   let checking: Promise<void> | null = null;
 
   async function owner() {
@@ -110,14 +119,17 @@ export function createLocalPurge(options: LocalPurgeOptions): LocalPurge {
     const meetingId = id.toLowerCase();
     const current = running.get(meetingId);
     if (current) return current;
-    const job = remove(meetingId, quiet || deletingHere.has(meetingId))
+    const job = remove(
+      meetingId,
+      quiet || deletingHere.has(meetingId) || deletingProjects > 0,
+    )
       .catch(() => log({ event: 'removal_failed' }))
       .finally(() => running.delete(meetingId));
     running.set(meetingId, job);
     return job;
   }
 
-  async function checkHeld(only: string | null) {
+  async function checkHeld(only: string | null, quiet: boolean) {
     const found = await owner();
     if (!found) return;
     const held = found.journal.heldMeetings(apiOrigin!, found.account.userId);
@@ -125,12 +137,22 @@ export function createLocalPurge(options: LocalPurgeOptions): LocalPurge {
     for (const meetingId of wanted) {
       const result = await options.readMeeting(meetingId);
       if (!result.ok && result.error.kind === 'gone')
-        await meetingDeleted(meetingId);
+        await meetingDeleted(meetingId, { quiet });
     }
   }
 
   return {
     meetingDeleted,
+
+    deletingProjectHere() {
+      deletingProjects += 1;
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        deletingProjects -= 1;
+      };
+    },
 
     deletingHere(id) {
       const meetingId = id.toLowerCase();
@@ -145,12 +167,12 @@ export function createLocalPurge(options: LocalPurgeOptions): LocalPurge {
       };
     },
 
-    async check(meetingId) {
+    async check(meetingId, { quiet = false } = {}) {
       const only = meetingId === null ? null : meetingId.toLowerCase();
       // One check at a time; a later one waits for it, then runs.
       const previous = checking ?? Promise.resolve();
       const next = previous
-        .then(() => checkHeld(only))
+        .then(() => checkHeld(only, quiet))
         .catch(() => log({ event: 'removal_failed' }));
       checking = next;
       await next;
