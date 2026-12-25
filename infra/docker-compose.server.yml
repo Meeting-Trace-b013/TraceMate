@@ -1,0 +1,7 @@
+# Added by scripts/deploy/deploy.mjs for the tracemate-server stack only, so the team server
+# comes back with Docker. The local development database keeps starting on request.
+services:
+  postgres:
+    restart: unless-stopped
+  redis:
+    restart: unless-stopped

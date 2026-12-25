@@ -1,5 +1,11 @@
 # Documentation change history
 
+## 2026-12-25 · The team server restarts and retries its backup
+
+The team server's database did not start again with Docker, and a nightly backup was lost whenever Docker was closed at 02:30.
+
+- **[DEPLOYMENT](development/DEPLOYMENT.md#nightly-postgresql-and-audio-backups)** describes the hourly job, its wait during a recording, its warning and the automatic restart. **[ADR 019](decisions/019-leader-hosted-deployment.md#backup-and-access-follow-up)** and **[TEST_STRATEGY](TEST_STRATEGY.md#server-deployment-verification)** follow.
+
 ## 2026-12-25 · The Zoom check restarts and reads the Meeting menu (FR-023)
 
 Joining a Zoom call after the recording had started ended the Zoom mute check for the whole recording, so later mutes were missed. A new check now starts by itself. On macOS it also reads the mute state from Zoom's Meeting menu, because a hidden toolbar resumed a muted recording.

@@ -150,7 +150,9 @@ launchctl kickstart "gui/$(id -u)/org.tracemate.staging-backup"
 launchctl print "gui/$(id -u)/org.tracemate.staging-backup"
 ```
 
-The example schedules 02:30 in the Mac's local time. Leave the user logged in and Docker Desktop running. A powered-off or logged-out Mac can miss the window. Inspect the last exit status, the private log and the age of the newest verified bundle. Copy complete bundles to an approved off-Mac location with restricted access and protected history. Keep a separate recovery copy of the identity. This workflow leaves retention and off-Mac synchronization to the operator. Confirm disk monitoring, alerts and an approved expiration policy before storing real recordings.
+The example runs `backup.mjs scheduled` every hour at half past. It makes one backup per night, from 02:30 in the Mac's local time, and exits at once when that night's backup exists. A backup missed because the Mac was off, logged out or without Docker is retried every hour until it succeeds, so it can run during the day. Because a backup stops the API for a short time, the job waits another hour when audio arrived, or a group recording started, in the last 15 minutes. An older recording window does not count, since a meeting nobody ended keeps one open. `backup.mjs create` still backs up at once without this check.
+
+When the newest bundle is more than 36 hours old, or there is none, the job writes a `WARNING` line to the error log and shows a macOS notification, about once a day. It cannot warn while the Mac is off or logged out. Leave the user logged in and Docker Desktop running. Copy complete bundles to an approved off-Mac location with restricted access and protected history. Keep a separate recovery copy of the identity. This workflow leaves retention and off-Mac synchronization to the operator. Confirm disk monitoring, alerts and an approved expiration policy before storing real recordings.
 
 If the Mac loses power or the backup process is forcibly killed while the API is down, confirm the job has stopped, inspect and remove its unique `tracemate-server-backup` container if it remains, and run `npm run deploy:compose -- start api`. Ignore `.pending-*` directories left by abrupt termination. Resume nightly backups only after the API is healthy.
 
@@ -182,7 +184,9 @@ npm run deploy:down     # stop everything, keep all data
 npm run deploy:up       # start again with the same data
 ```
 
-`deploy:down` keeps the volumes. Erasing them (`npm run deploy:compose -- down -v`) deletes accounts, meetings and audio. After PostgreSQL restarts on its own, restart the API too (`npm run deploy:compose -- restart api`): the audio intake ownership lock is tied to the database connection and uploads are refused until the API reconnects ([ADR 018](../decisions/018-audio-chunk-intake.md)).
+PostgreSQL, Redis and the API restart by themselves after a crash and when Docker starts (`infra/docker-compose.server.yml`, for this stack only). They stay stopped after `deploy:down`. Turn on **Start Docker Desktop when you sign in to your computer** in Docker Desktop, or they wait until someone opens it.
+
+`deploy:down` keeps the volumes. Erasing them (`npm run deploy:compose -- down -v`) deletes accounts, meetings and audio. When only PostgreSQL restarts and the API keeps running, restart the API too (`npm run deploy:compose -- restart api`): the audio intake ownership lock is tied to the database connection and uploads are refused until the API reconnects ([ADR 018](../decisions/018-audio-chunk-intake.md)).
 
 ## Security decisions
 
