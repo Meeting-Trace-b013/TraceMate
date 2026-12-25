@@ -16,7 +16,7 @@ import math
 import time
 from collections import Counter
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
@@ -46,6 +46,10 @@ RETRY_TEMPERATURE = 0.3
 TEXT_ONLY_CHUNK_S = 30.0
 TEXT_ONLY_MIN_SPEECH_S = 0.5
 TEXT_ONLY_MIN_RMS = 0.002  # about -54 dBFS
+# A line never holds speech from both sides of a longer silence than this between two speech
+# regions (FR-013). Lines are ordered by their start, so a line that ran on across a silence would
+# put its later words before what other participants said during it.
+MAX_LINE_SILENCE_S = 1.0
 
 
 @dataclass(frozen=True)
@@ -130,6 +134,13 @@ class Window:
         t = min(max(t, piece.start_s), piece.end_s)
         return piece.region[0] / SAMPLE_RATE + (t - piece.start_s)
 
+    def piece_at(self, t: float) -> int:
+        """Index of the piece that holds a time inside the window audio, or the nearest one."""
+        return min(
+            range(len(self.pieces)),
+            key=lambda i: max(self.pieces[i].start_s - t, t - self.pieces[i].end_s, 0.0),
+        )
+
 
 def plan_windows(
     regions: Sequence[Region], languages: Sequence[str | None], max_window_s: float, gap_s: float
@@ -158,19 +169,78 @@ def plan_windows(
     return windows
 
 
-def plan_chunks(pieces: Sequence[_Piece], max_s: float) -> list[tuple[_Piece, ...]]:
-    """Join consecutive pieces of a window while the chunk spans at most max_s of window audio.
+def _silence_s(before: _Piece, after: _Piece) -> float:
+    """Track time between two pieces. The window audio holds only gap_s of it."""
+    return (after.region[0] - before.region[1]) / SAMPLE_RATE
+
+
+def plan_chunks(pieces: Sequence[_Piece], max_s: float, max_silence_s: float = math.inf) -> list[tuple[_Piece, ...]]:
+    """Join consecutive pieces of a window while the chunk spans at most max_s of window audio and
+    no silence between two of them is longer than max_silence_s of track time.
     A single piece longer than max_s (not produced by the VAD) is its own chunk."""
     chunks: list[tuple[_Piece, ...]] = []
     current: list[_Piece] = []
     for piece in pieces:
-        if current and piece.end_s - current[0].start_s > max_s:
+        if current and (piece.end_s - current[0].start_s > max_s or _silence_s(current[-1], piece) > max_silence_s):
             chunks.append(tuple(current))
             current = []
         current.append(piece)
     if current:
         chunks.append(tuple(current))
     return chunks
+
+
+def _cut_text(text: str, words: Sequence[Word], counts: Sequence[int]) -> list[str]:
+    """Cut text into len(counts) parts, where part i holds the next counts[i] words. Engines may
+    write a word differently in the text and in the word list (punctuation, "10 %"), so the cuts are
+    placed by the share of letters and digits before them. Every token of the text is kept."""
+
+    def size(value: str) -> int:
+        return sum(ch.isalnum() for ch in value)
+
+    spoken = max(sum(size(w.text) for w in words), 1)
+    tokens = text.split()
+    before = [0]
+    for token in tokens:
+        before.append(before[-1] + size(token))
+    parts, start, done = [], 0, 0
+    for count in counts[:-1]:
+        done += count
+        target = sum(size(w.text) for w in words[:done]) / spoken * before[-1]
+        # Between equally good cuts take the last, so a lone punctuation mark stays with its sentence.
+        cut = min(range(start, len(tokens) + 1), key=lambda i: (abs(before[i] - target), -i))
+        parts.append(" ".join(tokens[start:cut]))
+        start = cut
+    return [*parts, " ".join(tokens[start:])]
+
+
+def split_at_silences(segment: EngineSegment, window: Window) -> list[EngineSegment]:
+    """Split an engine's segment wherever its words lie on both sides of a silence longer than
+    MAX_LINE_SILENCE_S, which the window audio shortened to gap_s. Each part keeps its own words'
+    times, held inside the regions those words were spoken in. A segment without word times is
+    returned as it is: nothing says where its text would be cut."""
+    groups: list[tuple[int, int, list[Word]]] = []  # first piece, last piece, words
+    for word in segment.words:
+        # The middle of a word is in its own region even when the engine stretches it into the gap.
+        at = window.piece_at((word.start_s + word.end_s) / 2)
+        if groups:
+            first, last, spoken = groups[-1]
+            at = max(at, last)
+            if at == last or _silence_s(window.pieces[last], window.pieces[at]) <= MAX_LINE_SILENCE_S:
+                groups[-1] = (first, at, [*spoken, word])
+                continue
+        groups.append((at, at, [word]))
+    if not groups:
+        return [segment]
+    texts = _cut_text(segment.text, segment.words, [len(words) for _, _, words in groups])
+    parts = []
+    for i, ((first, last, words), text) in enumerate(zip(groups, texts, strict=True)):
+        start = segment.start_s if i == 0 else words[0].start_s
+        end = segment.end_s if i == len(groups) - 1 else words[-1].end_s
+        low, high = window.pieces[first].start_s, window.pieces[last].end_s
+        start = min(max(start, low), high)
+        parts.append(replace(segment, start_s=start, end_s=max(min(end, high), start), text=text, words=tuple(words)))
+    return parts
 
 
 class AllEnginesUnavailable(Exception):
@@ -288,12 +358,18 @@ class SpeechStage:
         self, engine: Transcriber, clip: np.ndarray, window: Window, settings: SpeechSettings
     ) -> tuple[str, EngineResult]:
         """Engines without timestamps (e.g. Cohere's Arabic model) get one request per chunk of
-        neighbouring speech regions (plan_chunks). Each chunk becomes one line with the start of
-        its first region and the end of its last, mapped back to the track (FR-013)."""
+        neighbouring speech regions (plan_chunks). A chunk may join speech across a long silence only
+        when the engine answers with word times, because the line is then split there again
+        (split_at_silences). Without word times each side of the silence is its own request, and a
+        line has the start of its first region and the end of its last (FR-013)."""
         language: str | None = window.language
         segments: list[EngineSegment] = []
         model = ""
-        for chunk in plan_chunks(window.pieces, settings.text_only_chunk_s):
+        has_words = getattr(engine, "words", False)
+        max_silence_s = math.inf if has_words else MAX_LINE_SILENCE_S
+        chunks = plan_chunks(window.pieces, settings.text_only_chunk_s, max_silence_s)
+        while chunks:
+            chunk = chunks.pop(0)
             start, end = chunk[0].start_s, chunk[-1].end_s
             audio = clip[int(round(start * SAMPLE_RATE)) : int(round(end * SAMPLE_RATE))]
             speech_s = sum(p.end_s - p.start_s for p in chunk)
@@ -302,8 +378,20 @@ class SpeechStage:
             language, result = self._guarded(engine, audio, window.language, settings)
             model = result.model or model
             text = " ".join(s.text.strip() for s in result.segments if s.text.strip())
-            if text:
-                segments.append(EngineSegment(start, end, text))
+            if not text:
+                continue
+            words = tuple(
+                Word(w.text, start + w.start_s, start + w.end_s) for s in result.segments for w in s.words if has_words
+            )
+            if words:
+                start, end = words[0].start_s, max(words[-1].end_s, words[0].start_s)
+            else:
+                # The answer came without the promised word times: ask again for each side of a silence.
+                sides = plan_chunks(chunk, math.inf, MAX_LINE_SILENCE_S)
+                if len(sides) > 1:
+                    chunks = sides + chunks
+                    continue
+            segments.append(EngineSegment(start, end, text, words=words))
         return language or "ar", EngineResult(segments=tuple(segments), language=language, model=model)
 
     def _guarded(
@@ -334,7 +422,7 @@ class SpeechStage:
         self, audio: np.ndarray, window: Window, language: str, result: EngineResult, engine_name: str
     ) -> list[TranscriptSegment]:
         out: list[TranscriptSegment] = []
-        for s in result.segments:
+        for s in (part for segment in result.segments for part in split_at_silences(segment, window)):
             if is_hallucination(s.text) or is_silence_guess(s.no_speech_prob, s.avg_logprob):
                 continue
             text = collapse_repeats(s.text)

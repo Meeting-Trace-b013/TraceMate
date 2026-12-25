@@ -5,17 +5,18 @@ from tests.helpers import FixedVad, result
 from tests.test_groq_config_cli import FakePost, Response
 from tracemate_speech.audio import SAMPLE_RATE
 from tracemate_speech.config import build_engines
-from tracemate_speech.engines.base import EngineUnavailable
+from tracemate_speech.engines.base import EngineResult, EngineSegment, EngineUnavailable, Word
 from tracemate_speech.engines.cohere import CohereTranscribe
 from tracemate_speech.engines.scripted import ScriptedTranscriber
 from tracemate_speech.stage import SpeechSettings, SpeechStage, plan_chunks, plan_windows
 
 S = SAMPLE_RATE
-MODEL = "cohere-transcribe-arabic-07-2026"
+MODEL = "cohere-transcribe-arabic-07-2026"  # no word times
+WORDS_MODEL = "cohere-transcribe-2.0"
 
 
-def cohere(post, sleep=lambda s: None):
-    return CohereTranscribe(MODEL, "test-key", post=post, sleep=sleep)
+def cohere(post, sleep=lambda s: None, model=MODEL):
+    return CohereTranscribe(model, "test-key", post=post, sleep=sleep)
 
 
 def test_cohere_request_and_response():
@@ -93,6 +94,53 @@ def test_cohere_failures_become_engine_unavailable(response, retry_after, provid
     assert "test-key" not in str(err.value)
 
 
+def words_answer(text, *words):
+    return Response(
+        200, {"text": text, "segments": [], "words": [{"word": w, "start": a, "end": b} for w, a, b in words]}
+    )
+
+
+def test_transcribe_2_is_asked_for_word_times():
+    post = FakePost(words_answer("الـ backend جاهز.", ("الـ", 0.2, 0.4), ("backend", 0.4, 0.9), ("جاهز.", 1.0, 1.5)))
+    engine = cohere(post, model=WORDS_MODEL)
+    out = engine.transcribe(np.zeros(2 * S, dtype=np.float32), language="ar", prompt=None)
+    assert engine.words and not cohere(FakePost()).words
+    assert post.calls[0]["data"] == [
+        ("model", WORDS_MODEL),
+        ("language", "ar"),
+        ("response_format", "verbose_json"),
+        ("timestamp_granularities[]", "word"),
+    ]
+    assert out.segments[0].text == "الـ backend جاهز."
+    assert [(w.text, w.start_s, w.end_s) for w in out.segments[0].words] == [
+        ("الـ", 0.2, 0.4),
+        ("backend", 0.4, 0.9),
+        ("جاهز.", 1.0, 1.5),
+    ]
+
+
+def test_cohere_words_lose_the_same_noise_as_the_text():
+    post = FakePost(words_answer("<noise> طيب 🎵", ("<noise>", 0.0, 0.2), ("طيب", 0.3, 0.6), ("🎵", 0.7, 0.9)))
+    segment = cohere(post, model=WORDS_MODEL).transcribe(np.zeros(S), language="ar", prompt=None).segments[0]
+    assert segment.text == "طيب" and [w.text for w in segment.words] == ["طيب"]
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        None,
+        [{"word": "a", "start": 0.1}, {"word": "b", "start": 0.2, "end": 0.3}],
+        [{"word": "a", "start": "x", "end": 0.3}],
+        [{"word": "a", "start": 0.5, "end": 0.3}],
+        [{"word": "a", "start": 0.5, "end": 0.6}, {"word": "b", "start": 0.1, "end": 0.2}],
+    ],
+)
+def test_cohere_drops_unusable_word_times_but_keeps_the_text(words):
+    post = FakePost(Response(200, {"text": "a b", "words": words}))
+    segment = cohere(post, model=WORDS_MODEL).transcribe(np.zeros(S), language="en", prompt=None).segments[0]
+    assert segment.text == "a b" and segment.words == ()
+
+
 def test_cohere_requires_a_key():
     with pytest.raises(ValueError, match="COHERE_API_KEY"):
         CohereTranscribe(MODEL, "", post=FakePost())
@@ -127,10 +175,12 @@ def test_plan_chunks_joins_neighbouring_regions_up_to_the_limit():
     assert [len(c) for c in chunks] == [3, 3]  # 3 x 8 s + 2 gaps = 25.2 s; a fourth would pass 30 s
     assert all(c[-1].end_s - c[0].start_s <= 30.0 for c in chunks)
     assert [len(c) for c in plan_chunks(window.pieces, 5.0)] == [1] * 6  # a long piece stays alone
+    assert [len(c) for c in plan_chunks(window.pieces, 30.0, 2.0)] == [3, 3]  # 2 s of silence between them
+    assert [len(c) for c in plan_chunks(window.pieces, 30.0, 1.9)] == [1] * 6
 
 
 def test_stage_sends_text_only_engines_chunks_of_regions():
-    regions = [(1 * S, 3 * S), (5 * S, 9 * S), (40 * S, 41 * S)]
+    regions = [(1 * S, 3 * S), (4 * S, 8 * S), (40 * S, 41 * S)]
     texts = iter(["أول جملة the deadline", "تاني جملة"])
     name = f"cohere:{MODEL}"
     engine = TextOnly(name, lambda n, audio, *_: result((0.0, len(audio) / S, next(texts)), model=name))
@@ -140,7 +190,7 @@ def test_stage_sends_text_only_engines_chunks_of_regions():
     assert [round(c["seconds"], 1) for c in engine.calls] == [6.6, 1.0]  # 2 s + 0.6 s gap + 4 s, then 1 s
     assert all(c["prompt"] is None for c in engine.calls)  # vocabulary is not sent to an engine without prompts
     assert [(round(s.start_s, 2), round(s.end_s, 2), s.text) for s in out.segments] == [
-        (1.0, 9.0, "أول جملة the deadline"),
+        (1.0, 8.0, "أول جملة the deadline"),
         (40.0, 41.0, "تاني جملة"),
     ]
     assert out.windows == 1 and all(s.engine == name and s.language == "ar" for s in out.segments)
@@ -205,7 +255,51 @@ def test_text_only_engine_in_arabic_mode_sends_everything_as_arabic():
     regions = [(0, 4 * S), (10 * S, 13 * S)]
     engine = TextOnly("cohere:x", lambda n, clip, *_: result((0.0, len(clip) / S, "كلام")))
     SpeechStage([engine], FixedVad(regions), LevelDetector()).run(noise(15), SpeechSettings("ar"))
-    assert [c["language"] for c in engine.calls] == ["ar"]  # no detection in ar mode: one chunk, Arabic
+    assert [c["language"] for c in engine.calls] == ["ar", "ar"]  # no detection in ar mode: all Arabic
+
+
+def test_an_engine_without_word_times_never_joins_speech_across_a_long_silence():
+    """FR-013: the second sentence is 20 s later. Joined, it would show before what others said between."""
+    regions = [(1 * S, 3 * S), (4 * S, 6 * S), (26 * S, 28 * S)]
+    engine = TextOnly("cohere:x", lambda n, clip, *_: result((0.0, len(clip) / S, f"part {n}")))
+    out = SpeechStage([engine], FixedVad(regions)).run(noise(30), SpeechSettings("en"))
+    assert [(s.start_s, s.end_s) for s in out.segments] == [(1.0, 6.0), (26.0, 28.0)]
+
+
+class WithWords(TextOnly):
+    words = True
+
+
+def words_result(text, *times):
+    words = tuple(Word(w, a, b) for w, (a, b) in zip(text.split(), times, strict=True))
+    return EngineResult((EngineSegment(0.0, 99.0, text, words=words),), "en", "cohere:x")
+
+
+def test_an_engine_with_word_times_keeps_its_context_and_the_line_is_split_at_the_silence():
+    regions = [(1 * S, 3 * S), (26 * S, 28 * S)]
+    answer = words_result("First sentence. Second one!", (0.3, 0.8), (0.9, 1.8), (2.9, 3.4), (3.5, 4.2))
+    engine = WithWords("cohere:x", lambda *_: answer)
+    out = SpeechStage([engine], FixedVad(regions)).run(noise(30), SpeechSettings("en"))
+    assert len(engine.calls) == 1 and engine.calls[0]["seconds"] == pytest.approx(4.6)
+    assert [(round(s.start_s, 2), round(s.end_s, 2), s.text) for s in out.segments] == [
+        (1.3, 2.8, "First sentence."),
+        (26.3, 27.6, "Second one!"),
+    ]
+
+
+def test_word_times_of_a_later_chunk_are_placed_in_that_chunk():
+    regions = [(1 * S, 5 * S), (10 * S, 14 * S)]
+    engine = WithWords("cohere:x", lambda n, *_: words_result(f"word{n}", (0.5, 1.0)))
+    out = SpeechStage([engine], FixedVad(regions)).run(noise(20), SpeechSettings("en", text_only_chunk_s=5.0))
+    assert [(round(s.start_s, 2), round(s.end_s, 2)) for s in out.segments] == [(1.5, 2.0), (10.5, 11.0)]
+
+
+def test_missing_word_times_ask_again_for_each_side_of_the_silence():
+    regions = [(1 * S, 3 * S), (26 * S, 28 * S)]
+    engine = WithWords("cohere:x", lambda n, clip, *_: EngineResult((EngineSegment(0, 1, f"answer {n}"),), "en"))
+    out = SpeechStage([engine], FixedVad(regions)).run(noise(30), SpeechSettings("en"))
+    assert len(engine.calls) == 3  # both together, then one by one
+    assert [(s.start_s, s.end_s, s.text) for s in out.segments] == [(1.0, 3.0, "answer 2"), (26.0, 28.0, "answer 3")]
 
 
 def test_stage_falls_back_to_groq_when_cohere_fails_mid_window():
