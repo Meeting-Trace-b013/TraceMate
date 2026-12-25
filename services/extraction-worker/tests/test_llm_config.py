@@ -202,3 +202,8 @@ def test_env_file_fills_missing_and_empty_variables(tmp_path):
     assert env == {"GROQ_API_KEY": "abc", "GEMINI_API_KEY": "def", "TM_LLM_OLLAMA": "0"}
     assert not config.load_env_file(tmp_path / "missing.env", {})
     assert config.env_file_checked == (tmp_path / "missing.env", False)
+
+
+@pytest.mark.parametrize("retired", ["groq:llama-3.3-70b-versatile", "groq:qwen/qwen3-32b"])
+def test_the_default_chain_has_no_retired_model(retired):
+    assert retired not in config.DEFAULT_CHAIN.split(",")
