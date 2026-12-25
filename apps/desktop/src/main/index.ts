@@ -373,7 +373,9 @@ async function launch(): Promise<void> {
     apiOrigin?.origin ?? null,
     (message, loss) => {
       broadcast(microphoneAuthorizationLostChannel, message);
-      presence.stop();
+      // After the Host's stop the meeting goes on, so the panel hears at once
+      // that this laptop stopped. Any other loss the server knows or refuses.
+      presence.stop({ final: loss.reason === 'group_recording_stopped' });
       observeMeetingEnd(loss);
       clockSync.deactivate();
       // Capture stops now. Audio still waiting for confirmation is cut at
@@ -907,9 +909,20 @@ async function launch(): Promise<void> {
     assertTrustedSender,
   );
 
+  const networkIsBack = () => {
+    uploads.hintNetworkOnline();
+    consentOutbox.hintNetworkOnline();
+    clockSync.resample('network');
+    realtime.nudge();
+  };
+  let online = net.isOnline();
   const monitor = setInterval(() => {
     authorization.valid();
     recorder.checkCaptureGap();
+    // Whatever page is open, everything reconnects as soon as it can.
+    const wasOnline = online;
+    online = net.isOnline();
+    if (online && !wasOnline) networkIsBack();
   }, authorizationCheckIntervalMs);
   app.once('will-quit', () => clearInterval(monitor));
 
@@ -930,8 +943,8 @@ async function launch(): Promise<void> {
     previousRecorderStatus = snapshot.status;
     if (snapshot.status === 'stopping') {
       // A Stop the participant chose, or a device or storage failure on this
-      // laptop, ends with one last idle report. A sign-out, quit or lost
-      // authorization sends nothing more.
+      // laptop, ends with one last idle report. A sign-out or quit sends
+      // nothing more, and a lost authorization has already sent its own.
       presence.stop({
         final:
           snapshot.stopReason !== null &&
@@ -958,12 +971,7 @@ async function launch(): Promise<void> {
     createUploadHandlers({
       status: uploads.status,
       retryNow: uploads.retryNow,
-      hintNetworkOnline() {
-        uploads.hintNetworkOnline();
-        consentOutbox.hintNetworkOnline();
-        clockSync.resample('network');
-        realtime.nudge();
-      },
+      hintNetworkOnline: networkIsBack,
     }),
     assertTrustedSender,
   );

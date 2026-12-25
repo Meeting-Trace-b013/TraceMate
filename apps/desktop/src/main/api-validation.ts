@@ -412,7 +412,9 @@ export function isMeetingRosterEntry(
     ) &&
     (value.recorderPresence === null ||
       isRecorderPresence(value.recorderPresence)) &&
-    typeof value.online === 'boolean'
+    typeof value.online === 'boolean' &&
+    (value.connectionLost === undefined ||
+      typeof value.connectionLost === 'boolean')
   );
 }
 

@@ -497,6 +497,7 @@ describe('v1 design contracts', () => {
       microphone: 'unknown',
       recorderPresence: null,
       online: false,
+      connectionLost: false,
       present: false,
       intervals: [],
     };

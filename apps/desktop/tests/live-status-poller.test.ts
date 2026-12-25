@@ -162,6 +162,7 @@ describe('live status poller', () => {
             'muteMode',
             // Whether the member's TraceMate runs, never when it reported (FEAT-08).
             'online',
+            'connectionLost',
             'participantId',
             'pauseReason',
             'present',

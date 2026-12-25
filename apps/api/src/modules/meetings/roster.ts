@@ -1,4 +1,5 @@
 import {
+  connectionLostAfterMs,
   microphoneStaleAfterMs,
   type MeetingRosterEntry,
   type MeetingRosterPage,
@@ -113,11 +114,9 @@ export async function listRoster(
     .limit(pageSize + 1);
 
   const page = rows.slice(0, pageSize);
-  const online = await readOnline(
-    tx,
-    page.map((row) => row.userId),
-    nowMs,
-  );
+  const userIds = page.map((row) => row.userId);
+  const online = await readOnline(tx, userIds, nowMs);
+  const reachable = await readOnline(tx, userIds, nowMs, connectionLostAfterMs);
   const stays = await readStays(
     tx,
     page.flatMap((row) => (row.participant ? [row.participant.id] : [])),
@@ -140,6 +139,7 @@ export async function listRoster(
       microphone: deriveMicrophone(attendance, nowMs),
       recorderPresence: attendance ? derivePresence(row.presence, nowMs) : null,
       online: online.has(row.userId),
+      connectionLost: online.has(row.userId) && !reachable.has(row.userId),
       present: isPresent(attendance ? stays.get(attendance.id) : undefined),
       intervals: (attendance && stays.get(attendance.id)) ?? [],
     });

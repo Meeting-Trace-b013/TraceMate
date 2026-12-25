@@ -6,11 +6,7 @@
  * the Host field changes, so recording, attendance and consent go on as they
  * were. With nobody to move to, the Host stays and the next check asks again.
  */
-import {
-  appPresenceIntervalMs,
-  appStaleAfterMs,
-  hostGoneAfterMs,
-} from '@tracemate/contracts';
+import { appStaleAfterMs, hostGoneAfterMs } from '@tracemate/contracts';
 import { eq, sql, type SQL } from 'drizzle-orm';
 import type { ApiDatabase } from '../../db/connection.js';
 import {
@@ -22,6 +18,9 @@ import {
   projects,
 } from '../../db/schema.js';
 import { meetingScope } from './authorization.js';
+
+/** With no report from anyone for this long, the server may be cut off. */
+const nobodyReportsMs = 30_000;
 
 /** A Host change that committed, for the signal and the history log. */
 export interface HostChange {
@@ -153,13 +152,12 @@ export function createReportWatch(startedMs: number) {
   let steadySinceMs = startedMs;
   return {
     reported(nowMs: number) {
-      if (nowMs - lastReportMs > 2 * appPresenceIntervalMs)
-        steadySinceMs = nowMs;
+      if (nowMs - lastReportMs > nobodyReportsMs) steadySinceMs = nowMs;
       lastReportMs = nowMs;
     },
     steady: (nowMs: number) =>
       nowMs - steadySinceMs >= hostGoneAfterMs &&
       // Nobody is reporting right now, so the server may be the one cut off.
-      nowMs - lastReportMs <= 2 * appPresenceIntervalMs,
+      nowMs - lastReportMs <= nobodyReportsMs,
   };
 }

@@ -16,14 +16,17 @@ import {
 export const eventsPath = '/api/v1/events';
 
 export interface EventTimings {
-  /** A comment line keeps proxies and the client's watchdog quiet. */
+  /**
+   * A comment line keeps proxies and the client's watchdog quiet. The client
+   * is told the pace, so it notices a dead stream after a few missed lines.
+   */
   heartbeatMs: number;
   /** How often the stream checks that its session is still valid. */
   revalidateMs: number;
 }
 
 export const eventTimingDefaults: EventTimings = {
-  heartbeatMs: 15_000,
+  heartbeatMs: 5_000,
   revalidateMs: 30_000,
 };
 
@@ -105,7 +108,9 @@ export function registerEvents(
 
     // The first frame tells the client the stream is live. It reads everything
     // again at this point, so anything it missed before is repaired.
-    raw.write(`retry: 3000\nevent: ready\ndata: {}\n\n`);
+    raw.write(
+      `retry: 3000\nevent: ready\ndata: ${JSON.stringify({ heartbeatMs: timings.heartbeatMs })}\n\n`,
+    );
 
     const beat = setInterval(() => {
       connection.heartbeat();

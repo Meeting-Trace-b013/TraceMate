@@ -150,6 +150,7 @@ describe('live status row mapping', () => {
       microphone: 'ready',
       conferenceApp: 'zoom',
       online: true,
+      connectionLost: false,
       recorder: 'not_reported',
       pauseReason: null,
       muteMode: null,
@@ -167,6 +168,7 @@ describe('live status row mapping', () => {
       participantId: null,
       joined: false,
       online: false,
+      connectionLost: false,
       consent: 'withdrawn',
       microphone: 'unknown',
       conferenceApp: null,
@@ -594,6 +596,7 @@ describe('roster validation for the panel (FR-039)', () => {
     ['no Host flag', { isHost: undefined }],
     ['no online flag (FEAT-08)', { online: undefined }],
     ['an online flag that is not a boolean', { online: 'yes' }],
+    ['a connection mark that is not a boolean', { connectionLost: 'yes' }],
     ['an empty name', { displayName: '' }],
     ['a joined member without a join time', { joinedAt: null }],
     [

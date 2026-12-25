@@ -80,6 +80,9 @@ function stateMessage(
 export const appClosedNote =
   'Their TraceMate is closed, signed out, or has not reached the server for over 45 seconds.';
 
+export const connectionLostNote =
+  'Their TraceMate stopped reaching the server a few seconds ago. If it was recording, it goes on for a short time and uploads later.';
+
 /** The current Host as the panel last read them (FEAT-08). */
 export interface PanelHost {
   displayName: string;
@@ -238,6 +241,10 @@ export function MeetingPanelView({
                 <dd>{microphoneNotes.unknown}</dd>
               </div>
               <div>
+                <dt>Connection lost</dt>
+                <dd>{connectionLostNote}</dd>
+              </div>
+              <div>
                 <dt>TraceMate closed</dt>
                 <dd>{appClosedNote}</dd>
               </div>
@@ -282,10 +289,12 @@ function MemberRow({ row, nowMs }: { row: LiveStatusRow; nowMs: number }) {
         {row.joined
           ? `${(!row.present && absenceText(row.intervals)) || 'Joined'} · ${conferenceAppLabel(row.conferenceApp)}`
           : 'Not joined'}
-        {!row.online && (
+        {(!row.online || row.connectionLost) && (
           <>
             {' · '}
-            <span className="meeting-panel-offline">TraceMate closed</span>
+            <span className="meeting-panel-offline">
+              {row.online ? 'Connection lost' : 'TraceMate closed'}
+            </span>
           </>
         )}
       </p>

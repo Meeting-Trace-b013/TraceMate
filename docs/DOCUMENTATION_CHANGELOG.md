@@ -1,5 +1,14 @@
 # Documentation change history
 
+## 2026-12-25 · Lost connections and stops show faster (FR-039)
+
+The panel could keep Recording for 20 seconds after the Host's stop, and a dead connection froze a screen for up to 45. Both now show within seconds.
+
+- **[ADR 038](decisions/038-realtime-events.md#faster-notice-of-lost-connections-2026-12-25)** records the old and new times and what did not change. **[ADR 028](decisions/028-recorder-presence.md)** and **[ADR 040](decisions/040-meeting-host-authorization.md)** follow.
+- **[SRS](requirements/SRS.md#fr-039)** FR-039, **[CONTRACT_NOTES](api/CONTRACT_NOTES.md)**, the **[OpenAPI contract](api/openapi.yaml)** and **[TEST_STRATEGY](TEST_STRATEGY.md#faster-notice-of-lost-connections-2026-12-25)** follow.
+
+The requirements baseline is 0.30.1.
+
 ## 2026-12-25 · Hosting moves by itself when the Host is gone (FR-048)
 
 A meeting whose Host lost their connection waited for a Leader or Co-Leader to take over. After 60 seconds the server now makes the Leader, a Co-Leader or a Member in the meeting the Host.

@@ -194,6 +194,23 @@ describe('meeting panel view (FR-039)', () => {
     );
   });
 
+  it('says whose connection was just lost, before their TraceMate counts as closed', () => {
+    const markup = html(
+      snapshot([
+        member(0, { connectionLost: true }),
+        member(1, { online: false, connectionLost: false }),
+        member(2),
+      ]),
+    );
+    const rows = markup.match(/<li class="meeting-panel-member".*?<\/li>/gu)!;
+    expect(text(rows[0]!)).toContain('Connection lost');
+    expect(text(rows[0]!)).not.toContain('TraceMate closed');
+    expect(text(rows[1]!)).toContain('TraceMate closed');
+    expect(text(rows[1]!)).not.toContain('Connection lost');
+    expect(text(rows[2]!)).not.toMatch(/Connection lost|TraceMate closed/u);
+    expect(text(markup)).toMatch(/Connection lost\s+Their TraceMate stopped/u);
+  });
+
   it('knows the Host only from a current read (FEAT-08)', () => {
     const rows = [
       member(0, { isHost: true, online: false, displayName: 'Hana' }),
