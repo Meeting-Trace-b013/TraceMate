@@ -607,4 +607,20 @@ describe('closing a recording (manifest sealing)', () => {
       host.querySelector('.upload-seal [role="status"]')?.textContent,
     ).toBe('');
   });
+
+  it('offers Retry now when closing was refused for a reason that can end', () => {
+    const refused = status({
+      ...done,
+      seal: 'blocked',
+      sealReason: 'project_archived',
+      recovery: 'available',
+    });
+    expect(html(refused)).toContain('Retry now</button>');
+    expect(sealMessage(refused)?.next).toBe(
+      'Ask your project Leader to reopen the project, then choose Retry now.',
+    );
+    // A manifest the server refuses for its content stays refused.
+    const conflict = status({ ...refused, sealReason: 'manifest_conflict' });
+    expect(html(conflict)).not.toContain('Retry now</button>');
+  });
 });

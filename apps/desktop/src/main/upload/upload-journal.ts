@@ -890,14 +890,22 @@ export function createUploadJournal(
           `UPDATE upload_sessions SET blocked_reason = ?
            WHERE api_origin = ? AND account_id = ? AND participant_id = ?`,
         ).run(plan.outcome === 'release' ? null : plan.reason, ...owner);
+        if (plan.outcome !== 'release') return plan;
+        // The manifest that met the same refusal. Its body stays the same.
+        db.prepare(
+          `UPDATE upload_manifests
+           SET blocked_reason = NULL, attempts = 0, last_error = NULL,
+               next_attempt_at = NULL
+           WHERE api_origin = ? AND account_id = ? AND participant_id = ?
+             AND sealed_at IS NULL AND blocked_reason = ?`,
+        ).run(...owner, session.blockedReason);
         // The refused tries were for the old request. The next has its own.
-        if (plan.outcome === 'release')
-          db.prepare(
-            `UPDATE upload_chunks
+        db.prepare(
+          `UPDATE upload_chunks
              SET attempts = 0, last_error = NULL, next_attempt_at = NULL
              WHERE api_origin = ? AND account_id = ? AND participant_id = ?
                AND state = 'queued'`,
-          ).run(...owner);
+        ).run(...owner);
         return plan;
       });
     },

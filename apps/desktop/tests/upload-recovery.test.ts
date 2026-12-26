@@ -601,6 +601,46 @@ describe('recovery of refused recordings', () => {
     });
   });
 
+  it('closes a complete recording whose closing was refused, once the permission is back', async () => {
+    h.api.evidence = evidence();
+    h.state.meetingStatus = 'ended';
+    h.api.scriptWhen(
+      (request) => request.path.endsWith('/finalization'),
+      apiError(403, 'forbidden'),
+    );
+    await h.record({
+      sessionId: sessionOne,
+      count: 3,
+      startedAt: at(100),
+      clockSource: 'measured',
+    });
+    const manager = h.manager();
+    await manager.start();
+    await drainAll();
+    uploadedOnce(3);
+    expect(await manager.status(scopeInput)).toMatchObject({
+      seal: 'blocked',
+      sealReason: 'not_permitted',
+      recovery: 'available',
+    });
+    const [refusedBody] = h.api.seals().map(({ body }) => body);
+
+    await done(manager.retryNow(scopeInput));
+    await drainAll();
+
+    expect(await manager.status(scopeInput)).toMatchObject({
+      phase: 'idle',
+      uploaded: 3,
+      seal: 'sealed',
+    });
+    // The same manifest, and no chunk twice.
+    expect(h.api.seals().at(-1)!.body).toEqual(refusedBody);
+    expect(
+      h.api.puts().filter(({ path }) => path.includes('/chunks/')),
+    ).toHaveLength(3);
+    expect(h.api.posts()).toHaveLength(1);
+  });
+
   describe('repeated, interrupted and concurrent recovery (REC-07)', () => {
     it('runs one check and one upload however often Retry now is chosen', async () => {
       const manager = await refused(evidence());

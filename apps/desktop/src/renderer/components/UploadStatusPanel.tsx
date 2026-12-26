@@ -149,6 +149,14 @@ const sealHeldBy: readonly UploadReason[] = [
  * Closing a recording: the server needs the final list of it before the
  * meeting can be processed. Null when there is nothing to say.
  */
+/** Closing was refused for a reason that can end, so Retry now can help. */
+const sealRetryable = (status: UploadStatus) =>
+  status.seal === 'blocked' &&
+  status.recovery !== 'none' &&
+  (status.sealReason === 'not_permitted' ||
+    status.sealReason === 'project_archived' ||
+    status.sealReason === 'refused');
+
 export function sealMessage(status: UploadStatus): SealMessage | null {
   switch (status.seal) {
     case 'none':
@@ -179,7 +187,10 @@ export function sealMessage(status: UploadStatus): SealMessage | null {
           reason === null || reason === 'rejected'
             ? 'The server refused to close this recording. The audio is kept.'
             : reasonCopy[reason].text,
-        next: 'Tell the meeting Host or project Leader.',
+        next:
+          reason && sealRetryable(status)
+            ? refusedNext(status, reasonCopy[reason].next)
+            : 'Tell the meeting Host or project Leader.',
         urgent: true,
       };
     }
@@ -425,7 +436,7 @@ export function UploadStatusView({
             </p>
           )}
         </div>
-        {message?.canRetry && (
+        {(message?.canRetry || sealRetryable(status)) && (
           <button
             type="button"
             aria-disabled={retrying || undefined}

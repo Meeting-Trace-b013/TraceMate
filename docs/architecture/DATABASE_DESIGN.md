@@ -123,6 +123,8 @@ Schema v10 (FR-048, [ADR 043](../decisions/043-meeting-and-project-deletion.md#d
 
 Schema v11 (FR-040, offline recording) is additive and keeps every v10 row. It adds one STRICT table, `held_chunks`, with the audio recorded while the server could not be reached, encrypted with the operating system's key, until it is saved or cut away ([ADR 024](../decisions/024-recording-lifecycle.md#offline-chunks-on-disk-fr-040-2026-12-25)).
 
+Schema v12 (REC-06, [ADR 027](../decisions/027-upload-queue.md#recovery-of-refused-recordings-rec-05-to-rec-07-2026-12-26)) keeps every v11 row. It adds one STRICT table, `recording_original_starts`, with the start a recording had before a recovery corrected it, and renames two stored refusal reasons of recordings that never opened an API session.
+
 For composite references, declare matching unique keys on the target tuples. Enforce rules spanning multiple rows in the service transaction or with a deferred database check. In particular, lock the current consent before accepting input, and serialize a withdrawal with grants, session state changes and processing publication. Authorize each read from its owning project. A valid UUID by itself grants no access.
 
 Keep meeting status, recording status, job stage, job input coverage, review status and task status as separate fields. Store the original upload media type on the recording session. The speech worker derives normalized audio from stored bytes and associates its timing with the same source session. Finalizing the manifest leaves sequence completeness and eligibility as independent checks. [Audio formats](SYSTEM_ARCHITECTURE.md#capture-and-audio-formats) and [wire vocabulary](../api/CONTRACT_NOTES.md#wire-vocabulary)
