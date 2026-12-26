@@ -364,6 +364,17 @@ export function UploadStatusView({
       )}
     </p>
   );
+  const retryButton = (
+    <button
+      type="button"
+      aria-disabled={retrying || undefined}
+      onClick={() => {
+        if (!retrying) void retry();
+      }}
+    >
+      Retry now
+    </button>
+  );
   return (
     <section className="upload-status" aria-labelledby="upload-status-heading">
       <h3 id="upload-status-heading">Upload</h3>
@@ -436,17 +447,7 @@ export function UploadStatusView({
             </p>
           )}
         </div>
-        {(message?.canRetry || sealRetryable(status)) && (
-          <button
-            type="button"
-            aria-disabled={retrying || undefined}
-            onClick={() => {
-              if (!retrying) void retry();
-            }}
-          >
-            Retry now
-          </button>
-        )}
+        {message?.canRetry && retryButton}
       </div>
       <div className="upload-seal">
         <div role="status" aria-live="polite" aria-atomic="true">
@@ -455,6 +456,7 @@ export function UploadStatusView({
         <div role="alert" aria-atomic="true">
           {seal?.urgent && sealLine}
         </div>
+        {!message?.canRetry && sealRetryable(status) && retryButton}
       </div>
     </section>
   );
