@@ -175,9 +175,9 @@ describe('recorder handlers', () => {
     await append(sessionId, 1, samples, 1_790_000_000_123);
     for (const value of ['now', Number.NaN, -1, 1.5, {}, undefined])
       await expect(append(sessionId, 1, samples, value)).resolves.toBe(true);
-    expect(vi.mocked(recorder.append).mock.calls.map((call) => call[3])).toEqual(
-      [1_790_000_000_123, ...Array(6).fill(undefined)],
-    );
+    expect(
+      vi.mocked(recorder.append).mock.calls.map((call) => call[3]),
+    ).toEqual([1_790_000_000_123, ...Array(6).fill(undefined)]);
   });
 
   it('refuses malformed requests without touching the recorder', async () => {

@@ -53,8 +53,6 @@ export interface QueuedChunk {
   byteLength: number;
   sha256: string;
   relativePath: string;
-  /** The local session's first-sample estimate, for the API timeline. */
-  localStartedAt: string;
   attempts: number;
   nextAttemptAt: number | null;
   lastError: UploadReason | null;
@@ -547,10 +545,9 @@ export function createUploadJournal(
       const row = db
         .prepare(
           `SELECT u.*, c.start_offset_ms, c.duration_ms, c.byte_length, c.sha256,
-                  c.relative_path, s.started_at AS local_started_at
+                  c.relative_path
            FROM upload_chunks u
            JOIN recording_chunks c ON c.session_id = u.session_id AND c.sequence = u.sequence
-           JOIN recording_sessions s ON s.id = u.session_id
            WHERE u.api_origin = ? AND u.account_id = ? AND u.participant_id = ?
              AND u.state = 'queued'
            ORDER BY u.api_sequence LIMIT 1`,
@@ -566,7 +563,6 @@ export function createUploadJournal(
         byteLength: Number(row.byte_length),
         sha256: text(row.sha256),
         relativePath: text(row.relative_path),
-        localStartedAt: text(row.local_started_at),
         attempts: Number(row.attempts),
         nextAttemptAt: time(row.next_attempt_at),
         lastError:
@@ -574,6 +570,17 @@ export function createUploadJournal(
             ? null
             : (text(row.last_error) as UploadReason),
       };
+    },
+
+    /**
+     * The local session's first-sample estimate, for the API timeline. A clock
+     * correction can replace it until it is used, so read it when sending.
+     */
+    localStart(sessionId: string): string | null {
+      const row = db
+        .prepare('SELECT started_at FROM recording_sessions WHERE id = ?')
+        .get(sessionId);
+      return typeof row?.started_at === 'string' ? row.started_at : null;
     },
 
     // --- API session mapping ------------------------------------------------
@@ -848,7 +855,7 @@ export function createUploadJournal(
           }));
         const sessions = db
           .prepare(
-            `SELECT id, started_at, ended_at, stop_reason, status
+            `SELECT id, started_at, clock_uncertainty_ms, ended_at, stop_reason, status
              FROM recording_sessions
              WHERE api_origin = ? AND account_id = ? AND participant_id = ?`,
           )
@@ -856,6 +863,7 @@ export function createUploadJournal(
           .map((row) => ({
             id: text(row.id),
             startedAt: row.started_at === null ? null : text(row.started_at),
+            clockUncertaintyMs: Number(row.clock_uncertainty_ms ?? 0),
             endedAt: row.ended_at === null ? null : text(row.ended_at),
             stopReason: row.stop_reason === null ? null : text(row.stop_reason),
             interrupted: text(row.status) === 'interrupted',

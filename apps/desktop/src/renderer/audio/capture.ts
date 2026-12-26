@@ -42,6 +42,8 @@ export interface CaptureSourceLike<Node extends CaptureNodeLike> {
 /** The AudioContext surface capture uses. */
 export interface CaptureContextLike<Node extends CaptureNodeLike> {
   readonly sampleRate: number;
+  /** Seconds of audio processed so far. */
+  readonly currentTime: number;
   readonly state: string;
   readonly audioWorklet: { addModule(url: string): Promise<void> };
   createMediaStreamSource(stream: MediaStream): CaptureSourceLike<Node>;
@@ -69,8 +71,11 @@ export interface CaptureEnvironment<
 export type CaptureEndReason = 'device-lost' | 'capture-failed';
 
 export interface CaptureHandlers {
-  /** 16 kHz mono samples, in order. */
-  onSamples(samples: Int16Array): void;
+  /**
+   * 16 kHz mono samples, in order. With the first batch comes how long ago, in
+   * milliseconds, the audio engine processed its first sample.
+   */
+  onSamples(samples: Int16Array, firstSampleAgeMs?: number): void;
   /** Capture ended without being asked to stop. */
   onEnded(reason: CaptureEndReason): void;
 }
@@ -90,13 +95,23 @@ export const flushTimeoutMs = 1_000;
 
 function isSamplesMessage(
   value: unknown,
-): value is { type: 'samples'; samples: Int16Array } {
+): value is { type: 'samples'; samples: Int16Array; startTime?: unknown } {
   return (
     typeof value === 'object' &&
     value !== null &&
     (value as { type?: unknown }).type === 'samples' &&
     (value as { samples?: unknown }).samples instanceof Int16Array
   );
+}
+
+/**
+ * The time since the first sample on the audio clock, which keeps running
+ * while the page is too busy to read the message.
+ */
+function ageMs(startTime: unknown, currentTime: number): number | undefined {
+  if (typeof startTime !== 'number') return undefined;
+  const age = Math.round((currentTime - startTime) * 1_000);
+  return Number.isFinite(age) && age >= 0 ? age : undefined;
 }
 
 function isFlushedMessage(value: unknown): boolean {
@@ -182,9 +197,14 @@ export async function openCapture<
         batchSamples: defaultBatchSamples,
       },
     });
+    const clock = context;
     node.port.onmessage = (event) => {
       if (isSamplesMessage(event.data)) {
-        if (!stopped || flushed) handlers.onSamples(event.data.samples);
+        if (stopped && !flushed) return;
+        const { samples, startTime } = event.data;
+        const age = ageMs(startTime, clock.currentTime);
+        if (age === undefined) handlers.onSamples(samples);
+        else handlers.onSamples(samples, age);
       } else if (isFlushedMessage(event.data)) {
         flushed?.(true);
       }

@@ -14,7 +14,10 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { ConferenceApp } from '@tracemate/contracts';
 import { createAccountService } from '../../src/main/account-service';
-import { createApiTransport, type ApiTransport } from '../../src/main/api-client';
+import {
+  createApiTransport,
+  type ApiTransport,
+} from '../../src/main/api-client';
 import { createClockSync } from '../../src/main/clock/clock-sync';
 import type { MuteDetectorEvent } from '../../src/main/mute/detector';
 import { createRecordingPolicyController } from '../../src/main/mute/policy-controller';
@@ -70,6 +73,11 @@ export interface CapturedStretch {
   sessionId: string;
   generation: number;
   firstSample: number;
+  /**
+   * How far off the recorder may place it, clock aside: half the time between
+   * the capture's opening and the engine's first batch, at most 50 ms.
+   */
+  placedWithinMs: number;
   /** Samples the recorder accepted. */
   accepted: number;
 }
@@ -191,7 +199,10 @@ export function createLaptop(options: LaptopOptions) {
     accounts: {
       current: () => account.getUploadAccount(),
       attendance: (meetingId, signal) =>
-        account.getOwnAttendance(meetingId, undefined, { signal }),
+        account.getOwnAttendance(meetingId, undefined, {
+          signal,
+          timeoutMs: 10_000,
+        }),
     },
     transport,
     clockPending: (sessionId) => recorder.clockPending(sessionId),
@@ -213,12 +224,22 @@ export function createLaptop(options: LaptopOptions) {
   const stretches: CapturedStretch[] = [];
   let capturing: string | null = null;
   function capture(sessionId: string, generation: number) {
+    const enabledAt = performance.now();
     const key = `${sessionId}/${generation}`;
     capturing = key;
     setTimeout(() => {
       if (capturing !== key) return;
       const firstSample = Math.ceil(performance.now() * 16);
-      const stretch = { sessionId, generation, firstSample, accepted: 0 };
+      const stretch = {
+        sessionId,
+        generation,
+        firstSample,
+        placedWithinMs: Math.min(
+          50,
+          (firstSample / 16 + deviceLatencyMs - enabledAt) / 2,
+        ),
+        accepted: 0,
+      };
       stretches.push(stretch);
       let batch = 0;
       const deliver = () => {

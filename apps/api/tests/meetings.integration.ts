@@ -583,6 +583,7 @@ describe('meeting and consent HTTP API', () => {
     // Only the person's own answer names their grant.
     const listed: Partial<OwnParticipant> = { ...afterEnd };
     delete listed.consentId;
+    delete listed.consentGrantedAt;
     expect(attendance.body).toEqual({ items: [listed], nextCursor: null });
   });
 

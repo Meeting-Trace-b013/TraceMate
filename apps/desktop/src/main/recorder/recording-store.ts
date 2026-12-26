@@ -157,6 +157,13 @@ export class SealedRecordingError extends Error {
 export interface RecordingStore {
   initialize(): Promise<void>;
   openSession(input: RecordingSessionInput): RecordingSessionWriter;
+  /**
+   * What the participant's API session has, or will be opened with: the
+   * consent and the clock uncertainty of their first recording in the meeting.
+   */
+  firstSession?(
+    scope: RecordingIdentity,
+  ): { consentId: string | null; clockUncertaintyMs: number } | null;
   /** Sessions no longer recording that still have waiting chunks. */
   heldSessions(
     scope: AccountScope & { participantId?: string | undefined },
@@ -351,6 +358,10 @@ export function createRecordingStore({
       if (!queue) throw new Error('Recording database is unavailable.');
       return queue;
     },
+    firstSession(scope: RecordingIdentity) {
+      if (!queue) throw new Error('Recording database is unavailable.');
+      return queue.session(scope) ?? queue.anchor(scope);
+    },
     async interrupted(
       scope: RecordingIdentity,
     ): Promise<InterruptedRecording[]> {
@@ -521,8 +532,20 @@ export function createRecordingStore({
               )
               .get(sessionId);
             if (!row) return false;
+            // Copies of audio still waiting for the server carry the start too.
+            const correctHeld = () =>
+              db
+                .prepare(
+                  `UPDATE held_chunks
+                   SET started_at = ?, clock_uncertainty_ms = ?, clock_source = 'measured'
+                   WHERE session_id = ?`,
+                )
+                .run(start.startedAt, start.clockUncertaintyMs, sessionId);
             // Nothing written yet: the first chunk stores the new start.
-            if (row.started_at === null) return true;
+            if (row.started_at === null) {
+              correctHeld();
+              return true;
+            }
             if (row.clock_source !== 'assumed') return false;
             const used = db
               .prepare(
@@ -539,6 +562,7 @@ export function createRecordingStore({
                SET started_at = ?, clock_uncertainty_ms = ?, clock_source = 'measured'
                WHERE id = ?`,
             ).run(start.startedAt, start.clockUncertaintyMs, sessionId);
+            correctHeld();
             const base = Date.parse(start.startedAt);
             const chunks = db
               .prepare(

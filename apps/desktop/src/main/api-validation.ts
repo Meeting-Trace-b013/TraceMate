@@ -439,7 +439,10 @@ export function isListedParticipantPage(
  */
 export function isOwnParticipant(value: unknown): value is OwnParticipant {
   if (!isMeetingParticipant(value)) return false;
-  const { consentId } = value as unknown as Fields;
+  const { consentId, consentGrantedAt } = value as unknown as Fields;
+  // Absent from servers older than REC-02.
+  if (consentGrantedAt !== undefined && !isNullableTimestamp(consentGrantedAt))
+    return false;
   return value.consentState === 'granted'
     ? isText(consentId)
     : consentId === null;

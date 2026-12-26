@@ -57,7 +57,8 @@ describe('recorder at the meeting end (FIX-03)', () => {
   });
 
   async function setup(options: { clock?: RecorderClock | null } = {}) {
-    let time = 0;
+    // The microphone opens 50 ms before the first sample is heard.
+    let time = -50;
     const store = createRecordingStore({
       root: join(root, 'recordings'),
       platform: process.platform,

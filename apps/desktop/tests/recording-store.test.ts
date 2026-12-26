@@ -293,6 +293,51 @@ describe('local recording persistence', () => {
     },
   );
 
+  it.each(['before', 'after'] as const)(
+    'corrects the start of audio still waiting for the server, %s the first chunk is written (REC-04)',
+    async (moment) => {
+      const flip = (data: Uint8Array) => data.map((byte) => byte ^ 0x5a);
+      await store.close();
+      store = createRecordingStore({
+        root,
+        platform: process.platform,
+        cipher: { available: () => true, seal: flip, open: flip },
+      });
+      await store.initialize();
+      const writer = store.openSession(input);
+      if (moment === 'after') await writer.writeChunk(chunk, bytes);
+      writer.holdChunk!(
+        {
+          sequence: 1,
+          startOffsetMs: 1_000,
+          durationMs: 1_000,
+          startedAt: openedAt,
+          clockUncertaintyMs: 1_000,
+          clockSource: 'assumed',
+          elapsedMs: 2_000,
+          windowStartedAt: null,
+        },
+        new Int16Array(16_000),
+      );
+      const startedAt = new Date(Date.parse(openedAt) - 700).toISOString();
+      expect(writer.upgradeStart!({ startedAt, clockUncertaintyMs: 12 })).toBe(
+        true,
+      );
+      using read = db();
+      expect(
+        read
+          .prepare(
+            'SELECT started_at, clock_uncertainty_ms, clock_source FROM held_chunks',
+          )
+          .get(),
+      ).toEqual({
+        started_at: startedAt,
+        clock_uncertainty_ms: 12,
+        clock_source: 'measured',
+      });
+    },
+  );
+
   it('serializes a session writer and accepts only a byte-for-byte, metadata-identical retry', async () => {
     await store.initialize();
     const writer = store.openSession(input);

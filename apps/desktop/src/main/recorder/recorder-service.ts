@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { encodeFlac } from '@tracemate/shared';
+import { encodeFlac, type ClockEstimate } from '@tracemate/shared';
 import type { DesktopError, DesktopResult } from '../../bridge';
 import type { RecordingPolicySnapshot } from '../../recording-policy';
 import {
@@ -21,6 +21,12 @@ import {
   createRecordingPolicyController,
   type RecordingPolicyController,
 } from '../mute/policy-controller';
+import {
+  firstSampleHeard,
+  sessionStartOn,
+  type CaptureFloor,
+  type HeardAt,
+} from '../clock/capture-start';
 import type { SyncedClockSample } from '../clock/clock-sync';
 import { errorCode } from './chunk-store';
 import { createChunker, type Chunker, type PcmChunk } from './chunker';
@@ -47,7 +53,7 @@ export interface RecorderServiceOptions {
     Partial<
       Pick<
         ReturnType<typeof createRecordingAuthorization>,
-        'consentId' | 'recordingWindow'
+        'captureFloor' | 'consentId' | 'recordingWindow'
       >
     >;
   monotonicNow?: () => number;
@@ -59,8 +65,9 @@ export interface RecorderServiceOptions {
   createPolicy?: (input?: StartRecordingInput) => RecordingPolicyController;
   onPolicyChanged?: (snapshot: RecordingPolicySnapshot) => void;
   /**
-   * Upper bound on the delay between capturing a sample and its batch
-   * reaching main (device buffer, worklet batch hand-off and IPC).
+   * Upper bound on the delay between hearing a sample and the audio engine
+   * processing it, or its batch reaching main when the page does not say when
+   * the engine processed it.
    */
   deliveryLatencyMs?: number;
   /** Measured server clock (Task 3.7, ADR 010). Without it, the wall clock. */
@@ -82,6 +89,8 @@ export interface RecorderServiceOptions {
    * it is written. Off by default: chunks are written as soon as they fill.
    */
   confirmBeforeWrite?: boolean;
+  /** Waits before a capture opens. Tests replace it. */
+  wait?: (ms: number) => Promise<void>;
   /**
    * Settles this participant's audio still waiting from an earlier session,
    * before a new one opens: chunks upload in the order they were recorded.
@@ -171,12 +180,15 @@ export interface RecorderService {
   start(input: StartRecordingInput): Promise<DesktopResult<RecordingStarted>>;
   /**
    * Accepts a batch of 16 kHz mono samples for the open session. Returns false
-   * and drops the batch for any other session or state.
+   * and drops the batch for any other session or state. `processedAt` is the
+   * laptop's wall clock when the audio engine processed the first sample. Only
+   * the first batch of a capture needs it.
    */
   append(
     sessionId: string,
     captureGeneration: number,
     samples: Int16Array,
+    processedAt?: number,
   ): boolean;
   /**
    * Seals the partial chunk, waits for every write and closes the session.
@@ -285,10 +297,15 @@ interface ActiveSession {
   offline: boolean;
   /** The start of the group recording window the session began under. */
   windowStartedAt: string | null;
+  /** The server's clock had passed the consent and the Host's press by then. */
+  floor: CaptureFloor | null;
   resumeRequest: symbol | null;
   firstBatchAt: number | null;
   lastBatchAt: number | null;
+  /** The monotonic reading at the session's first sample. */
   firstSampleAt: number | null;
+  /** How far `firstSampleAt` can be from the truth. */
+  firstSampleBoundMs: number;
   capturedSamples: number;
   nextSequence: number;
   nextOffsetMs: number;
@@ -297,6 +314,8 @@ interface ActiveSession {
   clockUncertaintyMs: number | null;
   /** Whether `startedAt` comes from the server clock or the laptop's. */
   clockSource: 'measured' | 'assumed' | null;
+  /** The upload queue may have sent audio dated with an assumed start. */
+  startReleased: boolean;
   /** Server samples taken before the first audio sample, not yet journaled. */
   clockBuffer: SyncedClockSample[];
   clockSamplesJournaled: number;
@@ -336,6 +355,7 @@ export function createRecorderService({
   assumedClockUncertaintyMs = 1_000,
   measuredStartWaitMs = 60_000,
   confirmBeforeWrite = false,
+  wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   restoreHeld,
   onCaptureEnded,
 }: RecorderServiceOptions): RecorderService {
@@ -481,7 +501,7 @@ export function createRecorderService({
           time -
             (estimate.serverTimeMs - endedAtMs) -
             firstSampleAt -
-            (estimate.uncertaintyMs + deliveryLatencyMs / 2),
+            (estimate.uncertaintyMs + active.firstSampleBoundMs),
         )
       : nominal - clockUncertaintyMs;
     const offsetMs = Math.floor(cutMs);
@@ -601,40 +621,51 @@ export function createRecorderService({
     if (final) enqueue(active, final);
   }
 
-  /**
-   * Capture starts only after the Host's press, but the start is an estimate
-   * that can fall a few milliseconds before it. The server refuses such a
-   * session, so an estimate that is early by no more than its own uncertainty
-   * becomes the window's start. A larger difference is left as it is.
-   */
-  function startInWindow(
+  /** The first sample's place on the server's clock, as the session reports it. */
+  function startOn(
     active: ActiveSession,
-    startedAt: string,
-    uncertaintyMs: number,
+    firstSampleAt: number,
+    estimate: ClockEstimate,
   ) {
-    if (active.windowStartedAt === null) return startedAt;
-    const earlyMs = Date.parse(active.windowStartedAt) - Date.parse(startedAt);
-    return earlyMs > 0 && earlyMs <= uncertaintyMs
-      ? new Date(active.windowStartedAt).toISOString()
-      : startedAt;
+    const heard: HeardAt = {
+      at: firstSampleAt,
+      boundMs: active.firstSampleBoundMs,
+    };
+    const { startedAtMs, uncertaintyMs } = sessionStartOn(
+      heard,
+      estimate,
+      active.floor,
+    );
+    return {
+      startedAt: new Date(startedAtMs).toISOString(),
+      clockUncertaintyMs: uncertaintyMs,
+    };
   }
 
   /** The session's start from the server clock, if a sample allows one. */
   function measuredStart(active: ActiveSession, firstSampleAt: number) {
     const estimate = clock?.estimate(firstSampleAt);
-    if (!estimate) return null;
-    // The clock bound plus the first sample's delivery bound.
-    const clockUncertaintyMs = Math.ceil(
-      estimate.uncertaintyMs + deliveryLatencyMs / 2,
-    );
-    return {
-      startedAt: startInWindow(
-        active,
-        new Date(Math.round(estimate.serverTimeMs)).toISOString(),
-        clockUncertaintyMs,
-      ),
-      clockUncertaintyMs,
-    };
+    return estimate ? startOn(active, firstSampleAt, estimate) : null;
+  }
+
+  /**
+   * The participant's recordings in a meeting are one API session, and the
+   * server subtracts that session's uncertainty from every chunk before it
+   * looks for the consent the chunk was captured under (ADR 037). After a new
+   * consent, audio captured sooner than that uncertainty after it would be
+   * refused, so the microphone opens only once that time has passed. Starting
+   * usually takes longer anyway.
+   */
+  async function consentClearance(identity: RecordingIdentity) {
+    const floor = authorization.captureFloor?.();
+    const consentId = authorization.consentId?.(identity.participantId);
+    if (!floor || !consentId) return;
+    const first = store.firstSession?.(identity);
+    if (!first?.consentId || first.consentId === consentId.toLowerCase())
+      return;
+    // One more millisecond each for rounding and clock drift.
+    const remaining = floor.at + first.clockUncertaintyMs + 2 - monotonicNow();
+    if (remaining > 0) await wait(Math.ceil(remaining));
   }
 
   /**
@@ -683,7 +714,12 @@ export function createRecorderService({
       return;
     const firstSampleAt = active.firstSampleAt;
     active.writes = active.writes.then(() => {
-      if (active.clockSource !== 'assumed' || active.error) return;
+      if (
+        active.clockSource !== 'assumed' ||
+        active.startReleased ||
+        active.error
+      )
+        return;
       const measured = measuredStart(active, firstSampleAt);
       if (!measured) return;
       try {
@@ -931,6 +967,7 @@ export function createRecorderService({
       return fail('storage', describeStorageFailure(error, true).message);
     }
     await restoreHeld?.(verified.value.participantId);
+    await consentClearance(verified.value);
     if (pendingStop)
       return fail('conflict', 'Recording stopped before it began.');
     const identity = verified.value;
@@ -998,10 +1035,12 @@ export function createRecorderService({
       reconnecting: false,
       offline: false,
       windowStartedAt: authorization.recordingWindow?.()?.startedAt ?? null,
+      floor: authorization.captureFloor?.() ?? null,
       resumeRequest: null,
       firstBatchAt: null,
       lastBatchAt: null,
       firstSampleAt: null,
+      firstSampleBoundMs: 0,
       capturedSamples: 0,
       nextSequence: 0,
       nextOffsetMs: 0,
@@ -1009,6 +1048,7 @@ export function createRecorderService({
       startedAt: null,
       clockUncertaintyMs: null,
       clockSource: null,
+      startReleased: false,
       clockBuffer: [],
       clockSamplesJournaled: 0,
       lastClockOffsetMs: Number.NEGATIVE_INFINITY,
@@ -1119,13 +1159,17 @@ export function createRecorderService({
         !active ||
         active.id !== localSessionId ||
         active.clockSource !== 'assumed' ||
-        active.firstSampleAt === null ||
-        status === 'stopping'
+        active.firstSampleAt === null
       )
         return null;
       const remaining =
-        active.firstSampleAt + measuredStartWaitMs - monotonicNow();
-      return remaining > 0 ? Math.min(Math.ceil(remaining), 1_000) : null;
+        status === 'stopping' || active.startReleased
+          ? 0
+          : active.firstSampleAt + measuredStartWaitMs - monotonicNow();
+      if (remaining > 0) return Math.min(Math.ceil(remaining), 1_000);
+      // The queue goes on with this start, so it stays (REC-04).
+      active.startReleased = true;
+      return null;
     },
     forgetLastSession() {
       last = idleRecorderSnapshot;
@@ -1187,7 +1231,7 @@ export function createRecorderService({
       emit();
       return result;
     },
-    append(sessionId, captureGeneration, samples) {
+    append(sessionId, captureGeneration, samples, processedAt) {
       const active = session;
       if (
         status !== 'recording' ||
@@ -1219,41 +1263,38 @@ export function createRecorderService({
       active.lastBatchAt = time;
       if (!active.chunker) {
         active.firstBatchAt = time;
-        // The batch ended when it arrived; its first sample came a batch
-        // earlier, plus up to the delivery latency.
-        const batchMs = samples.length / samplesPerMillisecond;
-        const half = deliveryLatencyMs / 2;
-        const estimate = time - batchMs - half;
+        const heard = firstSampleHeard({
+          arrivedAt: time,
+          batchMs: samples.length / samplesPerMillisecond,
+          // Both processes read this computer's wall clock, so its error
+          // cancels out and only the time since then is used.
+          processedAt:
+            processedAt === undefined ? null : time - (now() - processedAt),
+          enabledAt: active.captureEnabledAt,
+          deliveryLatencyMs,
+        });
         let offsetMs = 0;
         if (active.firstSampleAt === null) {
-          active.firstSampleAt = estimate;
-          const measured = measuredStart(active, estimate);
-          if (measured) {
-            active.startedAt = measured.startedAt;
-            active.clockUncertaintyMs = measured.clockUncertaintyMs;
-            active.clockSource = 'measured';
-          } else {
-            // No server sample yet: the laptop's clock, with a wider bound,
-            // until a measured start replaces it (ADR 010).
-            active.clockUncertaintyMs = Math.ceil(
-              half + assumedClockUncertaintyMs,
-            );
-            active.startedAt = startInWindow(
-              active,
-              wallTime(active, estimate),
-              active.clockUncertaintyMs,
-            );
-            active.clockSource = 'assumed';
-          }
+          active.firstSampleAt = heard.at;
+          active.firstSampleBoundMs = heard.boundMs;
+          const measured = measuredStart(active, heard.at);
+          // Without a server sample yet: the laptop's clock, with a wider
+          // bound, until a measured start replaces it (ADR 010).
+          const start =
+            measured ??
+            startOn(active, heard.at, {
+              serverTimeMs: active.openedWallTime + heard.at - active.openedAt,
+              uncertaintyMs: assumedClockUncertaintyMs,
+            });
+          active.startedAt = start.startedAt;
+          active.clockUncertaintyMs = start.clockUncertaintyMs;
+          active.clockSource = measured ? 'measured' : 'assumed';
           journalClockSamples(active, active.clockBuffer);
           active.clockBuffer = [];
         } else {
           offsetMs = Math.max(
             active.nextOffsetMs,
-            Math.round(
-              Math.max(estimate, active.captureEnabledAt) -
-                active.firstSampleAt,
-            ),
+            Math.round(heard.at - active.firstSampleAt),
           );
         }
         active.chunker = createChunker(

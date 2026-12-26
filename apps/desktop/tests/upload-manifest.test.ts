@@ -292,7 +292,13 @@ describe('manifest clock samples (Task 3.7)', () => {
         clockSamples: new Map([
           ...first.clockSamples,
           // Its reported start is `correctionMs` after the measured one.
-          ['b', [sample(-200, 12_000, -correctionMs), sample(1_500, 12_000, -correctionMs)]],
+          [
+            'b',
+            [
+              sample(-200, 12_000, -correctionMs),
+              sample(1_500, 12_000, -correctionMs),
+            ],
+          ],
         ]),
       });
       // Every moment of the first window's audio, up to its last.

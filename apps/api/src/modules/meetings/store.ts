@@ -95,13 +95,15 @@ async function staysOf(database: Pick<ApiDatabase, 'select'>, id: string) {
 
 /**
  * The consent record of the grant that opened the attendance's current window,
- * which the person's desktop names when it opens a recording session (ADR 037).
+ * which the person's desktop names when it opens a recording session (ADR 037),
+ * and when it was recorded: a session starts after it (ADR 018).
  */
-async function currentGrantId(
+async function currentGrant(
   database: Pick<ApiDatabase, 'select'>,
   row: typeof participants.$inferSelect,
-): Promise<string | null> {
-  if (row.consentState !== 'granted') return null;
+): Promise<Pick<OwnParticipant, 'consentId' | 'consentGrantedAt'>> {
+  const none = { consentId: null, consentGrantedAt: null };
+  if (row.consentState !== 'granted') return none;
   // The first grant after the latest decline or withdrawal opened the window.
   // A later grant inside an open window (a newer notice accepted in the
   // meeting before FEAT-03) opened none, and the recording names the opener.
@@ -115,7 +117,7 @@ async function currentGrantId(
       ),
     );
   const [grant] = await database
-    .select({ id: consentRecords.id })
+    .select({ id: consentRecords.id, recordedAt: consentRecords.recordedAt })
     .from(consentRecords)
     .where(
       and(
@@ -126,7 +128,12 @@ async function currentGrantId(
     )
     .orderBy(asc(consentRecords.eventNumber))
     .limit(1);
-  return grant?.id ?? null;
+  return grant
+    ? {
+        consentId: grant.id,
+        consentGrantedAt: grant.recordedAt.toISOString(),
+      }
+    : none;
 }
 
 const missingMeeting = () =>
@@ -198,7 +205,7 @@ export async function getOwnAttendance(
               nowMs,
               await staysOf(database, row.participant.id),
             ),
-            consentId: await currentGrantId(database, row.participant),
+            ...(await currentGrant(database, row.participant)),
           }
         : null,
   };
@@ -441,7 +448,7 @@ export function joinMeeting(
           await staysOf(tx, row.id),
         ),
         recorderPresence: presence,
-        consentId: await currentGrantId(tx, row),
+        ...(await currentGrant(tx, row)),
       },
     };
   });

@@ -68,6 +68,10 @@ interface StoredChunk {
   samples: Int16Array;
   /** Where the server's data puts the first sample, and its bound. */
   placedAt: number;
+  /**
+   * The clock's bound from the server's data, and how far the capture's own
+   * start can be off (ADR 010: the manifest's samples cover only the clock).
+   */
   uncertaintyMs: number;
   startOffsetMs: number;
   durationMs: number;
@@ -316,7 +320,7 @@ describe.skipIf(!audioVolumeSupported)('the meeting timeline', () => {
             firstSample,
             samples: audio,
             placedAt: placed.serverTimeMs,
-            uncertaintyMs: placed.uncertaintyMs,
+            uncertaintyMs: placed.uncertaintyMs + placedWithin(of, firstSample),
             startOffsetMs,
             durationMs: Number(row.duration_ms),
           };
@@ -326,6 +330,10 @@ describe.skipIf(!audioVolumeSupported)('the meeting timeline', () => {
     return tracks;
   }
 
+  const placedWithin = (of: Laptop, sample: number) =>
+    of.stretches.findLast((entry) => entry.firstSample <= sample)!
+      .placedWithinMs;
+
   /** Every property a stored track must have, whatever the scenario. */
   function check(track: Track[], offset: number) {
     const chunks = track.flatMap((entry) => entry.chunks);
@@ -334,6 +342,11 @@ describe.skipIf(!audioVolumeSupported)('the meeting timeline', () => {
       expect(entry.chunks.map((chunk) => chunk.sequence)).toEqual(
         entry.chunks.map((_, index) => index),
       );
+    // The session's own start covers everything, so it needs no allowance.
+    for (const { startedAt, clockUncertaintyMs, chunks: own } of track)
+      expect(
+        Math.abs(startedAt - (own[0]!.firstSample / 16 + offset)),
+      ).toBeLessThanOrEqual(clockUncertaintyMs + 2);
     let previous: StoredChunk | null = null;
     for (const chunk of chunks) {
       const { samples, firstSample } = chunk;
@@ -390,7 +403,7 @@ describe.skipIf(!audioVolumeSupported)('the meeting timeline', () => {
           (first - x.firstSample) / 16 -
           (y.placedAt + (first - y.firstSample) / 16);
         expect(Math.abs(apart)).toBeLessThanOrEqual(
-          x.uncertaintyMs + y.uncertaintyMs + 1,
+          x.uncertaintyMs + y.uncertaintyMs + 2,
         );
         compared += 1;
       }
@@ -558,7 +571,9 @@ describe.skipIf(!audioVolumeSupported)('the meeting timeline', () => {
     // The link is fast now, so the new session starts just after the grant.
     person.link.upMs = 1;
     person.link.downMs = 1;
-    await delay(200);
+    // Past the API's 2 s tolerance after a withdrawal, which could hide audio
+    // wrongly dated before the new grant.
+    await delay(2_500);
     const grantedAt = performance.now();
     await consent(person, 'granted');
     await vi.waitFor(() => expect(person.stretches).toHaveLength(2), {

@@ -204,28 +204,30 @@ describe('recorder start time from the server clock (Task 3.7)', () => {
   });
 
   it.each([
-    ['just before it', 820],
-    ['at the estimate', 850],
-    ['within its uncertainty', 890],
+    ['at once', 0],
+    ['20 ms late', 20],
+    ['100 ms late', 100],
+    ['400 ms late', 400],
   ])(
-    'a start never reaches before a consent or a Host’s press %s',
-    async (_case, pressedAt) => {
+    'a start never reaches before a consent the microphone opened right after, with audio delivered %s',
+    async (_case, lateMs) => {
+      // The server recorded it at 820 and this laptop saw that at once.
       const { recorder, clock } = setup(0, {
-        authorization: authorizedSince(server + pressedAt, 700),
+        authorization: authorizedSince(server + 820, 820),
       });
       mono = -500;
       clock.add(-500);
-      mono = 700;
+      mono = 820;
       await recorder.start({ participantId, deviceId: 'default' });
-      mono = 900;
-      // Heard between 800 and 900: 850 with an uncertainty of 57 ms.
+      mono = 920 + lateMs;
       play(recorder, 100);
       const session = recorder.snapshot().session!;
       const startedAt = Date.parse(session.startedAt!) - server;
       const bound = session.clockUncertaintyMs!;
-      // What the server checks (ADR 018), and the truth stays in the range.
-      expect(startedAt - bound).toBeGreaterThanOrEqual(pressedAt);
-      expect(startedAt + bound).toBeGreaterThanOrEqual(907);
+      // What the server checks (ADR 018).
+      expect(startedAt - bound).toBeGreaterThanOrEqual(820);
+      // Every moment the first sample can have been heard stays in the range.
+      expect(startedAt + bound).toBeGreaterThanOrEqual(820 + lateMs);
       expect(bound).toBeLessThanOrEqual(57);
       await recorder.stop('user');
     },
@@ -292,9 +294,9 @@ describe('recorder start time from the server clock (Task 3.7)', () => {
     // 400 and reached main at 1,100, because something was busy.
     mono = 1_100;
     const processedAt = wall() - 800;
-    expect(
-      recorder.append(sessionId, 1, tone(1_600, 440), processedAt),
-    ).toBe(true);
+    expect(recorder.append(sessionId, 1, tone(1_600, 440), processedAt)).toBe(
+      true,
+    );
     // Heard between 200 and 300, on the server's clock.
     expect(recorder.snapshot().session).toMatchObject({
       startedAt: iso(server + 250),

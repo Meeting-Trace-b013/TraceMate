@@ -455,12 +455,15 @@ export interface RecorderBridge {
   ): Promise<DesktopResult<RecordingStarted>>;
   /**
    * Sends up to one second of 16 kHz mono samples. Resolves false when main
-   * dropped the batch because the session is not open.
+   * dropped the batch because the session is not open. `processedAt` is this
+   * computer's wall clock when the audio engine processed the first sample of
+   * a capture, so a late delivery does not move the recording.
    */
   appendRecordingAudio(
     sessionId: string,
     captureGeneration: number,
     samples: Int16Array,
+    processedAt?: number,
   ): Promise<boolean>;
   /** Seals the partial chunk and closes the session. */
   stopRecording(

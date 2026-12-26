@@ -906,8 +906,11 @@ describe('recorder service', () => {
   });
 
   it('records contiguous chunks, seals the partial one on stop and keeps them on disk', async () => {
+    // The microphone opens 200 ms before its first batch arrives.
+    let time = -200;
     const { recorder, chunks, snapshots } = setup({
-      monotonicNow: () => 0,
+      monotonicNow: () => time,
+      now: () => clock + time,
       chunkDuration: readChunkDurationMs('10000'),
     });
     await expect(
@@ -926,6 +929,7 @@ describe('recorder service', () => {
     });
 
     const signal = tone(25 * 16_000 + 9, 440);
+    time = 0;
     expect(send(recorder, signal).every(Boolean)).toBe(true);
     const stopped = await recorder.stop('user');
 
@@ -1178,7 +1182,7 @@ describe('recorder service', () => {
     const before = tone(1_601, 440);
     const paused = tone(1_600, 2_150);
     const after = tone(1_600, 660);
-    time = 170;
+    time = 140;
     expect(recorder.append(sessionId, 1, before)).toBe(true);
     time = 250;
     conference.report('muted');
@@ -1203,7 +1207,7 @@ describe('recorder service', () => {
         session: { sessionId },
       }),
     );
-    time = 2_160;
+    time = 2_120;
     expect(recorder.append(sessionId, 1, paused)).toBe(false);
     expect((await recorder.stop('device-lost', sessionId, 1)).status).toBe(
       'recording',
@@ -1266,7 +1270,8 @@ describe('recorder service', () => {
     ).toEqual({
       started_at: new Date(clock + 20).toISOString(),
       // No server sample: the laptop's clock, with the wider bound (Task 3.7).
-      clock_uncertainty_ms: 1_050,
+      // The first sample was heard in the 40 ms after the microphone opened.
+      clock_uncertainty_ms: 1_020,
       ended_at: new Date(clock + 2_400).toISOString(),
       elapsed_ms: 2_400,
     });
