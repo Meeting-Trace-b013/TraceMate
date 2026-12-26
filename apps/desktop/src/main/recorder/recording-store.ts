@@ -20,6 +20,7 @@ import {
 } from './chunk-store';
 import {
   migrateRecordingDatabase,
+  moveSessionStart,
   recordingTransaction,
 } from './recording-database';
 import {
@@ -532,18 +533,14 @@ export function createRecordingStore({
               )
               .get(sessionId);
             if (!row) return false;
-            // Copies of audio still waiting for the server carry the start too.
-            const correctHeld = () =>
-              db
-                .prepare(
-                  `UPDATE held_chunks
-                   SET started_at = ?, clock_uncertainty_ms = ?, clock_source = 'measured'
-                   WHERE session_id = ?`,
-                )
-                .run(start.startedAt, start.clockUncertaintyMs, sessionId);
-            // Nothing written yet: the first chunk stores the new start.
+            // Nothing written yet: the first chunk stores the new start. Copies
+            // of audio still waiting for the server carry it too.
             if (row.started_at === null) {
-              correctHeld();
+              db.prepare(
+                `UPDATE held_chunks
+                 SET started_at = ?, clock_uncertainty_ms = ?, clock_source = 'measured'
+                 WHERE session_id = ?`,
+              ).run(start.startedAt, start.clockUncertaintyMs, sessionId);
               return true;
             }
             if (row.clock_source !== 'assumed') return false;
@@ -557,27 +554,7 @@ export function createRecordingStore({
               )
               .get(sessionId, sessionId);
             if (used) return false;
-            db.prepare(
-              `UPDATE recording_sessions
-               SET started_at = ?, clock_uncertainty_ms = ?, clock_source = 'measured'
-               WHERE id = ?`,
-            ).run(start.startedAt, start.clockUncertaintyMs, sessionId);
-            correctHeld();
-            const base = Date.parse(start.startedAt);
-            const chunks = db
-              .prepare(
-                'SELECT sequence, start_offset_ms FROM recording_chunks WHERE session_id = ?',
-              )
-              .all(sessionId);
-            const update = db.prepare(
-              'UPDATE recording_chunks SET captured_at = ? WHERE session_id = ? AND sequence = ?',
-            );
-            for (const chunk of chunks)
-              update.run(
-                new Date(base + Number(chunk.start_offset_ms)).toISOString(),
-                sessionId,
-                Number(chunk.sequence),
-              );
+            moveSessionStart(db, sessionId, start);
             return true;
           });
         },

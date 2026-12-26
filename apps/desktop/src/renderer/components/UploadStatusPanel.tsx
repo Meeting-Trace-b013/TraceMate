@@ -27,6 +27,10 @@ export const reasonCopy: Record<UploadReason, { text: string; next: string }> =
       text: 'The server is busy. TraceMate will try again shortly.',
       next: 'Nothing to do. TraceMate waits and tries again.',
     },
+    timing_check: {
+      text: 'The server has not accepted the recording time yet. TraceMate will try again shortly.',
+      next: 'Nothing to do. TraceMate waits and tries again.',
+    },
     signed_out: {
       text: 'Sign in again to continue uploading. Saved audio is kept.',
       next: 'Sign in with the same account. Uploads continue after that.',
@@ -47,9 +51,25 @@ export const reasonCopy: Record<UploadReason, { text: string; next: string }> =
       text: 'Part of this recording was captured while your recording consent was off, so the server did not take it. It stays on this computer.',
       next: 'Nothing to do. The rest of the recording keeps uploading.',
     },
+    consent_not_covered: {
+      text: 'The server has no recording consent from you that covers this audio, so it did not take it. It stays on this computer.',
+      next: 'If you had agreed to be recorded at that time, choose Retry now. Otherwise there is nothing to do.',
+    },
     not_permitted: {
       text: 'Your project role does not allow this upload. The audio is kept.',
-      next: 'Ask your project Leader to check your role.',
+      next: 'Ask your project Leader to check your role, then choose Retry now.',
+    },
+    project_archived: {
+      text: 'The project is archived, so the server takes no recordings for it. The audio is kept.',
+      next: 'Ask your project Leader to reopen the project, then choose Retry now.',
+    },
+    left_meeting: {
+      text: 'You left this meeting before this recording was registered, so the server did not take it. The audio is kept.',
+      next: 'If the meeting is still live, join it again, then choose Retry now. Otherwise tell the meeting Host or project Leader.',
+    },
+    refused: {
+      text: 'The server did not take this recording. The audio is kept.',
+      next: 'Choose Retry now. TraceMate checks the recording with the server and sends it if it can.',
     },
     window_closed: {
       text: 'The upload window for this meeting has closed. The audio stays on this computer.',
@@ -70,6 +90,14 @@ export const reasonCopy: Record<UploadReason, { text: string; next: string }> =
     timing_rejected: {
       text: 'The server rejected the recording time. The audio is kept.',
       next: 'Set this computer’s clock to update automatically, then tell the meeting Host or project Leader.',
+    },
+    recording_window_mismatch: {
+      text: 'The start of this recording seems to be outside the time the Host was recording, so the server did not take it. The audio is kept.',
+      next: 'Choose Retry now. TraceMate checks the recording time with the server and corrects it if it can.',
+    },
+    timing_unverified: {
+      text: 'TraceMate could not confirm that this audio was recorded after you agreed and the Host started recording, so it was not uploaded. The audio is kept.',
+      next: 'Tell the meeting Host or project Leader that this recording did not arrive.',
     },
     invalid_audio: {
       text: 'The server rejected some audio. The audio is kept.',
@@ -158,6 +186,23 @@ export function sealMessage(status: UploadStatus): SealMessage | null {
   }
 }
 
+/** The next step once Retry now can check, or has checked, refused audio. */
+const recoveryNext: Partial<Record<UploadStatus['recovery'], string>> = {
+  unreachable:
+    'TraceMate could not reach the server to check this recording. It tries again when the connection returns, or choose Retry now.',
+  recording:
+    'TraceMate can check this audio after this recording stops. Choose Retry now then.',
+  refused:
+    'TraceMate checked with the server, which still refuses this recording. Tell the meeting Host or project Leader.',
+};
+
+function refusedNext(status: UploadStatus, next: string): string {
+  // The clock advice is for a refusal that no check can help.
+  if (status.recovery === 'available' && status.reason === 'timing_rejected')
+    return 'Choose Retry now. TraceMate checks the recording time with the server and corrects it if it can.';
+  return recoveryNext[status.recovery] ?? next;
+}
+
 export interface UploadMessage {
   /** Short state word shown first, so meaning never depends on colour. */
   label: string;
@@ -233,9 +278,10 @@ export function uploadMessage(status: UploadStatus): UploadMessage | null {
       return {
         label: temporary ? 'Paused' : 'Not uploaded',
         text: copy.text,
-        next: copy.next,
+        next: refusedNext(status, copy.next),
         urgent: !temporary,
-        canRetry: reason === 'consent_not_current',
+        canRetry:
+          reason === 'consent_not_current' || status.recovery !== 'none',
       };
     }
     case 'failed': {
@@ -243,9 +289,9 @@ export function uploadMessage(status: UploadStatus): UploadMessage | null {
       return {
         label: 'Not uploaded',
         text: copy.text,
-        next: copy.next,
+        next: refusedNext(status, copy.next),
         urgent: true,
-        canRetry: false,
+        canRetry: status.recovery !== 'none',
       };
     }
   }

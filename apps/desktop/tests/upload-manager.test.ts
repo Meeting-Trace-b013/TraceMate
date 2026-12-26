@@ -1061,8 +1061,16 @@ describe('upload manager', () => {
       [
         'recording_consent_required',
         err(403, 'recording_consent_required'),
-        'outside_consent_window',
+        'consent_not_covered',
       ],
+      // Neither of these says anything about the project role (REC-05).
+      [
+        'group_recording_inactive',
+        err(403, 'group_recording_inactive'),
+        'recording_window_mismatch',
+      ],
+      ['participant_left', err(409, 'participant_left'), 'left_meeting'],
+      ['forbidden', err(403, 'forbidden'), 'not_permitted'],
     ])(
       'reports %s once and does not retry the open request',
       async (_name, response, reason) => {
@@ -1336,6 +1344,7 @@ describe('upload manager', () => {
         'participantId',
         'phase',
         'reason',
+        'recovery',
         'retryInMs',
         'saved',
         'seal',

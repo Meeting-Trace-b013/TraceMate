@@ -39,7 +39,9 @@ const chunk = (
 const a = 'aaaaaaaa-0000-4000-8000-00000000000a';
 const b = 'bbbbbbbb-0000-4000-8000-00000000000b';
 
-const dropV11 = `
+const dropV12 = `
+  DROP TABLE recording_original_starts;`;
+const dropV11 = `${dropV12}
   DROP TABLE held_chunks;`;
 const dropV10 = `${dropV11}
   DROP TABLE local_removals;`;
@@ -73,7 +75,7 @@ describe('schema v5 migration', () => {
     migrateRecordingDatabase(db);
 
     expect(db.prepare('PRAGMA user_version').get()).toEqual({
-      user_version: 11,
+      user_version: 12,
     });
     expect(
       db.prepare('SELECT * FROM recording_chunks ORDER BY sequence').all(),
@@ -111,7 +113,7 @@ describe('schema v5 migration', () => {
     db.exec(chunk(a, 1, 'x/1.flac', 'pending'));
     migrateRecordingDatabase(db);
     expect(db.prepare('PRAGMA user_version').get()).toEqual({
-      user_version: 11,
+      user_version: 12,
     });
     expect(
       db
@@ -525,7 +527,7 @@ describe('schema v6 migration', () => {
     migrateRecordingDatabase(db);
 
     expect(db.prepare('PRAGMA user_version').get()).toEqual({
-      user_version: 11,
+      user_version: 12,
     });
     // Schemas v7 and v8 add recording_sessions.clock_source and consent_id,
     // NULL for older rows. Schema v8 turns the held decline into a
@@ -685,7 +687,7 @@ describe('schema v8 migration (FEAT-03, ADR 037)', () => {
     migrateRecordingDatabase(db);
 
     expect(db.prepare('PRAGMA user_version').get()).toEqual({
-      user_version: 11,
+      user_version: 12,
     });
     // Each account's earliest decision, with a new key and no decision time:
     // the hold's laptop time could be days old and would close the windows of
@@ -815,6 +817,8 @@ describe('removing a deleted meeting (FR-048, ADR 043)', () => {
       [meetingId, otherMeeting].sort(),
     );
 
+    db.exec(`INSERT INTO recording_original_starts VALUES
+      ('${a}', '2026-12-09T00:00:00Z', 54, 'measured', 0, '2026-12-09T01:00:00Z')`);
     const result = await journal.purgeMeeting(origin, userId, meetingId);
 
     expect(result).toEqual({ sessions: 1, failedFolders: 0 });
@@ -823,6 +827,7 @@ describe('removing a deleted meeting (FR-048, ADR 043)', () => {
     expect(count('recording_events', `session_id = '${a}'`)).toBe(0);
     expect(count('upload_chunks', `session_id = '${a}'`)).toBe(0);
     expect(count('held_chunks', `session_id = '${a}'`)).toBe(0);
+    expect(count('recording_original_starts', 'true')).toBe(0);
     expect(count('held_chunks', `session_id = '${b}'`)).toBe(1);
     expect(journal.privacyHeld(origin, userId, meetingId)).toBe(false);
     await expect(readFile(join(gone, '000000.flac'))).rejects.toThrow();

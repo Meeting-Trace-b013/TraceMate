@@ -6,7 +6,10 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import type { RecordingEvidence } from '@tracemate/contracts';
+import type {
+  RecordingEvidence,
+  RecordingFinalize,
+} from '@tracemate/contracts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ApiRequest, ApiResponse } from '../src/main/api-client';
 import {
@@ -208,6 +211,47 @@ describe('recovery of refused recordings', () => {
       ]);
     });
 
+    it('takes its clock samples along, which place the audio for the speech worker', async () => {
+      // Neighbours closer together than the correction is long.
+      const samples = [-20, 0, 20, 900, 2_500].map((offsetMs) => ({
+        offsetMs,
+        serverTime: at(offsetMs - 30),
+        uncertaintyMs: 3,
+        rttMs: 4,
+      }));
+      const manager = await refused(evidence(), { clockSamples: samples });
+      await done(manager.retryNow(scopeInput));
+      await drainAll();
+      uploadedOnce(3);
+
+      const start = Date.parse(startOf(sessionOne).started_at);
+      expect(start).toBeGreaterThanOrEqual(pressed);
+      h.state.meetingStatus = 'ended';
+      manager.notifyRecordingStopped(sessionOne);
+      await drainAll();
+      const { clockSamples } = h.api.seals().at(-1)!.body as RecordingFinalize;
+      expect(clockSamples!.length).toBeGreaterThan(1);
+      for (const sample of clockSamples!)
+        expect(Date.parse(sample.estimatedServerTime) - sample.offsetMs).toBe(
+          start,
+        );
+      // When each sample was taken stays as measured, and the shift is kept.
+      const [original] = read('SELECT * FROM recording_original_starts');
+      expect(original!.clock_samples_shifted_ms).toBe(start - (pressed - 30));
+      expect(
+        read(
+          'SELECT * FROM recording_clock_samples WHERE session_id = ? ORDER BY offset_ms',
+          sessionOne,
+        ).map((row) => ({
+          offsetMs:
+            Number(row.offset_ms) + Number(original!.clock_samples_shifted_ms),
+          serverTime: row.server_time,
+          uncertaintyMs: row.uncertainty_ms,
+          rttMs: row.rtt_ms,
+        })),
+      ).toEqual(samples);
+    });
+
     it('whose bound reached back before the consent uploads after Retry now', async () => {
       const manager = await refused(lateJoiner(0), { startedAt: at(20) });
       expect((await manager.status(scopeInput)).reason).toBe('timing_rejected');
@@ -229,7 +273,12 @@ describe('recovery of refused recordings', () => {
         clockSource: 'assumed',
         clockSamples: [
           { offsetMs: 900, serverTime: at(940), uncertaintyMs: 4, rttMs: 6 },
-          { offsetMs: 1_900, serverTime: at(1_941), uncertaintyMs: 5, rttMs: 8 },
+          {
+            offsetMs: 1_900,
+            serverTime: at(1_941),
+            uncertaintyMs: 5,
+            rttMs: 8,
+          },
         ],
       });
       await done(manager.retryNow(scopeInput));
@@ -318,7 +367,9 @@ describe('recovery of refused recordings', () => {
       const moved = Date.parse(startOf(sessionTwo).started_at);
       expect(moved).toBeGreaterThanOrEqual(pressed + 60_000);
       expect(moved).toBeLessThanOrEqual(pressed + 60_034);
-      expect(h.api.stored()[2]!.chunk.startOffsetMs).toBe(moved - pressed - 100);
+      expect(h.api.stored()[2]!.chunk.startOffsetMs).toBe(
+        moved - pressed - 100,
+      );
     });
 
     it('asks again, unchanged, once a permission it lacked is back', async () => {
@@ -394,7 +445,12 @@ describe('recovery of refused recordings', () => {
         evidence(),
         {
           clockSamples: [
-            { offsetMs: 500, serverTime: at(4_000), uncertaintyMs: 4, rttMs: 6 },
+            {
+              offsetMs: 500,
+              serverTime: at(4_000),
+              uncertaintyMs: 4,
+              rttMs: 6,
+            },
           ],
         },
         'timing_unverified',

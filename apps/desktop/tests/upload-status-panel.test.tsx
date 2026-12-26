@@ -37,13 +37,17 @@ const html = (value: UploadStatus) =>
 
 describe('refused uploads (REC-05, REC-06)', () => {
   const blocked = (over: Partial<UploadStatus>) =>
-    uploadMessage(status({ phase: 'blocked', waiting: 0, failed: 2, ...over }))!;
+    uploadMessage(
+      status({ phase: 'blocked', waiting: 0, failed: 2, ...over }),
+    )!;
 
   it('blames the project role only when the server refused the role', () => {
     const reasons = Object.keys(reasonCopy) as UploadReason[];
     expect(
       reasons.filter((reason) =>
-        /\brole\b/iu.test(`${reasonCopy[reason].text} ${reasonCopy[reason].next}`),
+        /\brole\b/iu.test(
+          `${reasonCopy[reason].text} ${reasonCopy[reason].next}`,
+        ),
       ),
     ).toEqual(['not_permitted']);
   });
@@ -408,6 +412,7 @@ describe('richer upload status (Task 3.8)', () => {
       'participantId',
       'phase',
       'reason',
+      'recovery',
       'retryInMs',
       'saved',
       'seal',

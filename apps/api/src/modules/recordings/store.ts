@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import type {
   AudioChunkMetadata,
+  RecordingEvidence,
   RecordingFinalize,
   RecordingSession,
   RecordingSessionCreate,
@@ -611,6 +612,69 @@ export function sealRecordingSession(
       body: await recordingStatus(tx, sealed),
     };
   });
+}
+
+/**
+ * When the attendance could be recorded, by the rules above (REC-06): its
+ * consent windows and the Host's recording windows. It decides nothing. A
+ * desktop reads it to check a refused recording before it asks again.
+ */
+export function readRecordingEvidence(
+  database: ApiDatabase,
+  scope: OwnerScope,
+): Promise<RecordingEvidence | undefined> {
+  return database.transaction(
+    async (tx) => {
+      const [row] = await tx
+        .select({
+          meetingId: meetings.id,
+          status: meetings.status,
+          startedAt: meetings.startedAt,
+          endedAt: meetings.endedAt,
+        })
+        .from(participants)
+        .innerJoin(meetings, eq(meetings.id, participants.meetingId))
+        .where(
+          and(
+            eq(participants.id, scope.participantId),
+            eq(participants.userId, scope.userId),
+          ),
+        );
+      if (!row) return undefined;
+      const windows = await tx
+        .select({
+          startedAt: meetingRecordingWindows.startedAt,
+          stoppedAt: meetingRecordingWindows.stoppedAt,
+        })
+        .from(meetingRecordingWindows)
+        .where(eq(meetingRecordingWindows.meetingId, row.meetingId))
+        .orderBy(asc(meetingRecordingWindows.startedAt));
+      const spans = await consentSpans(tx, scope.participantId);
+      const takenUntil = row.endedAt
+        ? row.endedAt.getTime() + lateUploadWindowMs
+        : Infinity;
+      return {
+        participantId: scope.participantId,
+        meetingId: row.meetingId,
+        meetingStartedAt: row.startedAt?.toISOString() ?? null,
+        meetingEndedAt: row.endedAt?.toISOString() ?? null,
+        uploadsOpen:
+          row.status !== 'scheduled' && (await serverTime(tx)) <= takenUntil,
+        consentWindows: spans.map(({ grant, closesAt }) => ({
+          consentId: grant.id,
+          grantedAt: grant.recordedAt.toISOString(),
+          closedAt:
+            closesAt === undefined ? null : new Date(closesAt).toISOString(),
+        })),
+        recordingWindows: windows.map((window) => ({
+          startedAt: window.startedAt.toISOString(),
+          stoppedAt: window.stoppedAt?.toISOString() ?? null,
+        })),
+      };
+    },
+    // One snapshot, so both lists describe the same moment.
+    { isolationLevel: 'repeatable read', accessMode: 'read only' },
+  );
 }
 
 export async function recordingStatus(

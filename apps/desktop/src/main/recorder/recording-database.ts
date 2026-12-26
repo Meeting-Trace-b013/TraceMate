@@ -292,6 +292,27 @@ const migrations = [
     audio BLOB NOT NULL,
     PRIMARY KEY (session_id, sequence)
   ) STRICT;`,
+  // v12 (REC-06): a recording the server refused because of its start can be
+  // corrected once the server's records support it. This keeps what the
+  // recorder first journaled. Older versions stored any 403 of an open request
+  // as `not_permitted`, or as `outside_consent_window`, which speaks of part
+  // of a recording. Neither can be told apart now, so the first becomes
+  // `refused` and blames no role, and the second names the whole recording.
+  // IDs and times only.
+  `CREATE TABLE recording_original_starts (
+    session_id TEXT PRIMARY KEY REFERENCES recording_sessions(id),
+    started_at TEXT NOT NULL,
+    clock_uncertainty_ms INTEGER NOT NULL CHECK (clock_uncertainty_ms >= 0),
+    clock_source TEXT CHECK (clock_source IN ('assumed', 'measured')),
+    clock_samples_shifted_ms INTEGER NOT NULL,
+    corrected_at TEXT NOT NULL
+  ) STRICT;
+
+  UPDATE upload_sessions SET blocked_reason = 'refused'
+  WHERE blocked_reason = 'not_permitted' AND api_session_id IS NULL;
+
+  UPDATE upload_sessions SET blocked_reason = 'consent_not_covered'
+  WHERE blocked_reason = 'outside_consent_window' AND api_session_id IS NULL;`,
 ];
 
 /** The schema version this build writes. */
@@ -308,6 +329,41 @@ export function recordingTransaction<T>(db: DatabaseSync, write: () => T): T {
     if (db.isTransaction) db.exec('ROLLBACK');
     throw error;
   }
+}
+
+/**
+ * Gives a session a start measured against the server's clock. Audio still
+ * waiting for the server and each chunk's capture time follow it. Offsets,
+ * sample counts and files stay as they are. Call inside a transaction.
+ */
+export function moveSessionStart(
+  db: DatabaseSync,
+  sessionId: string,
+  start: { startedAt: string; clockUncertaintyMs: number },
+): void {
+  for (const [table, key] of [
+    ['recording_sessions', 'id'],
+    ['held_chunks', 'session_id'],
+  ] as const)
+    db.prepare(
+      `UPDATE ${table}
+       SET started_at = ?, clock_uncertainty_ms = ?, clock_source = 'measured'
+       WHERE ${key} = ?`,
+    ).run(start.startedAt, start.clockUncertaintyMs, sessionId);
+  const base = Date.parse(start.startedAt);
+  const update = db.prepare(
+    'UPDATE recording_chunks SET captured_at = ? WHERE session_id = ? AND sequence = ?',
+  );
+  for (const chunk of db
+    .prepare(
+      'SELECT sequence, start_offset_ms FROM recording_chunks WHERE session_id = ?',
+    )
+    .all(sessionId))
+    update.run(
+      new Date(base + Number(chunk.start_offset_ms)).toISOString(),
+      sessionId,
+      Number(chunk.sequence),
+    );
 }
 
 export function migrateRecordingDatabase(db: DatabaseSync): void {
