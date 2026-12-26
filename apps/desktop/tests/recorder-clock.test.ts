@@ -265,27 +265,32 @@ describe('recorder start time from the server clock (Task 3.7)', () => {
     await recorder.stop('user');
   });
 
-  it('dates audio that was delivered late from the audio engine, and a resumed stretch too (REC-01, REC-04)', async () => {
+  /** A meeting app whose mute state the test sets. */
+  function scriptedMute() {
     let tell: (event: MuteDetectorEvent) => void = () => undefined;
     const observe = (state: 'muted' | 'unmuted') =>
       tell({ type: 'observation', state, reason: 'Test.', observedAt: mono });
-    const { recorder, clock, chunks } = setup(120_000, {
-      createPolicy: () =>
-        createRecordingPolicyController({
-          resumeSettleMs: 0,
-          now: () => mono,
-          detectors: [
-            {
-              id: 'script',
-              kind: 'desktop-meeting-app',
-              label: 'Script',
-              start: async () => observe('unmuted'),
-              stop: async () => undefined,
-              subscribe: (listener) => ((tell = listener), () => undefined),
-            },
-          ],
-        }),
-    });
+    const createPolicy = () =>
+      createRecordingPolicyController({
+        resumeSettleMs: 0,
+        now: () => mono,
+        detectors: [
+          {
+            id: 'script',
+            kind: 'desktop-meeting-app',
+            label: 'Script',
+            start: async () => observe('unmuted'),
+            stop: async () => undefined,
+            subscribe: (listener) => ((tell = listener), () => undefined),
+          },
+        ],
+      });
+    return { observe, createPolicy };
+  }
+
+  it('dates audio that was delivered late from the audio engine, and a resumed stretch too (REC-01, REC-04)', async () => {
+    const { observe, createPolicy } = scriptedMute();
+    const { recorder, clock, chunks } = setup(120_000, { createPolicy });
     const wall = () => server + mono + 120_000;
     clock.add(0);
     mono = 100;
@@ -321,6 +326,45 @@ describe('recorder start time from the server clock (Task 3.7)', () => {
     // Heard between 5,100 and 5,200: the mute keeps its length.
     expect(chunks.map((chunk) => chunk.startOffsetMs)).toEqual([0, 4_900]);
     expect(chunks.map((chunk) => chunk.sampleCount)).toEqual([1_600, 1_600]);
+  });
+
+  it('keeps nothing heard after the meeting end when a resumed stretch is placed less precisely than the first (REC-04)', async () => {
+    const { observe, createPolicy } = scriptedMute();
+    const { recorder, clock, chunks } = setup(0, {
+      createPolicy,
+      confirmBeforeWrite: true,
+    });
+    clock.add(0);
+    mono = 100;
+    await recorder.start({ participantId, deviceId: 'default' });
+    // Delivered at once: placed exactly.
+    play(recorder, 100);
+    mono = 1_000;
+    observe('muted');
+    mono = 2_000;
+    observe('unmuted');
+    await vi.waitFor(() =>
+      expect(recorder.snapshot().status).toBe('recording'),
+    );
+    // Heard from 2,100 at the latest and placed at 2,050.
+    mono = 2_200;
+    for (let batch = 0; batch < 8; batch += 1) {
+      expect(recorder.append(sessionId, 2, tone(1_600, 440))).toBe(true);
+      mono += 100;
+    }
+    await recorder.stop(
+      'authorization-lost',
+      undefined,
+      undefined,
+      async () => ({
+        kind: 'ended',
+        endedAt: iso(server + 2_600),
+      }),
+    );
+    const last = chunks.at(-1)!;
+    // Whenever its first sample was heard, 2,100 included, it ends in time.
+    expect(2_100 + last.sampleCount / 16).toBeLessThanOrEqual(2_600);
+    expect(last.sampleCount / 16).toBeGreaterThan(400);
   });
 
   it('waits before the microphone opens when a new consent must fit an earlier session’s wider bound (REC-02)', async () => {

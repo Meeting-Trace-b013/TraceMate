@@ -306,6 +306,8 @@ interface ActiveSession {
   firstSampleAt: number | null;
   /** How far `firstSampleAt` can be from the truth. */
   firstSampleBoundMs: number;
+  /** The same for a sample of any stretch: the widest bound so far. */
+  sampleBoundMs: number;
   capturedSamples: number;
   nextSequence: number;
   nextOffsetMs: number;
@@ -501,7 +503,7 @@ export function createRecorderService({
           time -
             (estimate.serverTimeMs - endedAtMs) -
             firstSampleAt -
-            (estimate.uncertaintyMs + active.firstSampleBoundMs),
+            (estimate.uncertaintyMs + active.sampleBoundMs),
         )
       : nominal - clockUncertaintyMs;
     const offsetMs = Math.floor(cutMs);
@@ -1041,6 +1043,7 @@ export function createRecorderService({
       lastBatchAt: null,
       firstSampleAt: null,
       firstSampleBoundMs: 0,
+      sampleBoundMs: 0,
       capturedSamples: 0,
       nextSequence: 0,
       nextOffsetMs: 0,
@@ -1273,6 +1276,7 @@ export function createRecorderService({
           enabledAt: active.captureEnabledAt,
           deliveryLatencyMs,
         });
+        active.sampleBoundMs = Math.max(active.sampleBoundMs, heard.boundMs);
         let offsetMs = 0;
         if (active.firstSampleAt === null) {
           active.firstSampleAt = heard.at;
