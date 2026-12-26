@@ -3459,6 +3459,14 @@ components:
               oneOf:
                 - '$ref': '#/components/schemas/EntityId'
                 - type: 'null'
+            consentGrantedAt:
+              description: >-
+                When the server recorded that grant, or null without one. A
+                recording session's start, less its uncertainty, cannot be
+                earlier. Servers older than REC-02 omit it.
+              oneOf:
+                - '$ref': '#/components/schemas/UtcTimestamp'
+                - type: 'null'
     AttendanceInterval:
       type: object
       additionalProperties: false
