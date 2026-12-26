@@ -1,5 +1,9 @@
 # Documentation change history
 
+## 2026-12-26 · A recording that starts at once is no longer refused (FR-040)
+
+When a desktop began recording within a few milliseconds of the Host's **Start recording**, its estimated start could fall just before the press. The server refused the session with `group_recording_inactive`, and none of that desktop's audio for the meeting was uploaded. An estimate that is early by no more than its own uncertainty now becomes the time of the press. The server's rule is unchanged, and no requirement changed.
+
 ## 2026-12-26 · Documents agree with the code and the latest decisions (DOC-23)
 
 Every project document was read against the code and the decisions up to FIX-10. Where a document still stated a retired rule as current, it now states today's rule, and historical sections gained a dated Superseded note instead of being rewritten. No requirement, decision or scope changed.

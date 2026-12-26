@@ -192,6 +192,37 @@ describe('recorder start time from the server clock (Task 3.7)', () => {
     },
   );
 
+  it.each([
+    ['moves to the press', 'within its uncertainty', 870, 870],
+    ['stays as it is', 'by more than its uncertainty', 950, 850],
+    ['stays as it is', 'not at all', 800, 850],
+  ])(
+    'a start that %s when it is earlier than the Host’s press %s',
+    async (_result, _case, pressedAt, expected) => {
+      const { recorder, clock } = setup(0, {
+        authorization: {
+          refresh: async () => ({ ok: true, value: identity }),
+          currentIdentity: () => identity,
+          recordingWindow: () => ({
+            startedAt: iso(server + pressedAt),
+            meetingId,
+          }),
+        },
+      });
+      mono = -500;
+      clock.add(-500);
+      mono = 900;
+      await recorder.start({ participantId, deviceId: 'default' });
+      // The estimated start is 850, with an uncertainty of 57 ms.
+      play(recorder, 100);
+      expect(recorder.snapshot().session).toMatchObject({
+        startedAt: iso(server + expected),
+        clockUncertaintyMs: 57,
+      });
+      await recorder.stop('user');
+    },
+  );
+
   it('upgrades an offline start when the first sample arrives, before anything is sent', async () => {
     const skewMs = 120_000;
     const { recorder, clock, chunks } = setup(skewMs);

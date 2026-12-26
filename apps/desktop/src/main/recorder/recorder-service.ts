@@ -601,16 +601,39 @@ export function createRecorderService({
     if (final) enqueue(active, final);
   }
 
+  /**
+   * Capture starts only after the Host's press, but the start is an estimate
+   * that can fall a few milliseconds before it. The server refuses such a
+   * session, so an estimate that is early by no more than its own uncertainty
+   * becomes the window's start. A larger difference is left as it is.
+   */
+  function startInWindow(
+    active: ActiveSession,
+    startedAt: string,
+    uncertaintyMs: number,
+  ) {
+    if (active.windowStartedAt === null) return startedAt;
+    const earlyMs = Date.parse(active.windowStartedAt) - Date.parse(startedAt);
+    return earlyMs > 0 && earlyMs <= uncertaintyMs
+      ? new Date(active.windowStartedAt).toISOString()
+      : startedAt;
+  }
+
   /** The session's start from the server clock, if a sample allows one. */
-  function measuredStart(firstSampleAt: number) {
+  function measuredStart(active: ActiveSession, firstSampleAt: number) {
     const estimate = clock?.estimate(firstSampleAt);
     if (!estimate) return null;
+    // The clock bound plus the first sample's delivery bound.
+    const clockUncertaintyMs = Math.ceil(
+      estimate.uncertaintyMs + deliveryLatencyMs / 2,
+    );
     return {
-      startedAt: new Date(Math.round(estimate.serverTimeMs)).toISOString(),
-      // The clock bound plus the first sample's delivery bound.
-      clockUncertaintyMs: Math.ceil(
-        estimate.uncertaintyMs + deliveryLatencyMs / 2,
+      startedAt: startInWindow(
+        active,
+        new Date(Math.round(estimate.serverTimeMs)).toISOString(),
+        clockUncertaintyMs,
       ),
+      clockUncertaintyMs,
     };
   }
 
@@ -661,7 +684,7 @@ export function createRecorderService({
     const firstSampleAt = active.firstSampleAt;
     active.writes = active.writes.then(() => {
       if (active.clockSource !== 'assumed' || active.error) return;
-      const measured = measuredStart(firstSampleAt);
+      const measured = measuredStart(active, firstSampleAt);
       if (!measured) return;
       try {
         if (!active.writer.upgradeStart(measured)) return;
@@ -1204,7 +1227,7 @@ export function createRecorderService({
         let offsetMs = 0;
         if (active.firstSampleAt === null) {
           active.firstSampleAt = estimate;
-          const measured = measuredStart(estimate);
+          const measured = measuredStart(active, estimate);
           if (measured) {
             active.startedAt = measured.startedAt;
             active.clockUncertaintyMs = measured.clockUncertaintyMs;
@@ -1212,9 +1235,13 @@ export function createRecorderService({
           } else {
             // No server sample yet: the laptop's clock, with a wider bound,
             // until a measured start replaces it (ADR 010).
-            active.startedAt = wallTime(active, estimate);
             active.clockUncertaintyMs = Math.ceil(
               half + assumedClockUncertaintyMs,
+            );
+            active.startedAt = startInWindow(
+              active,
+              wallTime(active, estimate),
+              active.clockUncertaintyMs,
             );
             active.clockSource = 'assumed';
           }
