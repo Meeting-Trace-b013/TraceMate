@@ -108,9 +108,16 @@ export function classifyChunkResponse(
     // The server judges each chunk by the consent window it was captured in
     // (ADR 037, FEAT-03). One captured between two windows is refused alone:
     // the rest of the session, before and after it, still uploads.
-    return code === 'recording_consent_required'
-      ? { kind: 'chunk', reason: 'outside_consent_window' }
-      : { kind: 'session', reason: 'not_permitted' };
+    if (code === 'recording_consent_required')
+      return { kind: 'chunk', reason: 'outside_consent_window' };
+    // Only `forbidden` is about the project role. Any other refusal must not
+    // blame it (REC-05).
+    if (code === 'forbidden')
+      return { kind: 'session', reason: 'not_permitted' };
+    return {
+      kind: 'session',
+      reason: code === 'project_archived' ? 'project_archived' : 'refused',
+    };
   }
   if (status === 404) return { kind: 'session', reason: 'session_unknown' };
   if (status === 408)
@@ -125,6 +132,8 @@ export function classifyChunkResponse(
     // Chunks below the count still can, so the session is not blocked.
     if (code === 'outside_recording_manifest')
       return { kind: 'chunk', reason: 'outside_recording_manifest' };
+    if (code === 'project_archived')
+      return { kind: 'session', reason: 'project_archived' };
     return { kind: 'session', reason: 'session_conflict' };
   }
   if (status === 413) return { kind: 'chunk', reason: 'invalid_audio' };
@@ -179,12 +188,23 @@ export function classifyOpenResponse(
   code: string | undefined,
 ): ResponseClass {
   if (status === 200 || status === 201) return { kind: 'received' };
+  // An open request is refused for the whole recording, whose start is outside
+  // the Host's recording or whose consent does not cover it. Neither is about
+  // the project role (REC-05).
+  if (status === 403 && code === 'group_recording_inactive')
+    return { kind: 'session', reason: 'recording_window_mismatch' };
+  if (status === 403 && code === 'recording_consent_required')
+    return { kind: 'session', reason: 'consent_not_covered' };
   if (status === 409) {
     if (code === 'meeting_not_live')
       return { kind: 'session', reason: 'meeting_not_live' };
     // The meeting ended more than 24 hours ago.
     if (code === 'upload_window_closed')
       return { kind: 'session', reason: 'window_closed' };
+    if (code === 'participant_left')
+      return { kind: 'session', reason: 'left_meeting' };
+    if (code === 'project_archived')
+      return { kind: 'session', reason: 'project_archived' };
     // recording_already_open and any other conflict: the desktop has no
     // contract to look up or replace the open session (ADR 027).
     return { kind: 'session', reason: 'session_conflict' };

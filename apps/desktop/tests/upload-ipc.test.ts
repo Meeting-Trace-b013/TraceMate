@@ -188,6 +188,7 @@ describe('upload IPC', () => {
       'participantId',
       'phase',
       'reason',
+      'recovery',
       'retryInMs',
       'saved',
       'seal',

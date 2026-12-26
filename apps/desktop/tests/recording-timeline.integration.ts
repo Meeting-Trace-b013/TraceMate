@@ -1,5 +1,5 @@
 /**
- * The meeting timeline end to end (REC-01 to REC-04): simulated laptops with
+ * The meeting timeline end to end (REC-01 to REC-07): simulated laptops with
  * wrong clocks, slow networks and delayed audio record one room through the
  * real desktop code into the real API and PostgreSQL. The tracks are then
  * rebuilt from what the server stored and compared with when each sample was
@@ -9,6 +9,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
 import { estimateServerTime } from '@tracemate/shared';
 import { Client } from 'pg';
@@ -594,4 +595,204 @@ describe.skipIf(!audioVolumeSupported)('the meeting timeline', () => {
       expect(heard < withdrawnAt + 2_200 || heard >= grantedAt).toBe(true);
     }
   }, 60_000);
+
+  /**
+   * Dates a laptop's recordings in its journal the way versions before
+   * REC-01 did: from the arrival of the first batch, less 50 ms, with 50 ms
+   * for that added to the clock's bound. Here the batch took 15 ms, so the
+   * start is 35 ms before the truth. `earlierMs` moves it further back.
+   */
+  function dateAsBefore(
+    name: string,
+    of: Laptop,
+    offset: number,
+    earlierMs = 0,
+  ) {
+    using journal = new DatabaseSync(
+      join(root, name, 'recordings', 'v1', 'journal.sqlite'),
+    );
+    for (const stretch of of.stretches) {
+      const row = journal
+        .prepare(
+          'SELECT started_at, clock_uncertainty_ms FROM recording_sessions WHERE id = ?',
+        )
+        .get(stretch.sessionId) as {
+        started_at: string;
+        clock_uncertainty_ms: number;
+      };
+      const start = Math.round(
+        stretch.firstSample / 16 + offset - 35 - earlierMs,
+      );
+      const bound =
+        50 +
+        Math.max(
+          1,
+          row.clock_uncertainty_ms - Math.ceil(stretch.placedWithinMs),
+        );
+      for (const [table, column] of [
+        ['recording_sessions', 'id'],
+        ['upload_sessions', 'anchor_session_id'],
+      ] as const)
+        journal
+          .prepare(
+            `UPDATE ${table} SET started_at = ?, clock_uncertainty_ms = ?
+             WHERE ${column} = ?`,
+          )
+          .run(new Date(start).toISOString(), bound, stretch.sessionId);
+      journal
+        .prepare(
+          `UPDATE recording_clock_samples SET offset_ms = offset_ms + ?
+           WHERE session_id = ?`,
+        )
+        .run(Date.parse(row.started_at) - start, stretch.sessionId);
+    }
+  }
+
+  it('recovers refused recordings onto the same timeline, once, and leaves unproven ones blocked (REC-06, REC-07)', async () => {
+    const host = await laptop('host');
+    const eligible = await laptop('eligible', { wallSkewMs: 90_000 });
+    const unproven = await laptop('unproven');
+    const meeting = await meetingFor(host, [eligible, unproven]);
+    const hostId = await host.join(meeting.id);
+    const eligibleId = await eligible.join(meeting.id);
+    const unprovenId = await unproven.join(meeting.id);
+    // Neither recording is registered before its journal looks like an old one.
+    for (const of of [eligible, unproven])
+      of.unreachable.add(/\/recording-sessions$/u);
+    for (const of of [host, eligible, unproven]) of.enterRoom(meeting.id);
+    // The consents are clearly older than the Host's press, so only the press
+    // can refuse an early start.
+    await delay(1_000);
+    for (let window = 1; window <= 2; window += 1) {
+      await meeting.record(true);
+      await vi.waitFor(
+        () => {
+          for (const of of [host, eligible, unproven])
+            expect(of.stretches).toHaveLength(window);
+        },
+        { timeout: 5_000, interval: 5 },
+      );
+      await delay(2_300);
+      await meeting.record(false);
+      await delay(300);
+    }
+    await meeting.end();
+    await settled(host, meeting.id, hostId);
+
+    // The Host processes the meeting without the two who are missing.
+    const token = await host.token();
+    const job = await request<{ id: string }>(
+      'POST',
+      `/meetings/${meeting.id}/processing-jobs`,
+      token,
+      { omitParticipantIds: [eligibleId, unprovenId] },
+    );
+    const jobs = async () => ({
+      jobs: (await db.query('SELECT id FROM processing_jobs')).rows,
+      inputs: (await db.query('SELECT * FROM job_inputs ORDER BY 1, 2, 3'))
+        .rows,
+    });
+    const processed = await jobs();
+    expect(processed.jobs).toEqual([{ id: job.id }]);
+
+    const offset = await serverOffset();
+    dateAsBefore('eligible', eligible, offset);
+    dateAsBefore('unproven', unproven, offset, 500);
+    // The Host pressed record 8 ms before the first sample was heard, so the
+    // old estimate falls before the press and the truth does not.
+    const windows = (
+      await db.query<{ started_at: Date }>(
+        'SELECT started_at FROM meeting_recording_windows ORDER BY started_at',
+      )
+    ).rows;
+    expect(windows).toHaveLength(2);
+    for (const [index, window] of windows.entries())
+      await db.query(
+        'UPDATE meeting_recording_windows SET started_at = $1 WHERE started_at = $2',
+        [
+          new Date(
+            Math.floor(
+              eligible.stretches[index]!.firstSample / 16 + offset - 8,
+            ),
+          ),
+          window.started_at,
+        ],
+      );
+
+    const status = (of: Laptop, participantId: string) =>
+      of.uploads.status({ meetingId: meeting.id, participantId });
+    for (const [of, participantId] of [
+      [eligible, eligibleId],
+      [unproven, unprovenId],
+    ] as const) {
+      of.unreachable.clear();
+      of.uploads.hintNetworkOnline();
+      await vi.waitFor(
+        async () =>
+          expect(await status(of, participantId)).toMatchObject({
+            phase: 'blocked',
+            reason: 'recording_window_mismatch',
+            recovery: 'available',
+          }),
+        { timeout: 10_000, interval: 50 },
+      );
+      expect(of.refusals).toEqual(['session_blocked group_recording_inactive']);
+      expect(await sessionsOf(participantId)).toEqual([]);
+    }
+
+    // Without the network nothing changes. Then every press together is one
+    // recovery.
+    const retry = (of: Laptop, participantId: string) =>
+      of.uploads.retryNow({ meetingId: meeting.id, participantId });
+    eligible.unreachable.add(/\/recording-evidence$/u);
+    expect(await retry(eligible, eligibleId)).toMatchObject({
+      phase: 'blocked',
+      recovery: 'unreachable',
+    });
+    eligible.unreachable.clear();
+    await Promise.all(
+      Array.from({ length: 4 }, () => retry(eligible, eligibleId)),
+    );
+    expect(await retry(unproven, unprovenId)).toMatchObject({
+      phase: 'blocked',
+      reason: 'timing_unverified',
+      recovery: 'none',
+    });
+    await vi.waitFor(
+      async () =>
+        expect(await status(eligible, eligibleId)).toMatchObject({
+          phase: 'idle',
+          waiting: 0,
+          failed: 0,
+          seal: 'sealed',
+        }),
+      { timeout: 15_000, interval: 50 },
+    );
+    expect(eligible.refusals).toHaveLength(1);
+    await retry(eligible, eligibleId);
+
+    // One session, every sample where it was heard, beside the Host's.
+    const track = await rebuild(eligible, eligibleId, offset);
+    expect(track).toHaveLength(1);
+    check(track, offset);
+    checkNothingLostAtStart(eligible, track);
+    checkAligned(track, await rebuild(host, hostId, offset));
+    const stored = track[0]!.chunks.reduce(
+      (total, chunk) => total + chunk.samples.length,
+      0,
+    );
+    const journal = await status(eligible, eligibleId);
+    expect(track[0]!.chunks).toHaveLength(journal.saved);
+    expect(journal.uploaded).toBe(journal.saved);
+    // Only what was heard after the Host's stop is missing.
+    const heard = eligible.stretches.reduce(
+      (total, stretch) => total + stretch.accepted,
+      0,
+    );
+    expect(stored).toBeLessThanOrEqual(heard);
+
+    expect(await sessionsOf(unprovenId)).toEqual([]);
+    // Late audio changes no job and starts none (ADR 030).
+    expect(await jobs()).toEqual(processed);
+  }, 90_000);
 });

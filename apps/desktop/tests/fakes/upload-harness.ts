@@ -10,7 +10,11 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { vi } from 'vitest';
-import type { OwnAttendance, OwnParticipant } from '@tracemate/contracts';
+import type {
+  OwnAttendance,
+  OwnParticipant,
+  RecordingEvidence,
+} from '@tracemate/contracts';
 import type { UploadAccount } from '../../src/main/account-service';
 import type {
   ApiRequest,
@@ -20,6 +24,7 @@ import type {
 import { encodeRecordingChunk } from '../../src/main/recorder/recorder-service';
 import {
   createRecordingStore,
+  type JournaledClockSample,
   type RecordingSessionWriter,
 } from '../../src/main/recorder/recording-store';
 import type {
@@ -86,6 +91,7 @@ export class FakeApi {
   requests: ApiRequest[] = [];
   sessions = new Map<string, { id: string; participantId: string }>();
   byKey = new Map<string, string>();
+  private keyBodies = new Map<string, string>();
   chunks = new Map<string, StoredChunk>();
   /** Sealed manifests by API session, as the request body was sent. */
   manifests = new Map<string, string>();
@@ -101,7 +107,74 @@ export class FakeApi {
    * `invalid_recording_timing`, as the API's intake does (ADR 018).
    */
   meetingEndedAtMs: number | null = null;
+  /**
+   * What the server recorded about consent and the Host's recording. When
+   * set, sessions and chunks are judged by it as the API's intake does.
+   */
+  evidence: RecordingEvidence | null = null;
   private sessionStarts = new Map<string, number>();
+  private sessionBounds = new Map<string, number>();
+
+  /** The recording evidence reads, in order. */
+  checks() {
+    return this.requests.filter((request) =>
+      request.path.endsWith('/recording-evidence'),
+    );
+  }
+
+  private inWindow(start: number, end: number) {
+    return this.evidence!.recordingWindows.some(
+      (window) =>
+        Date.parse(window.startedAt) <= start &&
+        (window.stoppedAt === null || Date.parse(window.stoppedAt) >= end),
+    );
+  }
+
+  private refuseOpen(body: Record<string, unknown>): ApiResponse | null {
+    const { evidence } = this;
+    if (!evidence) return null;
+    const start = Date.parse(String(body.startedAt));
+    const earliest = start - Number(body.clockUncertaintyMs);
+    const span = evidence.consentWindows.find(
+      (window) => window.consentId === body.consentId,
+    );
+    if (
+      !span ||
+      (span.closedAt !== null && earliest >= Date.parse(span.closedAt))
+    )
+      return apiError(403, 'recording_consent_required');
+    if (
+      earliest < Date.parse(span.grantedAt) ||
+      earliest < Date.parse(evidence.meetingStartedAt ?? '') ||
+      start > Date.now()
+    )
+      return apiError(422, 'invalid_recording_timing');
+    return this.inWindow(start, start)
+      ? null
+      : apiError(403, 'group_recording_inactive');
+  }
+
+  private refuseChunk(
+    sessionId: string,
+    offset: number,
+    duration: number,
+  ): ApiResponse | null {
+    if (!this.evidence) return null;
+    const start = this.sessionStarts.get(sessionId)! + offset;
+    const bound = this.sessionBounds.get(sessionId)!;
+    const span = this.evidence.consentWindows.findLast(
+      (window) => Date.parse(window.grantedAt) <= start - bound,
+    );
+    if (!span) return apiError(422, 'invalid_recording_timing');
+    if (
+      span.closedAt !== null &&
+      start + duration > Date.parse(span.closedAt) + bound + 2_000
+    )
+      return apiError(403, 'recording_consent_required');
+    return this.inWindow(start, start + duration)
+      ? null
+      : apiError(422, 'invalid_recording_timing');
+  }
 
   script(...responses: Scripted[]) {
     this.queue.push(...responses);
@@ -150,24 +223,43 @@ export class FakeApi {
 
   respond(request: ApiRequest): ApiResponse {
     if (
+      request.method === 'GET' &&
+      request.path.endsWith('/recording-evidence')
+    )
+      return this.evidence ? ok(this.evidence) : apiError(404, 'not_found');
+    if (
       request.method === 'POST' &&
       request.path.endsWith('/recording-sessions')
     ) {
       const key = request.idempotencyKey ?? '';
       const existing = this.byKey.get(key);
       const participant = request.path.split('/')[4] ?? '';
-      if (existing) return ok(this.sessionBody(existing, request), 201);
+      if (existing) {
+        // The API keeps a digest of the request with its key.
+        if (this.keyBodies.get(key) !== JSON.stringify(request.body))
+          return apiError(409, 'idempotency_key_conflict');
+        return ok(this.sessionBody(existing, request), 201);
+      }
       for (const session of this.sessions.values()) {
         if (session.participantId === participant)
           return apiError(409, 'recording_already_open');
       }
+      const refused = this.refuseOpen(request.body as Record<string, unknown>);
+      if (refused) return refused;
       const id = randomUUID();
       this.sessions.set(id, { id, participantId: participant });
+      this.sessionBounds.set(
+        id,
+        Number(
+          (request.body as { clockUncertaintyMs?: unknown }).clockUncertaintyMs,
+        ),
+      );
       this.sessionStarts.set(
         id,
         Date.parse(String((request.body as { startedAt?: unknown }).startedAt)),
       );
       this.byKey.set(key, id);
+      this.keyBodies.set(key, JSON.stringify(request.body));
       return ok(this.sessionBody(id, request), 201);
     }
     const seal = /\/recording-sessions\/([^/]+)\/finalization$/u.exec(
@@ -200,6 +292,8 @@ export class FakeApi {
         sessionStart + startOffsetMs + durationMs > this.meetingEndedAtMs
       )
         return apiError(422, 'invalid_recording_timing');
+      const refused = this.refuseChunk(sessionId, startOffsetMs, durationMs);
+      if (refused) return refused;
       const existing = this.chunks.get(key);
       if (existing) {
         if (
@@ -329,6 +423,12 @@ export interface RecordOptions {
   accountId?: string;
   meetingId?: string;
   participantId?: string;
+  /** The bound of the start. Defaults to 50. */
+  clockUncertaintyMs?: number;
+  /** Defaults to `assumed`, the laptop's own clock. */
+  clockSource?: 'measured' | 'assumed';
+  /** Server clock samples, journaled by media offset. */
+  clockSamples?: JournaledClockSample[];
 }
 
 export const sessionOne = 'aaaaaaaa-0000-4000-8000-000000000001';
@@ -426,13 +526,15 @@ export async function createHarness(): Promise<Harness> {
             durationMs: 1_000,
             sampleCount: 16_000,
             startedAt,
-            clockUncertaintyMs: 50,
+            clockUncertaintyMs: options.clockUncertaintyMs ?? 50,
+            ...(options.clockSource && { clockSource: options.clockSource }),
           },
           chunkBytes(
             first + index + (options.sessionId === sessionTwo ? 50 : 0),
           ),
         );
       }
+      if (options.clockSamples) writer.recordClockSamples(options.clockSamples);
       if (options.finish !== false)
         writer.finish(
           new Date(Date.parse(startedAt) + 60_000).toISOString(),

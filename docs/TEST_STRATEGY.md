@@ -3470,6 +3470,18 @@ Added on 2026-12-26 ([ADR 010](decisions/010-clock-alignment.md#use)).
 - **[Manifest](../apps/desktop/tests/upload-manifest.test.ts)** checks that correcting a second window, earlier or later, leaves the first where it was. **[Upload manager](../apps/desktop/tests/upload-manager.test.ts)** corrects a start while a request is on its way. **[Store](../apps/desktop/tests/recording-store.test.ts)** checks held copies.
 - **Changed on purpose.** Four older tests delivered audio sooner than a microphone that had just opened could. They now open it earlier or deliver later, with the same expected values, except one uncertainty: 1,020 ms instead of 1,050 ms, because that first sample was heard within 40 ms of opening.
 
+### Refused uploads and their recovery (REC-05 to REC-07)
+
+Added on 2026-12-26 ([ADR 027](decisions/027-upload-queue.md#recovery-of-refused-recordings-rec-05-to-rec-07-2026-12-26)). Every recording is synthetic. No real journal was changed.
+
+- **[Meeting timeline](../apps/desktop/tests/recording-timeline.integration.ts)** (`npm run test:db`). Two simulated laptops record two windows, and their journals are then dated as versions before REC-01 did. The real API refuses both. After Retry now without the network, then four times at once, the eligible one is stored as one session with every sample where it was heard and aligned with the Host's track. The other could not have started after the press and stays blocked without a session. The processing job that already existed is unchanged and no other starts.
+- **[Recovery](../apps/desktop/tests/upload-recovery.test.ts)** runs the real journal and queue against a fake API with the server's rules: eligible starts, clock samples that move with the audio, later windows, returned permission, each ineligible case, partial uploads, repeated presses, restarts before and after the answer, a lost answer, a lost network, sign-out during the check and a recording still being written.
+- **[Response classes](../apps/desktop/tests/upload-retry-policy.test.ts)** and the **[upload panel](../apps/desktop/tests/upload-status-panel.test.tsx)** check that only `forbidden` is shown as the project role, and the next step for every reason and check result.
+- **[Audio intake](../apps/api/tests/recordings.integration.ts)** checks the evidence route: its windows, owner and role checks, the 24-hour limit, and a corrected request under the key of the refused one.
+- **[Journal schema](../apps/desktop/tests/recording-database.test.ts)** upgrades v11 reasons, and **[Upload journal](../apps/desktop/tests/upload-journal.test.ts)** removes the kept start with its meeting.
+- **Changed on purpose.** A 403 `recording_consent_required` for a whole recording is now `consent_not_covered` instead of `outside_consent_window`, `UploadStatus` has the field `recovery`, and the expected journal version is 12.
+- **Deferred.** Windows and a run on two laptops with physical microphones ([tracker](development/CROSS_PLATFORM_VERIFICATION.md)), and hosted CI until its quota returns.
+
 ### Schema and older assertions
 
 Two existing recorder assertions changed on purpose. Without a clock sample the start now claims a 1,050 ms bound instead of 50 ms ([recorder service tests](../apps/desktop/tests/recorder-service.test.ts)). The schema fixtures that roll a test journal back to an older version also drop the v7 additions, and the expected version is now 7. No assertion was removed.

@@ -35,6 +35,71 @@ const status = (over: Partial<UploadStatus>): UploadStatus => ({
 const html = (value: UploadStatus) =>
   renderToStaticMarkup(<UploadStatusView status={value} onRetry={() => {}} />);
 
+describe('refused uploads (REC-05, REC-06)', () => {
+  const blocked = (over: Partial<UploadStatus>) =>
+    uploadMessage(
+      status({ phase: 'blocked', waiting: 0, failed: 2, ...over }),
+    )!;
+
+  it('blames the project role only when the server refused the role', () => {
+    const reasons = Object.keys(reasonCopy) as UploadReason[];
+    expect(
+      reasons.filter((reason) =>
+        /\brole\b/iu.test(
+          `${reasonCopy[reason].text} ${reasonCopy[reason].next}`,
+        ),
+      ),
+    ).toEqual(['not_permitted']);
+  });
+
+  it('says that the recording time did not match the Host’s recording', () => {
+    const message = blocked({
+      reason: 'recording_window_mismatch',
+      recovery: 'available',
+    });
+    expect(message.text).toMatch(/outside the time the Host was recording/u);
+    expect(message.next).toMatch(/Retry now/u);
+    expect(message.canRetry).toBe(true);
+  });
+
+  it('offers Retry now only when a check can change the answer', () => {
+    expect(
+      blocked({ reason: 'timing_rejected', recovery: 'available' }).canRetry,
+    ).toBe(true);
+    expect(blocked({ reason: 'timing_unverified' }).canRetry).toBe(false);
+    expect(blocked({ reason: 'window_closed' }).canRetry).toBe(false);
+    expect(
+      uploadMessage(
+        status({
+          phase: 'failed',
+          failed: 1,
+          reason: 'timing_rejected',
+          recovery: 'available',
+        }),
+      )!.canRetry,
+    ).toBe(true);
+  });
+
+  it.each([
+    ['unreachable', /could not reach the server/u, true],
+    ['recording', /after this recording stops/iu, true],
+    ['refused', /still refuses/u, true],
+  ] as const)('explains a check that was %s', (recovery, next, canRetry) => {
+    const message = blocked({ reason: 'timing_rejected', recovery });
+    expect(message.next).toMatch(next);
+    expect(message.canRetry).toBe(canRetry);
+  });
+
+  it('does not call a time the server has not reached yet a busy server', () => {
+    const message = uploadMessage(
+      status({ phase: 'retrying', reason: 'timing_check' }),
+    )!;
+    expect(message.urgent).toBe(false);
+    expect(message.text).not.toMatch(/busy/u);
+    expect(message.text).toMatch(/recording time/u);
+  });
+});
+
 describe('upload status messages', () => {
   it('shows nothing before any audio is saved', () => {
     expect(html(base)).toBe('');
@@ -111,6 +176,12 @@ describe('upload status messages', () => {
     'session_conflict',
     'session_unknown',
     'timing_rejected',
+    'timing_unverified',
+    'recording_window_mismatch',
+    'consent_not_covered',
+    'left_meeting',
+    'project_archived',
+    'refused',
     'invalid_audio',
     'chunk_conflict',
     'rejected',
@@ -209,7 +280,14 @@ describe('richer upload status (Task 3.8)', () => {
         'meeting_not_live',
         'session_conflict',
         'session_unknown',
+        'timing_check',
         'timing_rejected',
+        'timing_unverified',
+        'recording_window_mismatch',
+        'consent_not_covered',
+        'left_meeting',
+        'project_archived',
+        'refused',
         'invalid_audio',
         'chunk_conflict',
         'rejected',
@@ -334,6 +412,7 @@ describe('richer upload status (Task 3.8)', () => {
       'participantId',
       'phase',
       'reason',
+      'recovery',
       'retryInMs',
       'saved',
       'seal',
@@ -527,5 +606,21 @@ describe('closing a recording (manifest sealing)', () => {
     expect(
       host.querySelector('.upload-seal [role="status"]')?.textContent,
     ).toBe('');
+  });
+
+  it('offers Retry now when closing was refused for a reason that can end', () => {
+    const refused = status({
+      ...done,
+      seal: 'blocked',
+      sealReason: 'project_archived',
+      recovery: 'available',
+    });
+    expect(html(refused)).toContain('Retry now</button>');
+    expect(sealMessage(refused)?.next).toBe(
+      'Ask your project Leader to reopen the project, then choose Retry now.',
+    );
+    // A manifest the server refuses for its content stays refused.
+    const conflict = status({ ...refused, sealReason: 'manifest_conflict' });
+    expect(html(conflict)).not.toContain('Retry now</button>');
   });
 });

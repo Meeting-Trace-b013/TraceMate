@@ -28,6 +28,7 @@ import {
 } from './storage.js';
 import {
   openRecordingSession,
+  readRecordingEvidence,
   recordingMissing,
   recordingStatus,
   sealRecordingSession,
@@ -271,6 +272,34 @@ export function registerRecordings(
             parsed.input,
             key,
           ),
+        );
+      },
+    );
+
+    // The same owner check as the upload routes, so an answer also says that
+    // this person may still upload (REC-06).
+    routes.get(
+      '/api/v1/participants/:participantId/recording-evidence',
+      {
+        onRequest: [
+          app.authenticate,
+          authorizeResource('participantId', false),
+        ],
+      },
+      async (request, reply) => {
+        if (!database || !request.recordingOwner) return unavailable(reply);
+        const evidence = await readRecordingEvidence(
+          database,
+          request.recordingOwner,
+        );
+        return (
+          evidence ??
+          sendError(
+            reply,
+            404,
+            participantMissing.code,
+            participantMissing.message,
+          )
         );
       },
     );

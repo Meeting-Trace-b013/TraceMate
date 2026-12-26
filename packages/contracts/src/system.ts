@@ -370,6 +370,34 @@ export interface CaptureGap {
   kind: 'paused' | 'interrupted';
 }
 
+/**
+ * What the server recorded about when the caller could be recorded in a
+ * meeting (REC-06): the consent windows of their own attendance and the
+ * Host's recording windows. A desktop compares a refused recording with it
+ * before it asks again. The server still judges every session and chunk.
+ */
+export interface RecordingEvidence {
+  participantId: EntityId;
+  meetingId: EntityId;
+  meetingStartedAt: UtcTimestamp | null;
+  meetingEndedAt: UtcTimestamp | null;
+  /** Whether the server still takes this meeting's recordings. */
+  uploadsOpen: boolean;
+  /** In order. `consentId` is the grant that opened the window (ADR 037). */
+  consentWindows: {
+    consentId: EntityId;
+    grantedAt: UtcTimestamp;
+    /** Null while the window is open. */
+    closedAt: UtcTimestamp | null;
+  }[];
+  /** In order (ADR 040). */
+  recordingWindows: {
+    startedAt: UtcTimestamp;
+    /** Null while the Host is recording. */
+    stoppedAt: UtcTimestamp | null;
+  }[];
+}
+
 export interface RecordingSession {
   id: EntityId;
   participantId: EntityId;

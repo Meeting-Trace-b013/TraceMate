@@ -1543,6 +1543,48 @@ paths:
           '$ref': '#/components/responses/Unavailable'
         default:
           '$ref': '#/components/responses/Unexpected'
+  '/participants/{participantId}/recording-evidence':
+    parameters:
+      - name: participantId
+        in: path
+        required: true
+        schema:
+          '$ref': '#/components/schemas/EntityId'
+    get:
+      operationId: getRecordingEvidence
+      tags:
+        - Recording
+      summary: Read when the caller could be recorded
+      description: >-
+        The consent windows of the caller's own attendance and the Host's
+        recording windows of its meeting, as the server recorded them (REC-06).
+        A desktop reads it when the person chooses Retry now for a refused
+        recording, checks the recording's own evidence against it and only then
+        asks again. It has the same owner check as the upload routes, including
+        for a member removed after the meeting (FIX-10). It decides nothing:
+        every session and chunk is still judged by its own route. A deleted
+        meeting returns 410. The answer is never cached.
+      x-tracemate-status: implemented
+      x-authorization: Participant owner
+      responses:
+        '200':
+          description: The windows, in order.
+          content:
+            application/json:
+              schema:
+                '$ref': '#/components/schemas/RecordingEvidence'
+        '400':
+          '$ref': '#/components/responses/BadRequest'
+        '401':
+          '$ref': '#/components/responses/Unauthenticated'
+        '403':
+          '$ref': '#/components/responses/Forbidden'
+        '404':
+          '$ref': '#/components/responses/NotFound'
+        '503':
+          '$ref': '#/components/responses/Unavailable'
+        default:
+          '$ref': '#/components/responses/Unexpected'
   '/recording-sessions/{sessionId}':
     parameters:
       - name: sessionId
@@ -3467,6 +3509,69 @@ components:
               oneOf:
                 - '$ref': '#/components/schemas/UtcTimestamp'
                 - type: 'null'
+    RecordingEvidence:
+      type: object
+      additionalProperties: false
+      description: >-
+        When the caller could be recorded in one meeting (REC-06). A recording
+        session's start must fall inside one recording window, and its start
+        less its uncertainty inside the consent window it names.
+      required:
+        - participantId
+        - meetingId
+        - meetingStartedAt
+        - meetingEndedAt
+        - uploadsOpen
+        - consentWindows
+        - recordingWindows
+      properties:
+        participantId:
+          '$ref': '#/components/schemas/EntityId'
+        meetingId:
+          '$ref': '#/components/schemas/EntityId'
+        meetingStartedAt:
+          oneOf:
+            - '$ref': '#/components/schemas/UtcTimestamp'
+            - type: 'null'
+        meetingEndedAt:
+          oneOf:
+            - '$ref': '#/components/schemas/UtcTimestamp'
+            - type: 'null'
+        uploadsOpen:
+          type: boolean
+          description: >-
+            Whether the server still takes this meeting's recordings: it has
+            started, and it ended at most 24 hours ago or not at all.
+        consentWindows:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [consentId, grantedAt, closedAt]
+            properties:
+              consentId:
+                '$ref': '#/components/schemas/EntityId'
+              grantedAt:
+                '$ref': '#/components/schemas/UtcTimestamp'
+              closedAt:
+                description: Null while the window is open.
+                oneOf:
+                  - '$ref': '#/components/schemas/UtcTimestamp'
+                  - type: 'null'
+        recordingWindows:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [startedAt, stoppedAt]
+            properties:
+              startedAt:
+                '$ref': '#/components/schemas/UtcTimestamp'
+              stoppedAt:
+                description: Null while the Host is recording.
+                oneOf:
+                  - '$ref': '#/components/schemas/UtcTimestamp'
+                  - type: 'null'
     AttendanceInterval:
       type: object
       additionalProperties: false

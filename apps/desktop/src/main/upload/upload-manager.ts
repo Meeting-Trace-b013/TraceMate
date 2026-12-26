@@ -24,6 +24,11 @@
  * once the server says the meeting has ended, no local session of the
  * participant is open or awaiting recovery and no chunk is still being
  * written. The manifest is computed once and resent unchanged.
+ *
+ * Retry now for refused audio (REC-06) runs in the same one-at-a-time pass:
+ * the queue reads the server's records for the attendance, checks the
+ * recording against them (recovery.ts) and only then goes on. Without an
+ * answer nothing changes, and the queue asks again.
  */
 import { randomUUID } from 'node:crypto';
 import type {
@@ -36,11 +41,13 @@ import {
   idleUploadStatus,
   type UploadPhase,
   type UploadReason,
+  type UploadRecovery,
   type UploadScopeInput,
   type UploadStatus,
 } from '../../upload';
 import type { UploadAccount } from '../account-service';
 import type { ApiResponse, ApiTransport } from '../api-client';
+import { isRecordingEvidence, planRecovery } from './recovery';
 import {
   classifyChunkResponse,
   classifyOpenResponse,
@@ -72,11 +79,17 @@ export interface UploadLogEvent {
     | 'sealed'
     | 'seal_retry'
     | 'seal_blocked'
+    | 'recovery'
+    | 'recovery_retry'
+    | 'recovery_refused'
     | 'meeting_deleted';
   sessionId?: string;
   apiSessionId?: string;
   expectedChunkCount?: number;
   gapCount?: number;
+  /** Recordings whose start a recovery corrected, and chunks it queued. */
+  corrected?: number;
+  requeued?: number;
   sequence?: number;
   apiSequence?: number;
   httpStatus?: number;
@@ -154,7 +167,10 @@ export interface UploadManager {
   currentAccountId(): string | null;
   /** A hint that the network may be back. Retries sooner. */
   hintNetworkOnline(): void;
-  /** Retry now: clears waiting delays for this participant. */
+  /**
+   * Retry now: clears waiting delays for this participant. Refused audio is
+   * first checked with the server; the answer comes once that has ended.
+   */
   retryNow(scope: UploadScopeInput): Promise<UploadStatus>;
   status(scope: UploadScopeInput): Promise<UploadStatus>;
   dispose(): void;
@@ -178,6 +194,13 @@ interface ScopeState {
   sealFailures: number;
   /** The Leader deleted the meeting (FR-048): nothing is ever sent again. */
   deleted: boolean;
+  /** When refused audio is to be checked with the server, if it was asked. */
+  recoveryAt: number | null;
+  recoveryFailures: number;
+  /** What the last check found, until the next one. */
+  recovery: Exclude<UploadRecovery, 'available'>;
+  /** Callers of Retry now waiting for the check to end. */
+  recoveryWaiters: (() => void)[];
 }
 
 const maxRetryNowSpacingMs = 2_000;
@@ -285,6 +308,10 @@ export function createUploadManager(
         meetingEnded: false,
         sealFailures: 0,
         deleted: false,
+        recoveryAt: null,
+        recoveryFailures: 0,
+        recovery: 'none',
+        recoveryWaiters: [],
       };
       states.set(key, state);
     }
@@ -387,6 +414,11 @@ export function createUploadManager(
       lastUploadedAt: counts.lastUploadedAt,
       seal,
       sealReason,
+      recovery: !journal.recoverable(scope)
+        ? 'none'
+        : !state || state.recovery === 'none'
+          ? 'available'
+          : state.recovery,
     };
   }
 
@@ -414,8 +446,19 @@ export function createUploadManager(
     else activeScopes = Math.max(0, activeScopes - 1);
   }
 
+  /** The check ended, or cannot run now: Retry now can answer. */
+  function recoveryEnded(state: ScopeState) {
+    for (const resolve of state.recoveryWaiters.splice(0)) resolve();
+  }
+
+  const recoveryDue = (state: ScopeState) =>
+    state.recoveryAt !== null && state.recoveryAt <= now();
+
   async function drain(state: ScopeState): Promise<void> {
-    if (disposed) return;
+    if (disposed) {
+      recoveryEnded(state);
+      return;
+    }
     if (state.running) {
       state.rerun = true;
       return;
@@ -433,6 +476,7 @@ export function createUploadManager(
     } finally {
       state.running = false;
       state.uploading = false;
+      recoveryEnded(state);
       release();
       afterPass(state);
     }
@@ -442,6 +486,8 @@ export function createUploadManager(
     emit(state);
     const journal = journalRef;
     if (!journal || disposed || state.gate) return;
+    if (state.recoveryAt !== null && !suspended)
+      scheduleNoLater(state, Math.max(1_000, state.recoveryAt - now()));
     try {
       if (journal.session(state.scope)?.blockedReason) return;
       const head = journal.head(state.scope);
@@ -488,6 +534,7 @@ export function createUploadManager(
       account.userId !== scope.accountId
     ) {
       state.gate = 'signed_out';
+      state.recoveryAt = null;
       emitLog({ event: 'signed_out' });
       return;
     }
@@ -500,11 +547,111 @@ export function createUploadManager(
 
     try {
       journal.enqueue(scope.apiOrigin, scope.accountId);
+      if (recoveryDue(state)) {
+        await recoverRefused(state, account, signal, ok);
+        recoveryEnded(state);
+      }
       await sendChunks(state, account, signal, ok);
       await sealIfDue(state, account, signal, ok);
     } finally {
       if (state.abort === controller) state.abort = null;
     }
+  }
+
+  /**
+   * Checks refused audio with the server and puts right what its records
+   * support (REC-06). Nothing on this computer changes before the answer is
+   * here, and then in one step, so an interruption at any point leaves the
+   * recording either blocked as it was or ready to send.
+   */
+  async function recoverRefused(
+    state: ScopeState,
+    account: UploadAccount,
+    signal: AbortSignal,
+    ok: () => boolean,
+  ): Promise<void> {
+    const journal = journalRef;
+    const { scope } = state;
+    if (!journal || !ok()) return;
+    state.recoveryAt = null;
+    if (!journal.recoverable(scope)) return;
+    const response = await transport({
+      method: 'GET',
+      path: `/api/v1/participants/${scope.participantId}/recording-evidence`,
+      token: account.accessToken,
+      timeoutMs: openTimeoutMs,
+      signal,
+    });
+    if (!ok()) return;
+
+    if (response.kind === 'ok' && isRecordingEvidence(response.body, scope)) {
+      const evidence = response.body;
+      const plan = journal.recover(scope, (found) =>
+        planRecovery(found, evidence),
+      );
+      state.recoveryFailures = 0;
+      state.offline = false;
+      state.recovery =
+        !plan || plan.outcome === 'release'
+          ? 'none'
+          : plan.outcome === 'refuse'
+            ? 'refused'
+            : 'recording';
+      emitLog({
+        event: 'recovery',
+        ...(plan?.reason ? { reason: plan.reason } : {}),
+        corrected: plan?.moves.length ?? 0,
+        requeued: plan?.requeue.length ?? 0,
+      });
+      emit(state);
+      return;
+    }
+
+    if (response.kind === 'error') {
+      const logged = safeErrorCode(response.error?.code);
+      if (response.status === 410) {
+        meetingDeleted(state, response.status);
+        return;
+      }
+      if (response.status === 401) {
+        state.gate = 'signed_out';
+        emitLog({ event: 'signed_out', httpStatus: 401 });
+        await account.reject();
+        return;
+      }
+      if (![408, 429].includes(response.status) && response.status < 500) {
+        // This person may not upload here, or the server is older than the
+        // check. Either way nothing supports a change.
+        state.recovery = 'refused';
+        emitLog({
+          event: 'recovery_refused',
+          httpStatus: response.status,
+          ...logged,
+        });
+        emit(state);
+        return;
+      }
+    }
+    state.recoveryFailures += 1;
+    const delay = nextRetryDelayMs(
+      state.recoveryFailures,
+      random,
+      backoff,
+      response.kind === 'error'
+        ? parseRetryAfter(response.retryAfter, now())
+        : null,
+    );
+    state.recovery = 'unreachable';
+    state.recoveryAt = now() + delay;
+    scheduleNoLater(state, delay);
+    emitLog({
+      event: 'recovery_retry',
+      reason: response.kind === 'network' ? 'offline' : 'server_unavailable',
+      attempts: state.recoveryFailures,
+      delayMs: delay,
+      ...(response.kind === 'error' ? { httpStatus: response.status } : {}),
+    });
+    emit(state);
   }
 
   /** Sends queued chunks in order until there is nothing to send now. */
@@ -519,6 +666,10 @@ export function createUploadManager(
     if (!journal) return;
     for (;;) {
       if (!ok()) return;
+      if (recoveryDue(state)) {
+        state.rerun = true;
+        return;
+      }
       const session0 = journal.session(scope);
       if (session0?.blockedReason) return;
       const head = journal.head(scope);
@@ -611,7 +762,15 @@ export function createUploadManager(
     const journal = journalRef;
     const { scope } = state;
     // A gate is an attendance or sign-in problem, and those win over sealing.
-    if (!journal || state.gate || !ok() || !journal.readyToSeal(scope)) return;
+    // A check that is due may still queue chunks and move their recording.
+    if (
+      !journal ||
+      state.gate ||
+      !ok() ||
+      recoveryDue(state) ||
+      !journal.readyToSeal(scope)
+    )
+      return;
     const session = journal.session(scope);
     if (!session?.apiSessionId) return;
     const stored = journal.manifest(scope);
@@ -1027,7 +1186,7 @@ export function createUploadManager(
       failTransient(
         state,
         head,
-        'server_busy',
+        'timing_check',
         false,
         null,
         response.status,
@@ -1179,7 +1338,12 @@ export function createUploadManager(
           if (knownAccountId !== null && scope.accountId !== knownAccountId)
             continue;
           // The meeting may have ended with this recording: ask again.
-          if (stoppedIds.has(id)) stateFor(scope).lastValidatedAt = null;
+          if (stoppedIds.has(id)) {
+            const state = stateFor(scope);
+            state.lastValidatedAt = null;
+            // What stopped a check from helping is over.
+            if (state.recovery === 'recording') state.recovery = 'none';
+          }
           wake(scope);
         } catch {
           // The next trigger enqueues from the journal again.
@@ -1222,6 +1386,10 @@ export function createUploadManager(
         state.abort?.abort();
         clearTimer(state);
         state.uploading = false;
+        // Whoever signs in next asks for themselves.
+        state.recoveryAt = null;
+        state.recoveryFailures = 0;
+        state.recovery = 'none';
       }
     },
 
@@ -1262,6 +1430,7 @@ export function createUploadManager(
       lastOnlineHintAt = time;
       for (const state of states.values()) {
         if (!state.timer && !state.offline) continue;
+        if (state.recoveryAt !== null) state.recoveryAt = time;
         journal.clearWaits(state.scope);
         clearTimer(state);
         wake(state.scope);
@@ -1289,8 +1458,19 @@ export function createUploadManager(
         state.gate === 'consent_reference_missing'
       )
         state.gate = null;
+      if (!journal.recoverable(scope)) {
+        wake(scope);
+        return statusOf(input, account.userId);
+      }
+      state.recoveryAt = now();
+      const ended = new Promise<void>((resolve) =>
+        state.recoveryWaiters.push(resolve),
+      );
       wake(scope);
-      return statusOf(input, account.userId);
+      await ended;
+      return account.isCurrent()
+        ? statusOf(input, account.userId)
+        : idleUploadStatus(input);
     },
 
     async status(input) {
@@ -1307,6 +1487,7 @@ export function createUploadManager(
       for (const state of states.values()) {
         state.abort?.abort();
         clearTimer(state);
+        recoveryEnded(state);
       }
       for (const resolve of waiters.splice(0)) resolve();
     },

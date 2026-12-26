@@ -14,6 +14,8 @@ export type UploadReason =
   | 'offline'
   | 'server_unavailable'
   | 'server_busy'
+  // The server does not take the recording time yet (ADR 027).
+  | 'timing_check'
   | 'signed_out'
   | 'consent_not_current'
   // Permanent for the session or chunk. Audio stays on this computer.
@@ -22,12 +24,24 @@ export type UploadReason =
   | 'consent_reference_missing'
   // One chunk captured between two consent windows (ADR 037, FEAT-03).
   | 'outside_consent_window'
+  // A whole recording that no consent of this person covers.
+  | 'consent_not_covered'
+  // The project role, and only that (REC-05).
   | 'not_permitted'
+  | 'project_archived'
+  | 'left_meeting'
+  // Refused without a reason this version knows, or by a version that did not
+  // keep it.
+  | 'refused'
   | 'window_closed'
   | 'meeting_not_live'
   | 'session_conflict'
   | 'session_unknown'
   | 'timing_rejected'
+  // The start lies outside the Host's recording (`group_recording_inactive`).
+  | 'recording_window_mismatch'
+  // A check found no proof of when the audio was recorded (REC-06). Final.
+  | 'timing_unverified'
   | 'invalid_audio'
   | 'chunk_conflict'
   | 'rejected'
@@ -42,6 +56,7 @@ export const temporaryUploadReasons: readonly UploadReason[] = [
   'offline',
   'server_unavailable',
   'server_busy',
+  'timing_check',
   'signed_out',
   'consent_not_current',
 ];
@@ -66,6 +81,15 @@ export type UploadPhase =
  * through. `none` covers nothing to seal and a recording still in progress.
  */
 export type UploadSealState = 'none' | 'waiting' | 'sealed' | 'blocked';
+
+/**
+ * What Retry now can do for refused audio (REC-06). `available`: TraceMate
+ * can check it with the server. The others are what the last check found: the
+ * server was not reachable (it is asked again), the recording has to stop
+ * first, or the server still refuses.
+ */
+export type UploadRecovery =
+  'none' | 'available' | 'unreachable' | 'recording' | 'refused';
 
 /** The queue for one meeting and participant of the signed-in account. */
 export interface UploadStatus {
@@ -93,6 +117,7 @@ export interface UploadStatus {
   seal: UploadSealState;
   /** Why sealing is blocked. Null unless `seal` is `blocked`. */
   sealReason: UploadReason | null;
+  recovery: UploadRecovery;
 }
 
 export interface UploadScopeInput {
@@ -114,5 +139,6 @@ export function idleUploadStatus(scope: UploadScopeInput): UploadStatus {
     lastUploadedAt: null,
     seal: 'none',
     sealReason: null,
+    recovery: 'none',
   };
 }

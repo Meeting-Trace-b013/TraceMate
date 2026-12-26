@@ -23,6 +23,7 @@ import type {
   OwnAttendance,
   OwnParticipant,
   MeetingRecordingCoverage,
+  RecordingEvidence,
   RecordingSession,
   RecordingSessionCreate,
   RecordingStatus,
@@ -1378,6 +1379,134 @@ describe.skipIf(!audioVolumeSupported)(
       const opened = await openSession(participantId, owner.token, input);
       expect(opened.status).toBe(201);
       expect((await upload(opened.body.id, 0, owner.token)).status).toBe(201);
+    });
+
+    describe('the recording evidence of an attendance (REC-06)', () => {
+      const evidence = (participantId: string, token?: string) =>
+        request<RecordingEvidence & { code?: string }>(
+          'GET',
+          `/participants/${participantId}/recording-evidence`,
+          token,
+        );
+
+      it('names every consent window and recording window in order', async () => {
+        const { owner, meeting, participantId, input } = await prepare();
+        const before = await evidence(participantId, owner.token);
+        expect(before.status).toBe(200);
+        expect(before.headers.get('cache-control')).toBe('no-store');
+        expect(before.body).toEqual({
+          participantId,
+          meetingId: meeting.id,
+          meetingStartedAt: input.startedAt,
+          meetingEndedAt: null,
+          uploadsOpen: true,
+          consentWindows: [
+            {
+              consentId: input.consentId,
+              grantedAt: input.startedAt,
+              closedAt: null,
+            },
+          ],
+          recordingWindows: [{ startedAt: input.startedAt, stoppedAt: null }],
+        });
+
+        expect((await changeConsent(owner.token, withdrawal)).status).toBe(201);
+        expect((await changeConsent(owner.token, regrant)).status).toBe(201);
+        for (const recording of [false, true])
+          expect(
+            (
+              await request(
+                'PUT',
+                `/meetings/${meeting.id}/recording`,
+                owner.token,
+                { recording },
+              )
+            ).status,
+          ).toBe(200);
+        const after = (await evidence(participantId, owner.token)).body;
+        expect(after.consentWindows).toHaveLength(2);
+        expect(after.consentWindows[0]).toMatchObject({
+          consentId: input.consentId,
+          closedAt: expect.any(String),
+        });
+        expect(after.consentWindows[1]).toMatchObject({
+          consentId: (await latestGrant(participantId)).id,
+          closedAt: null,
+        });
+        expect(after.recordingWindows).toMatchObject([
+          { startedAt: input.startedAt, stoppedAt: expect.any(String) },
+          { stoppedAt: null },
+        ]);
+      });
+
+      it('names a start the server takes under the key of the refused request', async () => {
+        const { owner, meeting, participantId, input } = await prepare();
+        // The Host pressed record a minute after the consent.
+        const pressed = Date.parse(input.startedAt) + 60_000;
+        await db()
+          .update(meetingRecordingWindows)
+          .set({ startedAt: new Date(pressed) })
+          .where(eq(meetingRecordingWindows.meetingId, meeting.id));
+        const key = randomUUID();
+        const early = {
+          ...input,
+          startedAt: new Date(pressed - 30).toISOString(),
+        };
+        expect(
+          await openSession(participantId, owner.token, early, key),
+        ).toMatchObject({
+          status: 403,
+          body: { code: 'group_recording_inactive' },
+        });
+        const [window] = (await evidence(participantId, owner.token)).body
+          .recordingWindows;
+        const corrected = { ...input, startedAt: window!.startedAt };
+        const opened = await openSession(
+          participantId,
+          owner.token,
+          corrected,
+          key,
+        );
+        expect(opened.status).toBe(201);
+        // The key now stands for the corrected request alone.
+        expect(
+          (await openSession(participantId, owner.token, corrected, key)).body,
+        ).toEqual(opened.body);
+        expect(
+          await openSession(participantId, owner.token, early, key),
+        ).toMatchObject({
+          status: 409,
+          body: { code: 'idempotency_key_conflict' },
+        });
+        expect(await db().select().from(recordingSessions)).toHaveLength(1);
+      });
+
+      it('says when the upload window has closed', async () => {
+        const day = 24 * 60 * 60 * 1_000;
+        const old = new Date(Date.now() - 2 * day);
+        const { owner, meeting, participantId } = await prepare(old);
+        const openAfterEnding = async (endedAt: number) => {
+          await db()
+            .update(meetings)
+            .set({ status: 'ended', endedAt: new Date(endedAt) })
+            .where(eq(meetings.id, meeting.id));
+          return (await evidence(participantId, owner.token)).body.uploadsOpen;
+        };
+        expect(await openAfterEnding(Date.now() - day + 60_000)).toBe(true);
+        expect(await openAfterEnding(Date.now() - day - 5_000)).toBe(false);
+      });
+
+      it('answers only the person it is about', async () => {
+        const { participantId } = await prepare();
+        const stranger = await account();
+        expect((await evidence(participantId)).status).toBe(401);
+        expect(await evidence(participantId, stranger.token)).toMatchObject({
+          status: 404,
+          body: { code: 'participant_not_found' },
+        });
+        expect((await evidence('not-an-id', stranger.token)).status).toBe(400);
+        expect((await evidence(randomUUID(), stranger.token)).status).toBe(404);
+      });
     });
 
     describe('a first upload after the meeting ended (ADR 027)', () => {

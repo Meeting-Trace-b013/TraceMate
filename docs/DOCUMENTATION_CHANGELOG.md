@@ -1,5 +1,13 @@
 # Documentation change history
 
+## 2026-12-26 · Refused recordings say why, and Retry now can recover them (REC-05 to REC-07)
+
+A recording whose start the server refused was shown as a missing project role and stayed blocked for good. The upload panel now names the real cause. **Retry now** checks the recording against the consent and recording times that the server holds, corrects its start only within what was measured, and sends it once. A recording without that proof stays blocked on the computer. The server's rules are unchanged, and no requirement changed.
+
+- **[ADR 027](decisions/027-upload-queue.md#recovery-of-refused-recordings-rec-05-to-rec-07-2026-12-26)** records the refusal names, the eligibility rules, the duplicate protection and the limits. **[ADR 010](decisions/010-clock-alignment.md#use)** and the **[decision register](decisions/README.md)** follow.
+- **[CONTRACT_NOTES](api/CONTRACT_NOTES.md)** and the **[OpenAPI contract](api/openapi.yaml)** add `GET /participants/{participantId}/recording-evidence`. **[DATABASE_DESIGN](architecture/DATABASE_DESIGN.md)** adds journal schema v12.
+- **[TEST_STRATEGY](TEST_STRATEGY.md#refused-uploads-and-their-recovery-rec-05-to-rec-07)** lists the tests, and **[TRACEABILITY](requirements/TRACEABILITY.md)** links them from FR-010.
+
 ## 2026-12-26 · Recordings keep their place from the first sample (REC-01 to REC-04)
 
 Someone who joined while the Host was already recording could lose the whole recording, because its estimated start reached back before their consent. A slow computer could shift a recording's start, and correcting one recording window could move the audio of the window before it. All three are fixed on the desktop. The server's consent and timing rules are unchanged, and no requirement changed.

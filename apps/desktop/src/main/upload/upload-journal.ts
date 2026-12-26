@@ -12,9 +12,19 @@ import { join, resolve, sep } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import type { StoredMuteMode } from '@tracemate/contracts';
 import { recordingFolderId, sha256 } from '../recorder/chunk-store';
-import { recordingTransaction } from '../recorder/recording-database';
+import {
+  moveSessionStart,
+  recordingTransaction,
+} from '../recorder/recording-database';
 import type { UploadReason, UploadSealState } from '../../upload';
 import { buildManifest, type ManifestClockSample } from './manifest';
+import {
+  recoverableReasons,
+  type RecoveryCase,
+  type RecoveryPlan,
+  type RecoveryRecording,
+  type RefusedChunk,
+} from './recovery';
 
 export interface UploadScope {
   readonly apiOrigin: string;
@@ -206,6 +216,137 @@ export function createUploadJournal(
   }
 
   /**
+   * Chunks refused for their time or consent that a check could still help,
+   * by local session. A chunk outside every consent window is one only while
+   * its recording has no place on the server: then its start may be wrong.
+   */
+  function refusedChunks(scope: UploadScope): Map<string, RefusedChunk[]> {
+    const chunks = new Map<string, RefusedChunk[]>();
+    for (const row of db
+      .prepare(
+        `SELECT u.session_id, u.sequence, c.start_offset_ms, c.duration_ms
+         FROM upload_chunks u
+         JOIN recording_chunks c
+           ON c.session_id = u.session_id AND c.sequence = u.sequence
+         WHERE u.api_origin = ? AND u.account_id = ? AND u.participant_id = ?
+           AND u.state = 'failed' AND c.file_state = 'available'
+           AND (u.failed_reason = 'timing_rejected'
+             OR (u.failed_reason = 'outside_consent_window'
+               AND NOT EXISTS (
+                 SELECT 1 FROM upload_chunks sent
+                 WHERE sent.session_id = u.session_id AND sent.state = 'uploaded')
+               AND NOT EXISTS (
+                 SELECT 1 FROM upload_manifests m
+                 WHERE m.api_origin = u.api_origin AND m.account_id = u.account_id
+                   AND m.participant_id = u.participant_id)))
+         ORDER BY u.api_sequence`,
+      )
+      .all(scope.apiOrigin, scope.accountId, scope.participantId)) {
+      const id = text(row.session_id);
+      const list = chunks.get(id) ?? [];
+      list.push({
+        sequence: Number(row.sequence),
+        startOffsetMs: Number(row.start_offset_ms),
+        durationMs: Number(row.duration_ms),
+      });
+      chunks.set(id, list);
+    }
+    return chunks;
+  }
+
+  /** True when Retry now could bring refused audio of this scope back. */
+  function recoverable(scope: UploadScope): boolean {
+    const session = sessionRow(scope);
+    if (!session) return false;
+    return session.blockedReason === null
+      ? refusedChunks(scope).size > 0
+      : recoverableReasons.has(session.blockedReason);
+  }
+
+  /**
+   * Keeps clock samples beside the audio they were taken with after a first
+   * sample moved `shiftMs` later. The shift is recorded, so the offsets as
+   * measured can always be had back.
+   */
+  function shiftClockSamples(id: string, shiftMs: number) {
+    if (!shiftMs) return;
+    db.prepare(
+      `UPDATE recording_original_starts
+       SET clock_samples_shifted_ms = clock_samples_shifted_ms + ?
+       WHERE session_id = ?`,
+    ).run(shiftMs, id);
+    // Written one by one from the far side, a sample never lands on another.
+    const order = shiftMs > 0 ? 'ASC' : 'DESC';
+    const move = db.prepare(
+      `UPDATE recording_clock_samples SET offset_ms = ?
+       WHERE session_id = ? AND offset_ms = ?`,
+    );
+    for (const { offset_ms } of db
+      .prepare(
+        `SELECT offset_ms FROM recording_clock_samples
+         WHERE session_id = ? ORDER BY offset_ms ${order}`,
+      )
+      .all(id))
+      move.run(Number(offset_ms) - shiftMs, id, Number(offset_ms));
+  }
+
+  /** Everything this computer knows about the scope's recordings (REC-06). */
+  function recoveryCase(scope: UploadScope): RecoveryCase | null {
+    const session = sessionRow(scope);
+    if (!session) return null;
+    const sealed = manifestRow(scope) !== null;
+    const refused = refusedChunks(scope);
+    const owner = [scope.apiOrigin, scope.accountId, scope.participantId];
+    const samples = db.prepare(
+      `SELECT offset_ms, server_time, uncertainty_ms
+       FROM recording_clock_samples WHERE session_id = ? ORDER BY offset_ms`,
+    );
+    const recordings = db
+      .prepare(
+        `SELECT s.id, s.started_at, s.clock_uncertainty_ms, s.clock_source,
+           s.consent_id, s.status,
+           EXISTS (SELECT 1 FROM upload_chunks u
+             WHERE u.session_id = s.id AND u.state = 'uploaded') AS sent,
+           EXISTS (SELECT 1 FROM recording_original_starts o
+             WHERE o.session_id = s.id) AS corrected,
+           (SELECT MAX(c.start_offset_ms + c.duration_ms)
+             FROM recording_chunks c WHERE c.session_id = s.id) AS audio_end
+         FROM recording_sessions s
+         WHERE s.api_origin = ? AND s.account_id = ? AND s.participant_id = ?
+           AND s.started_at IS NOT NULL
+         ORDER BY s.opened_at, s.id`,
+      )
+      .all(...owner)
+      .map((row): RecoveryRecording => {
+        const id = text(row.id);
+        return {
+          id,
+          startedAt: text(row.started_at),
+          clockUncertaintyMs: Number(row.clock_uncertainty_ms),
+          clockSource:
+            row.clock_source === 'measured' || row.clock_source === 'assumed'
+              ? row.clock_source
+              : null,
+          consentId: row.consent_id === null ? null : text(row.consent_id),
+          recording: row.status === 'open',
+          placed:
+            sealed ||
+            Number(row.sent) === 1 ||
+            (session.apiSessionId !== null && id === session.anchorSessionId),
+          corrected: Number(row.corrected) === 1,
+          audioEndMs: Number(row.audio_end ?? 0),
+          clockSamples: samples.all(id).map((sample) => ({
+            offsetMs: Number(sample.offset_ms),
+            serverTime: text(sample.server_time),
+            uncertaintyMs: Number(sample.uncertainty_ms),
+          })),
+          refused: refused.get(id) ?? [],
+        };
+      });
+    return { session, recordings };
+  }
+
+  /**
    * An open API session that may still be sealed. A closed upload window stops
    * chunks, not the manifest: the server accepts it at any time.
    */
@@ -372,6 +513,7 @@ export function createUploadJournal(
           'recording_events',
           'recording_overrides',
           'recording_clock_samples',
+          'recording_original_starts',
         ])
           for (const id of ids)
             db.prepare(`DELETE FROM ${table} WHERE session_id = ?`).run(id);
@@ -691,6 +833,81 @@ export function createUploadJournal(
          WHERE api_origin = ? AND blocked_reason = 'meeting_not_live'
            AND api_session_id IS NULL`,
       ).run(apiOrigin);
+    },
+
+    // --- Recovery of refused audio (REC-06) ---------------------------------
+
+    recoverable,
+
+    /**
+     * Reads the refused recordings, asks `decide` and writes its plan, in one
+     * transaction: a crash leaves either the blocked recording or the
+     * corrected one, ready to send. The saved Idempotency-Key never changes,
+     * so whatever is retried, the server opens at most one session with it.
+     */
+    recover(
+      scope: UploadScope,
+      decide: (found: RecoveryCase) => RecoveryPlan,
+    ): RecoveryPlan | null {
+      return recordingTransaction(db, () => {
+        const found = recoverable(scope) ? recoveryCase(scope) : null;
+        if (!found) return null;
+        const plan = decide(found);
+        const { session } = found;
+        const owner = [scope.apiOrigin, scope.accountId, scope.participantId];
+        for (const { id, start, shiftMs } of plan.moves) {
+          db.prepare(
+            `INSERT OR IGNORE INTO recording_original_starts
+               (session_id, started_at, clock_uncertainty_ms, clock_source,
+                clock_samples_shifted_ms, corrected_at)
+             SELECT id, started_at, clock_uncertainty_ms, clock_source, 0, ?
+             FROM recording_sessions WHERE id = ?`,
+          ).run(now(), id);
+          moveSessionStart(db, id, start);
+          shiftClockSamples(id, shiftMs);
+          if (id === session.anchorSessionId)
+            db.prepare(
+              `UPDATE upload_sessions SET started_at = ?, clock_uncertainty_ms = ?
+               WHERE api_origin = ? AND account_id = ? AND participant_id = ?
+                 AND api_session_id IS NULL`,
+            ).run(start.startedAt, start.clockUncertaintyMs, ...owner);
+        }
+        for (const { id, sequence } of plan.requeue)
+          db.prepare(
+            `UPDATE upload_chunks
+             SET state = 'queued', failed_reason = NULL, attempts = 0,
+                 last_error = NULL, next_attempt_at = NULL
+             WHERE session_id = ? AND sequence = ? AND state = 'failed'`,
+          ).run(id, sequence);
+        for (const { id, sequence, reason } of plan.settle)
+          db.prepare(
+            `UPDATE upload_chunks SET failed_reason = ?
+             WHERE session_id = ? AND sequence = ? AND state = 'failed'`,
+          ).run(reason, id, sequence);
+        if (session.blockedReason === null || plan.outcome === 'recording')
+          return plan;
+        db.prepare(
+          `UPDATE upload_sessions SET blocked_reason = ?
+           WHERE api_origin = ? AND account_id = ? AND participant_id = ?`,
+        ).run(plan.outcome === 'release' ? null : plan.reason, ...owner);
+        if (plan.outcome !== 'release') return plan;
+        // The manifest that met the same refusal. Its body stays the same.
+        db.prepare(
+          `UPDATE upload_manifests
+           SET blocked_reason = NULL, attempts = 0, last_error = NULL,
+               next_attempt_at = NULL
+           WHERE api_origin = ? AND account_id = ? AND participant_id = ?
+             AND sealed_at IS NULL AND blocked_reason = ?`,
+        ).run(...owner, session.blockedReason);
+        // The refused tries were for the old request. The next has its own.
+        db.prepare(
+          `UPDATE upload_chunks
+             SET attempts = 0, last_error = NULL, next_attempt_at = NULL
+             WHERE api_origin = ? AND account_id = ? AND participant_id = ?
+               AND state = 'queued'`,
+        ).run(...owner);
+        return plan;
+      });
     },
 
     // --- Outcomes -----------------------------------------------------------

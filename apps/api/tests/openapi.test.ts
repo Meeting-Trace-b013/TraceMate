@@ -662,6 +662,7 @@ describe('v1 design contracts', () => {
       'reportAppPresence',
       'removeAppPresence',
       'openRecordingSession',
+      'getRecordingEvidence',
       'uploadAudioChunk',
       'reportRecordingPresence',
       'finalizeRecordingSession',

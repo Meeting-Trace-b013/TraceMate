@@ -116,6 +116,11 @@ describe('chunk response classes', () => {
       { kind: 'chunk', reason: 'outside_consent_window' },
     ],
     [403, 'forbidden', { kind: 'session', reason: 'not_permitted' }],
+    // Only `forbidden` is about the project role (REC-05).
+    [403, 'project_archived', { kind: 'session', reason: 'project_archived' }],
+    [409, 'project_archived', { kind: 'session', reason: 'project_archived' }],
+    [403, 'something_else', { kind: 'session', reason: 'refused' }],
+    [403, undefined, { kind: 'session', reason: 'refused' }],
     [
       404,
       'recording_not_found',
@@ -179,12 +184,21 @@ describe('recording session open response classes', () => {
       'unsupported_recording_format',
       { kind: 'session', reason: 'invalid_audio' },
     ],
+    // The whole recording is refused, so the reason speaks of all of it.
     [
       403,
       'recording_consent_required',
-      // The caller blocks the session: an open has no single chunk to fail.
-      { kind: 'chunk', reason: 'outside_consent_window' },
+      { kind: 'session', reason: 'consent_not_covered' },
     ],
+    // A start outside the Host's recording is a timing problem, not a role.
+    [
+      403,
+      'group_recording_inactive',
+      { kind: 'session', reason: 'recording_window_mismatch' },
+    ],
+    [403, 'forbidden', { kind: 'session', reason: 'not_permitted' }],
+    [403, 'project_archived', { kind: 'session', reason: 'project_archived' }],
+    [409, 'participant_left', { kind: 'session', reason: 'left_meeting' }],
     [401, undefined, { kind: 'sign-in' }],
     [429, undefined, { kind: 'transient', reason: 'server_busy' }],
     [503, undefined, { kind: 'transient', reason: 'server_unavailable' }],
