@@ -28,6 +28,7 @@ export default defineConfig({
       'apps/api/tests/events.integration.ts',
       'apps/api/tests/agreements.integration.ts',
       'apps/api/tests/account-consent.integration.ts',
+      'apps/desktop/tests/recording-timeline.integration.ts',
     ],
   },
 });

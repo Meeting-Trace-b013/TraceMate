@@ -1,5 +1,13 @@
 # Documentation change history
 
+## 2026-12-26 · Recordings keep their place from the first sample (REC-01 to REC-04)
+
+Someone who joined while the Host was already recording could lose the whole recording, because its estimated start reached back before their consent. A slow computer could shift a recording's start, and correcting one recording window could move the audio of the window before it. All three are fixed on the desktop. The server's consent and timing rules are unchanged, and no requirement changed.
+
+- **[ADR 010](decisions/010-clock-alignment.md#use)** describes the first sample's range, the consent floor, the wait after a new consent and the manifest samples at each window's end. ADRs **[022](decisions/022-recorder-core.md#chunking-and-timing)**, **[024](decisions/024-recording-lifecycle.md#audio-and-timing)** and **[027](decisions/027-upload-queue.md)** follow.
+- **[CONTRACT_NOTES](api/CONTRACT_NOTES.md)** and the **[OpenAPI contract](api/openapi.yaml)** add the optional `consentGrantedAt` to the caller's own attendance.
+- **[TEST_STRATEGY](TEST_STRATEGY.md#recording-start-late-joiners-and-windows-rec-01-to-rec-04)** adds the end-to-end timeline test, and **[TRACEABILITY](requirements/TRACEABILITY.md)** links it from FR-026.
+
 ## 2026-12-26 · A recording that starts at once is no longer refused (FR-040)
 
 When a desktop began recording within a few milliseconds of the Host's **Start recording**, its estimated start could fall just before the press. The server refused the session with `group_recording_inactive`, and none of that desktop's audio for the meeting was uploaded. An estimate that is early by no more than its own uncertainty now becomes the time of the press. The server's rule is unchanged, and no requirement changed.

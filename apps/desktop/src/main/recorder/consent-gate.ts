@@ -5,6 +5,7 @@ import {
   type createAccountService,
   type RecordingAccount,
 } from '../account-service';
+import type { CaptureFloor } from '../clock/capture-start';
 import type { TransportDiagnostic } from '../transport-diagnostic';
 import type { RecordingIdentity } from './recording-store';
 
@@ -103,6 +104,8 @@ interface Lease {
    */
   consentId: string | null;
   recordingStartedAt: string | null;
+  /** The server's clock had passed the consent and the Host's press by then. */
+  floor: CaptureFloor | null;
   check: Check | null;
   request: Promise<DesktopResult<RecordingIdentity>> | null;
   timer: ReturnType<typeof setTimeout> | null;
@@ -476,6 +479,18 @@ export function createRecordingAuthorization(
     });
     target.conferenceApp = participant.conferenceApp ?? null;
     target.consentId = participant.consentId;
+    // Neither changes while the lease lasts, so the first check that showed
+    // both is the earliest proof. An older server does not send the consent's
+    // time, and then only the Host's press counts.
+    target.floor ??= {
+      serverTimeMs: Math.max(
+        Date.parse(recordingStartedAt),
+        participant.consentGrantedAt
+          ? Date.parse(participant.consentGrantedAt)
+          : Number.NEGATIVE_INFINITY,
+      ),
+      at: verifiedAt,
+    };
     target.verifiedAt = verifiedAt;
     target.expiresAt = verifiedAt + authorizationLeaseMs;
     const recovered = target.offline;
@@ -588,6 +603,7 @@ export function createRecordingAuthorization(
         conferenceApp: null,
         consentId: null,
         recordingStartedAt: null,
+        floor: null,
         check: null,
         request: null,
         timer: null,
@@ -620,6 +636,12 @@ export function createRecordingAuthorization(
       return currentIdentity(participantId) ? (lease?.consentId ?? null) : null;
     },
     valid: () => currentIdentity() !== null,
+    /**
+     * A server time that had passed by a reading of this laptop's clock: the
+     * later of the consent and the Host's press, once a check showed both.
+     * Whatever is captured afterwards was heard after it (REC-02).
+     */
+    captureFloor: (): CaptureFloor | null => lease?.floor ?? null,
     /** The window the current lease records under. Read it before `disable`. */
     recordingWindow: (): RecordingWindow | null =>
       lease && {

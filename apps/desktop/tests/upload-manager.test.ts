@@ -1414,6 +1414,40 @@ describe('upload manager', () => {
       );
     });
 
+    it('uses a start that was corrected while the attendance was read (REC-04)', async () => {
+      await h.record({ sessionId: sessionOne, count: 2, finish: false });
+      let pending = true;
+      h.accounts.attendance.mockImplementationOnce(async () => {
+        // The measured start arrives while this request is on its way.
+        using db = new DatabaseSync(dbPath());
+        db.prepare(
+          `UPDATE recording_sessions SET started_at = ?, clock_uncertainty_ms = 57,
+             clock_source = 'measured' WHERE id = ?`,
+        ).run(measured, sessionOne);
+        pending = false;
+        return {
+          ok: true,
+          value: {
+            meetingStatus: 'in_progress',
+            recordingStartedAt: firstStart,
+            participant: h.state.consent,
+          },
+        };
+      });
+      const manager = h.manager({
+        clockPending: () => (pending ? 1_000 : null),
+      });
+      await manager.start();
+      await settle(() => h.api.puts().length === 2);
+      expect(h.api.posts()[0]?.body).toMatchObject({ startedAt: measured });
+      expect(
+        h.api.puts().map((request) => request.headers?.['x-chunk-start-ms']),
+      ).toEqual(['0', '1000']);
+      expect(h.logs.map((event) => event.reason)).not.toContain(
+        'timing_rejected',
+      );
+    });
+
     it('seals the journaled clock samples on the API timeline', async () => {
       await h.record({ sessionId: sessionOne, count: 3 });
       {

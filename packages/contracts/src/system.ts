@@ -264,6 +264,11 @@ export interface OwnAttendance {
 export interface OwnParticipant extends MeetingParticipant {
   /** The consent record of the current grant, or null without one. */
   consentId: EntityId | null;
+  /**
+   * When the server recorded that grant, or null without one. A recorder's
+   * session starts after it (ADR 010). Older servers omit it.
+   */
+  consentGrantedAt?: UtcTimestamp | null;
 }
 
 export interface MeetingParticipantPage {

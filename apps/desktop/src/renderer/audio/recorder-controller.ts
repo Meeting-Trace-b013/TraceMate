@@ -143,8 +143,17 @@ export function createRecorderController({
     void stop('audio-delivery-failed', source);
   }
 
-  function send(source: CaptureGeneration, samples: Int16Array): void {
+  function send(
+    source: CaptureGeneration,
+    samples: Int16Array,
+    firstSampleAgeMs?: number,
+  ): void {
     if (active !== source) return;
+    // Taken now, so the time a batch waits below does not count.
+    const processedAt =
+      firstSampleAgeMs === undefined
+        ? []
+        : [Math.round(Date.now() - firstSampleAgeMs)];
     if (source.queued >= 15) {
       failDelivery(source);
       return;
@@ -159,7 +168,12 @@ export function createRecorderController({
             timer = setTimeout(() => resolve(false), 1_500);
           });
           const accepted = await Promise.race([
-            bridge.appendRecordingAudio(source.id, source.generation, samples),
+            bridge.appendRecordingAudio(
+              source.id,
+              source.generation,
+              samples,
+              ...processedAt,
+            ),
             timeout,
           ]);
           if (!accepted && active === source) {
@@ -206,7 +220,7 @@ export function createRecorderController({
         const capture = await openCapture(
           deviceId,
           {
-            onSamples: (samples) => send(source, samples),
+            onSamples: (samples, age) => send(source, samples, age),
             onEnded: (reason) => void stop(reason, source),
           },
           source.abort.signal,

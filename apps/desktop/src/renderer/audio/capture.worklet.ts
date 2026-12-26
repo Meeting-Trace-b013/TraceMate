@@ -14,6 +14,7 @@ import {
 
 // AudioWorkletGlobalScope members, which the DOM library does not declare.
 declare const sampleRate: number;
+declare const currentTime: number;
 declare class AudioWorkletProcessor {
   readonly port: MessagePort;
 }
@@ -53,7 +54,7 @@ class CaptureProcessor extends AudioWorkletProcessor {
 
   process(inputs: Float32Array[][]): boolean {
     const input = inputs[0] ?? [];
-    return this.core.process(input, input[0]?.length ?? 128);
+    return this.core.process(input, input[0]?.length ?? 128, currentTime);
   }
 }
 

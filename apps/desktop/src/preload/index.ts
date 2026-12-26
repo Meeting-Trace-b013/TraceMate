@@ -253,12 +253,18 @@ const bridge: DesktopBridge = {
     subscribe<string>(microphoneAuthorizationLostChannel, listener),
   getRecorderState: () => ipcRenderer.invoke(getRecorderStateChannel),
   startRecording: (input) => ipcRenderer.invoke(startRecordingChannel, input),
-  appendRecordingAudio: (sessionId, captureGeneration, samples) =>
+  appendRecordingAudio: (
+    sessionId,
+    captureGeneration,
+    samples,
+    ...processedAt
+  ) =>
     ipcRenderer.invoke(
       appendRecordingAudioChannel,
       sessionId,
       captureGeneration,
       samples,
+      ...processedAt,
     ),
   stopRecording: (input) => ipcRenderer.invoke(stopRecordingChannel, input),
   getInterruptedRecordings: (scope) =>

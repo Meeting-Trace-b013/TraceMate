@@ -94,6 +94,11 @@ function isCaptureGeneration(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
 }
 
+/** Milliseconds since the epoch. The recorder checks that it is plausible. */
+function isWallTime(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+}
+
 /** One to `maxAudioBatchSamples` signed 16-bit samples, copied. */
 export function readAudioBatch(value: unknown): Int16Array | undefined {
   if (
@@ -130,11 +135,24 @@ export function createRecorderHandlers(
       const input = readStartRecordingInput(value);
       return input ? recorder.start(input) : invalidInput();
     },
-    [appendRecordingAudioChannel]: async (id, generation, samples) => {
+    [appendRecordingAudioChannel]: async (
+      id,
+      generation,
+      samples,
+      processedAt,
+    ) => {
       if (!isRecordingSessionId(id) || !isCaptureGeneration(generation))
         return false;
       const batch = readAudioBatch(samples);
-      return batch !== undefined && recorder.append(id, generation, batch);
+      return (
+        batch !== undefined &&
+        recorder.append(
+          id,
+          generation,
+          batch,
+          isWallTime(processedAt) ? processedAt : undefined,
+        )
+      );
     },
     [stopRecordingChannel]: async (
       value,

@@ -14,7 +14,16 @@ export interface CaptureProcessorOptions {
 
 /** Messages the worklet posts to the page. */
 export type CaptureMessage =
-  { type: 'samples'; samples: Int16Array } | { type: 'flushed' };
+  | {
+      type: 'samples';
+      samples: Int16Array;
+      /**
+       * The audio context's time, in seconds, when the first captured sample
+       * was processed. Only on the first batch.
+       */
+      startTime?: number;
+    }
+  | { type: 'flushed' };
 
 /** Messages the page posts to the worklet. */
 export type CaptureCommand = { type: 'flush' };
@@ -48,6 +57,8 @@ export class CaptureProcessorCore {
   private batch: Int16Array;
   private filled = 0;
   private ended = false;
+  private startTime: number | undefined;
+  private posted = false;
 
   constructor(
     { inputRate, batchSamples = defaultBatchSamples }: CaptureProcessorOptions,
@@ -59,9 +70,14 @@ export class CaptureProcessorCore {
   }
 
   /** Passes through captured silence and ignores a quantum without input. */
-  process(channels: readonly Float32Array[], frames: number): boolean {
+  process(
+    channels: readonly Float32Array[],
+    frames: number,
+    contextTime?: number,
+  ): boolean {
     if (this.ended) return false;
     if (!channels[0]?.length) return true;
+    this.startTime ??= contextTime;
     this.push(floatToInt16(this.resampler.process(downmix(channels, frames))));
     return true;
   }
@@ -72,10 +88,20 @@ export class CaptureProcessorCore {
     this.ended = true;
     this.push(floatToInt16(this.resampler.flush()));
     if (this.filled > 0) {
-      this.post({ type: 'samples', samples: this.batch.slice(0, this.filled) });
+      this.postBatch(this.batch.slice(0, this.filled));
       this.filled = 0;
     }
     this.post({ type: 'flushed' });
+  }
+
+  private postBatch(samples: Int16Array): void {
+    const first = !this.posted && this.startTime !== undefined;
+    this.posted = true;
+    this.post({
+      type: 'samples',
+      samples,
+      ...(first ? { startTime: this.startTime! } : {}),
+    });
   }
 
   private push(samples: Int16Array): void {
@@ -89,7 +115,7 @@ export class CaptureProcessorCore {
       this.filled += take;
       read += take;
       if (this.filled === this.batchSamples) {
-        this.post({ type: 'samples', samples: this.batch });
+        this.postBatch(this.batch);
         this.batch = new Int16Array(this.batchSamples);
         this.filled = 0;
       }

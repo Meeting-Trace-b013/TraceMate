@@ -11,7 +11,12 @@ import type {
   RecordingClockSample,
   RecordingFinalize,
 } from '@tracemate/contracts';
-import { estimateServerTime, thinClockSamples } from '@tracemate/shared';
+import {
+  estimateServerTime,
+  thinClockSamples,
+  type ClockEstimate,
+  type ClockSample,
+} from '@tracemate/shared';
 
 /**
  * Clock samples in one manifest at most. One every 30 seconds fills this in
@@ -42,6 +47,8 @@ export interface ManifestSession {
   id: string;
   /** First-sample estimate (ISO 8601), or null if it never captured audio. */
   startedAt: string | null;
+  /** The bound of `startedAt`. */
+  clockUncertaintyMs?: number;
   endedAt: string | null;
   /** Null for a session that did not close normally. */
   stopReason: string | null;
@@ -74,25 +81,57 @@ function endedBy(session: ManifestSession): CaptureGap['kind'] {
     : 'interrupted';
 }
 
+/** At most `max` samples: every edge, and an even spread of the others. */
+function thinned<T extends ClockSample & { edge: boolean }>(
+  samples: readonly T[],
+  max: number,
+): T[] {
+  if (samples.length <= max) return [...samples];
+  const edges = samples.filter((sample) => sample.edge);
+  if (edges.length >= max) return thinClockSamples(samples, max);
+  const others = samples.filter((sample) => !sample.edge);
+  return [...edges, ...thinClockSamples(others, max - edges.length)].sort(
+    (a, b) => a.at - b.at,
+  );
+}
+
 /**
  * Places each local session's clock samples on the API session's timeline.
  * Every session with samples contributes the estimate where its audio begins
  * (its local offset 0) and each later sample. Pre-roll samples taken before
  * the first audio only inform that first estimate. Offsets strictly increase.
+ *
+ * Whoever reads the manifest interpolates between neighbouring samples (ADR
+ * 010), and the two sides of a break can disagree: a session's start is an
+ * estimate, and a correction moves it against its own samples. So each side
+ * of a break ends with a sample of its own session. The change then falls in
+ * the break, where there is no audio, and never into an earlier recording
+ * window (REC-03). `audioEnds` holds each session's last media offset.
  */
 export function manifestClockSamples(
   zero: number,
   sessions: readonly ManifestSession[],
   clockSamples: ReadonlyMap<string, readonly ManifestClockSample[]>,
   max = maxManifestClockSamples,
+  audioEnds: ReadonlyMap<string, number> = new Map(),
 ): RecordingClockSample[] {
-  const placed: { at: number; serverTimeMs: number; uncertaintyMs: number }[] =
-    [];
-  for (const session of sessions) {
-    const samples = clockSamples.get(session.id);
-    if (!session.startedAt || !samples?.length) continue;
-    const base = Date.parse(session.startedAt) - zero;
-    const model = [...samples]
+  interface Placed extends ClockSample {
+    /** The first or last sample of a session, which thinning must keep. */
+    edge: boolean;
+  }
+  const recorded = sessions
+    .flatMap((session) =>
+      session.startedAt
+        ? [{ session, base: Date.parse(session.startedAt) - zero }]
+        : [],
+    )
+    .sort((a, b) => a.base - b.base);
+  if (!recorded.some(({ session }) => clockSamples.get(session.id)?.length))
+    return [];
+
+  const placed: Placed[] = [];
+  for (const [index, { session, base }] of recorded.entries()) {
+    const model: ClockSample[] = [...(clockSamples.get(session.id) ?? [])]
       .sort((a, b) => a.offsetMs - b.offsetMs)
       .map((sample) => ({
         at: sample.offsetMs,
@@ -100,18 +139,40 @@ export function manifestClockSamples(
         uncertaintyMs: sample.uncertaintyMs,
         rttMs: 0,
       }));
+    const audioEnd = audioEnds.get(session.id);
+    // Without samples of its own, a session is where its start says.
+    if (!model.length) {
+      if (audioEnd === undefined) continue;
+      model.push({
+        at: 0,
+        serverTimeMs: zero + base,
+        uncertaintyMs: session.clockUncertaintyMs ?? 0,
+        rttMs: 0,
+      });
+    }
+    const place = (at: number, estimate: ClockEstimate, edge: boolean) =>
+      placed.push({
+        at: base + at,
+        serverTimeMs: estimate.serverTimeMs,
+        uncertaintyMs: estimate.uncertaintyMs,
+        rttMs: 0,
+        edge,
+      });
     const atStart = estimateServerTime(model, 0);
-    if (atStart) placed.push({ at: base, ...atStart });
-    for (const sample of model)
-      if (sample.at > 0)
-        placed.push({
-          at: base + sample.at,
-          serverTimeMs: sample.serverTimeMs,
-          uncertaintyMs: sample.uncertaintyMs,
-        });
+    if (atStart) place(0, atStart, true);
+    // Sessions can touch: this one ends the moment before the next starts.
+    const next = recorded[index + 1];
+    const limit = next ? next.base - base - 1 : Number.POSITIVE_INFINITY;
+    const own = model.filter((sample) => sample.at > 0 && sample.at <= limit);
+    const audioLimit = Math.min(audioEnd ?? 0, limit);
+    const lastAt = own.at(-1)?.at ?? 0;
+    for (const sample of own)
+      place(sample.at, sample, Boolean(next) && sample.at === lastAt);
+    const atEnd = estimateServerTime(model, audioLimit);
+    if (next && atEnd && lastAt < audioLimit) place(audioLimit, atEnd, true);
   }
   placed.sort((a, b) => a.at - b.at || a.uncertaintyMs - b.uncertaintyMs);
-  const increasing: typeof placed = [];
+  const increasing: Placed[] = [];
   for (const sample of placed) {
     if (
       !Number.isSafeInteger(sample.at) ||
@@ -122,7 +183,7 @@ export function manifestClockSamples(
       continue;
     increasing.push(sample);
   }
-  return thinClockSamples(increasing, max).map((sample) => ({
+  return thinned(increasing, max).map((sample) => ({
     offsetMs: sample.at,
     estimatedServerTime: new Date(
       Math.round(sample.serverTimeMs),
@@ -141,7 +202,15 @@ export function buildManifest(input: ManifestInput): ManifestResult {
   const zero = Date.parse(input.apiStartedAt);
   const sessions = new Map(input.sessions.map((entry) => [entry.id, entry]));
   const spans: { start: number; end: number; sessionId: string }[] = [];
+  const audioEnds = new Map<string, number>();
   for (const chunk of chunks) {
+    audioEnds.set(
+      chunk.sessionId,
+      Math.max(
+        audioEnds.get(chunk.sessionId) ?? 0,
+        chunk.startOffsetMs + chunk.durationMs,
+      ),
+    );
     const startedAt = sessions.get(chunk.sessionId)?.startedAt;
     if (!startedAt) continue;
     const start = Date.parse(startedAt) - zero + chunk.startOffsetMs;
@@ -197,6 +266,8 @@ export function buildManifest(input: ManifestInput): ManifestResult {
         zero,
         input.sessions,
         input.clockSamples ?? new Map(),
+        maxManifestClockSamples,
+        audioEnds,
       ),
     },
   };

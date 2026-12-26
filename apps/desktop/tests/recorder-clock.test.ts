@@ -10,8 +10,11 @@ import { DatabaseSync } from 'node:sqlite';
 import { estimateServerTime } from '@tracemate/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SyncedClockSample } from '../src/main/clock/clock-sync';
+import type { MuteDetectorEvent } from '../src/main/mute/detector';
+import { createRecordingPolicyController } from '../src/main/mute/policy-controller';
 import {
   createRecorderService,
+  encodeRecordingChunk,
   type RecorderClock,
   type RecorderServiceOptions,
   type SavedRecordingChunk,
@@ -127,10 +130,11 @@ describe('recorder start time from the server clock (Task 3.7)', () => {
       // A sample from the start burst, before the session opens.
       mono = -500;
       clock.add(-500);
-      mono = 900;
+      mono = 700;
       expect(
         (await recorder.start({ participantId, deviceId: 'default' })).ok,
       ).toBe(true);
+      mono = 900;
       play(recorder, 100);
       // The first batch arrived at 1,000: its first sample was captured at
       // 1,000 − 100 − 50 = 850 on the monotonic clock.
@@ -192,42 +196,271 @@ describe('recorder start time from the server clock (Task 3.7)', () => {
     },
   );
 
+  /** The consent gate with a server time it had seen by `at`. */
+  const authorizedSince = (serverTimeMs: number, at: number) => ({
+    refresh: async () => ({ ok: true as const, value: identity }),
+    currentIdentity: () => identity,
+    captureFloor: () => ({ serverTimeMs, at }),
+  });
+
   it.each([
-    ['moves to the press', 'within its uncertainty', 870, 870],
-    ['stays as it is', 'by more than its uncertainty', 950, 850],
-    ['stays as it is', 'not at all', 800, 850],
+    ['at once', 0],
+    ['20 ms late', 20],
+    ['100 ms late', 100],
+    ['400 ms late', 400],
   ])(
-    'a start that %s when it is earlier than the Host’s press %s',
-    async (_result, _case, pressedAt, expected) => {
+    'a start never reaches before a consent the microphone opened right after, with audio delivered %s',
+    async (_case, lateMs) => {
+      // The server recorded it at 820 and this laptop saw that at once.
       const { recorder, clock } = setup(0, {
-        authorization: {
-          refresh: async () => ({ ok: true, value: identity }),
-          currentIdentity: () => identity,
-          recordingWindow: () => ({
-            startedAt: iso(server + pressedAt),
-            meetingId,
-          }),
-        },
+        authorization: authorizedSince(server + 820, 820),
       });
       mono = -500;
       clock.add(-500);
-      mono = 900;
+      mono = 820;
       await recorder.start({ participantId, deviceId: 'default' });
-      // The estimated start is 850, with an uncertainty of 57 ms.
+      mono = 920 + lateMs;
       play(recorder, 100);
-      expect(recorder.snapshot().session).toMatchObject({
-        startedAt: iso(server + expected),
-        clockUncertaintyMs: 57,
-      });
+      const session = recorder.snapshot().session!;
+      const startedAt = Date.parse(session.startedAt!) - server;
+      const bound = session.clockUncertaintyMs!;
+      // What the server checks (ADR 018).
+      expect(startedAt - bound).toBeGreaterThanOrEqual(820);
+      // Every moment the first sample can have been heard stays in the range.
+      expect(startedAt + bound).toBeGreaterThanOrEqual(820 + lateMs);
+      expect(bound).toBeLessThanOrEqual(57);
       await recorder.stop('user');
     },
   );
 
+  it('a start that contradicts the Host’s press by more than its uncertainty stays as it is', async () => {
+    const { recorder, clock } = setup(0, {
+      authorization: authorizedSince(server + 950, 700),
+    });
+    mono = -500;
+    clock.add(-500);
+    mono = 700;
+    await recorder.start({ participantId, deviceId: 'default' });
+    mono = 900;
+    play(recorder, 100);
+    expect(recorder.snapshot().session).toMatchObject({
+      startedAt: iso(server + 850),
+      clockUncertaintyMs: 57,
+    });
+    await recorder.stop('user');
+  });
+
+  it('never dates the first sample before the capture was opened (REC-01)', async () => {
+    const { recorder, clock } = setup(0);
+    mono = -500;
+    clock.add(-500);
+    mono = 900;
+    await recorder.start({ participantId, deviceId: 'default' });
+    // It arrives as soon as it can: the first sample was heard at 900.
+    play(recorder, 100);
+    expect(recorder.snapshot().session).toMatchObject({
+      startedAt: iso(server + 900),
+      clockUncertaintyMs: 7,
+    });
+    await recorder.stop('user');
+  });
+
+  /** A meeting app whose mute state the test sets. */
+  function scriptedMute() {
+    let tell: (event: MuteDetectorEvent) => void = () => undefined;
+    const observe = (state: 'muted' | 'unmuted') =>
+      tell({ type: 'observation', state, reason: 'Test.', observedAt: mono });
+    const createPolicy = () =>
+      createRecordingPolicyController({
+        resumeSettleMs: 0,
+        now: () => mono,
+        detectors: [
+          {
+            id: 'script',
+            kind: 'desktop-meeting-app',
+            label: 'Script',
+            start: async () => observe('unmuted'),
+            stop: async () => undefined,
+            subscribe: (listener) => ((tell = listener), () => undefined),
+          },
+        ],
+      });
+    return { observe, createPolicy };
+  }
+
+  it('dates audio that was delivered late from the audio engine, and a resumed stretch too (REC-01, REC-04)', async () => {
+    const { observe, createPolicy } = scriptedMute();
+    const { recorder, clock, chunks } = setup(120_000, { createPolicy });
+    const wall = () => server + mono + 120_000;
+    clock.add(0);
+    mono = 100;
+    await recorder.start({ participantId, deviceId: 'default' });
+    // The engine processed the first sample at 300. Its batch was ready at
+    // 400 and reached main at 1,100, because something was busy.
+    mono = 1_100;
+    const processedAt = wall() - 800;
+    expect(recorder.append(sessionId, 1, tone(1_600, 440), processedAt)).toBe(
+      true,
+    );
+    // Heard between 200 and 300, on the server's clock.
+    expect(recorder.snapshot().session).toMatchObject({
+      startedAt: iso(server + 250),
+      clockUncertaintyMs: 57,
+    });
+
+    mono = 2_000;
+    observe('muted');
+    expect(recorder.snapshot().status).toBe('paused');
+    mono = 5_000;
+    observe('unmuted');
+    await vi.waitFor(() =>
+      expect(recorder.snapshot().status).toBe('recording'),
+    );
+    // Processed from 5,200 on, and again 700 ms late.
+    mono = 6_000;
+    expect(recorder.append(sessionId, 2, tone(1_600, 440), wall() - 800)).toBe(
+      true,
+    );
+    await recorder.stop('user');
+    await vi.waitFor(() => expect(chunks).toHaveLength(2));
+    // Heard between 5,100 and 5,200: the mute keeps its length.
+    expect(chunks.map((chunk) => chunk.startOffsetMs)).toEqual([0, 4_900]);
+    expect(chunks.map((chunk) => chunk.sampleCount)).toEqual([1_600, 1_600]);
+  });
+
+  it('keeps nothing heard after the meeting end when a resumed stretch is placed less precisely than the first (REC-04)', async () => {
+    const { observe, createPolicy } = scriptedMute();
+    const { recorder, clock, chunks } = setup(0, {
+      createPolicy,
+      confirmBeforeWrite: true,
+    });
+    clock.add(0);
+    mono = 100;
+    await recorder.start({ participantId, deviceId: 'default' });
+    // Delivered at once: placed exactly.
+    play(recorder, 100);
+    mono = 1_000;
+    observe('muted');
+    mono = 2_000;
+    observe('unmuted');
+    await vi.waitFor(() =>
+      expect(recorder.snapshot().status).toBe('recording'),
+    );
+    // Heard from 2,100 at the latest and placed at 2,050.
+    mono = 2_200;
+    for (let batch = 0; batch < 8; batch += 1) {
+      expect(recorder.append(sessionId, 2, tone(1_600, 440))).toBe(true);
+      mono += 100;
+    }
+    await recorder.stop(
+      'authorization-lost',
+      undefined,
+      undefined,
+      async () => ({
+        kind: 'ended',
+        endedAt: iso(server + 2_600),
+      }),
+    );
+    const last = chunks.at(-1)!;
+    // Whenever its first sample was heard, 2,100 included, it ends in time.
+    expect(2_100 + last.sampleCount / 16).toBeLessThanOrEqual(2_600);
+    expect(last.sampleCount / 16).toBeGreaterThan(400);
+  });
+
+  it('waits before the microphone opens when a new consent must fit an earlier session’s wider bound (REC-02)', async () => {
+    const waits: number[] = [];
+    const { recorder, store, clock } = setup(0, {
+      authorization: {
+        ...authorizedSince(server + 5_000, 5_010),
+        consentId: () => 'new-consent',
+      },
+      wait: async (ms) => {
+        waits.push(ms);
+        mono += ms;
+      },
+    });
+    await store.initialize();
+    // The participant's first session, under an earlier consent.
+    const earlier = store.openSession({
+      ...identity,
+      id: '11111111-2222-4333-8444-555555555555',
+      openedAt: iso(server),
+      chunkDurationMs: 1_000,
+      consentId: 'old-consent',
+    });
+    await earlier.writeChunk(
+      {
+        sequence: 0,
+        startOffsetMs: 0,
+        durationMs: 100,
+        sampleCount: 1_600,
+        startedAt: iso(server),
+        clockUncertaintyMs: 180,
+        clockSource: 'measured',
+      },
+      encodeRecordingChunk(tone(1_600, 440)),
+    );
+    earlier.finish(iso(server + 100), 'authorization-lost');
+    clock.add(4_000);
+    mono = 5_020;
+    expect(
+      (await recorder.start({ participantId, deviceId: 'default' })).ok,
+    ).toBe(true);
+    expect(waits).toHaveLength(1);
+    play(recorder, 100);
+    // The server judges it with the first session's 180 ms.
+    expect(
+      Date.parse(recorder.snapshot().session!.startedAt!) - 180,
+    ).toBeGreaterThanOrEqual(server + 5_000);
+    // Not longer than that needs.
+    expect(waits[0]).toBeLessThanOrEqual(180);
+    await recorder.stop('user');
+  });
+
+  it('does not wait for a first session or an unchanged consent', async () => {
+    const wait = vi.fn(async () => undefined);
+    const { recorder } = setup(0, {
+      authorization: {
+        ...authorizedSince(server + 890, 895),
+        consentId: () => 'consent',
+      },
+      wait,
+    });
+    mono = 900;
+    await recorder.start({ participantId, deviceId: 'default' });
+    play(recorder, 100);
+    await recorder.stop('user');
+    expect(wait).not.toHaveBeenCalled();
+  });
+
+  it('refuses a correction once the queue was told to go on with the start (REC-04)', async () => {
+    const { recorder, clock, chunks } = setup(500, {
+      measuredStartWaitMs: 2_000,
+    });
+    mono = 700;
+    await recorder.start({ participantId, deviceId: 'default' });
+    mono = 900;
+    play(recorder, 2_200);
+    await vi.waitFor(() => expect(chunks).toHaveLength(2));
+    // The wait is over: a chunk may already be on its way with this start.
+    expect(recorder.clockPending(sessionId)).toBeNull();
+    clock.add(mono);
+    play(recorder, 100);
+    await recorder.stop('user');
+    using db = journal();
+    expect(
+      db
+        .prepare('SELECT started_at, clock_source FROM recording_sessions')
+        .get(),
+    ).toEqual({ started_at: iso(server + 500 + 850), clock_source: 'assumed' });
+  });
+
   it('upgrades an offline start when the first sample arrives, before anything is sent', async () => {
     const skewMs = 120_000;
     const { recorder, clock, chunks } = setup(skewMs);
-    mono = 900;
+    mono = 700;
     await recorder.start({ participantId, deviceId: 'default' });
+    mono = 900;
     play(recorder, 100);
     // No sample: the laptop's clock, with the wider bound.
     expect(recorder.snapshot().session).toMatchObject({
@@ -287,8 +520,9 @@ describe('recorder start time from the server clock (Task 3.7)', () => {
     const { recorder, clock, chunks } = setup(skewMs, {
       measuredStartWaitMs: 5_000,
     });
-    mono = 900;
+    mono = 700;
     await recorder.start({ participantId, deviceId: 'default' });
+    mono = 900;
     play(recorder, 1_100);
     await vi.waitFor(() => expect(chunks).toHaveLength(1));
     const assumed = iso(server + skewMs + 850);
@@ -333,8 +567,9 @@ describe('recorder start time from the server clock (Task 3.7)', () => {
 
   it('records without a clock exactly as before, from the laptop clock', async () => {
     const { recorder } = setup(0, { clock: undefined });
-    mono = 900;
+    mono = 700;
     await recorder.start({ participantId, deviceId: 'default' });
+    mono = 900;
     play(recorder, 100);
     expect(recorder.snapshot().session).toMatchObject({
       startedAt: iso(server + 850),

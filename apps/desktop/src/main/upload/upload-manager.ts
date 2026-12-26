@@ -561,8 +561,10 @@ export function createUploadManager(
         continue;
       }
 
+      // Read now, not with the queue row: the start may have been corrected
+      // while the requests above were on their way.
       const offset =
-        Date.parse(head.localStartedAt) -
+        Date.parse(journal.localStart(head.sessionId) ?? '') -
         Date.parse(session.startedAt) +
         head.startOffsetMs;
       if (!Number.isSafeInteger(offset) || offset < 0) {
