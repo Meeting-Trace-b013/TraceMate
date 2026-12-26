@@ -3480,6 +3480,7 @@ Added on 2026-12-26 ([ADR 027](decisions/027-upload-queue.md#recovery-of-refused
 - **[Audio intake](../apps/api/tests/recordings.integration.ts)** checks the evidence route: its windows, owner and role checks, the 24-hour limit, and a corrected request under the key of the refused one.
 - **[Journal schema](../apps/desktop/tests/recording-database.test.ts)** upgrades v11 reasons, and **[Upload journal](../apps/desktop/tests/upload-journal.test.ts)** removes the kept start with its meeting.
 - **Changed on purpose.** A 403 `recording_consent_required` for a whole recording is now `consent_not_covered` instead of `outside_consent_window`, `UploadStatus` has the field `recovery`, and the expected journal version is 12.
+- **Deferred.** Windows and a run on two laptops with physical microphones ([tracker](development/CROSS_PLATFORM_VERIFICATION.md)), and hosted CI until its quota returns.
 
 ### Schema and older assertions
 
