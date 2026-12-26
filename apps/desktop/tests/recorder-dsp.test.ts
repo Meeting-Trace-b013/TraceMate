@@ -171,6 +171,22 @@ describe('capture processor core', () => {
     expect(core.process([new Float32Array(128)], 128)).toBe(false);
   });
 
+  it('says when its first captured sample was processed, once, and not for quanta without input (REC-01)', () => {
+    const messages: CaptureMessage[] = [];
+    const core = new CaptureProcessorCore({ inputRate: 48_000 }, (message) =>
+      messages.push(message),
+    );
+    const quantum = new Float32Array(128);
+    // The device delivers nothing for the first two quanta.
+    for (let index = 0; index < 90; index += 1)
+      core.process(index < 2 ? [] : [quantum], 128, 5 + (index * 128) / 48_000);
+    const batches = messages.filter((message) => message.type === 'samples');
+    expect(batches.length).toBeGreaterThan(1);
+    expect(batches[0]).toMatchObject({ startTime: 5 + 256 / 48_000 });
+    for (const batch of batches.slice(1))
+      expect(batch).not.toHaveProperty('startTime');
+  });
+
   it('downmixes stereo and never converts missing quanta into captured samples', () => {
     const stereo = run(48_000, 300, 2);
     const mono = run(48_000, 300, 1);

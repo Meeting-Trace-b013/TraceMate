@@ -865,6 +865,15 @@ describe('meeting and consent HTTP API', () => {
     expect(joined.body.consentState).toBe('granted');
     const id = joined.body.id;
     const firstGrant = joined.body.consentId;
+    /** The server's own record of the grant a response names. */
+    const grantTime = async (grant: string | null) =>
+      (
+        await app
+          .database!.select({ at: consentRecords.recordedAt })
+          .from(consentRecords)
+          .where(eq(consentRecords.id, grant!))
+      )[0]!.at.toISOString();
+    expect(joined.body.consentGrantedAt).toBe(await grantTime(firstGrant));
 
     // Joining again, or from several devices at once, copies no second grant.
     const again = await Promise.all(
@@ -884,6 +893,7 @@ describe('meeting and consent HTTP API', () => {
     expect((await attend(path, owner.token)).body).toMatchObject({
       consentState: 'withdrawn',
       consentId: null,
+      consentGrantedAt: null,
     });
     // Consent given again opens a new window in the same attendance.
     const regrantKey = randomUUID();
@@ -902,6 +912,9 @@ describe('meeting and consent HTTP API', () => {
     const reopened = await attend(path, owner.token);
     expect(reopened.body).toMatchObject({ id, consentState: 'granted' });
     expect(reopened.body.consentId).not.toBe(firstGrant);
+    expect(reopened.body.consentGrantedAt).toBe(
+      await grantTime(reopened.body.consentId),
+    );
 
     // An account without consent joins as pending, and its grant reaches the
     // live meeting it attends when given.

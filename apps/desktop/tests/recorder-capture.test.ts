@@ -52,6 +52,7 @@ class FakeNode implements CaptureNodeLike {
 
 class FakeContext implements CaptureContextLike<FakeNode> {
   state = 'running';
+  currentTime = 0;
   readonly modules: string[] = [];
   connected: FakeNode | null = null;
   sourceDisconnected = false;
@@ -161,6 +162,30 @@ describe('recording capture', () => {
     expect(track.stopped).toBe(true);
     expect(nodes[0]?.disconnected).toBe(true);
     expect(contexts[0]?.state).toBe('closed');
+  });
+
+  it('reports how long ago the first sample was processed, however late the message is read (REC-01)', async () => {
+    const { env, contexts, nodes } = environment();
+    const onSamples = vi.fn();
+    const capture = await openCapture('usb', env, {
+      onSamples,
+      onEnded: vi.fn(),
+    });
+    // The page was busy: 450 ms of audio passed since that sample.
+    contexts[0]!.currentTime = 2.45;
+    const samples = Int16Array.from([1]);
+    nodes[0]!.emit({ type: 'samples', samples, startTime: 2 });
+    nodes[0]!.emit({ type: 'samples', samples });
+    nodes[0]!.emit({ type: 'samples', samples, startTime: 3 });
+    nodes[0]!.emit({ type: 'samples', samples, startTime: Number.NaN });
+    expect(onSamples.mock.calls).toEqual([
+      [samples, 450],
+      [samples],
+      // Never a time in the future or a broken one.
+      [samples],
+      [samples],
+    ]);
+    await capture.stop();
   });
 
   it('gives up waiting for a silent worklet after the flush timeout', async () => {
@@ -424,6 +449,28 @@ describe('renderer recorder controller', () => {
       ]),
     );
     expect(bridge.stopRecording).not.toHaveBeenCalled();
+    await controller.dispose();
+  });
+
+  it('tells main when the first sample was processed on the laptop clock (REC-01)', async () => {
+    const { controller, bridge, openCaptureSpy } = setup();
+    vi.useFakeTimers({ now: 1_000_000, toFake: ['Date'] });
+    try {
+      await controller.start(participantId, 'usb');
+      const { onSamples } = openCaptureSpy.mock.calls[0]![1];
+      onSamples(Int16Array.from([1]), 120.4);
+      // The send waits its turn; the time it carries does not move.
+      vi.setSystemTime(1_000_500);
+      onSamples(Int16Array.from([2]));
+      await vi.waitFor(() =>
+        expect(bridge.appendRecordingAudio.mock.calls).toEqual([
+          [sessionId, 1, Int16Array.from([1]), 999_880],
+          [sessionId, 1, Int16Array.from([2])],
+        ]),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
     await controller.dispose();
   });
 

@@ -72,6 +72,45 @@ describe('microphone authorization', () => {
     vi.useRealTimers();
   });
 
+  it.each([
+    ['the consent, for a late joiner', '2026-01-01T00:03:00.250Z'],
+    ['the Host’s press, for an earlier consent', '2025-12-31T23:59:00.000Z'],
+    ['the Host’s press, from an older server', undefined],
+  ])(
+    'knows the server time of the later of consent and press: %s (REC-02)',
+    async (_name, consentGrantedAt) => {
+      const { authorization, getOwnAttendance, advance } = setup();
+      const participant = ownParticipant({ consentState: 'granted' });
+      getOwnAttendance.mockResolvedValue({
+        ok: true,
+        value: {
+          ...granted.value,
+          participant: {
+            ...participant,
+            ...(consentGrantedAt && { consentGrantedAt }),
+          },
+        },
+      });
+      expect(authorization.captureFloor()).toBeNull();
+      advance(40);
+      await authorization.enable(scope);
+      const floor = {
+        serverTimeMs: Math.max(
+          Date.parse('2026-01-01T00:00:00.000Z'),
+          Date.parse(consentGrantedAt ?? '1970-01-01T00:00:00.000Z'),
+        ),
+        // Known since the check that first showed both.
+        at: 40,
+      };
+      expect(authorization.captureFloor()).toEqual(floor);
+      advance(900);
+      await authorization.refresh(participantId, 'start');
+      expect(authorization.captureFloor()).toEqual(floor);
+      authorization.clear();
+      expect(authorization.captureFloor()).toBeNull();
+    },
+  );
+
   it('requires a fresh matching grant before enabling audio and before starting', async () => {
     const { authorization, getOwnAttendance } = setup();
     expect(authorization.valid()).toBe(false);

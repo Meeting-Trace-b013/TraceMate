@@ -165,6 +165,21 @@ describe('recorder handlers', () => {
     expect(recorder.stop).toHaveBeenCalledWith('device-lost', sessionId, 1);
   });
 
+  it('passes on when the first sample was processed, and drops a value that is no time (REC-01)', async () => {
+    const recorder = fakeRecorder();
+    const append =
+      createRecorderHandlers(recorder)[
+        bridgeModule.appendRecordingAudioChannel
+      ]!;
+    const samples = new Int16Array(16);
+    await append(sessionId, 1, samples, 1_790_000_000_123);
+    for (const value of ['now', Number.NaN, -1, 1.5, {}, undefined])
+      await expect(append(sessionId, 1, samples, value)).resolves.toBe(true);
+    expect(vi.mocked(recorder.append).mock.calls.map((call) => call[3])).toEqual(
+      [1_790_000_000_123, ...Array(6).fill(undefined)],
+    );
+  });
+
   it('refuses malformed requests without touching the recorder', async () => {
     const recorder = fakeRecorder();
     const handlers = createRecorderHandlers(recorder);
@@ -361,6 +376,7 @@ describe('recorder preload', () => {
     await bridge.getRecorderState();
     await bridge.startRecording({ participantId, deviceId: 'default' });
     await bridge.appendRecordingAudio(sessionId, 1, samples);
+    await bridge.appendRecordingAudio(sessionId, 1, samples, 1_790);
     await bridge.stopRecording({ sessionId, reason: 'user' });
     expect(electron.invoke.mock.calls).toEqual([
       [bridgeModule.getRecorderStateChannel],
@@ -369,6 +385,7 @@ describe('recorder preload', () => {
         { participantId, deviceId: 'default' },
       ],
       [bridgeModule.appendRecordingAudioChannel, sessionId, 1, samples],
+      [bridgeModule.appendRecordingAudioChannel, sessionId, 1, samples, 1_790],
       [bridgeModule.stopRecordingChannel, { sessionId, reason: 'user' }],
     ]);
   });

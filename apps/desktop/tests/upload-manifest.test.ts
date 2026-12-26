@@ -1,4 +1,5 @@
 import type { RecordingFinalize } from '@tracemate/contracts';
+import { estimateServerTime } from '@tracemate/shared';
 import { describe, expect, it } from 'vitest';
 import {
   buildManifest,
@@ -258,6 +259,97 @@ describe('manifest clock samples (Task 3.7)', () => {
     expect(offsets).toEqual([0, 2_000]);
     // Two estimates for offset 0, from two sessions: the tighter one is kept.
     expect(samples[0]!.uncertaintyMs).toBe(3);
+  });
+
+  /** Where the speech worker puts an offset (ADR 010). */
+  const placed = (manifest: RecordingFinalize, offsetMs: number) =>
+    estimateServerTime(
+      manifest.clockSamples.map((entry) => ({
+        at: entry.offsetMs,
+        serverTimeMs: Date.parse(entry.estimatedServerTime),
+        uncertaintyMs: entry.uncertaintyMs,
+        rttMs: 0,
+      })),
+      offsetMs,
+    )!.serverTimeMs - Date.parse(zero);
+
+  it.each([
+    ['later', 57],
+    ['earlier', -40],
+    ['by a wrong laptop clock', 900],
+  ])(
+    'a second window whose start was corrected (%s) leaves the first one where it was (REC-03)',
+    (_name, correctionMs) => {
+      const first = {
+        sessions: [session('a', 0)],
+        chunks: [chunk(0, 'a', 0), chunk(1, 'a', 1_000), chunk(2, 'a', 9_000)],
+        clockSamples: new Map([['a', [sample(-200, 0), sample(500, 0)]]]),
+      };
+      const alone = build(first);
+      const both = build({
+        sessions: [...first.sessions, session('b', 12_000)],
+        chunks: [...first.chunks, chunk(3, 'b', 0), chunk(4, 'b', 1_000)],
+        clockSamples: new Map([
+          ...first.clockSamples,
+          // Its reported start is `correctionMs` after the measured one.
+          ['b', [sample(-200, 12_000, -correctionMs), sample(1_500, 12_000, -correctionMs)]],
+        ]),
+      });
+      // Every moment of the first window's audio, up to its last.
+      for (const offset of [0, 700, 1_999, 9_000, 9_500, 10_000])
+        expect(placed(both, offset)).toBe(placed(alone, offset));
+      // The second window keeps its own measured time.
+      expect(placed(both, 12_000)).toBe(12_000 - correctionMs);
+      expect(placed(both, 14_000)).toBe(14_000 - correctionMs);
+      expect(readRecordingFinalize(JSON.parse(JSON.stringify(both)))).toEqual(
+        both,
+      );
+    },
+  );
+
+  it('keeps a window that never had a clock sample at its own start (REC-03)', () => {
+    const manifest = build({
+      sessions: [
+        session('a', 0, { clockUncertaintyMs: 1_050 }),
+        session('b', 12_000, { clockUncertaintyMs: 57 }),
+      ],
+      chunks: [chunk(0, 'a', 0), chunk(1, 'a', 5_000), chunk(2, 'b', 0)],
+      clockSamples: new Map([['b', [sample(-200, 12_000, -50)]]]),
+    });
+    for (const offset of [0, 900, 5_999])
+      expect(placed(manifest, offset)).toBe(offset);
+    expect(placed(manifest, 12_000)).toBe(11_950);
+    expect(manifest.clockSamples[0]).toEqual({
+      offsetMs: 0,
+      estimatedServerTime: zero,
+      uncertaintyMs: 1_050,
+    });
+  });
+
+  it('keeps windows apart when they touch and after thinning (REC-03)', () => {
+    const many = (startMs: number, errorMs: number) =>
+      Array.from({ length: 300 }, (_, index) =>
+        sample(index * 1_000 + 500, startMs, errorMs, 4),
+      );
+    const chunks = (id: string, from: number) =>
+      Array.from({ length: 300 }, (_, index) =>
+        chunk(from + index, id, index * 1_000),
+      );
+    const manifest = build({
+      sessions: [session('a', 0), session('b', 300_000)],
+      chunks: [...chunks('a', 0), ...chunks('b', 300)],
+      clockSamples: new Map([
+        ['a', many(0, 0)],
+        ['b', many(300_000, -57)],
+      ]),
+    });
+    expect(manifest.clockSamples.length).toBeLessThanOrEqual(
+      maxManifestClockSamples,
+    );
+    for (const offset of [0, 299_000, 299_900])
+      expect(placed(manifest, offset)).toBe(offset);
+    for (const offset of [300_000, 300_400, 599_000])
+      expect(placed(manifest, offset)).toBe(offset - 57);
   });
 
   it('thins a long recording, and the server validation accepts the result', () => {
