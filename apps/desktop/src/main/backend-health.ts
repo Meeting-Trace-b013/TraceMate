@@ -1,9 +1,9 @@
 import { healthPath, isHealthResponseV1 } from '@tracemate/contracts';
 import type { BackendHealth } from '../bridge';
+import { parseApiOrigin } from './api-origin';
 import { buildProfile, type BuildProfile } from './build-profile';
 
 export const defaultApiOrigin = 'http://127.0.0.1:3000';
-const loopbackHosts = ['127.0.0.1', 'localhost', '[::1]'];
 
 export const apiOriginMessage =
   'Set TRACEMATE_API_URL to a local HTTP origin or an HTTPS origin, then restart.';
@@ -41,14 +41,7 @@ function isUnknownName(error: unknown): boolean {
 export function resolveApiOrigin(
   origin: string = configuredApiOrigin(),
 ): URL | null {
-  const url = URL.parse(origin);
-  const secure =
-    url?.protocol === 'https:' ||
-    (url?.protocol === 'http:' && loopbackHosts.includes(url.hostname));
-  if (!url || !secure || ![url.origin, `${url.origin}/`].includes(origin)) {
-    return null;
-  }
-  return url;
+  return parseApiOrigin(origin);
 }
 
 export async function checkBackendHealth(
