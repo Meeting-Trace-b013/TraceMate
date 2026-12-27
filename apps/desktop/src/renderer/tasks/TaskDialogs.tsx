@@ -74,9 +74,10 @@ function useSubmission() {
   };
 }
 
-function handleFailure(
+/** Tells a caller what a refused task request means for the board. */
+export function handleFailure(
   error: DesktopError,
-  outcome: TaskOutcome,
+  outcome: Omit<TaskOutcome, 'onSaved'>,
   submission: { reset(): void },
   show: (message: string) => void,
 ) {

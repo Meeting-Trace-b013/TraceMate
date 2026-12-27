@@ -3,9 +3,15 @@ import type {
   Meeting,
   ProjectMember,
   Task,
-  TaskStatus,
 } from '@tracemate/contracts';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import type { DesktopError, ProjectSummary } from '../../bridge';
 import type { AuthController } from '../auth/auth-controller';
 import { ProjectListFeedback } from '../projects/ProjectListFeedback';
@@ -32,6 +38,7 @@ import {
   taskStatuses,
   type MemberNames,
 } from '../tasks/task-model';
+import { useTaskDrag, useTaskMoves } from '../tasks/useTaskMoves';
 import { PageStrip } from '../shell/PageStrip';
 import {
   Badge,
@@ -48,6 +55,10 @@ type Open =
   | { type: 'edit'; task: Task }
   | { type: 'status'; task: Task }
   | { type: 'details'; task: Task };
+
+const staleText =
+  'This task changed. TraceMate refreshed it. Check it and try again.';
+const statusButtonId = (taskId: string) => `task-status-${taskId}`;
 
 const identifyTask = (task: Task) => task.id;
 const identifyMember = (member: ProjectMember) => member.userId;
@@ -71,7 +82,7 @@ export function TasksPage({
   const [open, setOpen] = useState<Open | null>(null);
   const [notice, setNotice] = useState<{
     tone: 'success' | 'warning';
-    text: string;
+    text: ReactNode;
   } | null>(null);
 
   const readTasks = useCallback(
@@ -130,10 +141,63 @@ export function TasksPage({
       ),
     [meetings.page],
   );
-  const groups = useMemo(
-    () => groupByStatus(tasks.page?.items ?? []),
-    [tasks.page],
+  const moves = useTaskMoves(controller, {
+    onSaved(task) {
+      tasks.reload();
+      setNotice({
+        tone: 'success',
+        text: (
+          <>
+            Moved “<bdi dir="auto">{task.title}</bdi>” to{' '}
+            {statusLabels[task.status]}.
+          </>
+        ),
+      });
+    },
+    onStale() {
+      tasks.reload();
+      setNotice({ tone: 'warning', text: staleText });
+    },
+    onAccessLost: (error) => tasks.discard(error),
+    onFailed(task, message) {
+      // The server may have the change although its answer was lost.
+      tasks.reload();
+      setNotice({
+        tone: 'warning',
+        text: (
+          <>
+            “<bdi dir="auto">{task.title}</bdi>” was not moved. {message}
+          </>
+        ),
+      });
+    },
+  });
+  const { current } = moves;
+  const board = useMemo(
+    () => (tasks.page?.items ?? []).map(current),
+    [tasks.page, current],
   );
+  const groups = useMemo(() => groupByStatus(board), [board]);
+  const allowedFor = (task: Task) =>
+    archived || moves.saving.has(task.id)
+      ? []
+      : allowedStatuses(task, summary.role, user.id);
+
+  const drag = useTaskDrag();
+  const targets = drag.dragged
+    ? allowedFor(drag.dragged).filter(
+        (status) => status !== drag.dragged!.status,
+      )
+    : [];
+
+  // The Change status button a dialog was opened from is in another column
+  // once the task moved, so focus follows the task there.
+  const follow = useRef<string | null>(null);
+  useEffect(() => {
+    if (open || !follow.current) return;
+    document.getElementById(statusButtonId(follow.current))?.focus();
+    follow.current = null;
+  }, [open]);
   const shownStatuses = taskStatuses.filter(
     (status) => status !== 'cancelled' || showCancelled,
   );
@@ -147,6 +211,7 @@ export function TasksPage({
     onSaved(task) {
       tasks.upsert(task);
       tasks.reload();
+      if (open?.type === 'status') follow.current = task.id;
       setNotice({
         tone: 'success',
         text:
@@ -160,10 +225,7 @@ export function TasksPage({
     },
     onStale() {
       tasks.reload();
-      setNotice({
-        tone: 'warning',
-        text: 'This task changed. TraceMate refreshed it. Check it and try again.',
-      });
+      setNotice({ tone: 'warning', text: staleText });
       close();
     },
     onAccessLost(error) {
@@ -191,8 +253,15 @@ export function TasksPage({
       key={task.id}
       task={task}
       names={names}
-      allowed={archived ? [] : allowedStatuses(task, summary.role, user.id)}
+      movable={allowedFor(task).length > 0}
+      saving={moves.saving.has(task.id)}
+      dragged={drag.dragged?.id === task.id}
       own={isOwnTask(task, user.id)}
+      onDragStart={() => {
+        setNotice(null);
+        drag.start(task);
+      }}
+      onDragEnd={drag.end}
       onOpen={() => setOpen({ type: 'details', task })}
       onStatus={() => {
         setNotice(null);
@@ -208,8 +277,10 @@ export function TasksPage({
         title="Tasks"
         description={
           manager
-            ? 'Every task in this project. You can create, change and cancel any of them.'
-            : 'Every task in this project. You can move your own tasks on.'
+            ? 'Every task in this project. You can create, change and cancel any of them. Drag a card to another column to move it, or use Change status.'
+            : archived
+              ? 'Every task in this project.'
+              : 'Every task in this project. Drag your own tasks to another column to move them, or use Change status.'
         }
         actions={
           <>
@@ -303,6 +374,36 @@ export function TasksPage({
                     key={status}
                     className="task-column"
                     aria-labelledby={`task-column-${status}`}
+                    data-drop={
+                      targets.includes(status)
+                        ? drag.over === status
+                          ? 'over'
+                          : 'allowed'
+                        : undefined
+                    }
+                    onDragOver={(event) => {
+                      if (!targets.includes(status)) return;
+                      // Accepts the drop. Any other column refuses it.
+                      event.preventDefault();
+                      event.dataTransfer.dropEffect = 'move';
+                      drag.setOver(status);
+                    }}
+                    onDragLeave={(event) => {
+                      if (
+                        drag.over === status &&
+                        !event.currentTarget.contains(
+                          event.relatedTarget as Node | null,
+                        )
+                      )
+                        drag.setOver(null);
+                    }}
+                    onDrop={(event) => {
+                      const task = drag.dragged;
+                      if (!task || !targets.includes(status)) return;
+                      event.preventDefault();
+                      drag.end();
+                      void moves.move(task, status);
+                    }}
                   >
                     <h2
                       id={`task-column-${status}`}
@@ -356,10 +457,7 @@ export function TasksPage({
       )}
       {open?.type === 'details' && (
         <TaskDetailsDialog
-          task={
-            tasks.page?.items.find((task) => task.id === open.task.id) ??
-            open.task
-          }
+          task={board.find((task) => task.id === open.task.id) ?? open.task}
           names={names}
           meetingTitle={
             open.task.sourceMeetingId
@@ -381,20 +479,43 @@ export function TasksPage({
 function TaskCard({
   task,
   names,
-  allowed,
+  movable,
+  saving,
+  dragged,
   own,
+  onDragStart,
+  onDragEnd,
   onOpen,
   onStatus,
 }: {
   task: Task;
   names: MemberNames;
-  allowed: readonly TaskStatus[];
+  /** The person may change its status, by dragging it or with the button. */
+  movable: boolean;
+  /** A move is on its way to the server. */
+  saving: boolean;
+  dragged: boolean;
   own: boolean;
+  onDragStart: () => void;
+  onDragEnd: () => void;
   onOpen: () => void;
   onStatus: () => void;
 }) {
   return (
-    <li className="task-card" data-overdue={task.overdue || undefined}>
+    <li
+      className="task-card"
+      data-overdue={task.overdue || undefined}
+      data-dragged={dragged || undefined}
+      aria-busy={saving || undefined}
+      draggable={movable}
+      onDragStart={(event) => {
+        event.dataTransfer.effectAllowed = 'move';
+        // Only this board can read the drag, so nothing else takes the drop.
+        event.dataTransfer.setData('application/x-tracemate-task', task.id);
+        onDragStart();
+      }}
+      onDragEnd={onDragEnd}
+    >
       <div className="task-card-main">
         <button
           type="button"
@@ -422,8 +543,10 @@ function TaskCard({
           </p>
         )}
       </div>
-      {allowed.length > 0 && (
+      {(movable || saving) && (
         <Button
+          id={statusButtonId(task.id)}
+          disabled={saving}
           className="task-status-button"
           onClick={onStatus}
           aria-label={`Change status of ${task.title}, now ${statusLabels[task.status]}`}
