@@ -12,7 +12,7 @@ In a real planning meeting, English words inside Arabic speech came out in Arabi
 2. The correction is `tm-extract respell`, which uses the extraction worker's model chain. The speech worker runs it as it runs `stage` and `summarize`, and passes the text through stdin and stdout only.
 3. The model names words and never returns a line. Its reply lists the line, the words as written and the English spelling.
 4. The code makes each change, and refuses it unless the words stand in that line, the reply is plain English text and the two sound alike. Sound is the share of consonants in common, in order, and at least 0.6 is needed. `مشكلة` to "problem" is refused. Month names, and words with letters for sounds that English does not have, are refused too.
-5. An attached article or preposition stays in Arabic: `بالكارد` becomes `بالـ card`.
+5. An attached article or preposition stays in Arabic: `بالكارد` becomes `بالـ card`. Since 2026-12-27 a word that the model names with another article (`الكارد`) also matches, and a "the" before the English word is dropped. Before, such a word was refused and stayed in Arabic letters.
 6. A transcript is never held back for its spelling. Without a model, or after ten minutes, the lines are published as the engine wrote them, with a warning.
 
 ## Alternatives
