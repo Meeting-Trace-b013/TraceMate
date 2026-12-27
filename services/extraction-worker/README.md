@@ -50,7 +50,7 @@ Field names follow the Task 2.20 label format, so a run can be scored directly.
 
 | Field                      | Meaning                                                                                                 |
 | -------------------------- | ------------------------------------------------------------------------------------------------------- |
-| `type`, `title`            | One of the six types. The title is in the meeting language                                              |
+| `type`, `title`            | One of the six types. The title is in the meeting language, and a task's names only the work            |
 | `owner`                    | A member name exactly as in the member list, or `null`. Only tasks and progress have one                |
 | `ownerMention`             | A responsible person named who is not a member, kept for the reviewer                                   |
 | `deadline`, `deadlineText` | Tasks only. The date computed in code and the words as spoken                                           |
@@ -102,7 +102,7 @@ The model copies the deadline words. `dates.py` computes the date from the meeti
 
 ## Summarize a meeting
 
-`summary.summarize(meeting, chain, language="auto")` returns a `MeetingSummary` with an overview, topics and next steps. `language` is `ar`, `en` or `auto`. `auto` counts Arabic and English letters in the transcript, and Arabic wins a tie. Transcripts longer than `chunk_chars` (default 12,000) are sent in parts, with one model call per part. When more than one part has content, a final call combines the part summaries, so topics and next steps do not repeat. It may cite only lines that the parts cited, and every topic and next step of the parts must keep at least one of its lines, in the topics or the next steps where it was. A reply that breaks this is asked for once more, then the next model answers. If none is usable, the part summaries stay one after the other. A topic or next step without a cited line that exists in the meeting is dropped. Each reply must be written in the requested language: at least half of the words for English, and a quarter for Arabic, which keeps names and technical terms in English. The overview, the topics and the next steps are checked apart, and a topic summary or next step of four words or more needs at least one word in the language. A reply in the wrong language is asked for once more, then the next model answers. The prompt version is `tm-summary-3`. `tm-extract summarize` runs it as a pipeline stage ([below](#run-the-summary-as-a-pipeline-stage)). `summary.translate(summary, chain, language)` writes a finished summary in the other language with one call. It keeps the same topics and next steps, in the same order, with the same evidence lines, and a reply that adds or loses one is refused. The tests use scripted replies.
+`summary.summarize(meeting, chain, language="auto")` returns a `MeetingSummary` with an overview, topics and next steps. `language` is `ar`, `en` or `auto`. `auto` counts Arabic and English letters in the transcript, and Arabic wins a tie. Transcripts longer than `chunk_chars` (default 12,000) are sent in parts, with one model call per part. When more than one part has content, a final call combines the part summaries, so topics and next steps do not repeat. It may cite only lines that the parts cited, and every topic and next step of the parts must keep at least one of its lines, in the topics or the next steps where it was. A reply that breaks this is asked for once more, then the next model answers. If none is usable, the part summaries stay one after the other. A topic or next step without a cited line that exists in the meeting is dropped. Each reply must be written in the requested language: at least half of the words for English, and a quarter for Arabic, which keeps names and technical terms in English. The overview, the topics and the next steps are checked apart, and a topic summary or next step of four words or more needs at least one word in the language. A reply in the wrong language is asked for once more, then the next model answers. A change made later in the meeting replaces what was said before, and work nobody took is written as having no owner yet; these are prompt rules, not code checks. The prompt version is `tm-summary-4`. `tm-extract summarize` runs it as a pipeline stage ([below](#run-the-summary-as-a-pipeline-stage)). `summary.translate(summary, chain, language)` writes a finished summary in the other language with one call. It keeps the same topics and next steps, in the same order, with the same evidence lines, and a reply that adds or loses one is refused. The tests use scripted replies.
 
 ## English words in Arabic letters
 
@@ -112,7 +112,7 @@ The model copies the deadline words. `dates.py` computes the date from the meeti
 tm-extract respell < lines.json
 ```
 
-A chat model only names the words. The code makes each change, and only when the words stand in that line and the English sounds like them, so a translation is refused. Lines that no model checked are counted in `unreadLines` and stay as they are. The input and output hold transcript text: keep them outside Git.
+A chat model only names the words. The code makes each change, and only when the words stand in that line and the English sounds like them, so a translation is refused. The model may name a word with another article than the line has (`الموبايل` for `بالموبايل`); the line keeps its own. Lines that no model checked are counted in `unreadLines` and stay as they are. The input and output hold transcript text: keep them outside Git.
 
 ## Evaluate extraction
 
@@ -152,7 +152,7 @@ A predicted item matches an expected item when both have the same type and share
 | Deadline acc. % | Matched tasks with the same deadline                                           |
 | Evidence P / R  | Shared lines / predicted lines and / expected lines, over matched items        |
 
-Counts are summed over meetings before dividing. A second table gives precision, recall and F1 per type. `--out` writes `summary.csv`, `types.csv`, `meetings.csv`, `summary.md` and `run.json`, which hold numbers only. `--details` prints missed, extra and partly wrong items on screen only, because they contain transcript text. Report the dataset, the prompt version (`tm-extract-5`) and the models from `run.json` with every score.
+Counts are summed over meetings before dividing. A second table gives precision, recall and F1 per type. `--out` writes `summary.csv`, `types.csv`, `meetings.csv`, `summary.md` and `run.json`, which hold numbers only. `--details` prints missed, extra and partly wrong items on screen only, because they contain transcript text. Report the dataset, the prompt version (`tm-extract-6`) and the models from `run.json` with every score.
 
 ## Synthetic example
 

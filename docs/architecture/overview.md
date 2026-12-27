@@ -32,7 +32,7 @@ flowchart LR
 
 ## Approved recording design
 
-After consent, each desktop client will record its participant's microphone and keep local recording and interruption state. Clients will upload audio chunks to the central backend. Asynchronous processing will align participant audio along the meeting timeline, produce speaker-attributed transcripts, and extract information for human review. Egyptian Arabic, English, and code-switched speech are target inputs.
+Each joined desktop records only its participant's microphone, while the server confirms the account's consent and the Host's group recording window and the meeting room is open, and keeps local recording and interruption state. Clients upload audio chunks to the central backend. Asynchronous processing aligns participant audio along the meeting timeline, produces speaker-attributed transcripts, and extracts information for human review. Egyptian Arabic, English, and code-switched speech are target inputs.
 
 The plan uses participant-side capture. Mute behavior varies by operating system and conferencing platform and requires separate feasibility testing. A custom meeting bot is outside the approved design.
 

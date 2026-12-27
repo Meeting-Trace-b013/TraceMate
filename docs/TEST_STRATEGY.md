@@ -4742,6 +4742,21 @@ An Arabic sentence that began with an English word was laid out left to right, s
 
 The [English word tests](../services/extraction-worker/tests/test_english_words.py) correct invented lines with scripted model replies. They cover attached articles, refused translations, months and names, unusable replies, long transcripts and a model that does not answer. The [runner tests](../services/speech-worker/tests/test_runner.py) check that only the text of a line changes before publishing, and that a failed correction publishes the transcript as it was and logs no text. No test calls a model, so the share of words corrected in a real meeting is not measured ([ADR 044](decisions/044-english-words.md)).
 
+## Clearer prompts (FR-014, FR-028, 2026-12-27)
+
+[ADR 020](decisions/020-extraction-stage.md#clearer-prompts-2026-12-27) changes the extraction and summary prompts, and [ADR 044](decisions/044-english-words.md) accepts a word that the model names with another article than the line has. Status: **Implemented**.
+
+[test_extract.py](../services/extraction-worker/tests/test_extract.py) and [test_summary.py](../services/extraction-worker/tests/test_summary.py) check that the rules are in every language's prompt, and that a title without its deadline still merges when the deadline changes. [test_english_words.py](../services/extraction-worker/tests/test_english_words.py) covers the article. These use scripted replies, so they do not show what a model does with a rule.
+
+**Local model comparison, 2026-12-27.** The earlier and the new prompts ran on Gemma 4 E4B (Q4_K_M, llama.cpp, no reasoning) in a cloud container, on invented meetings and the text of two test meetings, which is not in the repository. It is a small open model outside the default chain, each case ran once, and the results were read by hand, so this is a trial and not a score.
+
+- The earlier prompts repeated the reported faults: deadlines and owners in task titles, a missing owner as a problem, and a changed deadline as two tasks.
+- With the new ones, no task title held its owner or deadline, and the changed deadline was one task with both lines. The missing owner was one task, also where someone asked who would do the work, but earlier versions of the new prompt gave a problem or a question there, so this can still happen.
+- The summary of the longer test meeting, before a last change of line breaks in its prompt, had the right day for the next meeting and the last date for the changed task. One topic still told the change with both dates, and two pieces of work were in a topic but not in the next steps.
+- The model named `الأندرويد أب` for `بالأندرويد أب`, which the earlier code refused and the new code accepts. "Launch" and "button", missed before, were named.
+
+**Not run yet.** The models of the default chain, and a new meeting in the app.
+
 ## Transcript line order with noisy microphones (FR-013, FR-027, 2026-12-27)
 
 The [detector tests](../services/speech-worker/tests/test_audio_vad.py) cover background after a mute, little speech, quiet words, changing noise and a missing Silero. The [stage](../services/speech-worker/tests/test_stage.py) and [timeline](../services/speech-worker/tests/test_timeline.py) tests cover gaps between words, an early first word and joining. The [meeting order tests](../services/speech-worker/tests/test_meeting_order.py) replay three noisy microphones through the energy detector, the stage and the timeline with a scripted engine, and fail on the earlier code. All sound is synthetic, and no test calls a model or the network. A real meeting is still to be run.
