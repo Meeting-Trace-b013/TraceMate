@@ -27,9 +27,10 @@ Guards (FR-027, ADR 009). Nothing is deleted: a line that should not reach extra
 from __future__ import annotations
 
 import bisect
+import math
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from difflib import SequenceMatcher
 
@@ -47,6 +48,11 @@ REPEAT_MAX_GAP_MS = 10_000.0
 REPEAT_MIN_WORDS = 2
 MAX_WORDS_PER_S = 6.0
 RATE_MIN_WORDS = 8
+# One person's lines are joined again when nobody else spoke in between, so a pause to think does not
+# start a new line. Longer pauses and longer lines stay apart, so a line's time still says when it was said.
+JOIN_MAX_PAUSE_MS = 5_000.0
+JOIN_MAX_LINE_MS = 30_000.0
+JOIN_MAX_BREAK_MS = 20.0  # more recording time than audio between two lines means a break in the recording
 
 
 class TimelineError(ValueError):
@@ -225,6 +231,8 @@ class TimelineLine:
     rms: float | None = None
     media_start_ms: float = 0.0  # offset in the session's own audio (ADR 033: ties a line to its chunks)
     media_end_ms: float = 0.0
+    track_start_ms: float = 0.0  # position in the joined audio, which leaves out breaks in the recording
+    track_end_ms: float = 0.0
     line: int = 0
     flags: list[str] = field(default_factory=list)
     duplicate_of: int | None = None
@@ -327,6 +335,8 @@ def build_timeline(sessions: Sequence[Session], segments: Mapping[str, Iterable[
                     rms=_optional_float(seg.get("rms")),
                     media_start_ms=media_start,
                     media_end_ms=max(media_end, media_start),
+                    track_start_ms=start_s * 1000.0,
+                    track_end_ms=end_s * 1000.0,
                     _tokens=tokens(text),
                 )
             )
@@ -338,7 +348,69 @@ def build_timeline(sessions: Sequence[Session], segments: Mapping[str, Iterable[
     if lines:
         origin = min(origin, lines[0].start_ms)
     apply_guards(lines)
+    lines = join_lines(lines)
     return Timeline(origin, lines, len(sessions), missing)
+
+
+# ---------------------------------------------------------------- joining
+
+
+def _can_join(a: TimelineLine, b: TimelineLine, others_end_ms: float) -> bool:
+    """b goes on from a: same recording, a short pause, and nobody else speaking during it."""
+    if a.session_id != b.session_id or a.engine != b.engine:
+        return False
+    if not {*a.flags, *b.flags} <= {"overlap"}:  # keep a line the reviewer should check on its own
+        return False
+    recorded = b.media_start_ms - a.media_end_ms
+    audio = b.track_start_ms - a.track_end_ms
+    return (
+        others_end_ms <= a.end_ms
+        and b.start_ms - a.end_ms <= JOIN_MAX_PAUSE_MS
+        and b.end_ms - a.start_ms <= JOIN_MAX_LINE_MS
+        and recorded - audio <= JOIN_MAX_BREAK_MS
+    )
+
+
+def _joined(a: TimelineLine, b: TimelineLine) -> TimelineLine:
+    known = [x.confidence for x in (a, b) if x.confidence is not None]
+    return replace(
+        a,
+        end_ms=max(a.end_ms, b.end_ms),
+        uncertainty_ms=max(a.uncertainty_ms, b.uncertainty_ms),
+        text=f"{a.text} {b.text}",
+        language=a.language if a.language == b.language else None,
+        confidence=min(known, default=None),
+        media_end_ms=max(a.media_end_ms, b.media_end_ms),
+        track_end_ms=max(a.track_end_ms, b.track_end_ms),
+        flags=list(dict.fromkeys([*a.flags, *b.flags])),
+        _tokens=[*a._tokens, *b._tokens],
+    )
+
+
+def join_lines(lines: Sequence[TimelineLine]) -> list[TimelineLine]:
+    """Join one person's neighbouring lines when nobody else spoke in between, and number the result.
+    Runs after the guards: a duplicate is nobody speaking, and it follows the line it points at."""
+    out: list[TimelineLine] = []
+    number: dict[int, int] = {}  # line number before joining -> after
+    last: int | None = None  # index in out of the last kept line
+    ends: dict[str, float] = {}  # participant -> the latest end of their kept lines so far
+    for line in lines:
+        before = line.line
+        if line.kept:
+            others = max((end for who, end in ends.items() if who != line.participant_id), default=-math.inf)
+            ends[line.participant_id] = max(ends.get(line.participant_id, -math.inf), line.end_ms)
+            if last is not None and _can_join(out[last], line, others):
+                out[last] = _joined(out[last], line)
+                number[before] = last + 1
+                continue
+            last = len(out)
+        out.append(line)
+        number[before] = len(out)
+    for n, line in enumerate(out, 1):
+        line.line = n
+        if line.duplicate_of is not None:
+            line.duplicate_of = number[line.duplicate_of]
+    return out
 
 
 # ---------------------------------------------------------------- guards (Task 3.14)

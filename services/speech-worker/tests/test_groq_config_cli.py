@@ -154,6 +154,7 @@ def test_cli_transcribes_files_with_the_placeholder_engine(tmp_path, capsys):
 def test_cli_reports_unreadable_files(tmp_path, capsys):
     bad = tmp_path / "bad.flac"
     bad.write_bytes(b"not audio")
-    code = main(["--env-file", "x", "transcribe", str(bad), "--out", str(tmp_path), "--engines", "placeholder"])
+    args = ["--out", str(tmp_path), "--engines", "placeholder", "--vad", "energy"]
+    code = main(["--env-file", "x", "transcribe", str(bad), *args])
     assert code == 1
     assert "bad.flac: failed" in capsys.readouterr().out

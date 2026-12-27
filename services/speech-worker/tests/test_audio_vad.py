@@ -2,8 +2,9 @@ import numpy as np
 import pytest
 
 from tests.helpers import synthetic_track
+from tracemate_speech import cli
 from tracemate_speech.audio import SAMPLE_RATE, AudioFormatError, decode_flac, encode_flac, load_audio_file, to_mono_16k
-from tracemate_speech.vad import MAX_REGION_S, EnergyVad, make_vad
+from tracemate_speech.vad import MAX_REGION_S, EnergyVad, VadUnavailable, make_vad
 
 
 def test_flac_round_trip_keeps_samples():
@@ -65,7 +66,44 @@ def test_energy_vad_silence_and_empty():
     assert EnergyVad().regions(np.zeros(0, dtype=np.float32)) == []
 
 
-def test_make_vad_falls_back_without_silero(monkeypatch):
+def _mic(background, *speech, seconds=60, seed=3):
+    """Background sound of one level, or one level per second, and louder (start, end, level) speech."""
+    rng = np.random.default_rng(seed)
+    level = np.repeat(np.broadcast_to(background, seconds), SAMPLE_RATE).copy()
+    for start, end, loud in speech:
+        level[int(start * SAMPLE_RATE) : int(end * SAMPLE_RATE)] = loud
+    return (rng.standard_normal(len(level)) * level).astype(np.float32)
+
+
+def _times(audio):
+    return [(a / SAMPLE_RATE, b / SAMPLE_RATE) for a, b in EnergyVad().regions(audio)]
+
+
+def test_energy_vad_does_not_take_background_for_speech_after_a_mute():
+    """A muted part must not make the normal background after it look loud."""
+    background = [0.0] * 20 + [0.002] * 40
+    regions = _times(_mic(background, (25, 28, 0.1), (45, 48, 0.1)))
+    assert regions == [pytest.approx((24.75, 28.25), abs=0.06), pytest.approx((44.75, 48.25), abs=0.06)]
+
+
+def test_energy_vad_finds_the_silence_around_someone_who_speaks_little():
+    regions = _times(_mic(0.01, (30, 32, 0.05)))  # 2 s of speech in a minute, only 14 dB over the noise
+    assert regions == [pytest.approx((29.75, 32.25), abs=0.06)]
+
+
+def test_energy_vad_keeps_a_quiet_word_after_louder_speech():
+    regions = _times(_mic(0.002, (10, 14, 0.1), (50, 50.5, 0.008)))
+    assert len(regions) == 2 and regions[1] == pytest.approx((49.75, 50.75), abs=0.06)
+
+
+def test_energy_vad_follows_background_that_changes():
+    background = [0.001] * 60 + [0.01] * 60  # a fan starts after a minute
+    regions = _times(_mic(background, (20, 22, 0.006), (100, 102, 0.1), seconds=120))
+    assert any(a <= 20 and b >= 22 and b < 23 for a, b in regions)
+    assert regions[-1] == pytest.approx((99.75, 102.25), abs=0.06)
+
+
+def _without_silero(monkeypatch):
     import builtins
 
     real_import = builtins.__import__
@@ -76,7 +114,24 @@ def test_make_vad_falls_back_without_silero(monkeypatch):
         return real_import(name, *args, **kwargs)
 
     monkeypatch.setattr(builtins, "__import__", fake_import)
-    assert make_vad("silero").name == "energy"
+
+
+def test_a_missing_silero_is_an_error_not_a_silent_swap(monkeypatch):
+    _without_silero(monkeypatch)
+    with pytest.raises(VadUnavailable, match="Silero speech detector is not available.*TM_VAD=energy"):
+        make_vad("silero")
+    assert make_vad("energy").name == "energy"  # still there when chosen
+    with pytest.raises(VadUnavailable, match="unknown speech detector 'sillero'"):
+        make_vad("sillero")
+
+
+def test_the_worker_stops_at_start_without_silero(monkeypatch, capsys):
+    _without_silero(monkeypatch)
+    monkeypatch.setenv("WORKER_API_TOKEN", "t" * 40)
+    monkeypatch.delenv("TM_VAD", raising=False)
+    monkeypatch.setattr(cli.WorkerApi, "claim", lambda self: pytest.fail("a job was claimed"))
+    assert cli.main(["--env-file", "missing.env", "work", "--engines", "placeholder", "--once"]) == 2
+    assert "Silero speech detector is not available" in capsys.readouterr().err
 
 
 def test_silero_vad_on_silence():

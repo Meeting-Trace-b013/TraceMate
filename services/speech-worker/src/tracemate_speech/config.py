@@ -12,7 +12,7 @@ TM_DETECTOR_MODEL        small    (local model for per-region language detection
 TM_WHISPER_DEVICE        cpu      (cuda with an NVIDIA GPU)
 TM_WHISPER_COMPUTE_TYPE  int8     (float16 on GPU)
 TM_MODELS_DIR            (Faster-Whisper's default cache)
-TM_VAD                   silero   (energy = dependency-free fallback)
+TM_VAD                   silero   (needs the local extra; energy = less accurate, no extra package)
 
 Engine specs: "groq:<model>", "cohere:<model>" (default cohere-transcribe-2.0),
 "local" (best downloaded of TM_LOCAL_MODELS), "local:<model>",
