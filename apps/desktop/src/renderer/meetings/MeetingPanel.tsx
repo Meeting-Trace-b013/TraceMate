@@ -156,12 +156,11 @@ export function MeetingPanelView({
       )}
       <div
         className="meeting-panel-state"
-        data-tone={message?.tone}
         role="status"
         aria-live="polite"
         aria-atomic="true"
       >
-        {message && <p>{message.text}</p>}
+        {message && <p data-tone={message.tone}>{message.text}</p>}
         {noMatch && <p>No participant matches this search.</p>}
       </div>
       {nobodyJoined && (

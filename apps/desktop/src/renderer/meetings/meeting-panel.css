@@ -66,8 +66,15 @@
   inline-size: auto;
 }
 
+.meeting-panel-state {
+  display: grid;
+  flex: none;
+  gap: var(--space-2);
+}
+
+/* Out of the way, but still in the page, so a later message is announced. */
 .meeting-panel-state:empty {
-  display: none;
+  margin-block-start: calc(-1 * var(--space-3));
 }
 
 .meeting-panel-state p {
@@ -79,7 +86,7 @@
   font: var(--weight-normal) var(--type-body) var(--font-ui);
 }
 
-.meeting-panel-state[data-tone='warning'] p {
+.meeting-panel-state p[data-tone='warning'] {
   background: var(--tint-warning);
 }
 
