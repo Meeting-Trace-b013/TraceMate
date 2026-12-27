@@ -121,7 +121,6 @@
   color: var(--text-primary);
   font: var(--weight-semibold) var(--type-control) var(--font-ui);
   overflow-wrap: anywhere;
-  unicode-bidi: plaintext;
 }
 
 .review-facts {
@@ -192,7 +191,6 @@
 .review-evidence-text {
   color: var(--text-secondary);
   overflow-wrap: anywhere;
-  unicode-bidi: plaintext;
   quotes: none;
 }
 

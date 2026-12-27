@@ -1,7 +1,7 @@
 /* Meeting results: summary with evidence beside the transcript. One column
    by default; the summary moves beside the transcript when the content area
    is wide. Logical properties keep Arabic and mixed text right-to-left safe,
-   and every user-authored line chooses its own direction. */
+   and the summary follows its language and each transcript line its own text. */
 
 .results {
   display: grid;
@@ -89,7 +89,6 @@
   color: var(--text-primary);
   font: var(--weight-normal) var(--type-body) var(--font-ui);
   overflow-wrap: anywhere;
-  unicode-bidi: plaintext;
 }
 
 .results-subheading {
@@ -232,7 +231,6 @@
   color: var(--text-primary);
   font: var(--weight-normal) var(--type-body) var(--font-ui);
   overflow-wrap: anywhere;
-  unicode-bidi: plaintext;
 }
 
 .results-back {

@@ -1,5 +1,6 @@
 import type { ExtractedItem, ReviewEvidenceLine } from '@tracemate/contracts';
 import type { ReactNode } from 'react';
+import { textDirection } from '../language/text-direction';
 import { formatOffset, offsetDuration } from '../meetings/results-model';
 import { Button } from '../ui';
 import { PageStrip, type StripAction } from '../shell/PageStrip';
@@ -89,7 +90,10 @@ export function ItemEvidence({
                 </time>{' '}
                 <bdi dir="auto">{line.speakerName.trim() || 'Speaker'}</bdi>
               </span>
-              <q className="review-evidence-text" dir="auto">
+              <q
+                className="review-evidence-text"
+                dir={textDirection(line.text)}
+              >
                 {line.text}
               </q>
             </li>

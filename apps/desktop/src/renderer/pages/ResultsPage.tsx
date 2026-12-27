@@ -25,6 +25,7 @@ import { RetryProcessing } from '../meetings/RetryProcessing';
 import { useMeetingHost } from '../meetings/useMeetingHost';
 import type { AuthController } from '../auth/auth-controller';
 import { useProcessingJob } from '../hooks/useProcessingJob';
+import { languageDirection, textDirection } from '../language/text-direction';
 import {
   jobStatusLabel,
   jobStatusTone,
@@ -743,11 +744,14 @@ function SummaryPanel({
           description="The summary step found nothing it could support with the transcript."
         />
       ) : (
-        <div className="results-summary" lang={summary!.languageTag}>
+        <div
+          className="results-summary"
+          lang={summary!.languageTag}
+          // Every line follows the summary's language, not its first word.
+          dir={languageDirection(summary!.languageTag)}
+        >
           {summary!.summary.trim() && (
-            <p className="results-overview" dir="auto">
-              {summary!.summary}
-            </p>
+            <p className="results-overview">{summary!.summary}</p>
           )}
           {summary!.topics.length > 0 && (
             <>
@@ -755,10 +759,8 @@ function SummaryPanel({
               <ul className="results-points">
                 {summary!.topics.map((topic, index) => (
                   <li key={index}>
-                    <p className="results-point-title" dir="auto">
-                      {topic.title}
-                    </p>
-                    {topic.summary.trim() && <p dir="auto">{topic.summary}</p>}
+                    <p className="results-point-title">{topic.title}</p>
+                    {topic.summary.trim() && <p>{topic.summary}</p>}
                     <Evidence
                       ids={topic.evidenceSegmentIds}
                       label={topic.title}
@@ -776,7 +778,7 @@ function SummaryPanel({
               <ul className="results-points">
                 {summary!.nextSteps.map((step, index) => (
                   <li key={index}>
-                    <p dir="auto">{step.text}</p>
+                    <p>{step.text}</p>
                     <Evidence
                       ids={step.evidenceSegmentIds}
                       label={step.text}
@@ -787,8 +789,10 @@ function SummaryPanel({
                 ))}
               </ul>
               <p className="finalize-footnote" lang="en">
-                Next steps are suggestions from the summary. They are not tasks
-                until they are reviewed.
+                <bdi dir="ltr">
+                  Next steps are suggestions from the summary. They are not
+                  tasks until they are reviewed.
+                </bdi>
               </p>
             </>
           )}
@@ -920,7 +924,7 @@ function TranscriptPanel({
                   </p>
                   <p
                     className="results-text"
-                    dir="auto"
+                    dir={textDirection(segment.text)}
                     lang={segment.languageTag ?? undefined}
                   >
                     {segment.text}

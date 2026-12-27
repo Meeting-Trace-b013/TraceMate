@@ -16,6 +16,7 @@ import type { DesktopError, ProjectSummary } from '../../bridge';
 import type { AuthController } from '../auth/auth-controller';
 import { useCompanionAnchor, useCompanionMoments } from '../companion';
 import { inLanguage, useReadingLanguage } from '../language/reading-language';
+import { textDirection } from '../language/text-direction';
 import { ReadingLanguageSwitch } from '../language/ReadingLanguageSwitch';
 import { ProjectListFeedback } from '../projects/ProjectListFeedback';
 import { readAll } from '../projects/read-all';
@@ -168,8 +169,11 @@ export function TasksPage({
         tone: 'success',
         text: (
           <>
-            Moved “<bdi dir="auto">{inLanguage(task, language).title}</bdi>” to{' '}
-            {statusLabels[task.status]}.
+            Moved “
+            <bdi dir={textDirection(inLanguage(task, language).title)}>
+              {inLanguage(task, language).title}
+            </bdi>
+            ” to {statusLabels[task.status]}.
           </>
         ),
       });
@@ -186,8 +190,11 @@ export function TasksPage({
         tone: 'warning',
         text: (
           <>
-            “<bdi dir="auto">{inLanguage(task, language).title}</bdi>” was not
-            moved. {message}
+            “
+            <bdi dir={textDirection(inLanguage(task, language).title)}>
+              {inLanguage(task, language).title}
+            </bdi>
+            ” was not moved. {message}
           </>
         ),
       });
@@ -548,7 +555,7 @@ function TaskCard({
         <button
           type="button"
           className="task-title"
-          dir="auto"
+          dir={textDirection(task.title)}
           onClick={onOpen}
         >
           {task.title}

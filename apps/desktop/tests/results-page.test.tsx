@@ -358,11 +358,13 @@ describe('meeting results screen', () => {
     expect(text()).toContain('AI-generated · English');
   });
 
-  it('lets Arabic, English and mixed lines choose their own direction', async () => {
+  it('lays out the summary by its language and each transcript line by its text', async () => {
     const lines = [
       segment(0, { text: 'سنراجع الخطة غداً', languageTag: 'ar' }),
       segment(1, { text: 'We review the plan tomorrow.', languageTag: 'en' }),
       segment(3, { text: 'نراجع the demo غداً', languageTag: null }),
+      // The first word is English, but the sentence is Arabic.
+      segment(4, { text: 'Omar هيراجع the demo بكرة.', languageTag: null }),
     ];
     await show(
       fakeBridge(
@@ -372,7 +374,7 @@ describe('meeting results screen', () => {
               summary: {
                 status: 'ready',
                 value: summaryFixture({
-                  summary: 'ناقش الفريق خطة العرض.',
+                  summary: 'Omar سيراجع خطة العرض.',
                   languageTag: 'ar',
                 }),
               },
@@ -386,21 +388,30 @@ describe('meeting results screen', () => {
       ...container.querySelectorAll<HTMLParagraphElement>('.results-text'),
     ];
     expect(texts.map((element) => element.getAttribute('dir'))).toEqual([
-      'auto',
-      'auto',
-      'auto',
+      'rtl',
+      'ltr',
+      'rtl',
+      'rtl',
     ]);
     expect(texts.map((element) => element.getAttribute('lang'))).toEqual([
       'ar',
       'en',
+      null,
       null,
     ]);
     expect(
       container.querySelector('.results-summary')?.getAttribute('lang'),
     ).toBe('ar');
     expect(
-      container.querySelector('.results-overview')?.getAttribute('dir'),
-    ).toBe('auto');
+      container.querySelector('.results-summary')?.getAttribute('dir'),
+    ).toBe('rtl');
+    // No line inside may go back to following its first word.
+    expect(container.querySelector('.results-summary [dir="auto"]')).toBeNull();
+    // The app's own English note keeps its word order.
+    expect(
+      container.querySelector('.results-summary .finalize-footnote bdi[dir]')
+        ?.textContent,
+    ).toContain('Next steps are suggestions');
     expect(text()).toContain('AI-generated · Arabic');
   });
 

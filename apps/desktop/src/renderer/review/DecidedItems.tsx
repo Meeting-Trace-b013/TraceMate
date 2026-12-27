@@ -7,6 +7,7 @@ import { useCallback, type ReactNode } from 'react';
 import type { DesktopResult } from '../../bridge';
 import type { AuthController } from '../auth/auth-controller';
 import { inLanguage, type ReadingLanguage } from '../language/reading-language';
+import { textDirection } from '../language/text-direction';
 import { ReadingLanguageSwitch } from '../language/ReadingLanguageSwitch';
 import { ProjectListFeedback } from '../projects/ProjectListFeedback';
 import { runProjectRequest } from '../projects/project-requests';
@@ -171,7 +172,7 @@ function DecidedList<T extends Entry>({
                   <p className="task-badges">
                     <Badge>{typeLabels[item.typeKey]}</Badge>
                   </p>
-                  <h3 className="review-title" dir="auto">
+                  <h3 className="review-title" dir={textDirection(item.title)}>
                     {item.title}
                   </h3>
                   {severity && (

@@ -403,6 +403,7 @@ describe('Tasks page (FR-016, FR-030)', () => {
       task({ title: 'Mine', assigneeId: user.id }),
       task({ title: 'مراجعة الاستبيان', assigneeId: otherUserId }),
       task({ title: 'Nobody', status: 'blocked' }),
+      task({ title: 'Menu screen يخلص يوم الخميس', status: 'blocked' }),
     ];
     await openTasks(server);
 
@@ -415,11 +416,19 @@ describe('Tasks page (FR-016, FR-030)', () => {
     expect(statusButton('Mine')).toBeDefined();
     expect(statusButton('مراجعة')).toBeUndefined();
     expect(statusButton('Nobody')).toBeUndefined();
-    // A user-authored title keeps its own direction.
-    const titles = [...main().querySelectorAll('.task-title')];
-    expect(titles.every((title) => title.getAttribute('dir') === 'auto')).toBe(
-      true,
+    // An Arabic title stays right to left when it starts with an English word.
+    const directions = Object.fromEntries(
+      [...main().querySelectorAll('.task-title')].map((title) => [
+        title.textContent,
+        title.getAttribute('dir'),
+      ]),
     );
+    expect(directions).toEqual({
+      Mine: 'ltr',
+      'مراجعة الاستبيان': 'rtl',
+      Nobody: 'ltr',
+      'Menu screen يخلص يوم الخميس': 'rtl',
+    });
   });
 
   it('lets a Member move their own task with a note, without Cancelled', async () => {
