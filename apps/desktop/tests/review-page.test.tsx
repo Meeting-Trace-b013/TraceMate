@@ -451,6 +451,37 @@ describe('Insights page (FR-015, FR-017)', () => {
     await act(async () => reviewEntry()!.click());
   }
 
+  it('shows suggestions in the reader’s language and approves the same item (ADR 041)', async () => {
+    const server = makeServer('leader');
+    const titles = { ar: 'تعديل الـ menu', en: 'Edit the menu' };
+    Object.assign(server.bridge, {
+      getReadingLanguage: vi.fn(async () => ok({ language: 'ar' })),
+      setReadingLanguage: vi.fn(async (language: string) => ok({ language })),
+    });
+    const entry = (overrides: Partial<ExtractedItem>) => ({
+      item: item(overrides),
+      meetingTitle: 'Weekly sync',
+      evidence: [],
+    });
+    server.state.queue = [entry({ title: titles.en, titles })];
+    server.state.approved = [
+      entry({
+        typeKey: 'decision',
+        title: titles.ar,
+        titles,
+        reviewStatus: 'approved',
+      }),
+    ].map((value) => ({ ...value, decision: null })) as ApprovedProjectItem[];
+    await openReview(server);
+    expect(card(titles.ar)).toBeDefined();
+    await click('English');
+    expect(card(titles.en)).toBeDefined();
+    // The choice holds in the other sections of the page.
+    await openTab('Decisions');
+    expect(card(titles.en)).toBeDefined();
+    expect(card(titles.ar)).toBeUndefined();
+  });
+
   const tabs = () => [
     ...main().querySelectorAll<HTMLButtonElement>('[role=tab]'),
   ];

@@ -6,6 +6,8 @@ import type {
 import { useCallback, type ReactNode } from 'react';
 import type { DesktopResult } from '../../bridge';
 import type { AuthController } from '../auth/auth-controller';
+import { inLanguage, type ReadingLanguage } from '../language/reading-language';
+import { ReadingLanguageSwitch } from '../language/ReadingLanguageSwitch';
 import { ProjectListFeedback } from '../projects/ProjectListFeedback';
 import { runProjectRequest } from '../projects/project-requests';
 import { readAll } from '../projects/read-all';
@@ -24,12 +26,14 @@ const identify = (entry: Entry) => entry.item.id;
 interface SectionProps {
   controller: AuthController;
   projectId: string;
+  reading: ReadingLanguage;
 }
 
 /** Approved items of some types, for every project member (FR-017). */
 export function ApprovedItems({
   controller,
   projectId,
+  reading,
   types,
   label,
   description,
@@ -51,6 +55,7 @@ export function ApprovedItems({
   return (
     <DecidedList
       projectId={projectId}
+      reading={reading}
       read={read}
       label={label}
       description={description}
@@ -66,7 +71,11 @@ export function ApprovedItems({
 }
 
 /** Rejected suggestions with who, when and why, for reviewers (FR-015). */
-export function RejectedItems({ controller, projectId }: SectionProps) {
+export function RejectedItems({
+  controller,
+  projectId,
+  reading,
+}: SectionProps) {
   const read = useCallback(
     (cursor: string | null) =>
       runProjectRequest(controller, (bridge) =>
@@ -77,6 +86,7 @@ export function RejectedItems({ controller, projectId }: SectionProps) {
   return (
     <DecidedList
       projectId={projectId}
+      reading={reading}
       read={read}
       label="rejected items"
       description="Suggestions a reviewer rejected. They stay here as a record and are not used anywhere else."
@@ -106,6 +116,7 @@ export function RejectedItems({ controller, projectId }: SectionProps) {
 
 function DecidedList<T extends Entry>({
   projectId,
+  reading,
   read,
   label,
   description,
@@ -113,6 +124,7 @@ function DecidedList<T extends Entry>({
   footer,
 }: {
   projectId: string;
+  reading: ReadingLanguage;
   read: (cursor: string | null) => Promise<DesktopResult<Page<T>>>;
   label: 'decisions and questions' | 'issues' | 'rejected items';
   description: string;
@@ -132,6 +144,10 @@ function DecidedList<T extends Entry>({
         refreshing={list.pending === 'refresh'}
         onRefresh={() => list.load('refresh')}
       />
+      <ReadingLanguageSwitch
+        reading={reading}
+        titled={entries.map((entry) => entry.item)}
+      />
       <ProjectListFeedback
         label={label}
         loaded={!!list.page}
@@ -143,7 +159,11 @@ function DecidedList<T extends Entry>({
         {groupByMeeting(entries).map((group) => (
           <MeetingItems key={group.meetingId} group={group}>
             {group.entries.map((entry) => {
-              const { item, evidence } = entry;
+              const { evidence } = entry;
+              const item = inLanguage<Entry['item']>(
+                entry.item,
+                reading.language,
+              );
               const severity =
                 item.typeKey === 'problem' ? severityOf(item) : null;
               return (

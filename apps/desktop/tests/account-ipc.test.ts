@@ -73,6 +73,8 @@ const accountChannels = [
   bridgeModule.requestProcessingChannel,
   bridgeModule.resumeProcessingChannel,
   bridgeModule.getMeetingResultsChannel,
+  bridgeModule.getReadingLanguageChannel,
+  bridgeModule.setReadingLanguageChannel,
   bridgeModule.setSummaryLanguageChannel,
   bridgeModule.listTranscriptSegmentsChannel,
   bridgeModule.listTasksChannel,
@@ -129,6 +131,8 @@ function fakeService(): AccountService &
     resumeProcessing: vi.fn(async () => result),
     getMeetingResults: vi.fn(async () => result),
     setSummaryLanguage: vi.fn(async () => result),
+    getReadingLanguage: vi.fn(async () => result),
+    setReadingLanguage: vi.fn(async () => result),
     listTranscriptSegments: vi.fn(async () => result),
     listTasks: vi.fn(async () => result),
     createTask: vi.fn(async () => result),
@@ -800,6 +804,18 @@ describe('meeting results IPC', () => {
     });
   });
 
+  it('passes only Arabic or English as the reading language (ADR 041)', async () => {
+    const service = fakeService();
+    const handler = createAccountHandlers(service)[
+      bridgeModule.setReadingLanguageChannel
+    ] as IpcHandler;
+    for (const bad of [null, undefined, 'fr', '', { language: 'ar' }, ['ar']])
+      expect(await handler(bad)).toEqual(invalid);
+    expect(service.setReadingLanguage).not.toHaveBeenCalled();
+    await handler('ar');
+    expect(service.setReadingLanguage).toHaveBeenCalledWith('ar');
+  });
+
   it('refuses malformed meeting IDs, job IDs and cursors before the API', async () => {
     const service = fakeService();
     const handlers = createAccountHandlers(service);
@@ -1292,6 +1308,8 @@ describe('preload bridge', () => {
       jobId: meetingId,
       language: 'ar',
     });
+    await bridge.getReadingLanguage();
+    await bridge.setReadingLanguage('en');
     await bridge.listTranscriptSegments({
       meetingId,
       jobId: meetingId,
@@ -1349,6 +1367,8 @@ describe('preload bridge', () => {
         bridgeModule.setSummaryLanguageChannel,
         { meetingId, jobId: meetingId, language: 'ar' },
       ],
+      [bridgeModule.getReadingLanguageChannel],
+      [bridgeModule.setReadingLanguageChannel, 'en'],
       [
         bridgeModule.listTranscriptSegmentsChannel,
         { meetingId, jobId: meetingId, cursor: 'c2' },

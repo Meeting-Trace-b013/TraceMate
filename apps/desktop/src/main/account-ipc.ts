@@ -40,6 +40,8 @@ import {
   resumeProcessingChannel,
   type ResumeProcessingInput,
   getMeetingResultsChannel,
+  getReadingLanguageChannel,
+  setReadingLanguageChannel,
   setSummaryLanguageChannel,
   type SummaryLanguageInput,
   listTranscriptSegmentsChannel,
@@ -829,6 +831,11 @@ export function createAccountHandlers(
     [setSummaryLanguageChannel]: async (value) => {
       const input = readSummaryLanguageInput(value);
       return input ? service.setSummaryLanguage(input) : invalidInput();
+    },
+    [getReadingLanguageChannel]: async () => service.getReadingLanguage(),
+    [setReadingLanguageChannel]: async (value) => {
+      const language = summaryLanguageTags.find((tag) => tag === value);
+      return language ? service.setReadingLanguage(language) : invalidInput();
     },
     [listTranscriptSegmentsChannel]: async (value) => {
       const input = readTranscriptPageInput(value);

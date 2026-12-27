@@ -21,7 +21,7 @@ def test_prompt_gives_the_date_members_and_numbered_lines():
     assert "part" not in text
     assert "(part 2 of 3" in user_prompt(m, [], 2, 3)
     assert "Egyptian Arabic" in system_prompt("ar")
-    assert "English words and technical terms" in system_prompt("mixed")
+    assert "every English word and technical term in English letters" in system_prompt("mixed")
     assert "TraceMate does that" in system_prompt("en")  # dates are computed in code
 
 
@@ -47,7 +47,7 @@ def test_the_models_that_answered_are_recorded():
     result = Extractor(chain).run(m)
     assert result.models == ["gemini:b"]
     assert result.to_dict()["models"] == ["gemini:b"]
-    assert result.to_dict()["prompt"] == "tm-extract-4"
+    assert result.to_dict()["prompt"] == "tm-extract-5"
 
 
 def test_the_committed_example_predictions_match_the_pipeline():

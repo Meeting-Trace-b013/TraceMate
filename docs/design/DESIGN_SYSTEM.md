@@ -106,6 +106,8 @@ The Review Queue (FR-015, 2026-12-23) lists suggestions in sections per meeting,
 
 Use purposeful transitions of roughly 100–180 ms for state or layout feedback. Honor `prefers-reduced-motion` and keep state apparent with motion disabled. The TraceMate line and BLIP, the optional companion ([FE-10](FE-10-COMPANION.md)), are the only decorative animations. BLIP never carries a state alone, moves off controls and stands still under reduced motion. On the account screens the line moves continuously and never reflects audio ([FE-08](FE-08-SIGN-IN.md#the-line)). Under a page title it ripples once and rests. In the recorder it shows only during verified capture and moves only as much as that microphone's measured level, so silence is flat ([FE-09](FE-09-WORKSPACE.md#the-line)). It is hidden from assistive technology and still under reduced motion. Show shortcut hints only where the shortcut is implemented. Respect macOS and Windows conventions and preserve editable text shortcuts and IME composition.
 
+**Title language** (ADR 041) is a labelled pair of buttons, Arabic and English, on the Tasks toolbar and above each Insights list. It uses `aria-pressed` like the summary's switch and shows only when a listed title exists in both languages.
+
 ## React primitives
 
 | Components                                               | Use                                                                                                                                                                                                                                                                                                                                                               |

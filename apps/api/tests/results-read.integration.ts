@@ -445,7 +445,19 @@ describe('transcript read route', { timeout: 30_000 }, () => {
         headers: token ? { authorization: `Bearer ${token}` } : {},
         payload: payload as object,
       });
+    const chosen = async (token: string | null) => {
+      const response = await app.inject({
+        method: 'GET',
+        url: '/api/v1/users/me/summary-language',
+        headers: token ? { authorization: `Bearer ${token}` } : {},
+      });
+      return [response.statusCode, response.json<{ language?: string }>()];
+    };
+    expect(await chosen(f.member.token)).toEqual([200, { language: null }]);
     const saved = await choose(f.member.token, { language: 'ar' });
+    expect(await chosen(f.member.token)).toEqual([200, { language: 'ar' }]);
+    expect(await chosen(f.owner.token)).toEqual([200, { language: null }]);
+    expect((await chosen(null))[0]).toBe(401);
     expect(saved.statusCode).toBe(200);
     expect(saved.json()).toEqual({ language: 'ar' });
     await expectLanguage('ar');

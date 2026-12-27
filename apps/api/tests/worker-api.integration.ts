@@ -1990,6 +1990,98 @@ describe(
         });
       });
 
+      it('carries both titles from the worker to the approved task (ADR 041)', async () => {
+        const { t, lease, jobId } = await extracting();
+        const titles = { ar: 'تعديل الـ menu', en: 'Edit the menu' };
+        const [meeting] = await db()
+          .select({ projectId: meetings.projectId })
+          .from(meetings)
+          .where(eq(meetings.id, t.meetingId));
+        // The same work from an English meeting, whose task has one title.
+        const [open] = await db()
+          .insert(tasks)
+          .values({
+            projectId: meeting!.projectId,
+            title: 'Edit the menu',
+            assigneeId: t.owner.id,
+          })
+          .returning({ id: tasks.id });
+        const published = await publish(jobId, lease, [
+          item({ owner: 'Owner', title: titles.ar, titles }),
+          item({ title: 'Only one title', titles: null }),
+          item({ title: titles.en, titles }),
+          item({ title: titles.en, titles }),
+        ]);
+        expect(published.status).toBe(200);
+        expect(published.body).toMatchObject({ linkedDuplicates: 1 });
+        const items = await storedItems(jobId);
+        expect(items.map((stored) => stored.titles)).toEqual([
+          titles,
+          null,
+          titles,
+          titles,
+        ]);
+        expect(items[0]!.duplicateOfTaskId).toBe(open!.id);
+        expect(
+          (await stageCall(jobId, lease, 'extracting', 'complete')).status,
+        ).toBe(200);
+
+        type Titled = { title: string; titles: typeof titles | null };
+        const review = (itemId: string, body: unknown) =>
+          request<{ item: Titled; task: (Titled & { id: string }) | null }>(
+            'POST',
+            `/api/v1/extracted-items/${itemId}/reviews`,
+            t.owner.token,
+            body,
+            randomUUID(),
+          );
+        // Saving the other language's title unchanged changes no title.
+        const kept = await review(items[2]!.id, {
+          action: 'edit',
+          expectedRevision: 1,
+          title: titles.ar,
+          details: { priority: 'high' },
+        });
+        expect(kept.status).toBe(201);
+        expect(kept.body.item).toMatchObject({ title: titles.en, titles });
+        const approved = await review(items[2]!.id, {
+          action: 'approve',
+          expectedRevision: 2,
+        });
+        expect(approved.status).toBe(201);
+        expect(approved.body.task).toMatchObject({ title: titles.en, titles });
+
+        // New words replace both languages, on an item and on a task.
+        const rewritten = await review(items[3]!.id, {
+          action: 'edit',
+          expectedRevision: 1,
+          title: 'Edit the drinks menu',
+          details: {},
+        });
+        expect(rewritten.body.item).toMatchObject({
+          title: 'Edit the drinks menu',
+          titles: null,
+        });
+        const update = (expectedRevision: number, title: string) =>
+          request<Titled & { revision: number }>(
+            'PATCH',
+            `/api/v1/tasks/${approved.body.task!.id}`,
+            t.owner.token,
+            { expectedRevision, title },
+            randomUUID(),
+          );
+        expect((await update(1, titles.ar)).body).toMatchObject({
+          title: titles.en,
+          titles,
+          revision: 1,
+        });
+        expect((await update(1, 'Edit the food menu')).body).toMatchObject({
+          title: 'Edit the food menu',
+          titles: null,
+          revision: 2,
+        });
+      });
+
       it('replaces staging items on a retry and refuses a stale lease', async () => {
         const { lease, jobId } = await extracting();
         await publish(jobId, lease, [item(), item({ title: 'Second item' })]);
@@ -2043,6 +2135,8 @@ describe(
           { items: 'none' },
           { items: [item({ type: 'wish' })] },
           { items: [item({ title: '' })] },
+          { items: [item({ titles: { en: 'Send the synthetic report' } })] },
+          { items: [item({ titles: { ar: 'عنوان', en: 'Another title' } })] },
           { items: [item({ deadline: 'next week' })] },
           { items: [item({ evidenceLines: [0] })] },
           { items: Array.from({ length: 201 }, () => item()) },
@@ -2796,6 +2890,7 @@ describe(
         confidence: 0.8,
         evidenceLines,
         flags: [],
+        titles: { ar: `مهمة ${title}`, en: title },
       });
       const rerun = (t: Team, jobId: string, mode = 'resume_from_checkpoint') =>
         request<ProcessingJob & { code?: string }>(
@@ -2955,6 +3050,7 @@ describe(
           ['First', 1],
           ['Second', 2],
         ]);
+        expect(items[0]!.titles).toEqual({ ar: 'مهمة First', en: 'First' });
         // A copy cites the lines of its own job.
         expect(items[0]!.original.evidenceSegmentIds).toEqual([after![0]!.id]);
 

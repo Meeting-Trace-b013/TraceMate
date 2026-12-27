@@ -8,6 +8,8 @@ import type {
 import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import type { DesktopError } from '../../bridge';
 import type { AuthController } from '../auth/auth-controller';
+import { inLanguage, type ReadingLanguage } from '../language/reading-language';
+import { ReadingLanguageSwitch } from '../language/ReadingLanguageSwitch';
 import { ProjectListFeedback } from '../projects/ProjectListFeedback';
 import { runProjectRequest } from '../projects/project-requests';
 import { readAll } from '../projects/read-all';
@@ -65,18 +67,21 @@ const identifyTask = (task: Task) => task.id;
 export function ReviewQueue({
   controller,
   projectId,
+  reading,
   onQueueChanged,
   onDecided,
   onOpenTasks,
 }: {
   controller: AuthController;
   projectId: string;
+  reading: ReadingLanguage;
   /** The sidebar count reads the queue again. */
   onQueueChanged: () => void;
   /** The decided card, and the button that had focus, are gone. */
   onDecided: () => void;
   onOpenTasks: () => void;
 }) {
+  const { language } = reading;
   const [open, setOpen] = useState<Open | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
   // Decided items leave the list at once, before the queue is read again.
@@ -132,13 +137,16 @@ export function ReviewQueue({
   const tasksById = useMemo(
     () =>
       new Map(
-        (tasks.page?.items ?? []).map((task) => [task.id.toLowerCase(), task]),
+        (tasks.page?.items ?? []).map((task) => [
+          task.id.toLowerCase(),
+          inLanguage(task, language),
+        ]),
       ),
-    [tasks.page],
+    [tasks.page, language],
   );
-  const entries = (queue.page?.items ?? []).filter(
-    (entry) => !decided.has(entry.item.id),
-  );
+  const entries = (queue.page?.items ?? [])
+    .filter((entry) => !decided.has(entry.item.id))
+    .map((entry) => ({ ...entry, item: inLanguage(entry.item, language) }));
   const groups = groupByMeeting(entries);
 
   function close() {
@@ -157,7 +165,8 @@ export function ReviewQueue({
 
   const outcome: ReviewOutcome = {
     onDone(result: ReviewResult) {
-      const { item, review, task } = result;
+      const { item, review } = result;
+      const task = result.task && inLanguage(result.task, language);
       close();
       if (review.action === 'edit') {
         const shown = queue.page?.items.find(
@@ -230,6 +239,10 @@ export function ReviewQueue({
         shortcuts={[
           { icon: 'check', label: 'Open Tasks', onSelect: onOpenTasks },
         ]}
+      />
+      <ReadingLanguageSwitch
+        reading={reading}
+        titled={entries.map((entry) => entry.item)}
       />
       {notice && (
         <p className="review-notice">

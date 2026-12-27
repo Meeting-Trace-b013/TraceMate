@@ -1,5 +1,16 @@
 # Documentation change history
 
+## 2026-12-27 · Task and item titles in Arabic or English (FR-028)
+
+A team member asked for tasks in English, or in Arabic with the English words kept, chosen by each user like the summary. The worker now writes each AI title in both languages and the account's saved summary language picks the one shown. Tested with synthetic data, not yet with a real model.
+
+- **[SRS](requirements/SRS.md#fr-028)** extends FR-028, and **[TRACEABILITY](requirements/TRACEABILITY.md#item-and-task-titles-in-both-languages-unassigned)** links the evidence.
+- **[ADR 041](decisions/041-summary-language.md#titles-in-both-languages-2026-12-27)** records the rules, with a note in **[ADR 020](decisions/020-extraction-stage.md#title-language-2026-12-24)** and the [decision register](decisions/README.md). Approval is not recorded yet.
+- **[CONTRACT_NOTES](api/CONTRACT_NOTES.md)**, the **[OpenAPI contract](api/openapi.yaml)** and **[WORKER_API](api/WORKER_API.md)** add `titles` and one read route. **[DATABASE_DESIGN](architecture/DATABASE_DESIGN.md)** adds migration 0033.
+- **[DESIGN_SYSTEM](design/DESIGN_SYSTEM.md)**, **[TEST_STRATEGY](TEST_STRATEGY.md#titles-in-both-languages-fr-028-2026-12-27)** and the **[extraction worker README](../services/extraction-worker/README.md)** follow.
+
+The requirements baseline is 0.37.0.
+
 ## 2026-12-27 · English words in English letters (FR-013, FR-018, FR-027)
 
 In a real meeting the speech engine wrote English words in Arabic letters (`المينيو سكرين`). The worker now puts them in English letters before it publishes the transcript. No requirement changed, and it is not yet run with a real model.

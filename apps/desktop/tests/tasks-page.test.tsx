@@ -319,6 +319,84 @@ describe('Tasks page (FR-016, FR-030)', () => {
       (element) => element.getAttribute('aria-label')?.includes(title),
     );
 
+  describe('title language (ADR 041)', () => {
+    const titles = { ar: 'تعديل الـ menu', en: 'Edit the menu' };
+    const reading = (saved: 'ar' | 'en' | null) => ({
+      getReadingLanguage: vi.fn(async () => ok({ language: saved })),
+      setReadingLanguage: vi.fn<
+        (
+          language: 'ar' | 'en',
+        ) => Promise<DesktopResult<{ language: 'ar' | 'en' }>>
+      >(async (language) => ok({ language })),
+    });
+    const pressed = () =>
+      [...main().querySelectorAll('[aria-pressed=true]')].map(
+        (element) => element.textContent,
+      );
+
+    it('shows titles in the saved language and changes it for this person', async () => {
+      const server = makeServer('leader');
+      const languages = reading('ar');
+      Object.assign(server.bridge, languages);
+      server.state.tasks = [
+        task({ title: titles.en, titles }),
+        task({ title: 'Made by hand' }),
+      ];
+      await openTasks(server);
+      expect(text()).toContain(titles.ar);
+      expect(text()).toContain('Made by hand');
+      expect(text()).not.toContain(titles.en);
+      expect(pressed()).toEqual(['Arabic']);
+
+      await click('English');
+      expect(languages.setReadingLanguage).toHaveBeenCalledWith('en');
+      expect(text()).toContain(titles.en);
+      expect(text()).not.toContain(titles.ar);
+      expect(pressed()).toEqual(['English']);
+    });
+
+    it('keeps the shown language and says so when the choice is not saved', async () => {
+      const server = makeServer('leader');
+      const languages = reading('ar');
+      languages.setReadingLanguage.mockResolvedValue(
+        fail('network', undefined, 'The server cannot be reached.'),
+      );
+      Object.assign(server.bridge, languages);
+      server.state.tasks = [task({ title: titles.en, titles })];
+      await openTasks(server);
+      await click('English');
+      expect(text()).toContain(titles.ar);
+      expect(main().querySelector('[role=alert]')?.textContent).toBe(
+        'The server cannot be reached.',
+      );
+    });
+
+    it('edits the title that is shown and sends it only when it changed', async () => {
+      const server = makeServer('leader');
+      Object.assign(server.bridge, reading('ar'));
+      server.state.tasks = [task({ title: titles.en, titles })];
+      await openTasks(server);
+      await click(titles.ar);
+      await click('Edit task', dialog()!);
+      const field =
+        dialog()!.querySelector<HTMLInputElement>('input[name=title]')!;
+      expect(field.value).toBe(titles.ar);
+      expect(dialog()!.textContent).toContain('both languages');
+      await type(dialog()!.querySelector('textarea')!, 'More detail');
+      await submit();
+      const [, sent] = server.bridge.updateTask.mock.calls[0]!;
+      expect(sent).not.toHaveProperty('title');
+    });
+
+    it('offers no switch when no title has two languages', async () => {
+      const server = makeServer('leader');
+      Object.assign(server.bridge, reading(null));
+      server.state.tasks = [task({ title: 'Made by hand' })];
+      await openTasks(server);
+      expect(button('Arabic', main())).toBeUndefined();
+    });
+  });
+
   it('shows a Member every task, but a status button only on their own', async () => {
     const server = makeServer('member');
     server.state.tasks = [

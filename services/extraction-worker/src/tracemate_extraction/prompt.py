@@ -4,12 +4,12 @@ from __future__ import annotations
 
 from .meeting import Line, Meeting
 
-PROMPT_VERSION = "tm-extract-4"
+PROMPT_VERSION = "tm-extract-5"
 
 LANGUAGE_NAMES = {
     "en": "English",
     "ar": "Egyptian Arabic",
-    "mixed": "Egyptian Arabic, keeping the English words and technical terms exactly as spoken",
+    "mixed": "Egyptian Arabic, with every English word and technical term in English letters",
 }
 
 SYSTEM = """You are the extraction step of TraceMate. You turn one meeting transcript into proposed project
@@ -49,6 +49,8 @@ Rules:
 8. A question that is answered in the meeting is not an item. A question that is postponed ("we'll
    come back to it", "نأجلها للمرة الجاية") is still open: it is a question, not a decision.
 9. Write each title in {language}, at most about ten words. Keep names and technical terms as spoken.
+   The transcript may spell an English word in Arabic letters ("منيو", "هوم سكرين"). Write such a word
+   in English letters in the title ("menu", "home screen").
 10. severity: problems only, "low", "medium" or "high"; otherwise null.
 11. progress_status: progress only. "done" when the person says the work is finished, "in_progress"
     when it has started, "blocked" when it is stuck. When the transcript does not say, null.

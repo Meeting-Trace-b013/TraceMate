@@ -165,6 +165,26 @@ describe('reading meeting results', () => {
     expect(failed.requests).toHaveLength(1);
   });
 
+  it('reads and saves the reading language, and refuses any other answer (ADR 041)', async () => {
+    const readPath = 'GET /api/v1/users/me/summary-language';
+    const savePath = 'PUT /api/v1/users/me/summary-language';
+    const { accounts } = await signedIn({
+      [readPath]: ok({ language: 'ar' }),
+      [savePath]: ok({ language: 'ar' }),
+    });
+    const arabic = { ok: true, value: { language: 'ar' } };
+    expect(await accounts.getReadingLanguage()).toEqual(arabic);
+    expect(await accounts.setReadingLanguage('ar')).toEqual(arabic);
+    expect((await accounts.setReadingLanguage('en')).ok).toBe(false);
+    const unset = await signedIn({ [readPath]: ok({ language: null }) });
+    expect(await unset.accounts.getReadingLanguage()).toEqual({
+      ok: true,
+      value: { language: null },
+    });
+    const odd = await signedIn({ [readPath]: ok({ language: 'fr' }) });
+    expect((await odd.accounts.getReadingLanguage()).ok).toBe(false);
+  });
+
   it('ends the screen when the session ends during a results read', async () => {
     const { accounts } = await signedIn({
       [latestPath]: ok(processingJob({ status: 'succeeded' })),

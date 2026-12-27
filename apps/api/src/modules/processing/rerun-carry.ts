@@ -96,6 +96,7 @@ async function copyPendingItems(
         jobId,
         typeKey: item.typeKey,
         title: item.title,
+        titles: item.titles,
         details: item.details,
         original: {
           ...item.original,

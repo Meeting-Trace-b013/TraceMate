@@ -29,6 +29,7 @@ from .extract import Extractor
 from .llm import AllModelsUnavailable, ModelChain
 from .meeting import Line, Meeting
 from .summary import resolve_language, summarize, translate
+from .titles import add_titles
 
 log = logging.getLogger("tracemate.extraction.pipeline")
 
@@ -163,7 +164,9 @@ def run_extracting_stage(
     language: str = "auto",
 ) -> StageOutcome:
     """Run the extracting stage of a claimed job. ``language`` is the language of the titles: "auto"
-    (the meeting's, see ``title_language``), "ar", "en" or "mixed". Raises LeaseLost when the claim is gone."""
+    (the meeting's, see ``title_language``), "ar", "en" or "mixed". Each title is then also written in the
+    other language (``titles``), so each reader chooses; without a usable translation the item keeps one.
+    Raises LeaseLost when the claim is gone."""
     checkpoints = api.call("GET", api.path(job_id, "checkpoints")) or {}
     saved = (checkpoints.get("stages") or {}).get(STAGE) or {}
     if saved.get("completed"):
@@ -196,7 +199,8 @@ def run_extracting_stage(
             )
             return StageOutcome("failed")
         items = _publishable([i.to_dict() for i in result.items])
-        checkpoint = {"items": items, "models": result.models}
+        title_models = add_titles(items, extractor.chain)
+        checkpoint = {"items": items, "models": list(dict.fromkeys(result.models + title_models))}
         if len(json.dumps(checkpoint, ensure_ascii=False).encode("utf-8")) <= MAX_CHECKPOINT_BYTES:
             api.call("PUT", api.path(job_id, f"stages/{STAGE}/checkpoint"), {"data": checkpoint})
         else:

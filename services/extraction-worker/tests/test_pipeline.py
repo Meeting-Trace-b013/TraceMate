@@ -485,3 +485,22 @@ def test_the_commands_exit_with_4_after_failing_the_job(monkeypatch, tmp_path, c
     assert cli.main(["--env-file", str(tmp_path / "missing.env"), command, *claim]) == 4
     assert code in capsys.readouterr().out
     assert fake.calls[-1][2]["code"] == code
+
+
+def test_items_are_published_and_saved_with_both_titles():
+    fake = FakeApi()
+    arabic = {"titles": [{"id": 1, "title": "إرسال الـ report"}, {"id": 2, "title": "استخدام الـ plan"}]}
+    ex, model = extractor(REPLY, arabic)
+    assert run_extracting_stage(api(fake), JOB, ex).status == "published"
+    published = next(body for _, p, body, _ in fake.calls if p == "stages/extracting/items")["items"]
+    assert published[0]["titles"] == {"en": "Send the synthetic report", "ar": "إرسال الـ report"}
+    assert fake.stage["data"]["items"] == published
+    assert len(model.calls) == 2
+
+
+def test_items_are_published_when_no_model_translates_the_titles():
+    fake = FakeApi()
+    ex, _ = extractor(REPLY)
+    assert run_extracting_stage(api(fake), JOB, ex).status == "published"
+    published = next(body for _, p, body, _ in fake.calls if p == "stages/extracting/items")["items"]
+    assert [item["titles"] for item in published] == [None, None]

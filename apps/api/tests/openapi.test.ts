@@ -689,6 +689,7 @@ describe('v1 design contracts', () => {
       'getCurrentPolicies',
       'getRecordingConsent',
       'changeRecordingConsent',
+      'getSummaryLanguage',
       'setSummaryLanguage',
       'listProjects',
       'createProject',

@@ -3,6 +3,7 @@ import type {
   ExtractedItem,
   ExtractionTypeKey,
   ItemOriginal,
+  ItemTitles,
   ItemWarning,
   JsonValue,
   MissingAudioInterval,
@@ -1199,6 +1200,14 @@ export const summaryEvidence = pgTable(
   ],
 );
 
+/** Exactly an Arabic and an English text, one of which is the row's title. */
+const titlesValid = (table: { title: AnyPgColumn; titles: AnyPgColumn }) =>
+  sql`${table.titles} IS NULL OR (jsonb_typeof(${table.titles}) = 'object'
+        AND ${table.titles} ?& ARRAY['ar', 'en'] AND ${table.titles} - 'ar' - 'en' = '{}'::jsonb
+        AND jsonb_typeof(${table.titles} -> 'ar') = 'string' AND ${table.titles} ->> 'ar' <> ''
+        AND jsonb_typeof(${table.titles} -> 'en') = 'string' AND ${table.titles} ->> 'en' <> ''
+        AND ${table.title} IN (${table.titles} ->> 'ar', ${table.titles} ->> 'en'))`;
+
 export const extractedItems = pgTable(
   'extracted_items',
   {
@@ -1208,6 +1217,8 @@ export const extractedItems = pgTable(
       .references(() => processingJobs.id),
     typeKey: text('type_key').$type<ExtractionTypeKey>().notNull(),
     title: text().notNull(),
+    /** The title in Arabic and English (ADR 041). Null when there is only one. */
+    titles: jsonb().$type<ItemTitles>(),
     details: jsonb().$type<Record<string, JsonValue>>().notNull(),
     original: jsonb().$type<ItemOriginal>().notNull(),
     warnings: text().array().$type<ItemWarning[]>().notNull(),
@@ -1261,6 +1272,7 @@ export const extractedItems = pgTable(
         AND (${table.position} IS NULL OR (${table.position} >= 1
           AND (${table.publishedEpoch} IS NOT NULL OR ${table.sourceItemId} IS NOT NULL)))`,
     ),
+    check('extracted_items_titles_valid', titlesValid(table)),
     check(
       'extracted_items_duplicate_valid',
       sql`${table.duplicateOfTaskId} IS NULL OR ${table.typeKey} = 'task'`,
@@ -1368,6 +1380,8 @@ export const tasks = pgTable(
       .references(() => extractedItems.id),
     sourceMeetingId: uuid('source_meeting_id').references(() => meetings.id),
     title: text().notNull(),
+    /** Copied from the approved item (ADR 041), cleared when a person rewrites it. */
+    titles: jsonb().$type<ItemTitles>(),
     description: text(),
     assigneeId: uuid('assignee_id'),
     dueAt: timestamp('due_at', { withTimezone: true }),
@@ -1394,6 +1408,7 @@ export const tasks = pgTable(
       columns: [table.projectId, table.assigneeId],
       foreignColumns: [projectMembers.projectId, projectMembers.userId],
     }),
+    check('tasks_titles_valid', titlesValid(table)),
     check(
       'tasks_priority_valid',
       sql`${table.priority} IS NULL OR ${table.priority} IN ('low', 'medium', 'high')`,

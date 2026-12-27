@@ -1,4 +1,8 @@
-import type { ExtractionTypeKey, ItemWarning } from '@tracemate/contracts';
+import type {
+  ExtractionTypeKey,
+  ItemTitles,
+  ItemWarning,
+} from '@tracemate/contracts';
 import { and, eq, inArray, isNotNull } from 'drizzle-orm';
 import type { ApiDatabase } from '../../db/connection.js';
 import {
@@ -50,6 +54,8 @@ const flagPattern = /^[a-z][a-z0-9_]{0,63}$/;
 export interface PublishedItem {
   type: ExtractionTypeKey;
   title: string;
+  /** The title in both languages, or null when the worker has only one (ADR 041). */
+  titles: ItemTitles | null;
   owner: string | null;
   ownerMention: string | null;
   deadline: string | null;
@@ -73,6 +79,15 @@ function optionalText(value: unknown, max: number): string | null | false {
   return trimmed.length ? trimmed : null;
 }
 
+/** Both titles, null when there is one only, or false when they are malformed. */
+function readTitles(value: unknown, title: string): ItemTitles | null | false {
+  if (value === undefined || value === null) return null;
+  if (!isObject(value)) return false;
+  const ar = optionalText(value.ar, publishLimits.titleChars);
+  const en = optionalText(value.en, publishLimits.titleChars);
+  return ar && en && (title === ar || title === en) ? { ar, en } : false;
+}
+
 /** Reads and checks the request body. Answers a message for 400, or the items. */
 export function readItems(
   body: unknown,
@@ -92,6 +107,11 @@ export function readItems(
     if (!title)
       return fail(
         `${at}: title must be 1 to ${publishLimits.titleChars} characters.`,
+      );
+    const titles = readTitles(raw.titles, title);
+    if (titles === false)
+      return fail(
+        `${at}: titles must hold the title in ar and en, one of them equal to title.`,
       );
     const owner = optionalText(raw.owner, publishLimits.textChars);
     const ownerMention = optionalText(
@@ -157,6 +177,7 @@ export function readItems(
     items.push({
       type: raw.type as ExtractionTypeKey,
       title,
+      titles,
       owner,
       ownerMention,
       deadline,
@@ -317,7 +338,12 @@ export function publishItems(
           summary.unresolvedOwners++;
         }
         const duplicateOfTaskId = findDuplicate(
-          { type: item.type, title: item.title, assigneeId },
+          {
+            type: item.type,
+            title: item.title,
+            titles: item.titles,
+            assigneeId,
+          },
           candidates,
         );
         if (duplicateOfTaskId) summary.linkedDuplicates++;
@@ -325,6 +351,7 @@ export function publishItems(
           {
             type: item.type,
             title: item.title,
+            titles: item.titles,
             assigneeId,
             progressStatus: item.progressStatus,
           },
@@ -351,6 +378,7 @@ export function publishItems(
             jobId: row.id,
             typeKey: item.type,
             title: item.title,
+            titles: item.titles,
             details,
             original: {
               title: item.title,
