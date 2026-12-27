@@ -168,7 +168,7 @@ try {
       }
       await delay(100);
     }
-    assert.equal(version, 12, 'Packaged Electron did not migrate the journal.');
+    assert.equal(version, 13, 'Packaged Electron did not migrate the journal.');
     log(
       `ASAR package initialized the SQLite journal on ${process.platform} ${process.arch}.`,
     );
