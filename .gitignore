@@ -1,6 +1,7 @@
 node_modules/
 dist/
 out/
+beta-build/
 coverage/
 *.tsbuildinfo
 *.log
@@ -8,6 +9,7 @@ coverage/
 .env
 .env.*
 !.env.example
+!.env.beta.example
 
 .venv/
 __pycache__/

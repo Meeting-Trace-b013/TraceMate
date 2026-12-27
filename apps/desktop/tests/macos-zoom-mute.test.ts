@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MuteDetectorEvent } from '../src/main/mute/detector';
 import {
   createMacOSZoomMuteDetector,
-  developmentZoomDetectors,
+  macOSZoomDetectors,
 } from '../src/main/mute/macos-zoom-mute';
 import { FakeMuteHelper } from './fakes/mute-helper';
 import { describeMuteDetectorConformance } from './mute/detector-conformance';
@@ -446,9 +446,10 @@ describe('macOS Zoom helper', () => {
   });
 });
 
-describe('macOS Zoom development gate', () => {
+describe('macOS Zoom gate', () => {
   const eligible = {
     platform: 'darwin',
+    beta: false,
     developmentRenderer: true,
     optIn: '1',
     conferenceApp: 'zoom',
@@ -458,12 +459,25 @@ describe('macOS Zoom development gate', () => {
 
   // The gate never reads a mute mode: Default is the only one (ADR 042).
   it('adds one desktop meeting check for an explicit macOS Zoom development session', () => {
-    expect(developmentZoomDetectors(eligible)).toEqual([
+    expect(macOSZoomDetectors(eligible)).toEqual([
       expect.objectContaining({
         id: 'macos-zoom-mute',
         kind: 'desktop-meeting-app',
       }),
     ]);
+  });
+
+  it('adds the check in a beta build with no development setting (ADR 045)', () => {
+    const beta = {
+      ...eligible,
+      beta: true,
+      developmentRenderer: false,
+      optIn: undefined,
+    };
+    expect(macOSZoomDetectors(beta)).toHaveLength(1);
+    expect(macOSZoomDetectors({ ...beta, conferenceApp: 'teams' })).toEqual([]);
+    expect(macOSZoomDetectors({ ...beta, conferenceApp: null })).toEqual([]);
+    expect(macOSZoomDetectors({ ...beta, platform: 'win32' })).toEqual([]);
   });
 
   it.each([
@@ -475,6 +489,6 @@ describe('macOS Zoom development gate', () => {
     { conferenceApp: 'teams' as const },
     { conferenceApp: null },
   ])('does not register the detector with %j', (change) => {
-    expect(developmentZoomDetectors({ ...eligible, ...change })).toEqual([]);
+    expect(macOSZoomDetectors({ ...eligible, ...change })).toEqual([]);
   });
 });

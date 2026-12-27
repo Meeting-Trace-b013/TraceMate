@@ -103,7 +103,7 @@ try {
       try {
         using db = new DatabaseSync(journal, { readOnly: true });
         version = db.prepare('PRAGMA user_version').get()?.user_version;
-        if (version === 12) {
+        if (version === 13) {
           assert.equal(
             db.prepare('SELECT count(*) AS count FROM recording_events').get()
               ?.count,

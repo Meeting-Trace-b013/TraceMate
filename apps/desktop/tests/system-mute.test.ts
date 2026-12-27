@@ -1,6 +1,9 @@
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
-import { createSystemMuteDetectors } from '../src/main/mute/system-mute';
+import {
+  createSystemMuteDetectors,
+  helperDirectory,
+} from '../src/main/mute/system-mute';
 import { FakeMuteHelper } from './fakes/mute-helper';
 
 const resourcesPath = join('TraceMate package', 'resources');
@@ -61,4 +64,13 @@ it('selects no native detector on Linux', () => {
       appPath: 'TraceMate checkout',
     }),
   ).toEqual([]);
+});
+
+it('finds unpacked helpers beside a packaged app', () => {
+  expect(helperDirectory({ ...runtime, appPath: 'TraceMate checkout' })).toBe(
+    mainDirectory,
+  );
+  expect(
+    helperDirectory({ ...runtime, appPath: join(resourcesPath, 'app.asar') }),
+  ).toBe(join(resourcesPath, 'app.asar.unpacked', 'out', 'main'));
 });

@@ -61,7 +61,7 @@ import {
   isTaskPageOf,
   isTranscriptSegmentPageFor,
 } from './api-validation';
-import { apiOriginMessage } from './backend-health';
+import { apiOriginMessage, unreachableMessage } from './backend-health';
 import type { SessionVault } from './session-vault';
 import type { TransportDiagnostic } from './transport-diagnostic';
 
@@ -229,8 +229,7 @@ export function describeFailure(response: ApiResponse): DesktopError {
     case 'network':
       return {
         kind: 'network',
-        message:
-          'TraceMate cannot reach the server. Check your network connection and that the API is running, then try again.',
+        message: unreachableMessage(),
       };
     case 'configuration':
       return { kind: 'configuration', message: apiOriginMessage };

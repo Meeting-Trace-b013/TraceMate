@@ -121,7 +121,8 @@ async function hostingMovesTo(origin, meetingId, from, to) {
   return next;
 }
 
-async function smoke(origin, directory) {
+/** With `packaged`, an installed or packaged app built for this origin. */
+async function smoke(origin, directory, packaged) {
   const projectName = 'W'.repeat(97);
   const fixture = await seedMeeting(origin, { projectName });
   const account = fixture.accounts.find(({ device }) => device === 'mac');
@@ -135,9 +136,10 @@ async function smoke(origin, directory) {
   };
   delete env.ELECTRON_RUN_AS_NODE;
   const app = spawn(
-    electron,
+    packaged ?? electron,
     [
-      join(repo, 'apps/desktop'),
+      // An unsigned package would ask for the login keychain at every build.
+      ...(packaged ? ['--use-mock-keychain'] : [join(repo, 'apps/desktop')]),
       `--user-data-dir=${profile}`,
       '--remote-debugging-address=127.0.0.1',
       `--remote-debugging-port=${port}`,
@@ -376,4 +378,4 @@ async function smoke(origin, directory) {
   );
 }
 
-await smoke(process.argv[2], process.argv[3]);
+await smoke(process.argv[2], process.argv[3], process.argv[4]);

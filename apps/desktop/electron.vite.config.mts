@@ -9,7 +9,20 @@ delete process.env.ELECTRON_RUN_AS_NODE;
 const rendererHost = '127.0.0.1';
 const rendererPort = 5173;
 
-export default defineConfig(({ command }) => ({
+/** `npm run beta:make` builds with this mode (ADR 045). */
+const isBeta = (command: string, mode: string) =>
+  command === 'build' && mode === 'beta';
+
+/** One beta build serves the Apple silicon and the Intel installer. */
+function macArchitectures(beta: boolean): string[] {
+  const own = process.arch === 'x64' ? 'x86_64' : process.arch;
+  return (beta ? ['arm64', 'x86_64'] : [own]).flatMap((name) => [
+    '-arch',
+    name,
+  ]);
+}
+
+export default defineConfig(({ command, mode }) => ({
   main: {
     plugins:
       process.platform === 'darwin'
@@ -32,8 +45,7 @@ export default defineConfig(({ command }) => ({
                     '-Wextra',
                     '-Werror',
                     '-mmacosx-version-min=12.0',
-                    '-arch',
-                    process.arch === 'x64' ? 'x86_64' : process.arch,
+                    ...macArchitectures(isBeta(command, mode)),
                     fileURLToPath(
                       new URL('./native/macos-system-mute.c', import.meta.url),
                     ),
@@ -45,8 +57,9 @@ export default defineConfig(({ command }) => ({
                   { stdio: 'inherit' },
                 );
                 if (
-                  command === 'serve' &&
-                  process.env.TRACEMATE_DEV_ZOOM_AX === '1'
+                  isBeta(command, mode) ||
+                  (command === 'serve' &&
+                    process.env.TRACEMATE_DEV_ZOOM_AX === '1')
                 ) {
                   execFileSync(
                     'xcrun',
@@ -58,8 +71,7 @@ export default defineConfig(({ command }) => ({
                       '-Wextra',
                       '-Werror',
                       '-mmacosx-version-min=12.0',
-                      '-arch',
-                      process.arch === 'x64' ? 'x86_64' : process.arch,
+                      ...macArchitectures(isBeta(command, mode)),
                       fileURLToPath(
                         new URL('./native/macos-zoom-mute.m', import.meta.url),
                       ),
@@ -117,11 +129,12 @@ export default defineConfig(({ command }) => ({
                     ],
                     { stdio: 'inherit' },
                   );
-                  // The Zoom Desktop check is development only. Production
-                  // builds never contain this helper.
+                  // The Zoom Desktop check is for development and the internal
+                  // beta (ADR 045). No other build contains this helper.
                   if (
-                    command === 'serve' &&
-                    process.env.TRACEMATE_DEV_ZOOM_MSAA === '1'
+                    isBeta(command, mode) ||
+                    (command === 'serve' &&
+                      process.env.TRACEMATE_DEV_ZOOM_MSAA === '1')
                   ) {
                     execFileSync(
                       join(framework, 'csc.exe'),
