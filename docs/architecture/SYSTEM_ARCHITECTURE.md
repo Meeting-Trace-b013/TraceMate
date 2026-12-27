@@ -151,6 +151,8 @@ Task 3.5 implements this review boundary for persisted suggestions. The API deri
 
 ### Project chat
 
+Postponed to phase 2, after the graduation demo ([SRS](../requirements/SRS.md#fr-031)). Nothing in this section is built.
+
 Authorize retrieval before ranking or model calls. Search project transcripts, summaries, approved extracted items, task and history records, and live project facts. Resolve follow-ups, rewrite Arabic and English queries, and fuse Arabic-aware keyword and multilingual pgvector results using reciprocal rank fusion. Use content hashes for changed-record indexing. If embeddings are unavailable, use keyword search. Answers cite valid project evidence with deep links or abstain. Keep conversation history scoped to its owner and project and provide clearing. [Features pp. 7–8](../requirements/TraceMate-Features-2026-11-30.pdf#page=7)
 
 See the [SRS](../requirements/SRS.md), [wire contract notes](../api/CONTRACT_NOTES.md) and [proposed persistence design](DATABASE_DESIGN.md) for acceptance and boundary details.
