@@ -18,11 +18,11 @@ Combine local OS input checks, hardware silence, desktop-app controls and a Chro
 
 Each cell tracks one required combination for FR-023. **Planned** means the adapter is still to be implemented. **Implemented** means the adapter exists and platform acceptance is pending. **Verified** requires a linked run with the relevant OS and app or browser versions, TraceMate revision and results in both modes. **Unsupported** records an evidenced compatibility limitation and requires a team decision on the affected requirement. It does not remove the combination from scope.
 
-| Desktop client          | Windows                        | macOS                          |
-| ----------------------- | ------------------------------ | ------------------------------ |
-| Zoom Desktop            | Implemented (development only) | Implemented (development only) |
-| Microsoft Teams Desktop | Planned                        | Planned                        |
-| Discord Desktop         | Planned                        | Planned                        |
+| Desktop client          | Windows                                                             | macOS                                                               |
+| ----------------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| Zoom Desktop            | Implemented (development and [internal beta](045-internal-beta.md)) | Implemented (development and [internal beta](045-internal-beta.md)) |
+| Microsoft Teams Desktop | Planned                                                             | Planned                                                             |
+| Discord Desktop         | Planned                                                             | Planned                                                             |
 
 | Web client          | Windows Chrome | Windows Edge | macOS Chrome | macOS Edge  |
 | ------------------- | -------------- | ------------ | ------------ | ----------- |
@@ -69,7 +69,7 @@ Task 2.13.2 adds the Windows check with the same transport. Both detectors share
 - **A C++ helper.** Rejected for now. Every Windows developer would need the MSVC toolchain, and it gives no protocol or safety benefit at this polling rate.
 - **.NET SDK or a self-contained .NET publish.** Rejected. It needs an SDK at build time, and a self-contained publish adds tens of megabytes.
 
-The program runs on the in-box .NET Framework. Warm starts took about 90 ms on the development laptop. The first start of a newly built executable took 2.8 s while Microsoft Defender scanned it. The first reply therefore has a 5-second startup deadline, and every later reply keeps the 300 ms deadline. The helper is unsigned, like the macOS helper. Signing both executables is part of release packaging and is not yet configured.
+The program runs on the in-box .NET Framework. Warm starts took about 90 ms on the development laptop. The first start of a newly built executable took 2.8 s while Microsoft Defender scanned it. The first reply therefore has a 5-second startup deadline, and every later reply keeps the 300 ms deadline. The helper is unsigned, like the macOS helper. The macOS helpers are signed with the app in the [internal beta](045-internal-beta.md#signing). Windows signing is not configured.
 
 **Reading.** The helper reads `IAudioEndpointVolume::GetMute` and `GetMasterVolumeLevelScalar` on the bound capture endpoint. It never activates an `IAudioClient`, opens a stream or changes a setting. It replies `muted`, `volume-zero`, `unmuted`, `unsupported` (no endpoint volume interface), `read-failed`, `device-changed` or `device-unavailable`. It sends no other text and no error details. With no capture endpoint, as on a CI runner, it replies `device-unavailable`.
 
@@ -113,7 +113,7 @@ Main polls at 150 ms intervals with one request outstanding. The macOS Zoom and 
 
 The Phase 2 read-only search of the closed Zoom **Meeting** menu found no self-mic state item with the toolbar hidden, either with Zoom active or in the background. The first prototype used the meeting toolbar only; [the menu is now read first](#zoom-meeting-menu-on-macos-fr-023-2026-12-25). On the tested version, enabling **Keep meeting controls visible** restored the `audio` button and kept it exposed in the background. In Zoom Workplace, open **Settings → Meetings & webinars → In-meeting and in-webinar experience → Controls**. [Zoom settings reference](https://support.zoom.com/hc/en/article?id=zm_kb&sysparm_article=KB0060612)
 
-To opt in on macOS, launch the desktop dev server with `TRACEMATE_DEV_ZOOM_AX=1 npm run dev -w @tracemate/desktop` and select Zoom for the test participant. The AX caller needs macOS Accessibility approval. The helper does not request that approval in the background. Development signing or rebuilding can change the attributed identity and require a fresh grant. The helper is excluded from production builds and the detector also checks that the renderer is a development renderer. Since [ADR 042](042-default-mute-only.md) the check runs in every session with Zoom selected; an unknown reading keeps recording with the notice. Production acceptance requires [ADR 034](034-leader-orchestrated-recording.md#recording-modes), recording privacy and consent evidence, a way to distinguish the intended desktop call from another Zoom call or Zoom Web, and per-version platform coverage. Arabic has no verified mapping. [Scoped tests](../../apps/desktop/tests/macos-zoom-mute.test.ts)
+To opt in on macOS, launch the desktop dev server with `TRACEMATE_DEV_ZOOM_AX=1 npm run dev -w @tracemate/desktop` and select Zoom for the test participant. The AX caller needs macOS Accessibility approval. The helper does not request that approval in the background. Development signing or rebuilding can change the attributed identity and require a fresh grant. Since 2026-12-27 the [internal beta](045-internal-beta.md) also contains the helper and asks for the approval once per run. The helper is excluded from other production builds, where the detector also requires a development renderer. Since [ADR 042](042-default-mute-only.md) the check runs in every session with Zoom selected; an unknown reading keeps recording with the notice. Production acceptance requires [ADR 034](034-leader-orchestrated-recording.md#recording-modes), recording privacy and consent evidence, a way to distinguish the intended desktop call from another Zoom call or Zoom Web, and per-version platform coverage. Arabic has no verified mapping. [Scoped tests](../../apps/desktop/tests/macos-zoom-mute.test.ts)
 
 ## Zoom Desktop accessibility prototype (Windows)
 
@@ -147,7 +147,7 @@ On 2026-12-23, on the same configuration, the helper read `unmuted` while the me
 
 With the participants panel open, **Mute All** was never matched. The trial build predates the `starting` reply. The dev app run below used the final helper. The dev app ran in Strict mode, since retired by [ADR 042](042-default-mute-only.md), with a real meeting and Zoom selected. Muting in Zoom paused the recording and showed `Unmute my audio`, unmuting resumed it, and ending the Zoom meeting turned the check unknown and paused the recording.
 
-**Opt in and limits.** In PowerShell, run `$env:TRACEMATE_DEV_ZOOM_MSAA='1'; npm run dev`, and select Zoom for the test participant. Only the dev server compiles the helper, and only with that variable set. The detector also requires `win32`, a development renderer and Zoom; it runs in every session ([ADR 042](042-default-mute-only.md)). Production builds don't include the helper. Several limits apply:
+**Opt in and limits.** In PowerShell, run `$env:TRACEMATE_DEV_ZOOM_MSAA='1'; npm run dev`, and select Zoom for the test participant. Only the dev server compiles the helper, and only with that variable set. The detector also requires `win32`, a development renderer and Zoom; it runs in every session ([ADR 042](042-default-mute-only.md)). Since 2026-12-27 the [internal beta](045-internal-beta.md) includes it with no variable. Other production builds don't. Several limits apply:
 
 - Only the English labels above are mapped. Arabic and other UI languages have no verified mapping.
 - The toolbar must stay visible, or the check reports `missing-control`. The tester turned on Zoom's setting that keeps meeting controls visible. It wasn't under the macOS menu path above on this Windows build, and its actual path wasn't recorded.

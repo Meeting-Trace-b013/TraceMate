@@ -72,4 +72,4 @@ For the upgrade, stop audio intake, apply migration 0005, and start one API inst
 
 ## Server deployment
 
-To run the API, migrations, PostgreSQL and Redis in Docker and share the API through a Cloudflare tunnel, follow the [deployment guide](DEPLOYMENT.md). `npm run deploy:smoke` checks a running server with disposable accounts. `npm run infra:up` still starts PostgreSQL and Redis only.
+To build desktop installers for the team, follow the [internal beta guide](INTERNAL_BETA.md). To run the API, migrations, PostgreSQL and Redis in Docker and share the API through a Cloudflare tunnel, follow the [deployment guide](DEPLOYMENT.md). `npm run deploy:smoke` checks a running server with disposable accounts. `npm run infra:up` still starts PostgreSQL and Redis only.
