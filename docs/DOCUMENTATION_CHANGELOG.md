@@ -1,5 +1,11 @@
 # Documentation change history
 
+## 2026-12-27 · Arabic text that starts with an English word (FR-028)
+
+Arabic summary lines, titles and transcript lines that began with an English name or word were laid out left to right. The summary now follows its language, and titles and transcript lines are right to left when they hold any Arabic letter. No requirement changed.
+
+- **[DESIGN_SYSTEM](design/DESIGN_SYSTEM.md)** records the rule, and **[TEST_STRATEGY](TEST_STRATEGY.md#direction-of-arabic-text-that-starts-in-english-fr-028-2026-12-27)** the checks.
+
 ## 2026-12-27 · Task and item titles in Arabic or English (FR-028)
 
 A team member asked for tasks in English, or in Arabic with the English words kept, chosen by each user like the summary. The worker now writes each AI title in both languages and the account's saved summary language picks the one shown. Tested with synthetic data, not yet with a real model.

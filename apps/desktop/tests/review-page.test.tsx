@@ -555,7 +555,10 @@ describe('Insights page (FR-015, FR-017)', () => {
       ),
     ).toEqual(['Weekly sync 2', 'Kickoff 1']);
     const first = card('review the survey');
-    expect(first.querySelector('h3')?.getAttribute('dir')).toBe('auto');
+    expect(first.querySelector('h3')?.getAttribute('dir')).toBe('rtl');
+    expect(
+      card('Hire a designer').querySelector('h3')?.getAttribute('dir'),
+    ).toBe('ltr');
     expect(first.textContent).toContain('Owner unclear');
     expect(first.textContent).toContain('the meeting said “Sara”');
     expect(first.querySelector('time[datetime="2026-12-26"]')).not.toBeNull();
@@ -985,7 +988,7 @@ describe('Insights page (FR-015, FR-017)', () => {
       'Issues',
     ]);
     expect(cards()).toHaveLength(2);
-    expect(card('Figma').querySelector('h3')?.getAttribute('dir')).toBe('auto');
+    expect(card('Figma').querySelector('h3')?.getAttribute('dir')).toBe('rtl');
     expect(card('Figma').textContent).toContain('Approved by سارة أحمد · ');
     expect(card('Figma').textContent).toContain(
       'I will review the survey by Friday.',

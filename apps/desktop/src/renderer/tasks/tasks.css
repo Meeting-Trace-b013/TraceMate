@@ -55,7 +55,6 @@
   font: var(--weight-semibold) var(--type-control) var(--font-ui);
   text-align: start;
   overflow-wrap: anywhere;
-  unicode-bidi: plaintext;
   cursor: pointer;
 }
 

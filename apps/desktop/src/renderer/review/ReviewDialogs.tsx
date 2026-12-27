@@ -12,6 +12,7 @@ import type {
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { DesktopError } from '../../bridge';
 import type { AuthController } from '../auth/auth-controller';
+import { textDirection } from '../language/text-direction';
 import { formatOffset, offsetWords } from '../meetings/results-model';
 import { submissionKey } from '../projects/project-fields';
 import {
@@ -226,9 +227,9 @@ export function RejectDialog({
       title="Reject suggestion"
       description={
         <>
-          “<bdi dir="auto">{item.title}</bdi>” will not become{' '}
-          {item.typeKey === 'task' ? 'a task' : 'an approved item'}. You cannot
-          undo this.
+          “<bdi dir={textDirection(item.title)}>{item.title}</bdi>” will not
+          become {item.typeKey === 'task' ? 'a task' : 'an approved item'}. You
+          cannot undo this.
         </>
       }
       initialFocus={field}
@@ -291,7 +292,7 @@ export function DuplicateDialog({
   );
   const existing = taskTitle ? (
     <>
-      “<bdi dir="auto">{taskTitle}</bdi>”
+      “<bdi dir={textDirection(taskTitle)}>{taskTitle}</bdi>”
     </>
   ) : (
     'the existing task'
@@ -303,8 +304,8 @@ export function DuplicateDialog({
       title="Approve a possible repeat"
       description={
         <>
-          “<bdi dir="auto">{item.title}</bdi>” may be the same as the open task{' '}
-          {existing}.
+          “<bdi dir={textDirection(item.title)}>{item.title}</bdi>” may be the
+          same as the open task {existing}.
         </>
       }
       initialFocus={first}
@@ -405,10 +406,10 @@ export function StatusDialog({
       title="Approve a progress report"
       description={
         <>
-          “<bdi dir="auto">{item.title}</bdi>” may update{' '}
+          “<bdi dir={textDirection(item.title)}>{item.title}</bdi>” may update{' '}
           {task ? (
             <>
-              the task “<bdi dir="auto">{task.title}</bdi>”
+              the task “<bdi dir={textDirection(task.title)}>{task.title}</bdi>”
             </>
           ) : (
             'a task on the board'
@@ -906,7 +907,10 @@ export function EditSuggestionDialog({
                       </time>{' '}
                       <bdi dir="auto">{line.speakerName}</bdi>
                     </span>
-                    <span className="review-evidence-text" dir="auto">
+                    <span
+                      className="review-evidence-text"
+                      dir={textDirection(line.text)}
+                    >
                       {line.text}
                     </span>
                   </label>

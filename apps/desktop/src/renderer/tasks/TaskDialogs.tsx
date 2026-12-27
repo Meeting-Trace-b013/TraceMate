@@ -18,6 +18,7 @@ import type {
   UpdateTaskInput,
 } from '../../bridge';
 import type { AuthController } from '../auth/auth-controller';
+import { textDirection } from '../language/text-direction';
 import { submissionKey } from '../projects/project-fields';
 import {
   deniesProjectAccess,
@@ -161,7 +162,7 @@ export function StatusDialog({
       title="Change status"
       description={
         <>
-          <bdi dir="auto">{task.title}</bdi> is{' '}
+          <bdi dir={textDirection(task.title)}>{task.title}</bdi> is{' '}
           {statusLabels[task.status].toLowerCase()}.
         </>
       }
@@ -602,7 +603,7 @@ export function TaskDetailsDialog({
   return (
     <Dialog
       open
-      title={<bdi dir="auto">{task.title}</bdi>}
+      title={<bdi dir={textDirection(task.title)}>{task.title}</bdi>}
       initialFocus={canEdit ? editButton : undefined}
       onDismiss={onDismiss}
     >

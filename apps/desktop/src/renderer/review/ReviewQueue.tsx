@@ -9,6 +9,7 @@ import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import type { DesktopError } from '../../bridge';
 import type { AuthController } from '../auth/auth-controller';
 import { inLanguage, type ReadingLanguage } from '../language/reading-language';
+import { textDirection } from '../language/text-direction';
 import { ReadingLanguageSwitch } from '../language/ReadingLanguageSwitch';
 import { ProjectListFeedback } from '../projects/ProjectListFeedback';
 import { runProjectRequest } from '../projects/project-requests';
@@ -184,8 +185,9 @@ export function ReviewQueue({
                   tone: 'success',
                   text: (
                     <>
-                      Approved. “<bdi dir="auto">{task.title}</bdi>” is now{' '}
-                      {statusLabels[task.status]}.
+                      Approved. “
+                      <bdi dir={textDirection(task.title)}>{task.title}</bdi>”
+                      is now {statusLabels[task.status]}.
                     </>
                   ),
                   openTasks: true,
@@ -197,13 +199,19 @@ export function ReviewQueue({
                       task.sourceItemId?.toLowerCase() ===
                       item.id.toLowerCase() ? (
                         <>
-                          Approved. “<bdi dir="auto">{task.title}</bdi>” is on
-                          the Tasks page.
+                          Approved. “
+                          <bdi dir={textDirection(task.title)}>
+                            {task.title}
+                          </bdi>
+                          ” is on the Tasks page.
                         </>
                       ) : (
                         <>
                           Approved and added to “
-                          <bdi dir="auto">{task.title}</bdi>”.
+                          <bdi dir={textDirection(task.title)}>
+                            {task.title}
+                          </bdi>
+                          ”.
                         </>
                       ),
                     openTasks: true,
@@ -407,7 +415,7 @@ function SuggestionCard({
           </Badge>
         ))}
       </p>
-      <h3 id={titleId} className="review-title" dir="auto">
+      <h3 id={titleId} className="review-title" dir={textDirection(item.title)}>
         {item.title}
       </h3>
       {task && (
@@ -470,7 +478,7 @@ function SuggestionCard({
           May repeat the task{' '}
           {repeats ? (
             <>
-              “<bdi dir="auto">{repeats}</bdi>”
+              “<bdi dir={textDirection(repeats)}>{repeats}</bdi>”
             </>
           ) : (
             'already on the board'
@@ -483,7 +491,8 @@ function SuggestionCard({
           May change{' '}
           {updates ? (
             <>
-              the task “<bdi dir="auto">{updates.title}</bdi>”
+              the task “
+              <bdi dir={textDirection(updates.title)}>{updates.title}</bdi>”
             </>
           ) : (
             'a task on the board'
