@@ -641,7 +641,9 @@ describe('meetings and the meeting room', () => {
         expect(fake.watchLiveStatus).toHaveBeenCalledTimes(shown ? 1 : 0);
         if (shown) {
           expect(panel()!.tagName).toBe('ASIDE');
-          expect(panel()!.querySelector('h2')?.textContent).toBe('Members');
+          expect(panel()!.querySelector('h2')?.textContent).toBe(
+            'In this meeting',
+          );
           // The room keeps the main task; the panel sits beside it.
           expect(
             main().querySelector('.meeting-layout')?.firstElementChild
@@ -677,6 +679,52 @@ describe('meetings and the meeting room', () => {
       );
       expect(panel()).toBeNull();
       expect(fake.unwatchLiveStatus).toHaveBeenCalledTimes(1);
+    });
+
+    it('regroups people as the Host starts and stops recording, without a refresh', async () => {
+      const { fake, state } = server();
+      const startedAt = '2026-12-06T11:10:00.000Z';
+      state.meetings.set(live.id, { ...live, recordingStartedAt: startedAt });
+      await start(fake);
+      await openMeeting('Weekly sync');
+      // A recorder that stopped reads No signal 20 seconds later (ADR 028).
+      const silent = toLiveStatusRow(
+        rosterEntry({
+          recorderPresence: {
+            status: 'no_signal',
+            pauseReason: null,
+            muteMode: 'default',
+            chunksSaved: 1,
+            chunksUploaded: 1,
+            chunksWaiting: 0,
+            lastHeartbeatAt: '2026-12-06T11:20:00.000Z',
+          },
+        }),
+      );
+      await act(async () => {
+        for (const listener of state.liveStatus)
+          listener({
+            meetingId: live.id,
+            state: 'live',
+            rows: [silent],
+            lastUpdatedAt: Date.parse(stamp),
+          });
+      });
+      const groupNames = () =>
+        [...panel()!.querySelectorAll('h3')].map((item) => item.textContent);
+      expect(groupNames()).toEqual(['No signal 1']);
+      state.meetings.set(live.id, { ...live, recordingStartedAt: null });
+      await act(async () =>
+        state.realtime.forEach((listener) =>
+          listener({
+            kind: 'signal',
+            topic: 'meetings',
+            projectId,
+            meetingId: live.id,
+          }),
+        ),
+      );
+      expect(groupNames()).toEqual(['Ready 1']);
     });
 
     it('shows no panel before the meeting starts or after it ends', async () => {

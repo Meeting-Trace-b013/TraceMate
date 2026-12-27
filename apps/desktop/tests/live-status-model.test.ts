@@ -6,11 +6,7 @@ import type {
   RecorderPresence,
 } from '@tracemate/contracts';
 import { describe, expect, it } from 'vitest';
-import {
-  sortLiveStatusRows,
-  summarizeLiveStatus,
-  toLiveStatusRow,
-} from '../src/live-status';
+import { sortLiveStatusRows, toLiveStatusRow } from '../src/live-status';
 import {
   isListedParticipant,
   isListedParticipantPage,
@@ -20,22 +16,14 @@ import {
   isRecorderPresence,
 } from '../src/main/api-validation';
 import {
-  absenceText,
-  conferenceAppLabel,
   consentLabels,
   formatStayTime,
-  leaveReasonNotes,
   stayTimelineText,
   pauseReasonCopy,
   pauseReasonText,
-  recorderStatusLabels,
-  reportAgeLabel,
-  attendanceText,
   liveRowTone,
   microphoneLabels,
   microphoneNotes,
-  pausedReasonsText,
-  waitingUploadsNote,
 } from '../src/renderer/meetings/live-status-labels';
 import { participant, rosterEntry } from './fakes/api';
 
@@ -216,102 +204,7 @@ describe('live status row mapping', () => {
   });
 });
 
-describe('live status summary', () => {
-  const rows = [
-    presence(),
-    presence({ chunksWaiting: 3 }),
-    presence({ status: 'paused', pauseReason: 'manual', chunksWaiting: 0 }),
-    presence({ status: 'idle', chunksWaiting: 1 }),
-    presence({ status: 'no_signal', chunksWaiting: 4 }),
-    null,
-    null,
-  ].map((value) => toLiveStatusRow(rosterEntry({ recorderPresence: value })));
-
-  it('counts each state and sums waiting uploads across reporting laptops', () => {
-    expect(summarizeLiveStatus(rows)).toEqual({
-      members: 7,
-      joined: 7,
-      consented: 7,
-      withdrawn: 0,
-      noConsent: 0,
-      microphoneReady: 7,
-      recording: 2,
-      paused: 1,
-      idle: 1,
-      noSignal: 1,
-      notReported: 2,
-      pausedByReason: [{ reason: 'manual', count: 1 }],
-      reportingLaptops: 5,
-      waitingUploads: 2 + 3 + 0 + 1 + 4,
-    });
-    // FE-07 shows the counts as a strip and names the paused reasons on
-    // their own line, so the one summary sentence is gone.
-    expect(pausedReasonsText(summarizeLiveStatus(rows))).toBe(
-      '1 by participant',
-    );
-  });
-
-  it('counts consent for every member and recorder state only for joined ones (FR-039)', () => {
-    const summary = summarizeLiveStatus([
-      toLiveStatusRow(rosterEntry({ recorderPresence: presence() })),
-      toLiveStatusRow(rosterEntry({ microphone: 'no_device' })),
-      toLiveStatusRow(
-        rosterEntry({ participantId: null, consent: 'no_consent' }),
-      ),
-      toLiveStatusRow(
-        rosterEntry({ participantId: null, consent: 'withdrawn' }),
-      ),
-    ]);
-    expect(summary).toMatchObject({
-      members: 4,
-      joined: 2,
-      consented: 2,
-      noConsent: 1,
-      withdrawn: 1,
-      microphoneReady: 1,
-      recording: 1,
-      notReported: 1,
-    });
-  });
-
-  it('orders the paused breakdown and leaves out empty reasons (Task 3.9)', () => {
-    const paused = (pauseReason: string) =>
-      toLiveStatusRow(
-        rosterEntry({
-          recorderPresence: presence({
-            status: 'paused',
-            pauseReason: pauseReason as PauseReason,
-          }),
-        }),
-      );
-    const summary = summarizeLiveStatus([
-      paused('manual'),
-      paused('mute_detected'),
-      paused('permission_lost'),
-      paused('mute_detected'),
-      paused('later_code'),
-    ]);
-    expect(summary.pausedByReason).toEqual([
-      { reason: 'mute_detected', count: 2 },
-      { reason: 'manual', count: 1 },
-      { reason: 'permission_lost', count: 1 },
-      { reason: 'other', count: 1 },
-    ]);
-    expect(pausedReasonsText(summary)).toBe(
-      '2 muted, 1 by participant, 1 permission lost or unverified, 1 other reason',
-    );
-  });
-
-  it('has no paused line when nobody is paused (FE-07)', () => {
-    expect(
-      pausedReasonsText(
-        summarizeLiveStatus([
-          toLiveStatusRow(rosterEntry({ recorderPresence: presence() })),
-        ]),
-      ),
-    ).toBeNull();
-  });
-
+describe('live status row tone', () => {
   it('marks each row by attendance, then consent, then the server status (FR-039)', () => {
     const row = (
       consent: MeetingRosterEntry['consent'],
@@ -335,59 +228,6 @@ describe('live status summary', () => {
       liveRowTone(toLiveStatusRow(rosterEntry({ participantId: null }))),
     ).toBe('absent');
   });
-
-  it('states attendance and consent for every member, naming only states that occur (FR-039)', () => {
-    const rows = (
-      [
-        ['consented', true],
-        ['consented', false],
-        ['no_consent', true],
-        ['no_consent', false],
-        ['withdrawn', false],
-      ] as const
-    ).map(([consent, joined]) =>
-      toLiveStatusRow(
-        rosterEntry({ consent, ...(joined ? {} : { participantId: null }) }),
-      ),
-    );
-    expect(attendanceText(rows)).toBe(
-      '2 of 5 in the meeting. Recording consent: 2 consented, 2 no consent, 1 withdrawn.',
-    );
-    expect(attendanceText([])).toBe(
-      '0 of 0 in the meeting. Recording consent: 0 consented.',
-    );
-    // Someone who left still has attendance, but is not in the meeting now.
-    const gone = toLiveStatusRow(
-      rosterEntry({ present: false, intervals: [leftStay] }),
-    );
-    expect(attendanceText([...rows, gone])).toBe(
-      '2 of 6 in the meeting. Recording consent: 3 consented, 2 no consent, 1 withdrawn.',
-    );
-  });
-
-  it('labels the upload total as heartbeat based and not final', () => {
-    expect(waitingUploadsNote).toMatch(/heartbeats/u);
-    expect(waitingUploadsNote).toMatch(/not a final count/u);
-  });
-
-  it('is all zeros for an empty meeting', () => {
-    expect(summarizeLiveStatus([])).toEqual({
-      members: 0,
-      joined: 0,
-      consented: 0,
-      withdrawn: 0,
-      noConsent: 0,
-      microphoneReady: 0,
-      recording: 0,
-      paused: 0,
-      idle: 0,
-      noSignal: 0,
-      notReported: 0,
-      pausedByReason: [],
-      reportingLaptops: 0,
-      waitingUploads: 0,
-    });
-  });
 });
 
 describe('microphone readiness labels (FR-039)', () => {
@@ -405,40 +245,18 @@ describe('microphone readiness labels (FR-039)', () => {
 });
 
 describe('live status labels', () => {
-  it('uses the product words for each state', () => {
-    expect(recorderStatusLabels).toEqual({
-      recording: 'Recording',
-      paused: 'Paused',
-      idle: 'Idle',
-      no_signal: 'No signal',
-      not_reported: 'Not reported yet',
-    });
+  it.each<[PauseReason, string]>([
+    ['mute_detected', 'Muted'],
+    ['mute_unavailable', 'Mute status unknown'],
+    ['manual', 'By participant'],
+    ['device_interrupted', 'Microphone disconnected'],
+    ['permission_lost', 'Recording permission lost or can’t be verified'],
+  ])('words the pause reason %s for the leader (Task 3.9)', (reason, label) => {
+    const copy = pauseReasonText(reason);
+    expect(copy.label).toBe(label);
+    expect(copy.hint).toMatch(/Ask /u);
+    expect(`${copy.label} ${copy.hint}`).not.toContain(reason);
   });
-
-  it.each<[PauseReason, string, string]>([
-    ['mute_detected', 'Muted', 'muted'],
-    ['mute_unavailable', 'Mute status unknown', 'mute status unknown'],
-    ['manual', 'By participant', 'by participant'],
-    [
-      'device_interrupted',
-      'Microphone disconnected',
-      'microphone disconnected',
-    ],
-    [
-      'permission_lost',
-      'Recording permission lost or can’t be verified',
-      'permission lost or unverified',
-    ],
-  ])(
-    'words the pause reason %s for the leader (Task 3.9)',
-    (reason, label, summary) => {
-      const copy = pauseReasonText(reason);
-      expect(copy.label).toBe(label);
-      expect(copy.summary).toBe(summary);
-      expect(copy.hint).toMatch(/Ask /u);
-      expect(`${copy.label} ${copy.hint}`).not.toContain(reason);
-    },
-  );
 
   it('has words for exactly the contract pause reasons', () => {
     expect(Object.keys(pauseReasonCopy).sort()).toEqual(
@@ -464,36 +282,7 @@ describe('live status labels', () => {
   });
 
   it('has a neutral fallback for a reason it does not know', () => {
-    expect(pauseReasonText('other')).toMatchObject({
-      label: 'Other reason',
-      summary: 'other reason',
-    });
-  });
-
-  it('names conference apps and a missing one', () => {
-    expect(conferenceAppLabel('google_meet')).toBe('Google Meet');
-    expect(conferenceAppLabel(null)).toBe('Not given');
-  });
-
-  it('shows report age as display text that never contradicts the server', () => {
-    const at = Date.parse(heartbeat);
-    expect(reportAgeLabel('recording', heartbeat, at + 300)).toBe('Just now');
-    expect(reportAgeLabel('recording', heartbeat, at + 4_200)).toBe('4 s ago');
-    // A skewed laptop clock cannot make a live row look older than 20 s.
-    expect(reportAgeLabel('paused', heartbeat, at + 600_000)).toBe('20 s ago');
-    // Or newer than the clock, if this laptop runs behind.
-    expect(reportAgeLabel('idle', heartbeat, at - 9_000)).toBe('Just now');
-    // And a No signal row never reads as fresh.
-    expect(reportAgeLabel('no_signal', heartbeat, at + 2_000)).toBe(
-      'Over 20 s ago',
-    );
-    expect(reportAgeLabel('no_signal', heartbeat, at + 45_000)).toBe(
-      '45 s ago',
-    );
-    expect(reportAgeLabel('no_signal', heartbeat, at + 600_000)).toBe(
-      '10 min ago',
-    );
-    expect(reportAgeLabel('not_reported', null, at)).toBe('Never');
+    expect(pauseReasonText('other').label).toBe('Other reason');
   });
 });
 
@@ -652,20 +441,9 @@ describe('leaving and joining again (FEAT-09)', () => {
       }),
     );
     expect(back.present).toBe(true);
-    expect(summarizeLiveStatus([left, back]).joined).toBe(2);
   });
 
-  it('says why and when a member is out, and every join and leave in order', () => {
-    expect(absenceText([leftStay])).toBe(`Left at ${formatStayTime(leftAt)}`);
-    expect(absenceText([{ ...leftStay, leaveReason: 'disconnected' }])).toBe(
-      `Disconnected at ${formatStayTime(leftAt)}`,
-    );
-    expect(absenceText([openStay])).toBeNull();
-    expect(absenceText([])).toBeNull();
-    expect(
-      absenceText([{ ...leftStay, leaveReason: 'meeting_ended' }]),
-    ).toBeNull();
-
+  it('says every join and leave in order', () => {
     expect(
       stayTimelineText([
         leftStay,
@@ -683,7 +461,6 @@ describe('leaving and joining again (FEAT-09)', () => {
     ).toBe(
       `Joined ${formatStayTime(joinedAt)} · disconnected ${formatStayTime(leftAt)}`,
     );
-    expect(leaveReasonNotes.disconnected).toMatch(/45 seconds/u);
   });
 
   it('accepts stays from a current server and still reads an older one', () => {

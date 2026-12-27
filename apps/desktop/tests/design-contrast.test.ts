@@ -37,6 +37,10 @@ describe('semantic token contrast', () => {
     ['status-success', 'surface-panel', 4.5],
     ['status-warning', 'surface-panel', 4.5],
     ['status-danger', 'surface-panel', 4.5],
+    // The In this meeting panel's group dot (FR-039). Its words carry it.
+    ['status-no-signal', 'surface-panel', 3],
+    ['status-no-signal', 'surface-raised', 3],
+    ['text-secondary', 'surface-raised', 4.5],
     ['border-control', 'surface-canvas', 3],
     ['border-control', 'surface-inset', 3],
     ['border-control', 'surface-raised', 3],

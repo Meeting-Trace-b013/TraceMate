@@ -612,6 +612,7 @@ export function JoinPage({
             key={meeting.id}
             controller={controller}
             meetingId={meeting.id}
+            recordingStartedAt={meeting.recordingStartedAt}
             onAccessLost={onAccessLost}
             onHost={setHost}
           />

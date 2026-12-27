@@ -17,12 +17,18 @@ import {
   type LiveStatusState,
 } from '../src/live-status';
 import type { AuthController } from '../src/renderer/auth/auth-controller';
-import { RecorderStatus } from '../src/renderer/components/RecorderStatus';
 import {
   MeetingPanel,
   MeetingPanelView,
   panelHost,
 } from '../src/renderer/meetings/MeetingPanel';
+import {
+  initialsOf,
+  matchesSearch,
+  participantGroup,
+  participantNote,
+  type ParticipantGroupKey,
+} from '../src/renderer/meetings/participant-groups';
 import {
   useMicrophoneReadiness,
   type DeviceListLike,
@@ -33,7 +39,6 @@ declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean | undefined;
 }
 
-const nowMs = Date.parse('2026-12-11T10:00:10.000Z');
 const presence = (over: Partial<RecorderPresence> = {}): RecorderPresence =>
   ({
     status: 'recording',
@@ -60,155 +65,506 @@ function snapshot(
   rows: ReturnType<typeof member>[],
   state: LiveStatusState = 'live',
 ): LiveStatusSnapshot {
-  return { meetingId, state, rows, lastUpdatedAt: nowMs - 1_000 };
+  return {
+    meetingId,
+    state,
+    rows,
+    lastUpdatedAt: Date.parse('2026-12-11T10:00:09.000Z'),
+  };
 }
 
-const html = (value: LiveStatusSnapshot, failed = false) =>
-  renderToStaticMarkup(
-    <MeetingPanelView snapshot={value} failed={failed} nowMs={nowMs} />,
-  );
+/** When the Host started the recording that `presence()` reports to. */
+const recordingOn = '2026-12-11T10:00:00.000Z';
 
 /** Text content with tags removed, for reading what a person sees. */
 const text = (markup: string) => markup.replace(/<[^>]+>/gu, ' ');
 
-describe('meeting panel view (FR-039)', () => {
-  it('lists every member with attendance, consent, microphone and recording in words', () => {
-    const markup = html(
-      snapshot([
-        member(0, { isHost: true, recorderPresence: presence() }),
-        member(1, {
-          recorderPresence: presence({
-            status: 'paused',
-            pauseReason: 'mute_detected',
-            // A heartbeat stored before ADR 042 retired Strict.
-            muteMode: 'strict',
-          }),
+const markupOf = (
+  value: LiveStatusSnapshot,
+  recordingStartedAt: string | null = recordingOn,
+  failed = false,
+) =>
+  renderToStaticMarkup(
+    <MeetingPanelView
+      snapshot={value}
+      failed={failed}
+      recordingStartedAt={recordingStartedAt}
+    />,
+  );
+
+const noSignal = (lastHeartbeatAt = '2026-12-11T10:00:06.000Z') =>
+  presence({ status: 'no_signal', lastHeartbeatAt });
+
+describe('participant groups (FR-039)', () => {
+  it.each<
+    [
+      string,
+      Partial<MeetingRosterEntry>,
+      string | null,
+      ParticipantGroupKey | null,
+      string | null,
+    ]
+  >([
+    // name, roster entry, recording started at, group, note
+    [
+      'a recorder at work',
+      { recorderPresence: presence() },
+      recordingOn,
+      'recording',
+      null,
+    ],
+    [
+      'a detected mute',
+      {
+        recorderPresence: presence({
+          status: 'paused',
+          pauseReason: 'mute_detected',
         }),
-        member(2, { microphone: 'no_permission' }),
-        member(3, { participantId: null, consent: 'withdrawn' }),
-        member(4, {
-          participantId: null,
-          consent: 'no_consent',
-          projectRole: 'leader',
-        }),
-      ]),
-    );
-    const words = text(markup);
-    expect(markup).toContain('Members (5)');
-    expect(markup.match(/<li class="meeting-panel-member"/gu)).toHaveLength(5);
-    for (const label of [
-      'Host',
-      'Joined · Zoom',
-      'Not joined',
-      'Consented',
+      },
+      recordingOn,
+      'paused',
+      'Muted',
+    ],
+    ['someone waiting for the Host to record', {}, null, 'ready', null],
+    [
+      'an idle recorder before the recording',
+      { recorderPresence: presence({ status: 'idle' }) },
+      null,
+      'ready',
+      null,
+    ],
+    // A Privacy stop, or a desktop still starting.
+    [
+      'an idle recorder while recording is on',
+      { recorderPresence: presence({ status: 'idle' }) },
+      recordingOn,
+      'ready',
+      'Not recording',
+    ],
+    [
+      'someone who never consented',
+      { consent: 'no_consent' },
+      recordingOn,
+      'no_consent',
+      null,
+    ],
+    // Whatever the laptop last said, a withdrawal comes first.
+    [
+      'someone who withdrew',
+      { consent: 'withdrawn', recorderPresence: presence() },
+      recordingOn,
+      'no_consent',
       'Withdrawn',
-      'No consent',
-      'Ready',
-      'No permission',
-      'Recording',
-      'Paused · Muted',
-      'Not reported yet',
-      'Saved 9 · uploaded 7 · waiting 2',
-      'Leader',
-    ])
-      expect(words).toContain(label);
-    // One Smart Mute behaviour, so the panel names no mode (ADR 042).
-    expect(words).not.toMatch(/Strict|Default mode/u);
-    expect(words).toContain(
-      '3 of 5 in the meeting. Recording consent: 3 consented, 1 no consent, 1 withdrawn.',
-    );
-    // Names keep their own direction.
-    expect(markup).toContain('<bdi dir="auto">Person 00</bdi>');
+    ],
+    [
+      'a recorder that went silent in this recording',
+      { recorderPresence: noSignal() },
+      recordingOn,
+      'no_signal',
+      'No recording report',
+    ],
+    // ADR 028: every normal stop turns into No signal after 20 seconds.
+    [
+      'the silence after the Host stopped recording',
+      { recorderPresence: noSignal() },
+      null,
+      'ready',
+      null,
+    ],
+    [
+      'silence left over from the recording before this one',
+      {
+        recorderPresence: noSignal('2026-12-11T09:40:00.000Z'),
+      },
+      recordingOn,
+      'ready',
+      'Not recording',
+    ],
+    [
+      'a missing microphone',
+      { microphone: 'no_device' },
+      null,
+      'no_signal',
+      'No microphone',
+    ],
+    [
+      'a refused microphone',
+      { microphone: 'no_permission' },
+      null,
+      'no_signal',
+      'Microphone not allowed',
+    ],
+    [
+      'a microphone not reported yet',
+      { microphone: 'unknown' },
+      null,
+      'ready',
+      null,
+    ],
+    [
+      'a closed TraceMate',
+      { online: false },
+      null,
+      'no_signal',
+      'TraceMate closed',
+    ],
+    [
+      'a connection just lost',
+      { connectionLost: true },
+      null,
+      'no_signal',
+      'Connection lost',
+    ],
+    // The server still says Recording, so the group does too.
+    [
+      'a connection lost while recording',
+      { connectionLost: true, recorderPresence: presence() },
+      recordingOn,
+      'recording',
+      'Connection lost',
+    ],
+    [
+      'a member who has not joined',
+      { participantId: null },
+      recordingOn,
+      null,
+      null,
+    ],
+    [
+      'someone who left',
+      {
+        present: false,
+        intervals: [
+          {
+            joinedAt: '2026-12-11T09:00:00.000Z',
+            leftAt: '2026-12-11T09:15:00.000Z',
+            leaveReason: 'left',
+          },
+        ],
+      },
+      recordingOn,
+      null,
+      null,
+    ],
+    [
+      'someone disconnected from the meeting',
+      {
+        present: false,
+        recorderPresence: presence(),
+        intervals: [
+          {
+            joinedAt: '2026-12-11T09:00:00.000Z',
+            leftAt: '2026-12-11T09:15:00.000Z',
+            leaveReason: 'disconnected',
+          },
+        ],
+      },
+      recordingOn,
+      null,
+      null,
+    ],
+  ])('groups %s', (_name, entry, startedAt, group, note) => {
+    const row = member(0, entry);
+    expect(participantGroup(row, startedAt)).toBe(group);
+    if (group)
+      expect(participantNote(row, group, startedAt)?.text ?? null).toBe(note);
   });
 
-  it('says who left or was disconnected, when, and shows each join and leave (FEAT-09)', () => {
-    const joinedAt = '2026-12-11T09:00:00.000Z';
-    const leftAt = '2026-12-11T09:15:00.000Z';
-    const backAt = '2026-12-11T09:20:00.000Z';
-    const markup = html(
+  it.each<[PauseReason, string]>([
+    ['mute_detected', 'Muted'],
+    ['mute_unavailable', 'Mute status unknown'],
+    ['device_interrupted', 'Microphone disconnected'],
+  ])('names the pause reason %s in words', (pauseReason, label) => {
+    const markup = markupOf(
       snapshot([
         member(0, {
-          present: false,
-          intervals: [{ joinedAt, leftAt, leaveReason: 'left' }],
-        }),
-        member(1, {
-          present: false,
-          intervals: [{ joinedAt, leftAt, leaveReason: 'disconnected' }],
-          recorderPresence: presence(),
-        }),
-        member(2, {
-          present: true,
-          intervals: [
-            { joinedAt, leftAt, leaveReason: 'left' },
-            { joinedAt: backAt, leftAt: null, leaveReason: null },
-          ],
-        }),
-        member(3, {
-          present: true,
-          intervals: [{ joinedAt, leftAt: null, leaveReason: null }],
+          recorderPresence: presence({ status: 'paused', pauseReason }),
         }),
       ]),
     );
-    const rows = markup.match(/<li class="meeting-panel-member".*?<\/li>/gu)!;
-    const time = (value: string) =>
-      new Intl.DateTimeFormat(undefined, { timeStyle: 'short' }).format(
-        new Date(value),
-      );
-    expect(text(rows[0]!)).toContain(`Left at ${time(leftAt)} · Zoom`);
-    expect(rows[0]).toContain('data-tone="absent"');
-    // A disconnected desktop may still be recording, so it says so.
-    expect(text(rows[1]!)).toContain(`Disconnected at ${time(leftAt)} · Zoom`);
-    expect(text(rows[1]!)).toContain('Recording');
-    expect(text(rows[2]!)).toContain('Joined · Zoom');
-    expect(text(rows[2]!)).toContain(
-      `Joined ${time(joinedAt)} · left ${time(leftAt)} · rejoined ${time(backAt)}`,
-    );
-    // One open stay has nothing to tell.
-    expect(rows[3]).not.toContain('meeting-panel-stays');
-    expect(text(markup)).toContain('2 of 4 in the meeting.');
-    expect(text(markup)).toMatch(/Left\s+They selected Leave meeting/u);
+    expect(text(markup)).toContain(label);
+    expect(markup).not.toContain(pauseReason);
   });
 
-  it('shows only consent for a member who has not joined', () => {
-    const markup = html(snapshot([member(0, { participantId: null })]));
-    expect(markup).toContain('data-tone="absent"');
-    const row = /<li class="meeting-panel-member".*?<\/li>/u.exec(markup)![0];
-    expect(text(row)).toMatch(/Consent\s+Consented/u);
-    expect(text(row)).not.toMatch(/Microphone|Recording|Not reported yet/u);
+  it.each([
+    ['Mona Adel', 'MA'],
+    ['mona', 'M'],
+    ['Ana María de la Cruz', 'AC'],
+    ['  Élodie   (QA) ', 'ÉQ'],
+    ['أحمد سمير', 'أ\u200cس'],
+    ['👩‍💻 Dana', 'D'],
+    ['👩‍💻', '?'],
+  ])('takes the initials of %s', (name, initials) => {
+    expect(initialsOf(name).normalize('NFC')).toBe(initials);
   });
 
-  it('says whose TraceMate is closed, joined or not, in words (FEAT-08)', () => {
-    const markup = html(
-      snapshot([
-        member(0, { online: false }),
-        member(1, { participantId: null, online: false }),
-        member(2),
-      ]),
+  it('searches names without regard to case, accents or spaces around', () => {
+    expect(matchesSearch('José Álvarez', ' jose ')).toBe(true);
+    expect(matchesSearch('أحمد سمير', 'احمد')).toBe(true);
+    expect(matchesSearch('Mona Adel', 'adel')).toBe(true);
+    expect(matchesSearch('Mona Adel', 'omar')).toBe(false);
+  });
+});
+
+describe('meeting panel view (FR-039)', () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+  });
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+  });
+
+  const show = (
+    rows: ReturnType<typeof member>[],
+    state: LiveStatusState = 'live',
+    recordingStartedAt: string | null = recordingOn,
+  ) =>
+    act(() =>
+      root.render(
+        <MeetingPanelView
+          snapshot={snapshot(rows, state)}
+          recordingStartedAt={recordingStartedAt}
+        />,
+      ),
     );
-    const rows = markup.match(/<li class="meeting-panel-member".*?<\/li>/gu)!;
-    expect(text(rows[0]!)).toContain('TraceMate closed');
-    expect(text(rows[1]!)).toMatch(/Not joined\s+·\s+TraceMate closed/u);
-    expect(text(rows[2]!)).not.toContain('TraceMate closed');
+  /** Each group as its heading and the names under it, or null if closed. */
+  const groups = () =>
+    [...container.querySelectorAll('.meeting-panel-group')].map((group) => [
+      group.querySelector('h3')!.textContent,
+      group.querySelector('ul')
+        ? [
+            ...group.querySelectorAll('.meeting-panel-name bdi:first-child'),
+          ].map((name) => name.textContent)
+        : null,
+    ]);
+  const toggle = (label: string) =>
+    [...container.querySelectorAll<HTMLButtonElement>('h3 button')].find(
+      (button) => button.textContent?.startsWith(label),
+    )!;
+  const click = (label: string) => act(() => toggle(label).click());
+  const search = (value: string) =>
+    act(() => {
+      const field = container.querySelector<HTMLInputElement>(
+        'input[type="search"]',
+      )!;
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        'value',
+      )?.set?.call(field, value);
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+
+  const everyStatus = () => [
+    member(0, { isHost: true, recorderPresence: presence() }),
+    member(1, { recorderPresence: presence() }),
+    member(2, { recorderPresence: presence({ status: 'idle' }) }),
+    member(3, {
+      recorderPresence: presence({
+        status: 'paused',
+        pauseReason: 'mute_detected',
+      }),
+    }),
+    member(4, { consent: 'no_consent' }),
+    member(5, { recorderPresence: noSignal() }),
+    member(6, { participantId: null }),
+  ];
+
+  it('groups who is in the meeting by status, with a count for each and in total', () => {
+    show(everyStatus());
+    expect(container.querySelector('h2')!.textContent).toBe('In this meeting');
+    expect(container.querySelector('.meeting-panel-total')!.textContent).toBe(
+      '6 joined',
+    );
+    expect(groups()).toEqual([
+      ['Recording 2', ['Person 00', 'Person 01']],
+      ['Ready 1', ['Person 02']],
+      ['Paused 1', ['Person 03']],
+      ['No consent 1', ['Person 04']],
+      ['No signal 1', ['Person 05']],
+    ]);
+    // Only people who joined, never the rest of the project.
+    expect(container.textContent).not.toContain('Person 06');
+  });
+
+  it('hides empty groups', () => {
+    show([member(0, { recorderPresence: presence() })]);
+    expect(groups()).toEqual([['Recording 1', ['Person 00']]]);
+  });
+
+  it('shows initials, the name in its own direction and Host on the Host only', () => {
+    show([
+      member(0, { isHost: true, displayName: 'Mona Adel' }),
+      member(1, { displayName: 'أحمد سمير' }),
+    ]);
+    const rows = [...container.querySelectorAll('.meeting-panel-member')];
+    expect(rows).toHaveLength(2);
+    const avatar = rows[0]!.querySelector('.meeting-panel-avatar')!;
+    expect(avatar.textContent).toBe('MA');
+    // The name follows, so the initials are not read out as well.
+    expect(avatar.getAttribute('aria-hidden')).toBe('true');
+    expect(rows[0]!.querySelector('.tm-badge')?.textContent).toBe('Host');
+    expect(rows[1]!.querySelector('.tm-badge')).toBeNull();
+    expect(rows[1]!.querySelector('bdi')!.getAttribute('dir')).toBe('auto');
+  });
+
+  it('collapses and expands each group on its own', () => {
+    show(everyStatus());
+    const heading = toggle('Recording');
+    expect(heading.getAttribute('aria-expanded')).toBe('true');
+    expect(
+      document.getElementById(heading.getAttribute('aria-controls')!)?.tagName,
+    ).toBe('UL');
+    click('Recording');
+    expect(heading.getAttribute('aria-expanded')).toBe('false');
+    expect(groups()[0]).toEqual(['Recording 2', null]);
+    expect(groups()[1]).toEqual(['Ready 1', ['Person 02']]);
+    click('Paused');
+    click('Recording');
+    expect(groups()[0]![1]).toHaveLength(2);
+    expect(groups()[2]).toEqual(['Paused 1', null]);
+  });
+
+  it('moves people as their status changes and keeps what was collapsed', () => {
+    show([member(0), member(1)], 'live', null);
+    expect(groups()).toEqual([['Ready 2', ['Person 00', 'Person 01']]]);
+    click('Ready');
+    show([member(0, { recorderPresence: presence() }), member(1)]);
+    expect(groups()).toEqual([
+      ['Recording 1', ['Person 00']],
+      ['Ready 1', null],
+    ]);
+    // One leaves, one joins.
+    show([
+      member(0, { present: false, recorderPresence: presence() }),
+      member(1, { recorderPresence: presence() }),
+      member(2, { consent: 'no_consent' }),
+    ]);
+    expect(groups()).toEqual([
+      ['Recording 1', ['Person 01']],
+      ['No consent 1', ['Person 02']],
+    ]);
+    expect(container.querySelector('.meeting-panel-total')!.textContent).toBe(
+      '2 joined',
+    );
+  });
+
+  it('searches every group, collapsed or not, and restores them after', () => {
+    show([
+      member(0, { displayName: 'Mona Adel', recorderPresence: presence() }),
+      member(1, { displayName: 'Omar Said', recorderPresence: presence() }),
+      member(2, { displayName: 'Mona Zaki', consent: 'no_consent' }),
+    ]);
+    click('No consent');
+    search('mona');
+    expect(groups()).toEqual([
+      ['Recording 1', ['Mona Adel']],
+      ['No consent 1', ['Mona Zaki']],
+    ]);
+    // The total stays the meeting's.
+    expect(container.querySelector('.meeting-panel-total')!.textContent).toBe(
+      '3 joined',
+    );
+    // Groups still collapse while searching.
+    click('Recording');
+    expect(groups()[0]).toEqual(['Recording 1', null]);
+    search('nobody');
+    expect(groups()).toEqual([]);
+    expect(container.querySelector('[role="status"]')!.textContent).toBe(
+      'No participant matches this search.',
+    );
+    search('');
+    expect(groups()).toEqual([
+      ['Recording 2', ['Mona Adel', 'Omar Said']],
+      ['No consent 1', null],
+    ]);
+  });
+
+  it('says when nobody is in the meeting, without a search or groups', () => {
+    show([member(0, { participantId: null }), member(1, { present: false })]);
+    expect(container.textContent).toContain('0 joined');
+    expect(container.textContent).toContain('Nobody is in the meeting');
+    expect(container.querySelector('input')).toBeNull();
+    expect(groups()).toEqual([]);
+  });
+
+  it('does not claim an empty meeting before the first read', () => {
+    const markup = markupOf({
+      meetingId,
+      state: 'stale',
+      rows: [],
+      lastUpdatedAt: null,
+    });
+    expect(text(markup)).toContain('Cannot reach the server yet');
+    expect(text(markup)).not.toMatch(/Nobody|joined/u);
+  });
+
+  it('lists a large meeting in full, with one live region for the state only', () => {
+    const markup = markupOf(
+      snapshot(
+        Array.from({ length: 60 }, (_, index) =>
+          member(index, { recorderPresence: presence() }),
+        ),
+      ),
+    );
+    expect(markup.match(/<li class="meeting-panel-member"/gu)).toHaveLength(60);
+    const live = [
+      ...markup.matchAll(/<div[^>]*role="status"[^>]*>(.*?)<\/div>/gu),
+    ];
+    expect(live).toHaveLength(1);
+    expect(live[0]![1]).toBe('');
+  });
+
+  it('never shows audio levels, modes or other private details', () => {
+    const words = text(
+      markupOf(
+        snapshot([
+          // A heartbeat stored before ADR 042 retired Strict.
+          member(0, { recorderPresence: presence({ muteMode: 'strict' }) }),
+        ]),
+      ),
+    );
+    expect(words).not.toMatch(/level|dB|transcript|audio file|Strict/iu);
+  });
+
+  it('marks stale data with the last read time and keeps the groups', () => {
+    const markup = markupOf(snapshot([member(0)], 'stale'));
     expect(text(markup)).toMatch(
-      /TraceMate closed\s+Their TraceMate is closed, signed out, or has not reached the server for over 45 seconds\./u,
+      /Cannot reach the server\. Showing what was known at/u,
     );
+    expect(markup.match(/<li class="meeting-panel-member"/gu)).toHaveLength(1);
   });
 
-  it('says whose connection was just lost, before their TraceMate counts as closed', () => {
-    const markup = html(
-      snapshot([
-        member(0, { connectionLost: true }),
-        member(1, { online: false, connectionLost: false }),
-        member(2),
-      ]),
+  it.each([
+    ['loading', /Loading participants/u],
+    ['ended', /meeting has ended\. The participant list has stopped updating/u],
+    [
+      'forbidden',
+      /Only the current Meeting Host, the project Leader and its Co-Leaders can see the participant list/u,
+    ],
+    ['not_found', /no longer available to you/u],
+    ['signed_out', /session has ended/u],
+  ] as const)('says %s plainly', (state, message) => {
+    expect(text(markupOf(snapshot([member(0)], state)))).toMatch(message);
+  });
+
+  it('hides everyone when the server refuses the list', () => {
+    const markup = markupOf(snapshot([member(0)], 'forbidden'));
+    expect(markup).not.toContain('meeting-panel-member');
+    expect(text(markup)).not.toMatch(/joined|Nobody/u);
+    expect(markup).not.toContain('role="alert"');
+  });
+
+  it('reports a failed start', () => {
+    expect(text(markupOf(snapshot([], 'loading'), null, true))).toMatch(
+      /could not start/u,
     );
-    const rows = markup.match(/<li class="meeting-panel-member".*?<\/li>/gu)!;
-    expect(text(rows[0]!)).toContain('Connection lost');
-    expect(text(rows[0]!)).not.toContain('TraceMate closed');
-    expect(text(rows[1]!)).toContain('TraceMate closed');
-    expect(text(rows[1]!)).not.toContain('Connection lost');
-    expect(text(rows[2]!)).not.toMatch(/Connection lost|TraceMate closed/u);
-    expect(text(markup)).toMatch(/Connection lost\s+Their TraceMate stopped/u);
   });
 
   it('knows the Host only from a current read (FEAT-08)', () => {
@@ -232,155 +588,7 @@ describe('meeting panel view (FR-039)', () => {
     expect(panelHost(snapshot([member(1)]))).toBeNull();
   });
 
-  it('marks each row by attendance, consent and recorder state apart', () => {
-    const markup = html(
-      snapshot([
-        member(0, { recorderPresence: presence() }),
-        member(1, {
-          recorderPresence: presence({
-            status: 'paused',
-            pauseReason: 'mute_unavailable',
-          }),
-        }),
-        member(2, { recorderPresence: presence({ status: 'idle' }) }),
-        member(3, { recorderPresence: presence({ status: 'no_signal' }) }),
-        member(4),
-        member(5, { consent: 'withdrawn', recorderPresence: presence() }),
-        member(6, { participantId: null }),
-      ]),
-    );
-    const tones = [...markup.matchAll(/data-tone="([a-z]+)"/gu)].map(
-      (match) => match[1],
-    );
-    expect(tones).toEqual([
-      'recording',
-      'paused',
-      'connected',
-      'stale',
-      'waiting',
-      'unavailable',
-      'absent',
-    ]);
-    // A member who withdrew is named as not recorded, whatever the laptop said.
-    expect(text(markup)).toMatch(/Withdrawn · not recorded/u);
-  });
-
-  it('totals waiting uploads only once a laptop reports, and says it is not final', () => {
-    expect(html(snapshot([member(0)]))).not.toContain('Waiting uploads');
-    const words = text(
-      html(
-        snapshot([
-          member(0, { recorderPresence: presence() }),
-          member(1, {
-            recorderPresence: presence({ status: 'idle', chunksWaiting: 5 }),
-          }),
-        ]),
-      ),
-    );
-    expect(words).toMatch(/Waiting uploads across reporting laptops:\s+7/u);
-    expect(words).toMatch(/heartbeats, not a final count/u);
-  });
-
-  it('counts recorders and ready microphones over joined members only', () => {
-    const markup = html(
-      snapshot([
-        member(0, { recorderPresence: presence() }),
-        member(1, { microphone: 'no_device' }),
-        member(2, { participantId: null }),
-      ]),
-    );
-    expect(text(markup)).toMatch(/Recording\s+1/u);
-    expect(text(markup)).toMatch(/Microphones ready\s+1/u);
-  });
-
-  it.each<[PauseReason, string]>([
-    ['mute_detected', 'Paused · Muted'],
-    ['mute_unavailable', 'Paused · Mute status unknown'],
-    ['device_interrupted', 'Paused · Microphone disconnected'],
-  ])(
-    'names the pause reason %s and explains it in the key',
-    (reason, label) => {
-      const markup = html(
-        snapshot([
-          member(0, {
-            recorderPresence: presence({
-              status: 'paused',
-              pauseReason: reason,
-            }),
-          }),
-        ]),
-      );
-      expect(text(markup)).toContain(label);
-      expect(markup).toContain(`<dt>${label}</dt>`);
-      expect(markup).not.toContain(`>${reason}<`);
-    },
-  );
-
-  it('never shows audio levels or other private details', () => {
-    const words = text(
-      html(snapshot([member(0, { recorderPresence: presence() })])),
-    );
-    expect(words).not.toMatch(/level|dB|transcript|audio file/iu);
-  });
-
-  it('keeps one live region, holding only the state line', () => {
-    const markup = html(
-      snapshot(
-        Array.from({ length: 24 }, (_, index) =>
-          member(index, { recorderPresence: presence() }),
-        ),
-      ),
-    );
-    expect(markup.match(/<li class="meeting-panel-member"/gu)).toHaveLength(24);
-    const live = [
-      ...markup.matchAll(/<div[^>]*role="status"[^>]*>(.*?)<\/div>/gu),
-    ];
-    expect(live).toHaveLength(1);
-    expect(live[0]![1]).toBe('');
-  });
-
-  it('marks stale data with the last updated time and keeps the rows', () => {
-    const markup = html(snapshot([member(0)], 'stale'));
-    expect(text(markup)).toMatch(
-      /Cannot reach the server\. Showing what was known at/u,
-    );
-    expect(text(markup)).toMatch(/Last updated .* \(stale\)/u);
-    expect(markup.match(/<li class="meeting-panel-member"/gu)).toHaveLength(1);
-  });
-
-  it.each([
-    ['loading', /Loading members/u],
-    ['ended', /meeting has ended\. The member list has stopped updating/u],
-    [
-      'forbidden',
-      /Only the current Meeting Host, the project Leader and its Co-Leaders can see the member list/u,
-    ],
-    ['not_found', /no longer available to you/u],
-    ['signed_out', /session has ended/u],
-  ] as const)('says %s plainly', (state, message) => {
-    expect(text(html(snapshot([member(0)], state)))).toMatch(message);
-  });
-
-  it('hides the rows when the server refuses them', () => {
-    const markup = html(snapshot([member(0)], 'forbidden'));
-    expect(markup).not.toContain('meeting-panel-member');
-    expect(markup).not.toContain('role="alert"');
-  });
-
-  it('reports a failed start', () => {
-    expect(text(html(snapshot([], 'loading'), true))).toMatch(
-      /could not start/u,
-    );
-  });
-
-  it('shows a recorder status alone when a paused row has no reason', () => {
-    const markup = renderToStaticMarkup(
-      <RecorderStatus status="paused" pauseReason={null} />,
-    );
-    expect(text(markup).trim()).toBe('Paused');
-  });
-
-  it('uses logical CSS only, and wraps below the room in a narrow window', () => {
+  it('uses logical CSS only, scrolls its own list and wraps below the room', () => {
     const css = readFileSync(
       join(
         process.cwd(),
@@ -388,11 +596,13 @@ describe('meeting panel view (FR-039)', () => {
       ),
       'utf8',
     );
-    expect(css).toContain('inset-inline-start');
+    expect(css).toContain('padding-inline');
     expect(css).not.toMatch(
       /\b(margin-left|margin-right|padding-left|padding-right|border-left|border-right|text-align:\s*(left|right))\b/u,
     );
     expect(css).toMatch(/\.meeting-layout \{[^}]*flex-wrap:\s*wrap;/u);
+    expect(css).toMatch(/\.meeting-panel \{[^}]*max-block-size:/u);
+    expect(css).toMatch(/\.meeting-panel-groups \{[^}]*overflow-y:\s*auto;/u);
   });
 });
 
@@ -440,11 +650,15 @@ describe('meeting panel watching', () => {
   it('watches while open, follows its own meeting and unwatches on close', async () => {
     await act(async () => {
       root.render(
-        <MeetingPanel controller={controller} meetingId={meetingId} />,
+        <MeetingPanel
+          controller={controller}
+          meetingId={meetingId}
+          recordingStartedAt={null}
+        />,
       );
     });
     expect(bridge.watchLiveStatus).toHaveBeenCalledWith(meetingId);
-    expect(container.textContent).toContain('Loading members');
+    expect(container.textContent).toContain('Loading participants');
     await act(async () => {
       listeners[0]!({ ...snapshot([member(0)]), meetingId: 'other' });
     });
@@ -452,7 +666,7 @@ describe('meeting panel watching', () => {
     await act(async () => {
       listeners[0]!(snapshot([member(0), member(1, { participantId: null })]));
     });
-    expect(container.querySelectorAll('.meeting-panel-member')).toHaveLength(2);
+    expect(container.querySelectorAll('.meeting-panel-member')).toHaveLength(1);
     act(() => root.unmount());
     expect(bridge.unwatchLiveStatus).toHaveBeenCalledTimes(1);
     expect(listeners).toHaveLength(0);
@@ -466,6 +680,7 @@ describe('meeting panel watching', () => {
         <MeetingPanel
           controller={controller}
           meetingId={meetingId}
+          recordingStartedAt={null}
           onAccessLost={onAccessLost}
         />,
       );
@@ -483,6 +698,7 @@ describe('meeting panel watching', () => {
         <MeetingPanel
           controller={controller}
           meetingId={meetingId}
+          recordingStartedAt={null}
           onHost={onHost}
         />,
       );
@@ -520,7 +736,11 @@ describe('meeting panel watching', () => {
   it('returns the app to sign-in when main reports the session ended', async () => {
     await act(async () => {
       root.render(
-        <MeetingPanel controller={controller} meetingId={meetingId} />,
+        <MeetingPanel
+          controller={controller}
+          meetingId={meetingId}
+          recordingStartedAt={null}
+        />,
       );
     });
     await act(async () => {

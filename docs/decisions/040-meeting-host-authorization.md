@@ -84,6 +84,15 @@ FEAT-07 delivers the panel the review above describes ([FR-039](../requirements/
 
 The migration is additive and needs the maintainer's approval in the PR. Verification is in the [FR-039 row](../requirements/TRACEABILITY.md#account-recording-consent-adr-037).
 
+### In this meeting (2026-12-27)
+
+The maintainer approved the Grouped by Status design for the panel. It changes the desktop only. The roster route, its audience, the signals, consent and recording permissions stay as above.
+
+- **Who is listed.** Only people whose stay is open now. The roster still returns every active member, and the desktop leaves out anyone who has not joined, left or was disconnected.
+- **Groups.** Consent first, then the server's recorder status: Recording, Paused, No consent and No signal. Someone who is idle or has not reported is **Ready** when their TraceMate reaches the server and their microphone is not missing. Otherwise they are under No signal, with the reason under their name.
+- **Silence after a stop.** A recorder sends one Idle report when it stops and then nothing, so the server reads No signal 20 seconds later ([ADR 028](028-recorder-presence.md), proposal 3). The panel shows No signal for that silence only while group recording is on and the last report came after it started. Both times are the server's. A participant held by a Privacy stop is therefore Ready, marked Not recording, and then No signal.
+- **No longer shown.** The role, the meeting app, upload counts, the report age, joins and leaves, and the legend. Attendance is in the meeting's results, and the authoritative upload state is in **Finalize & process**.
+
 ## Co-Leader meeting powers (FEAT-08, 2026-12-22)
 
 The maintainer noted that a Co-Leader could do almost nothing a Member could not, and on 2026-12-22 gave the role four powers: the meeting panel, an emergency Host takeover, reviewing AI suggestions and managing every task. FEAT-08 delivers the first two. Reviewing and task management come with the task board ([FR-015](../requirements/SRS.md#fr-015), [FR-016](../requirements/SRS.md#fr-016)). The maintainer's condition, in their words: "emergency hosting takeover must only be permitted when the current Host leaves or is confirmed disconnected. The Leader or Co-Leader must not be able to override an active Host. Hosting takeover must preserve recording continuity, existing participant consent, and meeting history without creating duplicate recording sessions."

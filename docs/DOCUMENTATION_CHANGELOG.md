@@ -1,6 +1,6 @@
 # Documentation change history
 
-## 0.34.0 · 2026-12-27 · Insights page, silent participants and dragging tasks (FR-011, FR-015, FR-017, FR-030)
+## 2026-12-27 · Insights page, silent participants and dragging tasks (FR-011, FR-015, FR-017, FR-030)
 
 The project's author asked for three improvements on 2026-12-27. **Insights** replaces the Review entry and adds the approved decisions, questions and problems and the rejected suggestions. A participant who was muted for a whole meeting no longer counts as a missing recording, once their own TraceMate confirms it. A task card can be dragged to another column. Implemented, not Verified on two laptops.
 
@@ -8,6 +8,18 @@ The project's author asked for three improvements on 2026-12-27. **Insights** re
 - **[ADR 030](decisions/030-processing-jobs.md#participants-with-no-recorded-audio-2026-12-27)** and **[ADR 027](decisions/027-upload-queue.md#nothing-was-recorded-2026-12-27)** record who may confirm that nothing was recorded, and when. **[ADR 038](decisions/038-realtime-events.md)** sends an approval's signal to every member.
 - **[CONTRACT_NOTES](api/CONTRACT_NOTES.md)** and the **[OpenAPI contract](api/openapi.yaml)** add three routes. **[DATABASE_DESIGN](architecture/DATABASE_DESIGN.md)** adds migration 0032 and journal schema v13.
 - **[DESIGN_SYSTEM](design/DESIGN_SYSTEM.md)**, **[TEST_STRATEGY](TEST_STRATEGY.md#insights-silent-participants-and-moving-tasks-2026-12-27)** and the **[thesis](thesis/05-implementation.md)** follow.
+
+The requirements baseline is 0.35.0.
+
+## 2026-12-27 · The meeting panel shows who is in the meeting, by status (FR-039)
+
+The maintainer approved the Grouped by Status design. The panel beside the meeting room is now **In this meeting**: only people who are in the meeting, grouped as Recording, Ready, Paused, No consent and No signal, with counts, collapsible groups and a search. It no longer lists members who have not joined, and no longer shows roles, meeting apps, upload counts or the legend. The API, consent and recording rules are unchanged.
+
+- **[SRS](requirements/SRS.md#fr-039)** rewrites FR-039 and its acceptance. **[TRACEABILITY](requirements/TRACEABILITY.md)** follows; the row stays Implemented.
+- **[ADR 040](decisions/040-meeting-host-authorization.md#in-this-meeting-2026-12-27)** records the groups and why the silence after a normal stop is not No signal.
+- **[DESIGN_SYSTEM](design/DESIGN_SYSTEM.md)** describes the panel and adds `--status-no-signal`. **[TEST_STRATEGY](TEST_STRATEGY.md#meeting-panel-feat-07)**, the **[demo story](DEMO_STORY.md)** and the **[thesis implementation chapter](thesis/05-implementation.md)** follow.
+
+The requirements baseline is 0.34.0.
 
 ## 2026-12-26 · Refused recordings say why, and Retry now can recover them (REC-05 to REC-07)
 
