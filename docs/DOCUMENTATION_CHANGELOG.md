@@ -1,5 +1,12 @@
 # Documentation change history
 
+## 2026-12-27 · Clearer items and summaries after two test meetings (FR-013, FR-014, FR-028, FR-029)
+
+Two test meetings showed task titles that repeat the deadline, the same missing owner as both a task and a problem, a summary that kept an old date beside the new one, and English words left in Arabic letters. The prompts (`tm-extract-6`, `tm-summary-4`) and the matching of named English words changed. No requirement, API or database change.
+
+- **[ADR 020](decisions/020-extraction-stage.md#clearer-prompts-2026-12-27)** records the prompt rules, and **[ADR 044](decisions/044-english-words.md)** the article rule.
+- The **[extraction worker README](../services/extraction-worker/README.md)** and **[TEST_STRATEGY](TEST_STRATEGY.md#clearer-prompts-fr-014-fr-028-2026-12-27)** follow.
+
 ## 2026-12-27 · Arabic text that starts with an English word (FR-028)
 
 Arabic summary lines, titles and transcript lines that began with an English name or word were laid out left to right. The summary now follows its language, and titles and transcript lines are right to left when they hold any Arabic letter. No requirement changed.

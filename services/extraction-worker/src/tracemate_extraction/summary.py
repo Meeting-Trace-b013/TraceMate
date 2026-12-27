@@ -12,7 +12,7 @@ from .meeting import Meeting
 from .prompt import format_line, user_prompt
 from .validate import _evidence
 
-SUMMARY_PROMPT_VERSION = "tm-summary-3"
+SUMMARY_PROMPT_VERSION = "tm-summary-4"
 
 log = logging.getLogger("tracemate.extraction.summary")
 
@@ -25,7 +25,17 @@ SYSTEM = """You write the summary of one meeting transcript for TraceMate. Lines
 Rules:
 1. Use only what the transcript says. Never invent topics, names, dates or decisions.
 2. Every topic and next step cites the supporting line numbers in "evidence".
-3. Write the overview and every title, summary and next step in {language}. Do this even when the
+3. When something changes later in the meeting (a date, an owner, a choice), write only the last version,
+   in the topics and in the next steps. Never give the old date beside the new one.
+4. Give a date only to the work it was said about. A date that is repeated to confirm a person's work is
+   not the date of the next meeting: in "تمام يوم أربعة مارس نتقابل تاني يوم الحد" the meeting is on
+   Sunday and 4 March belongs to the work before it. Keep the exact day: "a day before Monday" and
+   "قبل الاتنين بيوم" are Sunday, and "يوم أربعة مارس" is 4 March, not a Wednesday.
+5. "next_steps" lists all the work that is still to be done, each piece once, also when a topic already
+   tells it: every "I will" and "أنا هعمل", and the next meeting when its day was said. Write it as a
+   plain sentence such as "Omar sends the report on Monday", with a day only when one was said for that
+   work. When nobody took some work, say that it has no owner yet, never that a member will do it.
+6. Write the overview and every title, summary and next step in {language}. Do this even when the
    transcript is in another language.
 Return ONLY JSON:
 {{"overview": "", "topics": [{{"title": "", "summary": "", "evidence": [1]}}],
@@ -38,7 +48,8 @@ Rules:
 1. Use only what the parts say. Never invent topics, names, dates or decisions.
 2. Write one short overview of the whole meeting. Do not mention the parts.
 3. Join topics about the same subject into one topic, and next steps that name the same work into one.
-   Keep every different topic and next step. When a later part changes something, keep the later version.
+   Keep every different topic and next step. When a later part changes something (a date, an owner, a
+   choice), write only the later version.
 4. Each entry's "evidence" is all the line numbers of the entries it joins. Never add another number.
 5. Write the overview and every title, summary and next step in {language}.
 Return ONLY JSON:

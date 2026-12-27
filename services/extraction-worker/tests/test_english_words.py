@@ -114,6 +114,24 @@ def test_the_model_may_leave_out_the_article_and_every_occurrence_changes():
 @pytest.mark.parametrize(
     ("written", "english"),
     [
+        ("بالموبايل أب", "mobile app"),
+        ("الموبايل أب", "mobile app"),  # another article than the line's
+        ("موبايل أب", "mobile app"),
+        ("الموبايل أب", "the mobile app"),
+    ],
+)
+def test_the_line_keeps_its_own_article(written, english):
+    assert respell_line("نجرب بالموبايل أب الأول", written, english) == "نجرب بالـ mobile app الأول"
+
+
+def test_another_article_does_not_match_another_word():
+    assert respell_line("راجع بالكارت", "الكورت", "court") == "راجع بالكارت"
+    assert respell_line("راجع بلان", "اللان", "plan") == "راجع بلان"  # "ب" is part of this word
+
+
+@pytest.mark.parametrize(
+    ("written", "english"),
+    [
         ("سكرين", "screen"),  # not in the line
         ("كار", "car"),  # part of a word
         ("الكارت خلص", "cart"),  # an Arabic word beside it

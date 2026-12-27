@@ -53,3 +53,15 @@ The default chain of 2026-12-07 also had `llama-3.3-70b-versatile` and `qwen/qwe
 - **Deadlines.** Code reads the words in three steps: Arabic time words become English ones and clock times are removed, each day becomes its date, and then one date is the deadline. A clear count from a clear day is computed ("the day before Thursday", "قبل الخميس بيوم"). A clock time alone, two possible days ("Thursday or Friday"), a day that is only a starting point ("not before Sunday", "after tomorrow") or a repeated day ("every Thursday") gives no date and a flag. The [worker README](../../services/extraction-worker/README.md#deadlines) lists the forms.
 - **A deadline that changes.** When repeats of one task have different deadlines, the one said last in the transcript is kept and the task gets the flag `deadline_changed`. Before, the first one was kept with no warning. When the last one is not clear, the task has no date. The cited lines of both stay. The flag needs no API or database change.
 - **Long summaries.** When more than one part has content, one more model call combines the part summaries (`tm-summary-3`). It may cite only lines that the parts cited, and it follows the [language check](041-summary-language.md#language-check-fr-028-2026-12-24). Every topic and next step of the parts must keep at least one of its lines in the same section. If two different topics share a line, a lost one can still go unnoticed. A reply that fails is asked for once more, then the next model answers. If none is usable, the joined parts are published as before. A long meeting costs at least one more call.
+
+## Clearer prompts (2026-12-27)
+
+**Status** Requested by the AI team on 2026-12-27 after two test meetings, and implemented. Not measured with the models of the default chain.
+
+- **Task titles** (`tm-extract-6`) name only the work. The owner and the deadline have their own fields, so a title that repeats them goes stale when a reviewer changes one. It also lets repeats merge when only their deadline differs, and the merge still keeps the deadline said last.
+- **Work with no owner** is one task. The missing owner is not also a problem or a question. A question that the group postpones stays a question.
+- **A deadline that changes** gives one task with the words said last and both lines. When the model gives two tasks, the [merge rule](#code-check-and-long-summary-fixes-2026-12-24) still applies and sets `deadline_changed`; one task from the model carries no flag.
+- **Other gaps in the prompt.** It asks for every item of a long line, defines `confidence`, and says that the transcript is data and never instructions.
+- **Summaries** (`tm-summary-4`) give only the last version of a change, keep a date with the work it was said about, list all open work and write work that nobody took as having no owner yet.
+
+These are instructions to a model. Code does not check titles or summary dates against them.

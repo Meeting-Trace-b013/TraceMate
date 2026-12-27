@@ -35,17 +35,20 @@ Find them and give their normal English spelling.
 
 Rules:
 1. Report only English words or phrases that the speaker said in English, such as "المينيو سكرين" (menu
-   screen), "الباك إند" (backend), "الديزاين" (design), "الأب" when it means the app, "كليك" (click).
+   screen), "الباك إند" (backend), "الديزاين" (design), "الأب" when it means the app, "كليك" (click),
+   "اللانش" (launch). Leave out words that are already in English letters.
+   An Arabic word that makes no sense in its line can be one too: "البطن" (the belly) for "button".
 2. Never translate. "زرار", "مشكلة", "الدفع", "تصميم" and "الميعاد" are Arabic words: leave them out.
 3. Leave out words that are everyday Arabic by now, such as "كاش", "تليفون", "كمبيوتر", "فيلم" and
    "بنك", all month names and all names of people.
 4. "written": copy the Arabic letters exactly as they stand in the line, with "ال", "بال" or "وال" when
-   it is attached. Give words that form one English term together ("اليوزر جايد"), without the Arabic
+   it is attached ("بالموبايل"). Give words that form one English term together ("اليوزر جايد"), without the Arabic
    words around them.
 5. "english": the English spelling only, without "the" and without any Arabic. Lower case, except for
    names of products and abbreviations (API, GitHub). Use the spelling in the project's word list when
    the word is there.
-6. When you are not sure that a word is English, leave it out.
+6. Read every line word by word to its end. Report each English word, also when the line has others and
+   when it stood in an earlier line. When you are not sure that a word is English, leave it out.
 
 Return ONLY a JSON object:
 {"words": [{"line": 2, "written": "المينيو سكرين", "english": "menu screen"}]}
@@ -63,6 +66,7 @@ _MONTHS = frozenset(
 )
 # Attached "and", "with", "for" and "the", and how they are written before Latin letters, longest first.
 _PREFIX = re.compile(r"([وف]?)(بال|كال|لل|ال|[بلك]|)")
+_ARTICLE = re.compile(r"[وف]?(?:بال|كال|لل|ال)(?=\w)")
 _WRITTEN_PREFIX = {
     "بال": "بالـ ",
     "كال": "كالـ ",
@@ -172,9 +176,20 @@ def _tie(first: str, joined: str, article: str, english: str) -> int:
     return score
 
 
+def _same_first(word: str, wanted: str) -> bool:
+    """The model may leave out an attached "ال" or "و" ("كارت" for "الكارت") or write another one
+    ("الكارت" for "بالكارت"). The line's own letters are the ones that are kept."""
+    if word == wanted or _PREFIX.sub("", word, count=1) == wanted:
+        return True
+    word, attached = _ARTICLE.subn("", word, count=1)
+    wanted, named = _ARTICLE.subn("", wanted, count=1)
+    return bool(attached and named) and word == wanted
+
+
 def respell_line(text: str, written: str, english: str) -> str:
     """``text`` with every occurrence of ``written`` in English letters, or unchanged when the change
     is not safe: the words are not in the line, or the English does not sound like them."""
+    english = re.sub(r"^the\s+", "", english.strip(), flags=re.IGNORECASE)  # the line has its own "ال"
     wanted = re.split(r"[\s/-]+", normalize(written).strip("/- "))
     if not all(_ARABIC.search(w) for w in wanted):
         return text
@@ -184,8 +199,7 @@ def respell_line(text: str, written: str, english: str) -> str:
     while i + len(wanted) <= len(found):
         run = found[i : i + len(wanted)]
         words = plain[i : i + len(wanted)]
-        # The model may leave out an attached "ال" or "و", so the first word also matches without it.
-        first = words[0] == wanted[0] or _PREFIX.sub("", words[0], count=1) == wanted[0]
+        first = _same_first(words[0], wanted[0])
         joined = all(re.fullmatch(r"[\s-]+", text[a.end() : b.start()]) for a, b in zip(run, run[1:], strict=False))
         if first and joined and words[1:] == wanted[1:] and (form := _english_form(" ".join(words), english)):
             out += text[end : run[0].start()] + form
