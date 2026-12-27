@@ -120,7 +120,11 @@ export function registerReviews(
         );
         if (result.kind === 'success') {
           const { projectId } = request.projectAccess;
-          events.project(projectId, 'reviews', { reviewers: true });
+          // An approved item joins what every member reads. An edit or a
+          // rejection concerns reviewers only.
+          events.project(projectId, 'reviews', {
+            reviewers: input.action !== 'approve',
+          });
           if (result.body.task) events.project(projectId, 'tasks');
         }
         return sendIdempotent(reply, result);

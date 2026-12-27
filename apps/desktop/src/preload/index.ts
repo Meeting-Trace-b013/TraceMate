@@ -44,6 +44,8 @@ import {
   createTaskChannel,
   updateTaskChannel,
   listTaskHistoryChannel,
+  listApprovedItemsChannel,
+  listRejectedItemsChannel,
   listReviewQueueChannel,
   reviewItemChannel,
   listMeetingsChannel,
@@ -204,6 +206,10 @@ const bridge: DesktopBridge = {
     ipcRenderer.invoke(listReviewQueueChannel, projectId, cursor),
   reviewItem: (itemId, input) =>
     ipcRenderer.invoke(reviewItemChannel, itemId, input),
+  listApprovedItems: (projectId, input) =>
+    ipcRenderer.invoke(listApprovedItemsChannel, projectId, input),
+  listRejectedItems: (projectId, cursor) =>
+    ipcRenderer.invoke(listRejectedItemsChannel, projectId, cursor),
   getRecordingPolicy: () => ipcRenderer.invoke(getRecordingPolicyChannel),
   onRecordingPolicyChanged: (listener) => {
     if (typeof listener !== 'function') {

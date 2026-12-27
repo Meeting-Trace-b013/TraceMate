@@ -39,7 +39,9 @@ const chunk = (
 const a = 'aaaaaaaa-0000-4000-8000-00000000000a';
 const b = 'bbbbbbbb-0000-4000-8000-00000000000b';
 
-const dropV12 = `
+const dropV13 = `
+  DROP TABLE silent_attendances;`;
+const dropV12 = `${dropV13}
   DROP TABLE recording_original_starts;`;
 const dropV11 = `${dropV12}
   DROP TABLE held_chunks;`;
@@ -75,7 +77,7 @@ describe('schema v5 migration', () => {
     migrateRecordingDatabase(db);
 
     expect(db.prepare('PRAGMA user_version').get()).toEqual({
-      user_version: 12,
+      user_version: 13,
     });
     expect(
       db.prepare('SELECT * FROM recording_chunks ORDER BY sequence').all(),
@@ -113,7 +115,7 @@ describe('schema v5 migration', () => {
     db.exec(chunk(a, 1, 'x/1.flac', 'pending'));
     migrateRecordingDatabase(db);
     expect(db.prepare('PRAGMA user_version').get()).toEqual({
-      user_version: 12,
+      user_version: 13,
     });
     expect(
       db
@@ -527,7 +529,7 @@ describe('schema v6 migration', () => {
     migrateRecordingDatabase(db);
 
     expect(db.prepare('PRAGMA user_version').get()).toEqual({
-      user_version: 12,
+      user_version: 13,
     });
     // Schemas v7 and v8 add recording_sessions.clock_source and consent_id,
     // NULL for older rows. Schema v8 turns the held decline into a
@@ -687,7 +689,7 @@ describe('schema v8 migration (FEAT-03, ADR 037)', () => {
     migrateRecordingDatabase(db);
 
     expect(db.prepare('PRAGMA user_version').get()).toEqual({
-      user_version: 12,
+      user_version: 13,
     });
     // Each account's earliest decision, with a new key and no decision time:
     // the hold's laptop time could be days old and would close the windows of

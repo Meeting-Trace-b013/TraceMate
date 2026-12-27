@@ -42,6 +42,11 @@ import {
   type TaskCreate,
   type TaskPage,
   type ReviewQueueItem,
+  type ApprovedProjectItem,
+  type ApprovedProjectItemPage,
+  type NoAudioConfirmation,
+  type RejectedProjectItem,
+  type RejectedProjectItemPage,
   type ReviewQueuePage,
   type TranscriptSegment,
   type TranscriptSegmentPage,
@@ -394,6 +399,56 @@ const examples = {
     ],
   } satisfies ReviewQueueItem,
   ReviewQueuePage: { items: [], nextCursor: null } satisfies ReviewQueuePage,
+  ApprovedProjectItem: {
+    item: {
+      id,
+      meetingId: id,
+      processingJobId: id,
+      typeKey: 'decision',
+      title: 'Use the shared template',
+      details: {},
+      evidenceSegmentIds: [id],
+      reviewStatus: 'approved',
+      revision: 2,
+    },
+    meetingTitle: 'Weekly sync',
+    evidence: [],
+    decision: { reviewerName: 'Mona Adel', recordedAt: now },
+  } satisfies ApprovedProjectItem,
+  ApprovedProjectItemPage: {
+    items: [],
+    nextCursor: null,
+  } satisfies ApprovedProjectItemPage,
+  RejectedProjectItem: {
+    item: {
+      id,
+      meetingId: id,
+      processingJobId: id,
+      typeKey: 'question',
+      title: 'Who books the lab?',
+      details: {},
+      evidenceSegmentIds: [],
+      reviewStatus: 'rejected',
+      revision: 2,
+      original: {
+        title: 'Who books the lab?',
+        details: {},
+        evidenceSegmentIds: [],
+      },
+      warnings: ['missing_evidence'],
+    },
+    meetingTitle: 'Weekly sync',
+    evidence: [],
+    decision: { reviewerName: 'Mona Adel', recordedAt: now, reason: null },
+  } satisfies RejectedProjectItem,
+  RejectedProjectItemPage: {
+    items: [],
+    nextCursor: null,
+  } satisfies RejectedProjectItemPage,
+  NoAudioConfirmation: {
+    participantId: id,
+    confirmedAt: now,
+  } satisfies NoAudioConfirmation,
   APIError: {
     error: 'Conflict',
     message: 'Revision changed.',
@@ -683,6 +738,9 @@ describe('v1 design contracts', () => {
       'updateTask',
       'listTaskHistory',
       'listReviewQueue',
+      'listProjectApprovedItems',
+      'listProjectRejectedItems',
+      'confirmNoAudio',
     ]);
     for (const [path, resource] of Object.entries(api.paths ?? {})) {
       for (const method of ['get', 'post', 'put', 'patch', 'delete'] as const) {
@@ -855,6 +913,12 @@ describe('v1 design contracts', () => {
 
   it('ties finalization eligibility to a complete upload set and an ended meeting', () => {
     expect(validate('MeetingRecordingCoverage', readyCoverage)).toBe(true);
+    expect(
+      validate('MeetingRecordingCoverage', {
+        ...readyCoverage,
+        noAudioParticipantIds: [otherParticipantId],
+      } satisfies MeetingRecordingCoverage),
+    ).toBe(true);
     expect(
       validate('MeetingRecordingCoverage', {
         ...readyCoverage,

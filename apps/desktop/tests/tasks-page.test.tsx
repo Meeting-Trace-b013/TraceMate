@@ -615,6 +615,223 @@ describe('Tasks page (FR-016, FR-030)', () => {
     expect(server.bridge.listTaskHistory).toHaveBeenCalledTimes(1);
   });
 
+  describe('dragging a card to another column', () => {
+    const cardOf = (title: string) =>
+      [...main().querySelectorAll<HTMLElement>('.task-card')].find((element) =>
+        element.textContent?.includes(title),
+      )!;
+    const column = (status: string) =>
+      main()
+        .querySelector(`#task-column-${status}`)!
+        .closest<HTMLElement>('section')!;
+    const columnOf = (title: string) =>
+      cardOf(title).closest('section')!.querySelector('h2')!.textContent;
+
+    const draggable = (title: string) =>
+      cardOf(title).getAttribute('draggable') === 'true';
+
+    /** Sends one drag event. True when the page prevented its default. */
+    async function send(target: Element, name: string) {
+      const event = new Event(name, { bubbles: true, cancelable: true });
+      Object.assign(event, {
+        dataTransfer: { setData: vi.fn(), effectAllowed: '', dropEffect: '' },
+        relatedTarget: null,
+      });
+      await act(async () => {
+        target.dispatchEvent(event);
+        await Promise.resolve();
+      });
+      return event.defaultPrevented;
+    }
+    /** Drags as a browser does: a drop only where dragover accepted it. */
+    async function drag(title: string, status: string) {
+      const card = cardOf(title);
+      await send(card, 'dragstart');
+      const accepted = await send(column(status), 'dragover');
+      if (accepted) await send(column(status), 'drop');
+      if (card.isConnected) await send(card, 'dragend');
+      return accepted;
+    }
+    const taskSignal: RealtimeSignal = {
+      kind: 'signal',
+      topic: 'tasks',
+      projectId,
+      meetingId: null,
+    };
+
+    it('moves the card at once, saves only the status and keeps the rest', async () => {
+      const server = makeServer('leader');
+      const moving = task({
+        title: 'مراجعة the survey',
+        assigneeId: otherUserId,
+        dueAt: '2090-01-01T00:00:00.000Z',
+        priority: 'high',
+        revision: 4,
+      });
+      server.state.tasks = [moving, task({ title: 'Other' })];
+      await openTasks(server);
+      let answer!: () => void;
+      const update = server.bridge.updateTask.getMockImplementation()!;
+      server.bridge.updateTask.mockImplementationOnce(async (...args) => {
+        await new Promise<void>((resolve) => (answer = resolve));
+        return update(...args);
+      });
+
+      expect(await drag('survey', 'in_progress')).toBe(true);
+      // Shown before the server answers, and not movable until it does.
+      expect(columnOf('survey')).toBe('In progress 1');
+      expect(draggable('survey')).toBe(false);
+      expect(statusButton('survey')?.disabled).toBe(true);
+      // An older list read meanwhile does not take the card back.
+      await server.emit(taskSignal);
+      expect(columnOf('survey')).toBe('In progress 1');
+
+      await act(async () => answer());
+      expect(server.bridge.updateTask.mock.calls).toEqual([
+        [
+          moving.id,
+          {
+            expectedRevision: 4,
+            status: 'in_progress',
+            requestId: expect.any(String),
+          },
+        ],
+      ]);
+      expect(text()).toContain('Moved “مراجعة the survey” to In progress.');
+      expect(columnOf('survey')).toBe('In progress 1');
+      expect(draggable('survey')).toBe(true);
+      expect(server.state.tasks[0]).toEqual({
+        ...moving,
+        status: 'in_progress',
+        revision: 5,
+      });
+    });
+
+    it('puts the card back and says so when the move is not saved', async () => {
+      const server = makeServer('leader');
+      server.state.tasks = [task({ title: 'Draft' })];
+      await openTasks(server);
+      server.bridge.updateTask.mockResolvedValueOnce(
+        fail('network', undefined, 'Cannot reach the server.'),
+      );
+      await drag('Draft', 'done');
+      expect(columnOf('Draft')).toBe('To do 1');
+      expect(text()).toContain(
+        '“Draft” was not moved. Cannot reach the server.',
+      );
+      expect(main().querySelector('[data-drop]')).toBeNull();
+      // It can be dragged again, as a new request.
+      await drag('Draft', 'done');
+      expect(columnOf('Draft')).toBe('Completed 1');
+      const [lost, saved] = server.bridge.updateTask.mock.calls;
+      expect(saved![1].requestId).not.toBe(lost![1].requestId);
+    });
+
+    it('shows another person’s change instead of overwriting it', async () => {
+      const server = makeServer('leader');
+      const shared = task({ title: 'Shared' });
+      server.state.tasks = [shared];
+      await openTasks(server);
+      server.state.tasks = [{ ...shared, status: 'blocked', revision: 2 }];
+      await drag('Shared', 'done');
+      expect(columnOf('Shared')).toBe('Blocked 1');
+      expect(text()).toContain('This task changed. TraceMate refreshed it.');
+
+      // A later change arrives over the realtime connection as before.
+      server.state.tasks = [{ ...shared, status: 'todo', revision: 3 }];
+      await server.emit(taskSignal);
+      expect(columnOf('Shared')).toBe('To do 1');
+    });
+
+    it('lets a Member drag only their own tasks, and only where they may go', async () => {
+      const server = makeServer('member');
+      server.state.tasks = [
+        task({ title: 'Mine', assigneeId: user.id }),
+        task({ title: 'Theirs', assigneeId: otherUserId }),
+        task({ title: 'Dropped', assigneeId: user.id, status: 'cancelled' }),
+      ];
+      await openTasks(server);
+      const cancelled = [
+        ...main().querySelectorAll<HTMLInputElement>('.task-filters input'),
+      ][1]!;
+      await act(async () => cancelled.click());
+      expect(draggable('Mine')).toBe(true);
+      expect(draggable('Theirs')).toBe(false);
+      expect(draggable('Dropped')).toBe(false);
+
+      await send(cardOf('Mine'), 'dragstart');
+      expect(
+        [...main().querySelectorAll('.task-column[data-drop] h2')].map(
+          (heading) => heading.textContent,
+        ),
+      ).toEqual(['In progress 0', 'Blocked 0', 'Completed 0']);
+      await send(cardOf('Mine'), 'dragend');
+      // Neither Cancelled nor its own column takes it.
+      expect(await drag('Mine', 'cancelled')).toBe(false);
+      expect(await drag('Mine', 'todo')).toBe(false);
+      expect(server.bridge.updateTask).not.toHaveBeenCalled();
+    });
+
+    it('keeps the filters after a move, and drags nothing in an archived project', async () => {
+      const server = makeServer('leader');
+      server.state.tasks = [
+        task({ title: 'Mine', assigneeId: user.id }),
+        task({ title: 'Theirs', assigneeId: otherUserId }),
+      ];
+      await openTasks(server);
+      const mine = main().querySelector<HTMLInputElement>(
+        '.task-filters input',
+      )!;
+      await act(async () => mine.click());
+      await drag('Mine', 'blocked');
+      expect(mine.checked).toBe(true);
+      expect(text()).not.toContain('Theirs');
+      expect(columnOf('Mine')).toBe('Blocked 1');
+      await act(() => root.unmount());
+
+      root = createRoot(container);
+      const closed = makeServer('leader');
+      const archived = { ...first, archivedAt: '2026-12-26T10:00:00.000Z' };
+      closed.bridge.listProjects.mockResolvedValue(
+        page([{ project: archived, role: 'leader' }]),
+      );
+      closed.bridge.getProjectSummary.mockResolvedValue(
+        ok({ project: archived, role: 'leader' }),
+      );
+      closed.state.tasks = [task({ title: 'Old' })];
+      await openTasks(closed);
+      expect(draggable('Old')).toBe(false);
+      expect(statusButton('Old')).toBeUndefined();
+    });
+
+    it('ends a drag whose card was replaced, at the next pointer movement', async () => {
+      const server = makeServer('leader');
+      server.state.tasks = [task({ title: 'Gone' })];
+      await openTasks(server);
+      await send(cardOf('Gone'), 'dragstart');
+      expect(main().querySelector('[data-drop]')).not.toBeNull();
+      await act(async () => window.dispatchEvent(new Event('pointermove')));
+      expect(main().querySelector('[data-drop]')).toBeNull();
+    });
+  });
+
+  it('keeps focus on the task after Change status moved it', async () => {
+    const server = makeServer('leader');
+    server.state.tasks = [task({ title: 'By keyboard' })];
+    await openTasks(server);
+    statusButton('By keyboard')!.focus();
+    await act(async () => statusButton('By keyboard')!.click());
+    await act(async () =>
+      dialog()!.querySelector<HTMLInputElement>('input[value=done]')!.click(),
+    );
+    await submit();
+    expect(dialog()).toBeNull();
+    expect(document.activeElement).toBe(statusButton('By keyboard'));
+    expect(
+      statusButton('By keyboard')!.closest('section')!.textContent,
+    ).toContain('Completed');
+  });
+
   it('says when the meeting a task came from was deleted (FR-048)', async () => {
     const server = makeServer('member');
     server.state.tasks = [

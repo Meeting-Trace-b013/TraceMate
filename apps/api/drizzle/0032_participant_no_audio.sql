@@ -1,0 +1,1 @@
+ALTER TABLE "participants" ADD COLUMN "no_audio_confirmed_at" timestamp with time zone;

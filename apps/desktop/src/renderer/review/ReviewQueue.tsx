@@ -6,9 +6,8 @@ import type {
   Task,
 } from '@tracemate/contracts';
 import { useCallback, useMemo, useState, type ReactNode } from 'react';
-import type { DesktopError, ProjectSummary } from '../../bridge';
+import type { DesktopError } from '../../bridge';
 import type { AuthController } from '../auth/auth-controller';
-import { formatOffset, offsetDuration } from '../meetings/results-model';
 import { ProjectListFeedback } from '../projects/ProjectListFeedback';
 import { runProjectRequest } from '../projects/project-requests';
 import { readAll } from '../projects/read-all';
@@ -21,7 +20,7 @@ import {
   RejectDialog,
   useReviewSubmission,
   type ReviewOutcome,
-} from '../review/ReviewDialogs';
+} from './ReviewDialogs';
 import {
   approvalDeadline,
   canApprove,
@@ -31,7 +30,7 @@ import {
   taskSuggestion,
   typeLabels,
   warningLabels,
-} from '../review/review-model';
+} from './review-model';
 import {
   formatDeadline,
   memberNames,
@@ -40,10 +39,8 @@ import {
   statusLabels,
   type MemberNames,
 } from '../tasks/task-model';
-import { PageStrip } from '../shell/PageStrip';
-import { Badge, Button, EmptyState, PageHeader, StatusIndicator } from '../ui';
-import '../tasks/tasks.css';
-import '../review/review.css';
+import { Badge, Button, EmptyState, StatusIndicator } from '../ui';
+import { ItemEvidence, MeetingItems, SectionIntro } from './ItemParts';
 
 type Open =
   | { type: 'edit'; item: ExtractedItem }
@@ -61,27 +58,25 @@ const identifyEntry = (entry: ReviewQueueItem) => entry.item.id;
 const identifyMember = (member: ProjectMember) => member.userId;
 const identifyTask = (task: Task) => task.id;
 
-function focusHeading() {
-  document.getElementById('review-title')?.focus();
-}
-
 /**
  * The project's pending AI suggestions (FR-015). Nothing an AI proposed
  * becomes a task or an approved item until a reviewer approves it here.
  */
-export function ReviewPage({
+export function ReviewQueue({
   controller,
-  summary,
+  projectId,
   onQueueChanged,
+  onDecided,
   onOpenTasks,
 }: {
   controller: AuthController;
-  summary: ProjectSummary;
+  projectId: string;
   /** The sidebar count reads the queue again. */
   onQueueChanged: () => void;
+  /** The decided card, and the button that had focus, are gone. */
+  onDecided: () => void;
   onOpenTasks: () => void;
 }) {
-  const projectId = summary.project.id;
   const [open, setOpen] = useState<Open | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
   // Decided items leave the list at once, before the queue is read again.
@@ -209,7 +204,7 @@ export function ReviewPage({
                     text: `Approved ${typeLabels[item.typeKey].toLowerCase()}.`,
                   },
         );
-        focusHeading();
+        onDecided();
       }
       changed();
     },
@@ -228,103 +223,70 @@ export function ReviewPage({
 
   return (
     <>
-      <PageHeader
-        id="review-title"
-        title="Review"
+      <SectionIntro
         description="Suggestions from this project’s meetings. None becomes a task or an approved item until a reviewer approves it."
-        actions={
-          <Button
-            variant="ghost"
-            icon="refresh"
-            loading={queue.pending === 'refresh'}
-            onClick={refresh}
-          >
-            Refresh
-          </Button>
-        }
-      />
-      <PageStrip
-        actions={[
-          {
-            icon: 'refresh',
-            label: 'Refresh',
-            loading: queue.pending === 'refresh',
-            onSelect: refresh,
-          },
+        refreshing={queue.pending === 'refresh'}
+        onRefresh={refresh}
+        shortcuts={[
           { icon: 'check', label: 'Open Tasks', onSelect: onOpenTasks },
         ]}
       />
-      <section className="project-section" aria-labelledby="review-title">
-        {notice && (
-          <p className="review-notice">
-            <StatusIndicator tone={notice.tone} announce>
-              {notice.text}
-            </StatusIndicator>
-            {notice.openTasks && (
-              <Button variant="ghost" onClick={onOpenTasks}>
-                Open Tasks
-              </Button>
-            )}
-          </p>
-        )}
-        <ProjectListFeedback
-          label="suggestions"
-          loaded={!!queue.page}
-          pending={queue.pending}
-          failure={queue.failure}
-          onLoad={queue.load}
-        >
-          {queue.page && entries.length === 0 && (
-            <EmptyState
-              title="Nothing to review"
-              description="New suggestions appear here after a meeting is processed."
-            />
+      {notice && (
+        <p className="review-notice">
+          <StatusIndicator tone={notice.tone} announce>
+            {notice.text}
+          </StatusIndicator>
+          {notice.openTasks && (
+            <Button variant="ghost" onClick={onOpenTasks}>
+              Open Tasks
+            </Button>
           )}
-          {groups.map((group) => (
-            <section
-              key={group.meetingId}
-              className="review-meeting"
-              aria-labelledby={`review-meeting-${group.meetingId}`}
-            >
-              <h2
-                id={`review-meeting-${group.meetingId}`}
-                className="review-meeting-title"
-              >
-                <bdi dir="auto">{group.meetingTitle}</bdi>{' '}
-                <span className="task-count">{group.entries.length}</span>
-              </h2>
-              <ul className="review-cards">
-                {group.entries.map((entry) => (
-                  <SuggestionCard
-                    key={entry.item.id}
-                    entry={entry}
-                    names={names}
-                    tasksById={tasksById}
-                    controller={controller}
-                    outcome={outcome}
-                    onEdit={() => {
-                      setNotice(null);
-                      setOpen({ type: 'edit', item: entry.item });
-                    }}
-                    onReject={() => {
-                      setNotice(null);
-                      setOpen({ type: 'reject', item: entry.item });
-                    }}
-                    onDuplicate={() => {
-                      setNotice(null);
-                      setOpen({ type: 'duplicate', item: entry.item });
-                    }}
-                    onStatus={() => {
-                      setNotice(null);
-                      setOpen({ type: 'status', item: entry.item });
-                    }}
-                  />
-                ))}
-              </ul>
-            </section>
-          ))}
-        </ProjectListFeedback>
-      </section>
+        </p>
+      )}
+      <ProjectListFeedback
+        label="suggestions"
+        loaded={!!queue.page}
+        pending={queue.pending}
+        failure={queue.failure}
+        onLoad={queue.load}
+      >
+        {queue.page && entries.length === 0 && (
+          <EmptyState
+            title="Nothing to review"
+            description="New suggestions appear here after a meeting is processed."
+          />
+        )}
+        {groups.map((group) => (
+          <MeetingItems key={group.meetingId} group={group}>
+            {group.entries.map((entry) => (
+              <SuggestionCard
+                key={entry.item.id}
+                entry={entry}
+                names={names}
+                tasksById={tasksById}
+                controller={controller}
+                outcome={outcome}
+                onEdit={() => {
+                  setNotice(null);
+                  setOpen({ type: 'edit', item: entry.item });
+                }}
+                onReject={() => {
+                  setNotice(null);
+                  setOpen({ type: 'reject', item: entry.item });
+                }}
+                onDuplicate={() => {
+                  setNotice(null);
+                  setOpen({ type: 'duplicate', item: entry.item });
+                }}
+                onStatus={() => {
+                  setNotice(null);
+                  setOpen({ type: 'status', item: entry.item });
+                }}
+              />
+            ))}
+          </MeetingItems>
+        ))}
+      </ProjectListFeedback>
       {open?.type === 'edit' && (
         <EditSuggestionDialog
           key={`${open.item.id}:${open.item.revision}`}
@@ -418,7 +380,6 @@ function SuggestionCard({
     ? (tasksById.get(item.duplicateOfTaskId.toLowerCase())?.title ?? null)
     : null;
   const updates = progressTaskOf(item, tasksById);
-  const hidden = item.evidenceSegmentIds.length - evidence.length;
   const approvable = canApprove(item);
   const hintId = `review-hint-${item.id}`;
   const titleId = `review-item-${item.id}`;
@@ -517,36 +478,7 @@ function SuggestionCard({
           to {statusLabels[item.suggestedTaskStatus]}.
         </p>
       )}
-      <div className="review-evidence">
-        <p className="review-evidence-label">Evidence</p>
-        {evidence.length > 0 && (
-          <ol className="review-evidence-lines">
-            {evidence.map((line) => (
-              <li key={line.segmentId}>
-                <span className="review-evidence-meta">
-                  <time
-                    className="review-time"
-                    dateTime={offsetDuration(line.startMs)}
-                  >
-                    {formatOffset(line.startMs)}
-                  </time>{' '}
-                  <bdi dir="auto">{line.speakerName.trim() || 'Speaker'}</bdi>
-                </span>
-                <q className="review-evidence-text" dir="auto">
-                  {line.text}
-                </q>
-              </li>
-            ))}
-          </ol>
-        )}
-        {hidden > 0 && (
-          <p className="task-meta">
-            {hidden === 1
-              ? '1 cited line can’t be shown.'
-              : `${hidden} cited lines can’t be shown.`}
-          </p>
-        )}
-      </div>
+      <ItemEvidence item={item} evidence={evidence} />
       {error && (
         <p className="tm-field-error" role="alert">
           {error}

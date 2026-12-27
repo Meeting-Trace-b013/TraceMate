@@ -80,6 +80,8 @@ const accountChannels = [
   bridgeModule.updateTaskChannel,
   bridgeModule.listTaskHistoryChannel,
   bridgeModule.listReviewQueueChannel,
+  bridgeModule.listApprovedItemsChannel,
+  bridgeModule.listRejectedItemsChannel,
   bridgeModule.reviewItemChannel,
 ];
 
@@ -133,6 +135,8 @@ function fakeService(): AccountService &
     updateTask: vi.fn(async () => result),
     listTaskHistory: vi.fn(async () => result),
     listReviewQueue: vi.fn(async () => result),
+    listApprovedItems: vi.fn(async () => result),
+    listRejectedItems: vi.fn(async () => result),
     reviewItem: vi.fn(async () => result),
   } as never;
 }
@@ -970,6 +974,49 @@ describe('task IPC (FR-016, FR-030)', () => {
     expect(
       readUpdateTaskInput({ ...key, expectedRevision: 3, status: 'done' }),
     ).toEqual({ ...key, expectedRevision: 3, status: 'done' });
+  });
+});
+
+describe('Insights IPC (FR-015, FR-017)', () => {
+  it('passes the approved types and the rejected cursor, and refuses anything else', async () => {
+    const service = fakeService();
+    const handlers = createAccountHandlers(service);
+    const call = (channel: string, ...args: unknown[]) =>
+      (handlers[channel] as IpcHandler)(...args);
+    const approved = { types: ['decision', 'question'], cursor: null };
+    await call(bridgeModule.listApprovedItemsChannel, projectId, approved);
+    await call(bridgeModule.listRejectedItemsChannel, projectId, 'opaque');
+    expect(service.listApprovedItems).toHaveBeenCalledWith(projectId, approved);
+    expect(service.listRejectedItems).toHaveBeenCalledWith(projectId, 'opaque');
+
+    const invalid = {
+      ok: false,
+      error: { kind: 'invalid-input', message: expect.any(String) },
+    };
+    for (const input of [
+      undefined,
+      { types: [], cursor: null },
+      { types: ['gossip'], cursor: null },
+      { types: ['decision', 'decision'], cursor: null },
+      { types: 'decision', cursor: null },
+      { types: ['decision'] },
+      { types: ['decision'], cursor: '' },
+      { types: ['decision'], cursor: null, extra: true },
+    ])
+      expect(
+        await call(bridgeModule.listApprovedItemsChannel, projectId, input),
+      ).toEqual(invalid);
+    expect(
+      await call(bridgeModule.listApprovedItemsChannel, 'x', approved),
+    ).toEqual(invalid);
+    expect(
+      await call(bridgeModule.listRejectedItemsChannel, 'x', null),
+    ).toEqual(invalid);
+    expect(
+      await call(bridgeModule.listRejectedItemsChannel, projectId, 5),
+    ).toEqual(invalid);
+    expect(service.listApprovedItems).toHaveBeenCalledTimes(1);
+    expect(service.listRejectedItems).toHaveBeenCalledTimes(1);
   });
 });
 

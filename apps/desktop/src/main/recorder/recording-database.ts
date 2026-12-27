@@ -313,6 +313,17 @@ const migrations = [
 
   UPDATE upload_sessions SET blocked_reason = 'consent_not_covered'
   WHERE blocked_reason = 'outside_consent_window' AND api_session_id IS NULL;`,
+  // v13 (ADR 027, ADR 030): the server knows that this computer captured
+  // nothing for a participant, because the microphone stayed muted, so it is
+  // not told again. IDs and a time only.
+  `CREATE TABLE silent_attendances (
+    api_origin TEXT NOT NULL,
+    account_id TEXT NOT NULL,
+    meeting_id TEXT NOT NULL,
+    participant_id TEXT NOT NULL,
+    confirmed_at TEXT NOT NULL,
+    PRIMARY KEY (api_origin, account_id, participant_id)
+  ) STRICT;`,
 ];
 
 /** The schema version this build writes. */

@@ -14,10 +14,17 @@ import {
 } from '../projects/authorization.js';
 import { requireKey, sendIdempotent } from '../projects/http.js';
 import { decodeCursor } from '../projects/inputs.js';
-import { readFlag, readTaskCreate, readTaskUpdate } from './inputs.js';
+import {
+  readFlag,
+  readItemTypes,
+  readTaskCreate,
+  readTaskUpdate,
+} from './inputs.js';
 import {
   createTask,
   findTaskScope,
+  listApprovedItems,
+  listRejectedItems,
   listReviewQueue,
   listTaskHistory,
   listTasks,
@@ -88,7 +95,8 @@ const invalidCursor = (
 ) => sendError(reply, 400, 'invalid_cursor', message);
 
 /**
- * Tasks (FR-016, FR-030) and the project's review queue (FR-015). Project
+ * Tasks (FR-016, FR-030) and the project's extracted items by review state
+ * (FR-015, FR-017): the review queue, the approved and the rejected. Project
  * routes use `requireProjectCapability`; a task route finds the task's
  * project first and authorizes against it, so an outsider sees 404.
  */
@@ -247,6 +255,56 @@ export function registerTasks(
       const page = await listReviewQueue(
         db,
         request.projectAccess.projectId,
+        after,
+      );
+      if (!page)
+        return invalidCursor(reply, 'The cursor is invalid for this project.');
+      return reply.send(page);
+    },
+  );
+
+  // Rejected suggestions and the reasons are for reviewers, like the queue.
+  app.get<{ Params: ProjectParams; Querystring: { cursor?: unknown } }>(
+    '/api/v1/projects/:projectId/rejected-items',
+    { onRequest: [noStore, ...guard('reviews.read')], errorHandler },
+    async (request, reply) => {
+      if (!db || !request.projectAccess) return;
+      const after = decodeCursor(request.query.cursor);
+      if (after === undefined) return invalidCursor(reply);
+      const page = await listRejectedItems(
+        db,
+        request.projectAccess.projectId,
+        after,
+      );
+      if (!page)
+        return invalidCursor(reply, 'The cursor is invalid for this project.');
+      return reply.send(page);
+    },
+  );
+
+  // Approved items are shared results, so whoever reads summaries reads them.
+  app.get<{
+    Params: ProjectParams;
+    Querystring: { cursor?: unknown; types?: unknown };
+  }>(
+    '/api/v1/projects/:projectId/approved-items',
+    { onRequest: [noStore, ...guard('summaries.read')], errorHandler },
+    async (request, reply) => {
+      if (!db || !request.projectAccess) return;
+      const after = decodeCursor(request.query.cursor);
+      if (after === undefined) return invalidCursor(reply);
+      const types = readItemTypes(request.query.types);
+      if (types === undefined)
+        return sendError(
+          reply,
+          400,
+          'invalid_input',
+          'Name each item type once, separated by commas.',
+        );
+      const page = await listApprovedItems(
+        db,
+        request.projectAccess.projectId,
+        types ?? undefined,
         after,
       );
       if (!page)

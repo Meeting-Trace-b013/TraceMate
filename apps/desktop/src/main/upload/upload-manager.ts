@@ -23,7 +23,9 @@
  * The queue also seals each API session's manifest (ADR 027 proposal 4): only
  * once the server says the meeting has ended, no local session of the
  * participant is open or awaiting recovery and no chunk is still being
- * written. The manifest is computed once and resent unchanged.
+ * written. The manifest is computed once and resent unchanged. When the
+ * microphone stayed muted for the whole meeting there is no session to seal,
+ * so after the end the queue tells the server that nothing was recorded.
  *
  * Retry now for refused audio (REC-06) runs in the same one-at-a-time pass:
  * the queue reads the server's records for the attendance, checks the
@@ -79,6 +81,9 @@ export interface UploadLogEvent {
     | 'sealed'
     | 'seal_retry'
     | 'seal_blocked'
+    | 'no_audio_confirmed'
+    | 'no_audio_retry'
+    | 'no_audio_refused'
     | 'recovery'
     | 'recovery_retry'
     | 'recovery_refused'
@@ -192,6 +197,10 @@ interface ScopeState {
   meetingEnded: boolean;
   /** Consecutive sealing failures, for backoff. */
   sealFailures: number;
+  /** Consecutive failures to say that nothing was recorded, for backoff. */
+  noAudioFailures: number;
+  /** The server refused that. It is not asked again in this run. */
+  noAudioRefused: boolean;
   /** The Leader deleted the meeting (FR-048): nothing is ever sent again. */
   deleted: boolean;
   /** When refused audio is to be checked with the server, if it was asked. */
@@ -307,6 +316,8 @@ export function createUploadManager(
         lastValidatedAt: null,
         meetingEnded: false,
         sealFailures: 0,
+        noAudioFailures: 0,
+        noAudioRefused: false,
         deleted: false,
         recoveryAt: null,
         recoveryFailures: 0,
@@ -553,6 +564,7 @@ export function createUploadManager(
       }
       await sendChunks(state, account, signal, ok);
       await sealIfDue(state, account, signal, ok);
+      await confirmNoAudioIfDue(state, account, signal, ok);
     } finally {
       if (state.abort === controller) state.abort = null;
     }
@@ -779,33 +791,7 @@ export function createUploadManager(
       return;
     }
 
-    // The meeting status. A read the queue made recently is reused, so
-    // a live meeting is asked about once per recheck period. A recording that
-    // just stopped clears it (notifyRecordingStopped).
-    if (
-      state.lastValidatedAt === null ||
-      now() - state.lastValidatedAt >= consentRecheckMs
-    ) {
-      const read = await readConsent(state, account, signal);
-      if (read.kind === 'failed') {
-        state.sealFailures += 1;
-        state.offline = read.offline;
-        scheduleNoLater(
-          state,
-          nextRetryDelayMs(state.sealFailures, random, backoff),
-        );
-        return;
-      }
-      if (read.kind !== 'ok' || !ok()) return;
-    }
-    if (!state.meetingEnded) {
-      // Still live: the participant may Start again. Look later.
-      scheduleNoLater(
-        state,
-        (state.lastValidatedAt ?? now()) + consentRecheckMs - now(),
-      );
-      return;
-    }
+    if (!(await meetingOver(state, account, signal, ok))) return;
 
     // A chunk saved since this pass began still needs its API sequence.
     journal.enqueue(scope.apiOrigin, scope.accountId);
@@ -818,6 +804,129 @@ export function createUploadManager(
     }
     if (!manifest || !ok()) return;
     await sendManifest(state, account, signal, manifest);
+  }
+
+  /**
+   * Whether the server says the meeting has ended. A read the queue made
+   * recently is reused, so a live meeting is asked about once per recheck
+   * period. A recording that just stopped clears it (notifyRecordingStopped).
+   * When the answer is not yes, the queue looks again later.
+   */
+  async function meetingOver(
+    state: ScopeState,
+    account: UploadAccount,
+    signal: AbortSignal,
+    ok: () => boolean,
+  ): Promise<boolean> {
+    if (
+      state.lastValidatedAt === null ||
+      now() - state.lastValidatedAt >= consentRecheckMs
+    ) {
+      const read = await readConsent(state, account, signal);
+      if (read.kind === 'failed') {
+        state.sealFailures += 1;
+        state.offline = read.offline;
+        scheduleNoLater(
+          state,
+          nextRetryDelayMs(state.sealFailures, random, backoff),
+        );
+        return false;
+      }
+      if (read.kind !== 'ok' || !ok()) return false;
+    }
+    if (!state.meetingEnded) {
+      // Still live: the participant may Start again. Look later.
+      scheduleNoLater(
+        state,
+        (state.lastValidatedAt ?? now()) + consentRecheckMs - now(),
+      );
+      return false;
+    }
+    return true;
+  }
+
+  /**
+   * Tells the server that this computer recorded nothing because the
+   * microphone stayed muted, so the Host does not wait for it (ADR 030). The
+   * request has no body and a repeat changes nothing, so a lost answer is
+   * simply asked again.
+   */
+  async function confirmNoAudioIfDue(
+    state: ScopeState,
+    account: UploadAccount,
+    signal: AbortSignal,
+    ok: () => boolean,
+  ): Promise<void> {
+    const journal = journalRef;
+    const { scope } = state;
+    if (
+      !journal ||
+      state.gate ||
+      state.deleted ||
+      state.noAudioRefused ||
+      !ok() ||
+      !journal.readyToConfirmNoAudio(scope) ||
+      !(await meetingOver(state, account, signal, ok)) ||
+      // The participant may have started again while the server answered.
+      !journal.readyToConfirmNoAudio(scope)
+    )
+      return;
+    const response = await transport({
+      method: 'PUT',
+      path: `/api/v1/participants/${scope.participantId}/no-audio`,
+      token: account.accessToken,
+      timeoutMs: openTimeoutMs,
+      signal,
+    });
+    if (signal.aborted) return;
+    if (response.kind === 'ok') {
+      journal.markNoAudioConfirmed(scope);
+      state.noAudioFailures = 0;
+      state.offline = false;
+      emitLog({ event: 'no_audio_confirmed', httpStatus: response.status });
+      return;
+    }
+    if (response.kind === 'error') {
+      if (response.status === 410) {
+        meetingDeleted(state, response.status);
+        return;
+      }
+      if (response.status === 401) {
+        state.gate = 'signed_out';
+        emitLog({ event: 'signed_out', httpStatus: 401 });
+        await account.reject();
+        return;
+      }
+      if (![408, 429].includes(response.status) && response.status < 500) {
+        // The server knows of a recording, or is older than this request.
+        // Either way it goes on showing the recording as missing.
+        state.noAudioRefused = true;
+        emitLog({
+          event: 'no_audio_refused',
+          httpStatus: response.status,
+          ...safeErrorCode(response.error?.code),
+        });
+        return;
+      }
+    }
+    state.noAudioFailures += 1;
+    const delay = nextRetryDelayMs(
+      state.noAudioFailures,
+      random,
+      backoff,
+      response.kind === 'error'
+        ? parseRetryAfter(response.retryAfter, now())
+        : null,
+    );
+    state.offline = response.kind === 'network';
+    scheduleNoLater(state, delay);
+    emitLog({
+      event: 'no_audio_retry',
+      reason: state.offline ? 'offline' : 'server_unavailable',
+      attempts: state.noAudioFailures,
+      delayMs: delay,
+      ...(response.kind === 'error' ? { httpStatus: response.status } : {}),
+    });
   }
 
   async function sendManifest(
@@ -1313,6 +1422,9 @@ export function createUploadManager(
       seen.set(scopeKey(scope), scope);
     for (const scope of journal.unsealedScopes(apiOrigin, account.userId))
       seen.set(scopeKey(scope), scope);
+    for (const scope of journal.silentScopes(apiOrigin, account.userId))
+      if (journal.readyToConfirmNoAudio(scope))
+        seen.set(scopeKey(scope), scope);
     for (const scope of seen.values()) wake(scope);
   }
 
@@ -1373,7 +1485,11 @@ export function createUploadManager(
         if (state.meetingEnded) continue;
         if (meetingId !== null && state.scope.meetingId !== meetingId) continue;
         // Before a recording has closed there is nothing to finish.
-        if (!journal.readyToSeal(state.scope)) continue;
+        if (
+          !journal.readyToSeal(state.scope) &&
+          !journal.readyToConfirmNoAudio(state.scope)
+        )
+          continue;
         state.lastValidatedAt = null;
         wake(state.scope);
       }

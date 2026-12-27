@@ -1,6 +1,76 @@
-/* Review page (FR-015): pending suggestions grouped by meeting. A card reads
-   top to bottom: type and warnings, what was suggested, the evidence, then
-   the decision. */
+/* Insights page (FR-015, FR-017): its sections as tabs, and each section's
+   items grouped by meeting. A card reads top to bottom: type and warnings,
+   what was said, the evidence, then the decision. */
+
+.insights-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+  margin-block-end: var(--space-4);
+  border-block-end: var(--border-width) solid var(--border-subtle);
+}
+
+.insights-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-block-size: var(--control-compact);
+  margin-block-end: calc(var(--border-width) * -1);
+  padding: var(--space-2) var(--space-3);
+  border: 0;
+  border-block-end: 2px solid transparent;
+  border-radius: var(--radius-control) var(--radius-control) 0 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font: var(--weight-medium) var(--type-control) var(--font-ui);
+  cursor: pointer;
+}
+
+.insights-tab:hover {
+  background: var(--surface-raised);
+  color: var(--text-primary);
+}
+
+.insights-tab[aria-selected='true'] {
+  border-block-end-color: var(--action-primary);
+  color: var(--text-primary);
+  font-weight: var(--weight-semibold);
+}
+
+.insights-tab:focus-visible {
+  outline: var(--focus-width) solid var(--focus-ring);
+  outline-offset: calc(var(--focus-width) * -1);
+}
+
+.insights-tab-count {
+  color: var(--text-muted);
+  font: var(--weight-medium) var(--type-meta) var(--font-ui);
+  font-variant-numeric: tabular-nums;
+}
+
+.insights-panel:focus {
+  outline: none;
+}
+
+.insights-intro {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+}
+
+.insights-intro > p {
+  flex: 1 1 16rem;
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+.insights-reason {
+  margin: 0;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
 
 .review-notice {
   display: flex;

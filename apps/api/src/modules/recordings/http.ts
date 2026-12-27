@@ -27,6 +27,7 @@ import {
   type AudioStorage,
 } from './storage.js';
 import {
+  confirmNoAudio,
   openRecordingSession,
   readRecordingEvidence,
   recordingMissing,
@@ -155,8 +156,9 @@ export function registerRecordings(
     );
 
     routes.decorateRequest('recordingOwner', null);
-    // A recorder that opens or seals a session changes what the leader sees
-    // (ADR 038). Chunk uploads are not announced: there are too many of them.
+    // A recorder that opens or seals a session, or says it has none, changes
+    // what the Host sees (ADR 038). Chunk uploads are not announced: there are
+    // too many of them.
     routes.addHook('onResponse', async (request, reply) => {
       const owner = request.recordingOwner;
       if (!owner || reply.statusCode >= 300) return;
@@ -165,7 +167,8 @@ export function registerRecordings(
         (request.method === 'POST' &&
           route === '/api/v1/participants/:participantId/recording-sessions') ||
         (request.method === 'PUT' &&
-          route === '/api/v1/recording-sessions/:sessionId/finalization')
+          (route === '/api/v1/recording-sessions/:sessionId/finalization' ||
+            route === '/api/v1/participants/:participantId/no-audio'))
       ) {
         events.participant(owner.participantId, 'attendance');
       }
@@ -272,6 +275,27 @@ export function registerRecordings(
             parsed.input,
             key,
           ),
+        );
+      },
+    );
+
+    // The participant's own desktop says it captured nothing, so the Host does
+    // not wait for a recording that does not exist. It needs no body: who and
+    // which meeting are in the path.
+    routes.put(
+      '/api/v1/participants/:participantId/no-audio',
+      {
+        bodyLimit: 1_024,
+        onRequest: [
+          app.authenticate,
+          authorizeResource('participantId', false),
+        ],
+      },
+      async (request, reply) => {
+        if (!database || !request.recordingOwner) return unavailable(reply);
+        return sendOutcome(
+          reply,
+          await confirmNoAudio(database, request.recordingOwner),
         );
       },
     );

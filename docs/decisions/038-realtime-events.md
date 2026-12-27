@@ -82,6 +82,8 @@ A signal read is quiet. It shows no spinner and no error, keeps the list on scre
 
 The task board adds two topics, both with a `projectId`. `tasks` reaches every member of the project, as `tasks.read` does, after a task is created or changed and after an approval creates or links a task. `reviews` reaches only the project's reviewers, as `reviews.read` does: the Leader, every Co-Leader and each Member with a review grant. It is sent after every review write and whenever a processing job of the project changes, because a finished job can bring new suggestions. A Member without a grant hears no `reviews` signal.
 
+Since 2026-12-27 an approval sends `reviews` to every member of the project, because the Insights page shows approved items to all of them. An edit, a rejection and a processing change still reach reviewers only. The signal says nothing about the item.
+
 ## Faster notice of lost connections (2026-12-25)
 
 The maintainer asked that whatever happens on one side shows fast on the others. Every change that others can see already sent a signal at once. Four cases were still slow, because they concern a connection that is gone or a report that was never sent:

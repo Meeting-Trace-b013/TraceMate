@@ -52,6 +52,8 @@ import {
   isSummaryLanguage,
   isTask,
   isTaskChangePageOf,
+  isApprovedItemPageOf,
+  isRejectedItemPage,
   isReviewQueuePage,
   isReviewResultFor,
   isTaskOf,
@@ -1098,13 +1100,18 @@ export function createAccountService({
         account,
       );
       if (!coverage.ok) return coverage;
-      const expected = new Set(
-        coverage.value.expectedParticipants.map((entry) =>
-          entry.participantId.toLowerCase(),
-        ),
+      // Everyone the screen names: whose recording is expected, and who joined
+      // without recorded audio. Nobody else's name leaves the main process.
+      const shown = new Set(
+        [
+          ...coverage.value.expectedParticipants.map(
+            (entry) => entry.participantId,
+          ),
+          ...(coverage.value.noAudioParticipantIds ?? []),
+        ].map((id) => id.toLowerCase()),
       );
-      const names = expected.size
-        ? await expectedNames(meetingId, expected, account)
+      const names = shown.size
+        ? await expectedNames(meetingId, shown, account)
         : { ok: true as const, value: {} };
       if (!names.ok) return names;
       const job = await latestJob(meetingId, account);
@@ -1300,6 +1307,28 @@ export function createAccountService({
           path: `${projectPath(projectId)}/review-queue${cursorQuery(cursor)}`,
         },
         isReviewQueuePage,
+      );
+    },
+
+    listApprovedItems(projectId, { types, cursor }) {
+      const query = new URLSearchParams({ types: types.join(',') });
+      if (cursor !== null) query.set('cursor', cursor);
+      return projectRequest(
+        {
+          method: 'GET',
+          path: `${projectPath(projectId)}/approved-items?${query.toString()}`,
+        },
+        isApprovedItemPageOf(types),
+      );
+    },
+
+    listRejectedItems(projectId, cursor) {
+      return projectRequest(
+        {
+          method: 'GET',
+          path: `${projectPath(projectId)}/rejected-items${cursorQuery(cursor)}`,
+        },
+        isRejectedItemPage,
       );
     },
 

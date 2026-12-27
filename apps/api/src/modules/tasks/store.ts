@@ -1,9 +1,14 @@
 import type {
+  ApprovedItem,
+  ApprovedProjectItemPage,
   ExtractedItem,
+  ExtractionTypeKey,
   JsonValue,
+  RejectedProjectItem,
+  RejectedProjectItemPage,
   ReviewEvidenceLine,
-  ReviewQueueItem,
   ReviewQueuePage,
+  ReviewStatus,
   Task,
   TaskChange,
   TaskChangePage,
@@ -34,6 +39,7 @@ import {
   processingJobs,
   projectMembers,
   recordingSessions,
+  reviews,
   taskAssignmentNotifications,
   taskChanges,
   tasks,
@@ -466,21 +472,39 @@ export async function listTaskHistory(
 /** Where an item sits in the queue: newest job first, then the worker's order. */
 const queuePlace = sql<number>`coalesce(${extractedItems.position}, 2147483647)`;
 
+interface ItemFilter {
+  status: ReviewStatus;
+  /** Every type when absent. */
+  types?: readonly ExtractionTypeKey[] | undefined;
+}
+
+interface ItemRow {
+  item: typeof extractedItems.$inferSelect;
+  meetingId: string;
+  meetingTitle: string;
+  evidenceSegmentIds: string[];
+  evidence: ReviewEvidenceLine[];
+  decision: RejectedProjectItem['decision'];
+}
+
 /**
- * The project's pending AI suggestions (FR-015), newest processing job first.
- * Only items a reviewer may decide: sealed by their job (ADR 035, E3), from a
- * job no rerun replaced. Evidence lines leave out suppressed duplicates and
- * quarantined recordings. The cursor is the last item ID.
+ * One page of the project's items in one review state, newest processing job
+ * first. Only items sealed by their job (ADR 035, E3). A pending item counts
+ * only in a job no rerun replaced, because the rerun carried it over; a
+ * decided one stays in its job (ADR 033). Evidence lines leave out suppressed
+ * duplicates and quarantined recordings. The cursor is the last item ID.
  */
-export async function listReviewQueue(
+async function listItems(
   db: ApiDatabase,
   projectId: string,
+  { status, types }: ItemFilter,
   after: string | null,
-): Promise<ReviewQueuePage | undefined> {
+): Promise<{ items: ItemRow[]; nextCursor: string | null } | undefined> {
   const scope = and(
     eq(meetings.projectId, projectId),
-    eq(extractedItems.reviewStatus, 'pending'),
-    isNull(processingJobs.supersededAt),
+    eq(extractedItems.reviewStatus, status),
+    types ? inArray(extractedItems.typeKey, [...types]) : undefined,
+    status === 'pending' ? isNull(processingJobs.supersededAt) : undefined,
     or(
       isNull(extractedItems.publishedEpoch),
       isNotNull(processingJobs.itemsSealedAt),
@@ -512,10 +536,23 @@ export async function listReviewQueue(
       item: extractedItems,
       meetingId: meetings.id,
       meetingTitle: meetings.title,
+      reviewerName: users.displayName,
+      decidedAt: reviews.recordedAt,
+      reason: reviews.reason,
     })
     .from(extractedItems)
     .innerJoin(processingJobs, eq(processingJobs.id, extractedItems.jobId))
     .innerJoin(meetings, eq(meetings.id, processingJobs.meetingId))
+    // A decision is the item's last revision, so at most one row matches.
+    .leftJoin(
+      reviews,
+      and(
+        eq(reviews.itemId, extractedItems.id),
+        eq(reviews.resultingRevision, extractedItems.revision),
+        ne(reviews.action, 'edit'),
+      ),
+    )
+    .leftJoin(users, eq(users.id, reviews.reviewerId))
     .where(and(scope, position))
     .orderBy(
       desc(processingJobs.createdAt),
@@ -585,27 +622,17 @@ export async function listReviewQueue(
       text,
     }),
   );
-  const items: ReviewQueueItem[] = page.map(
-    ({ item, meetingId, meetingTitle }) => ({
-      // The database keeps warnings and evidence consistent (ADR 035).
-      item: {
-        id: item.id,
-        meetingId,
-        processingJobId: item.jobId,
-        typeKey: item.typeKey,
-        title: item.title,
-        details: item.details,
-        revision: item.revision,
-        duplicateOfTaskId: item.duplicateOfTaskId,
-        progressOfTaskId: item.progressOfTaskId,
-        suggestedTaskStatus: item.suggestedTaskStatus,
-        original: item.original,
-        reviewStatus: 'pending',
-        evidenceSegmentIds: citedBy.get(item.id) ?? [],
-        warnings: item.warnings,
-      } as ExtractedItem,
+  const items = page.map(
+    ({ item, meetingId, meetingTitle, reviewerName, decidedAt, reason }) => ({
+      item,
+      meetingId,
       meetingTitle,
+      evidenceSegmentIds: citedBy.get(item.id) ?? [],
       evidence: linesBy.get(item.id) ?? [],
+      decision:
+        decidedAt && reviewerName !== null
+          ? { reviewerName, recordedAt: decidedAt.toISOString(), reason }
+          : null,
     }),
   );
   return {
@@ -615,6 +642,116 @@ export async function listReviewQueue(
         ? encodeCursor(items[pageSize - 1]!.item.id)
         : null,
   };
+}
+
+/** The item as a reviewer reads it, with its warnings and AI original. */
+function reviewerItem({
+  item,
+  meetingId,
+  evidenceSegmentIds,
+}: ItemRow): ExtractedItem {
+  // The database keeps warnings and evidence consistent (ADR 035).
+  return {
+    id: item.id,
+    meetingId,
+    processingJobId: item.jobId,
+    typeKey: item.typeKey,
+    title: item.title,
+    details: item.details,
+    revision: item.revision,
+    duplicateOfTaskId: item.duplicateOfTaskId,
+    progressOfTaskId: item.progressOfTaskId,
+    suggestedTaskStatus: item.suggestedTaskStatus,
+    original: item.original,
+    reviewStatus: item.reviewStatus,
+    evidenceSegmentIds,
+    warnings: item.warnings,
+  } as ExtractedItem;
+}
+
+/** The project's pending AI suggestions, for reviewers (FR-015). */
+export async function listReviewQueue(
+  db: ApiDatabase,
+  projectId: string,
+  after: string | null,
+): Promise<ReviewQueuePage | undefined> {
+  const page = await listItems(db, projectId, { status: 'pending' }, after);
+  return (
+    page && {
+      items: page.items.map((row) => ({
+        item: reviewerItem(row),
+        meetingTitle: row.meetingTitle,
+        evidence: row.evidence,
+      })),
+      nextCursor: page.nextCursor,
+    }
+  );
+}
+
+/** The project's rejected suggestions and why, for reviewers (FR-015). */
+export async function listRejectedItems(
+  db: ApiDatabase,
+  projectId: string,
+  after: string | null,
+): Promise<RejectedProjectItemPage | undefined> {
+  const page = await listItems(db, projectId, { status: 'rejected' }, after);
+  return (
+    page && {
+      items: page.items.map((row) => ({
+        item: reviewerItem(row),
+        meetingTitle: row.meetingTitle,
+        evidence: row.evidence,
+        decision: row.decision,
+      })),
+      nextCursor: page.nextCursor,
+    }
+  );
+}
+
+/**
+ * The project's approved items, for every member (FR-017). Warnings, the AI
+ * original, task suggestions and review notes stay with the reviewers.
+ */
+export async function listApprovedItems(
+  db: ApiDatabase,
+  projectId: string,
+  types: readonly ExtractionTypeKey[] | undefined,
+  after: string | null,
+): Promise<ApprovedProjectItemPage | undefined> {
+  const page = await listItems(
+    db,
+    projectId,
+    { status: 'approved', types },
+    after,
+  );
+  return (
+    page && {
+      items: page.items.map(
+        ({ item, meetingId, meetingTitle, decision, ...row }) => ({
+          item: {
+            id: item.id,
+            meetingId,
+            processingJobId: item.jobId,
+            typeKey: item.typeKey,
+            title: item.title,
+            details: item.details,
+            revision: item.revision,
+            reviewStatus: 'approved',
+            // Approval requires evidence (FR-014).
+            evidenceSegmentIds:
+              row.evidenceSegmentIds as ApprovedItem['evidenceSegmentIds'],
+          },
+          meetingTitle,
+          evidence: row.evidence,
+          decision: decision && {
+            reviewerName: decision.reviewerName,
+            recordedAt: decision.recordedAt,
+          },
+        }),
+      ),
+      nextCursor: page.nextCursor,
+    }
+  );
 }
 
 function group<T extends { itemId: string }, V>(

@@ -195,6 +195,13 @@ export class FakeApi {
     return this.requests.filter((request) => request.method === 'POST');
   }
 
+  /** Requests that say nothing was recorded, in order. */
+  noAudio() {
+    return this.requests.filter((request) =>
+      request.path.endsWith('/no-audio'),
+    );
+  }
+
   /** Sealing requests, in order. */
   seals() {
     return this.requests.filter((request) =>
@@ -261,6 +268,16 @@ export class FakeApi {
       this.byKey.set(key, id);
       this.keyBodies.set(key, JSON.stringify(request.body));
       return ok(this.sessionBody(id, request), 201);
+    }
+    if (request.method === 'PUT' && request.path.endsWith('/no-audio')) {
+      const participant = request.path.split('/')[4] ?? '';
+      for (const session of this.sessions.values())
+        if (session.participantId === participant)
+          return apiError(409, 'recording_exists');
+      return ok({
+        participantId: participant,
+        confirmedAt: new Date().toISOString(),
+      });
     }
     const seal = /\/recording-sessions\/([^/]+)\/finalization$/u.exec(
       request.path,

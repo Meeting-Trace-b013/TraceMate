@@ -3,6 +3,7 @@ import type {
   AuthSession,
   Meeting,
   MeetingRecordingCoverage,
+  NoAudioConfirmation,
   OwnParticipant,
   ProcessingBlocked,
   ProcessingJob,
@@ -32,6 +33,7 @@ import {
   meetings,
   participants,
   processingJobs,
+  recorderPresence,
   recordingSessions,
 } from '../src/db/schema.js';
 import { buildServer } from '../src/server.js';
@@ -1045,6 +1047,153 @@ describe(
         // No job was left behind and a retry succeeds.
         expect(await db().select().from(processingJobs)).toHaveLength(0);
         expect((await finalize(t.meetingId, t.owner.token)).status).toBe(202);
+      });
+    });
+
+    describe('participants with no recorded audio', () => {
+      const confirm = (participantId: string, token: string) =>
+        request<NoAudioConfirmation & { code?: string }>(
+          'PUT',
+          `/api/v1/participants/${participantId}/no-audio`,
+          token,
+        );
+
+      it('processes everyone else as complete and never counts the confirmed one as missing', async () => {
+        const t = await team();
+        const speaker = await recorded(t.meetingId, t.owner, 2);
+        const silent = await join(t.meetingId, t.member);
+        expect(
+          (await confirm(silent.participantId, t.member.token)).body.code,
+        ).toBe('meeting_not_ended');
+        await endMeeting(t.meetingId, t.owner.token);
+
+        // Until their desktop says so, no audio is a possible failure.
+        const before = (await coverage(t.meetingId, t.owner.token)).body;
+        expect(before).toMatchObject({
+          uploadReady: false,
+          noAudioParticipantIds: [],
+        });
+        expect((await finalize(t.meetingId, t.owner.token)).body.code).toBe(
+          'recordings_incomplete',
+        );
+
+        const confirmed = await confirm(silent.participantId, t.member.token);
+        expect(confirmed.status).toBe(200);
+        // A retry after a lost answer changes nothing.
+        expect(
+          (await confirm(silent.participantId, t.member.token)).body,
+        ).toEqual(confirmed.body);
+        expect((await coverage(t.meetingId, t.owner.token)).body).toMatchObject(
+          {
+            expectedParticipants: [{ participantId: speaker.participantId }],
+            noAudioParticipantIds: [silent.participantId],
+            uploadReady: true,
+            eligibleForFinalization: true,
+          },
+        );
+
+        const job = await finalize(t.meetingId, t.owner.token);
+        expect(job.status).toBe(202);
+        expect(job.body).toMatchObject({
+          inputCoverage: 'complete',
+          omissions: [],
+          partialInputs: [],
+        });
+        // No empty track is frozen for the worker.
+        expect(
+          (
+            await db()
+              .select({ participantId: jobInputSessions.participantId })
+              .from(jobInputSessions)
+              .where(eq(jobInputSessions.jobId, job.body.id))
+          ).map((row) => row.participantId),
+        ).toEqual([speaker.participantId]);
+        // Attendance is untouched.
+        const attendance = await request<{
+          participant: { intervals: unknown[] } | null;
+        }>(
+          'GET',
+          `/api/v1/meetings/${t.meetingId}/participants/me`,
+          t.member.token,
+        );
+        expect(attendance.body.participant?.intervals).toHaveLength(1);
+      });
+
+      it('refuses the confirmation when anything says that audio exists', async () => {
+        const t = await team();
+        await recorded(t.meetingId, t.owner, 1);
+        const unsealed = await recorded(t.meetingId, t.leader, 1, {
+          seal: false,
+        });
+        const reported = await join(t.meetingId, t.member);
+        await db().insert(recorderPresence).values({
+          participantId: reported.participantId,
+          status: 'idle',
+          muteMode: 'default',
+          chunksSaved: 3,
+          chunksUploaded: 0,
+          chunksWaiting: 3,
+          lastHeartbeatAt: new Date(),
+        });
+        await endMeeting(t.meetingId, t.owner.token);
+        for (const [id, token] of [
+          [unsealed.participantId, t.leader.token],
+          [reported.participantId, t.member.token],
+        ] as const) {
+          const refused = await confirm(id, token);
+          expect(refused.status).toBe(409);
+          expect(refused.body.code).toBe('recording_exists');
+        }
+        const result = (await coverage(t.meetingId, t.owner.token)).body;
+        expect(result.noAudioParticipantIds).toEqual([]);
+        expect(
+          result.expectedParticipants.map((entry) => entry.uploadStatus).sort(),
+        ).toEqual(['complete', 'incomplete', 'missing']);
+      });
+
+      it('lets a recording that arrives later override the confirmation', async () => {
+        const t = await team();
+        await recorded(t.meetingId, t.owner, 1);
+        const late = await join(t.meetingId, t.member);
+        await endMeeting(t.meetingId, t.owner.token);
+        await confirm(late.participantId, t.member.token);
+        await seedSession(late.participantId, late.consentId!, 1);
+        const result = (await coverage(t.meetingId, t.owner.token)).body;
+        expect(result.noAudioParticipantIds).toEqual([]);
+        expect(
+          result.expectedParticipants.find(
+            (entry) => entry.participantId === late.participantId,
+          )?.uploadStatus,
+        ).toBe('incomplete');
+      });
+
+      it('takes it only from the participant, and does not name one who withdrew', async () => {
+        const t = await team();
+        await recorded(t.meetingId, t.owner, 1);
+        const silent = await join(t.meetingId, t.member);
+        await endMeeting(t.meetingId, t.owner.token);
+        for (const token of [t.owner.token, t.leader.token, t.outsider.token])
+          expect((await confirm(silent.participantId, token)).status).toBe(404);
+        expect(
+          (await confirm(silent.participantId, t.member.token)).status,
+        ).toBe(200);
+        await legacyWithdraw(silent.participantId);
+        expect(
+          JSON.stringify((await coverage(t.meetingId, t.owner.token)).body),
+        ).not.toContain(silent.participantId);
+      });
+
+      it('has nothing to process when nobody recorded audio', async () => {
+        const t = await team();
+        const silent = await join(t.meetingId, t.owner);
+        await endMeeting(t.meetingId, t.owner.token);
+        await confirm(silent.participantId, t.owner.token);
+        const refused = await finalize(t.meetingId, t.owner.token);
+        expect(refused.status).toBe(409);
+        expect(refused.body.coverage).toMatchObject({
+          expectedParticipants: [],
+          noAudioParticipantIds: [silent.participantId],
+        });
       });
     });
 

@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import type {
   AudioChunkMetadata,
+  NoAudioConfirmation,
   RecordingEvidence,
   RecordingFinalize,
   RecordingSession,
@@ -16,6 +17,7 @@ import {
   meetingRecordingWindows,
   participants,
   projectMembers,
+  recorderPresence,
   recordingSessions,
 } from '../../db/schema.js';
 import {
@@ -28,6 +30,7 @@ import {
 } from '../idempotency.js';
 import { meetingScope } from '../meetings/authorization.js';
 import { latestStay } from '../meetings/attendance.js';
+import { participantMissing } from '../meetings/store.js';
 import { missingSequenceRanges } from './coverage.js';
 import { lateUploadWindowMs, type ChunkInput } from './inputs.js';
 import { lockAudioWrite, type AudioStorage } from './storage.js';
@@ -610,6 +613,66 @@ export function sealRecordingSession(
       kind: 'success',
       status: 200,
       body: await recordingStatus(tx, sealed),
+    };
+  });
+}
+
+/**
+ * Records that the participant's own desktop captured nothing in this meeting,
+ * for example because its microphone stayed muted. Only that desktop can know:
+ * without this the participant stays missing, like after a failed upload.
+ * Anything that says audio exists refuses it, so a failure is never hidden. A
+ * repeated confirmation answers with the first one.
+ */
+export function confirmNoAudio(
+  database: ApiDatabase,
+  scope: OwnerScope,
+): Promise<Outcome<NoAudioConfirmation>> {
+  return database.transaction(async (tx) => {
+    await tx.execute(sql`SET LOCAL lock_timeout = '5s'`);
+    // The same locks as opening a session and Finalize, so none overlaps.
+    const locked = await lockOwner(tx, scope);
+    if (!locked)
+      return failure(404, participantMissing.code, participantMissing.message);
+    if (locked.meeting.status !== 'ended')
+      return failure(
+        409,
+        'meeting_not_ended',
+        'The meeting must have ended to confirm that nothing was recorded.',
+      );
+    const [session] = await tx
+      .select({ id: recordingSessions.id })
+      .from(recordingSessions)
+      .where(eq(recordingSessions.participantId, scope.participantId))
+      .limit(1);
+    // A heartbeat never proves that a recording is complete, but one that
+    // counted saved chunks is enough to doubt that there was none.
+    const [reported] = await tx
+      .select({ chunksSaved: recorderPresence.chunksSaved })
+      .from(recorderPresence)
+      .where(eq(recorderPresence.participantId, scope.participantId));
+    if (session || (reported && reported.chunksSaved > 0))
+      return failure(
+        409,
+        'recording_exists',
+        'A recording was registered or reported for this participant.',
+      );
+    const [row] = await tx
+      .update(participants)
+      .set({
+        noAudioConfirmedAt: sql`coalesce(${participants.noAudioConfirmedAt}, clock_timestamp())`,
+      })
+      .where(eq(participants.id, scope.participantId))
+      .returning({ confirmedAt: participants.noAudioConfirmedAt });
+    if (!row?.confirmedAt)
+      throw new Error('The no-audio confirmation was not saved.');
+    return {
+      kind: 'success',
+      status: 200,
+      body: {
+        participantId: scope.participantId,
+        confirmedAt: row.confirmedAt.toISOString(),
+      },
     };
   });
 }

@@ -20,8 +20,8 @@ export interface ProjectAudience {
   panel?: boolean;
   /**
    * Only the project's reviewers receive it: the Leader, every Co-Leader and
-   * each Member with a review grant (FR-015). Pending AI suggestions are not
-   * for anyone else.
+   * each Member with a review grant (FR-015). Pending and rejected AI
+   * suggestions are not for anyone else.
    */
   reviewers?: boolean;
   /**

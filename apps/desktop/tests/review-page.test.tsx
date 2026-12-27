@@ -1,8 +1,10 @@
 // @vitest-environment happy-dom
 
 import type {
+  ApprovedProjectItem,
   ExtractedItem,
   ProjectMember,
+  RejectedProjectItem,
   ReviewQueueItem,
   ReviewResult,
   Task,
@@ -126,6 +128,8 @@ function makeServer(role: Role, { grant = false } = {}) {
     role,
     grant,
     queue: [] as ReviewQueueItem[],
+    approved: [] as ApprovedProjectItem[],
+    rejected: [] as RejectedProjectItem[],
     transcript: [
       segment(1, 'I will review the survey by Friday.'),
       segment(2, 'سأراجع الاستبيان يوم الجمعة', 'كريم فتحي'),
@@ -169,6 +173,15 @@ function makeServer(role: Role, { grant = false } = {}) {
             'Your project role does not allow this action.',
           )
         : page(state.queue),
+    ),
+    listApprovedItems: vi.fn<ReviewsBridge['listApprovedItems']>(
+      async (_project, { types }) =>
+        page(
+          state.approved.filter((entry) => types.includes(entry.item.typeKey)),
+        ),
+    ),
+    listRejectedItems: vi.fn<ReviewsBridge['listRejectedItems']>(async () =>
+      page([...state.rejected]),
     ),
     reviewItem: vi.fn<ReviewsBridge['reviewItem']>(async (itemId, input) => {
       if (state.failNext) {
@@ -292,6 +305,28 @@ function entry(
   return { item: value, meetingTitle, evidence };
 }
 
+const decidedBy = {
+  reviewerName: 'سارة أحمد',
+  recordedAt: '2026-12-23T10:00:00.000Z',
+};
+function approved(
+  value: ExtractedItem,
+  decision: ApprovedProjectItem['decision'] = decidedBy,
+) {
+  return {
+    ...entry(value),
+    item: { ...value, reviewStatus: 'approved' },
+    decision,
+  } as ApprovedProjectItem;
+}
+function rejected(value: ExtractedItem, reason: string | null) {
+  return {
+    ...entry(value),
+    item: { ...value, reviewStatus: 'rejected' },
+    decision: { ...decidedBy, reason },
+  } as RejectedProjectItem;
+}
+
 describe('review model (FR-015)', () => {
   it('groups by meeting in the server’s order and reads task details safely', () => {
     const a = item({ title: 'A' });
@@ -330,7 +365,7 @@ describe('review model (FR-015)', () => {
   });
 });
 
-describe('Review page (FR-015)', () => {
+describe('Insights page (FR-015, FR-017)', () => {
   let container: HTMLDivElement;
   let root: Root;
 
@@ -408,7 +443,7 @@ describe('Review page (FR-015)', () => {
 
   const reviewEntry = () =>
     [...nav().querySelectorAll('button')].find((element) =>
-      element.textContent?.startsWith('Review'),
+      element.textContent?.startsWith('Insights'),
     );
 
   async function openReview(server: ReturnType<typeof makeServer>) {
@@ -416,19 +451,29 @@ describe('Review page (FR-015)', () => {
     await act(async () => reviewEntry()!.click());
   }
 
-  it('shows Review to reviewers only, with the number waiting', async () => {
+  const tabs = () => [
+    ...main().querySelectorAll<HTMLButtonElement>('[role=tab]'),
+  ];
+  const tab = (label: string) =>
+    tabs().find((element) => element.textContent?.startsWith(label))!;
+  const activeTab = () =>
+    tabs().find((element) => element.getAttribute('aria-selected') === 'true');
+  const openTab = (label: string) => act(async () => tab(label).click());
+
+  it('shows Insights to every member, with the number waiting for reviewers', async () => {
     const leader = makeServer('leader');
     leader.state.queue = [entry(item()), entry(item())];
     await openProject(leader);
-    expect(reviewEntry()?.textContent).toBe('Review2 waiting');
+    expect(reviewEntry()?.textContent).toBe('Insights2 waiting');
+    // The queue has no entry of its own any more.
+    expect(button('Review', nav())).toBeUndefined();
     await act(() => root.unmount());
 
     root = createRoot(container);
     const plain = makeServer('member');
     plain.state.queue = [entry(item())];
     await openProject(plain);
-    expect(nav().textContent).toContain('Tasks');
-    expect(reviewEntry()).toBeUndefined();
+    expect(reviewEntry()?.textContent).toBe('Insights');
     await act(() => root.unmount());
 
     root = createRoot(container);
@@ -436,7 +481,9 @@ describe('Review page (FR-015)', () => {
     granted.state.queue = [];
     await openProject(granted);
     // An empty queue shows the entry without a number.
-    expect(reviewEntry()?.textContent).toBe('Review');
+    expect(reviewEntry()?.textContent).toBe('Insights');
+    await act(async () => reviewEntry()!.click());
+    expect(tabs()).toHaveLength(4);
   });
 
   it('groups suggestions by meeting and shows what a reviewer needs to decide', async () => {
@@ -469,7 +516,8 @@ describe('Review page (FR-015)', () => {
     ];
     await openReview(server);
 
-    expect(main().querySelector('h1')?.textContent).toBe('Review');
+    expect(main().querySelector('h1')?.textContent).toBe('Insights');
+    expect(activeTab()?.textContent).toBe('Review Queue3 waiting');
     expect(
       [...main().querySelectorAll('.review-meeting-title')].map(
         (heading) => heading.textContent,
@@ -524,8 +572,9 @@ describe('Review page (FR-015)', () => {
     expect(text()).toContain(
       'Approved. “Order two microphones” is on the Tasks page.',
     );
-    expect(document.activeElement?.id).toBe('review-title');
-    expect(reviewEntry()?.textContent).toBe('Review');
+    // The approved card is gone, so focus moves to the section.
+    expect(document.activeElement?.getAttribute('role')).toBe('tabpanel');
+    expect(reviewEntry()?.textContent).toBe('Insights');
 
     await click('Open Tasks', main());
     expect(main().querySelector('h1')?.textContent).toBe('Tasks');
@@ -851,7 +900,7 @@ describe('Review page (FR-015)', () => {
       entry(item({ title: 'Second' })),
     ];
     await openReview(server);
-    expect(reviewEntry()?.textContent).toBe('Review2 waiting');
+    expect(reviewEntry()?.textContent).toBe('Insights2 waiting');
     server.state.queue = server.state.queue.slice(1);
     await server.emit({
       kind: 'signal',
@@ -860,10 +909,11 @@ describe('Review page (FR-015)', () => {
       meetingId: null,
     });
     expect(cards()).toHaveLength(1);
-    expect(reviewEntry()?.textContent).toBe('Review1 waiting');
+    expect(reviewEntry()?.textContent).toBe('Insights1 waiting');
+    expect(tab('Review Queue').textContent).toBe('Review Queue1 waiting');
   });
 
-  it('leaves the page when the reviewer loses access', async () => {
+  it('takes the reviewer’s sections away when the review access ends', async () => {
     const server = makeServer('member', { grant: true });
     server.state.queue = [entry(item({ title: 'Mine to review' }))];
     await openReview(server);
@@ -875,7 +925,131 @@ describe('Review page (FR-015)', () => {
       projectId,
       meetingId: null,
     });
-    expect(reviewEntry()).toBeUndefined();
-    expect(main().querySelector('h1')?.textContent).not.toBe('Review');
+    expect(reviewEntry()?.textContent).toBe('Insights');
+    expect(tabs().map((element) => element.textContent)).toEqual([
+      'Decisions & Questions',
+      'Issues',
+    ]);
+    expect(activeTab()?.textContent).toBe('Decisions & Questions');
+    expect(text()).not.toContain('Mine to review');
+  });
+
+  it('gives a Member the approved items only, and never asks for the rest', async () => {
+    const server = makeServer('member');
+    server.state.approved = [
+      approved(item({ typeKey: 'decision', title: 'استخدام Figma' })),
+      approved(item({ typeKey: 'question', title: 'Who books the lab?' })),
+      approved(
+        item({
+          typeKey: 'problem',
+          title: 'The projector is broken',
+          details: { severity: 'high' },
+        }),
+        null,
+      ),
+    ];
+    await openReview(server);
+    expect(tabs().map((element) => element.textContent)).toEqual([
+      'Decisions & Questions',
+      'Issues',
+    ]);
+    expect(cards()).toHaveLength(2);
+    expect(card('Figma').querySelector('h3')?.getAttribute('dir')).toBe('auto');
+    expect(card('Figma').textContent).toContain('Approved by سارة أحمد · ');
+    expect(card('Figma').textContent).toContain(
+      'I will review the survey by Friday.',
+    );
+    expect(button('Approve')).toBeUndefined();
+
+    await openTab('Issues');
+    expect(cards()).toHaveLength(1);
+    expect(card('projector').textContent).toContain('Severity: high');
+    // No review was recorded, so nobody is named.
+    expect(card('projector').textContent).not.toContain('Approved by');
+    expect(
+      server.bridge.listApprovedItems.mock.calls.map(([, input]) => input),
+    ).toEqual([
+      { types: ['decision', 'agreement', 'question'], cursor: null },
+      { types: ['problem'], cursor: null },
+    ]);
+    expect(server.bridge.listRejectedItems).not.toHaveBeenCalled();
+  });
+
+  it('keeps the rejection history with who, when and why', async () => {
+    const server = makeServer('leader');
+    server.state.queue = [entry(item({ title: 'Off topic' }))];
+    server.state.rejected = [
+      rejected(item({ title: 'Old idea' }), 'خارج الموضوع'),
+      rejected(item({ title: 'Unclear note' }), null),
+    ];
+    await openReview(server);
+    await openTab('Rejected Items');
+    expect(cards()).toHaveLength(2);
+    expect(card('Old idea').textContent).toContain('Reason: خارج الموضوع');
+    expect(card('Old idea').textContent).toContain('Rejected by سارة أحمد · ');
+    expect(card('Unclear note').textContent).toContain('No reason was given.');
+
+    // Rejected elsewhere: it appears without Refresh.
+    server.state.rejected.unshift(rejected(item({ title: 'Just now' }), null));
+    await server.emit({
+      kind: 'signal',
+      topic: 'reviews',
+      projectId,
+      meetingId: null,
+    });
+    expect(cards()).toHaveLength(3);
+    // The queue is as it was.
+    await openTab('Review Queue');
+    expect(cards()).toHaveLength(1);
+  });
+
+  it('moves between the sections with the keyboard', async () => {
+    await openReview(makeServer('leader'));
+    const press = (key: string) =>
+      act(async () => {
+        document.activeElement!.dispatchEvent(
+          new KeyboardEvent('keydown', { key, bubbles: true }),
+        );
+      });
+    activeTab()!.focus();
+    const visited: (string | null | undefined)[] = [];
+    for (const key of [
+      'ArrowRight',
+      'End',
+      'ArrowRight',
+      'ArrowLeft',
+      'Home',
+    ]) {
+      await press(key);
+      expect(document.activeElement).toBe(activeTab());
+      visited.push(activeTab()?.textContent);
+    }
+    expect(visited).toEqual([
+      'Decisions & Questions',
+      'Rejected Items',
+      'Review Queue',
+      'Rejected Items',
+      'Review Queue',
+    ]);
+    // One tab stop, and the panel names its tab.
+    expect(tabs().filter((element) => element.tabIndex === 0)).toHaveLength(1);
+    const panel = main().querySelector('[role=tabpanel]')!;
+    expect(panel.getAttribute('aria-labelledby')).toBe(activeTab()?.id);
+    expect(activeTab()?.getAttribute('aria-controls')).toBe(panel.id);
+  });
+
+  it('says what is missing when a section is empty or cannot be read', async () => {
+    const server = makeServer('leader');
+    await openReview(server);
+    expect(text()).toContain('Nothing to review');
+    await openTab('Issues');
+    expect(text()).toContain('No issues yet');
+    server.bridge.listRejectedItems.mockResolvedValueOnce(
+      fail('network', undefined, 'Cannot reach the server.'),
+    );
+    await openTab('Rejected Items');
+    expect(text()).toContain('Could not refresh rejected items');
+    await click('Try again');
+    expect(text()).toContain('No rejected items');
   });
 });

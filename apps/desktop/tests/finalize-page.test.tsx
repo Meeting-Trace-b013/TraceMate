@@ -446,6 +446,49 @@ describe('Finalize & process screen (Task 3.21)', () => {
     expect(second?.requestId).not.toBe(first?.requestId);
   });
 
+  it('names who joined without recorded audio, apart from what is missing', async () => {
+    const fake = fakeBridge(
+      overview({
+        coverage: {
+          ...coverage([completeEntry()]),
+          noAudioParticipantIds: [thirdParticipantId],
+        },
+      }),
+    );
+    await show(fake);
+    expect(notice()).toContain('All expected recordings are in');
+    expect(text()).toContain('1 expected · 1 complete');
+    expect(text()).not.toContain('missing ·');
+    // Not a row to decide about, and not an error.
+    expect(container.querySelectorAll('.finalize-row')).toHaveLength(1);
+    const silent = container.querySelector(
+      '[aria-labelledby=finalize-silent]',
+    )!;
+    expect(silent.textContent).toContain('سارة');
+    expect(silent.textContent).toContain('no recording is missing');
+    await click(primary());
+    await click(button('Start processing', dialog()!));
+    expect(fake.requestProcessing).toHaveBeenCalledWith(
+      expect.objectContaining({ omitParticipantIds: [] }),
+    );
+  });
+
+  it('says that nothing was recorded when everyone stayed muted', async () => {
+    await show(
+      fakeBridge(
+        overview({
+          coverage: {
+            ...coverage([]),
+            noAudioParticipantIds: [participantId],
+          },
+        }),
+      ),
+    );
+    expect(notice()).toContain('No audio was recorded');
+    expect(text()).toContain('Mona Adel');
+    expect(() => primary()).toThrow();
+  });
+
   it('explains a meeting that has not ended and a meeting nobody agreed to record', async () => {
     await show(
       fakeBridge(

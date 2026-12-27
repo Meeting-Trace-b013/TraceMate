@@ -52,6 +52,11 @@ export function missingSequenceRanges(
  * gap between two consent windows are timeline gaps, so none keeps a sealed
  * session from being complete (a crashed laptop can finalize).
  *
+ * A participant with no session is missing, because the server cannot tell a
+ * silent microphone from a failed upload. Only their own desktop can: once it
+ * confirms that it captured nothing, they are listed apart and not expected.
+ * A session, whenever it arrives, overrides that confirmation.
+ *
  * The caller holds the meeting lock when it must freeze the result. The
  * coverage route holds a shared meeting lock while reading.
  */
@@ -64,6 +69,7 @@ export async function readMeetingCoverage(
     .select({
       participantId: participants.id,
       consentState: participants.consentState,
+      noAudioConfirmedAt: participants.noAudioConfirmedAt,
       session: recordingSessions,
       sequence: audioChunks.sequence,
     })
@@ -102,6 +108,7 @@ export async function readMeetingCoverage(
     string,
     {
       withdrawn: boolean;
+      noAudioConfirmed: boolean;
       sessions: Map<
         string,
         {
@@ -116,6 +123,7 @@ export async function readMeetingCoverage(
     if (!track) {
       track = {
         withdrawn: row.consentState !== 'granted',
+        noAudioConfirmed: row.noAudioConfirmedAt !== null,
         sessions: new Map(),
       };
       tracks.set(row.participantId, track);
@@ -130,6 +138,7 @@ export async function readMeetingCoverage(
   }
 
   const expectedParticipants: ExpectedRecordingParticipant[] = [];
+  const noAudioParticipantIds: string[] = [];
   const complete: Extract<
     ExpectedRecordingParticipant,
     { uploadStatus: 'complete' }
@@ -137,6 +146,10 @@ export async function readMeetingCoverage(
   for (const [participantId, track] of tracks) {
     // Withdrawn with nothing left to process: not expected, not missing.
     if (track.withdrawn && track.sessions.size === 0) continue;
+    if (track.noAudioConfirmed && track.sessions.size === 0) {
+      noAudioParticipantIds.push(participantId);
+      continue;
+    }
     const sessions: RecordingSessionCoverage[] = [];
     const completeSessions: Extract<
       RecordingSessionCoverage,
@@ -210,12 +223,14 @@ export async function readMeetingCoverage(
       meetingId: meeting.id,
       meetingStatus: meeting.status,
       expectedParticipants,
+      noAudioParticipantIds,
       uploadReady: false,
       eligibleForFinalization: false,
     };
   return {
     meetingId: meeting.id,
     expectedParticipants: [complete[0]!, ...complete.slice(1)],
+    noAudioParticipantIds,
     uploadReady: true,
     ...(meeting.status === 'ended' && !alreadyAccepted
       ? { meetingStatus: 'ended', eligibleForFinalization: true }

@@ -100,6 +100,25 @@ describe('reading the Finalize overview (Task 3.21)', () => {
     );
   });
 
+  it('also names who joined without recorded audio', async () => {
+    const { accounts } = await signedIn({
+      [coveragePath]: ok({
+        ...coverage([completeEntry()]),
+        noAudioParticipantIds: [otherParticipantId],
+      }),
+      [participantsPath]: page([
+        participant({ displayName: 'Mona Adel' }),
+        participant({ id: otherParticipantId, displayName: 'Omar' }),
+      ]),
+      [latestPath]: apiError(404, 'processing_job_not_found'),
+    });
+    const result = await accounts.getFinalizeOverview(meetingId);
+    expect(result.ok && result.value.names).toEqual({
+      [participantId]: 'Mona Adel',
+      [otherParticipantId]: 'Omar',
+    });
+  });
+
   it('skips the participant list when nobody is expected', async () => {
     const { accounts, requests } = await signedIn({
       [coveragePath]: ok(coverage([])),
@@ -530,6 +549,17 @@ describe('processing response validators', () => {
     ]);
     expect(isMeetingRecordingCoverage(bad)).toBe(false);
     expect(isMeetingRecordingCoverage(coverage([completeEntry()]))).toBe(true);
+    // Who recorded nothing: known IDs, once each and never also expected.
+    const silent = (noAudioParticipantIds: unknown) =>
+      isMeetingRecordingCoverage({
+        ...coverage([entry]),
+        noAudioParticipantIds,
+      });
+    expect(silent([])).toBe(true);
+    expect(silent([otherParticipantId])).toBe(true);
+    expect(silent([entry.participantId.toUpperCase()])).toBe(false);
+    expect(silent([otherParticipantId, otherParticipantId])).toBe(false);
+    expect(silent(['nobody'])).toBe(false);
     expect(
       isMeetingRecordingCoverage(
         coverage([

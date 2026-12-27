@@ -787,6 +787,7 @@ describe('recovery of refused recordings', () => {
       {
         using db = new DatabaseSync(dbPath());
         db.exec(`UPDATE upload_sessions SET blocked_reason = 'not_permitted';
+          DROP TABLE silent_attendances;
           DROP TABLE recording_original_starts; PRAGMA user_version = 11;`);
       }
       await h.restart();

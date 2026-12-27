@@ -284,6 +284,14 @@ export const participants = pgTable(
     microphoneReportedAt: timestamp('microphone_reported_at', {
       withTimezone: true,
     }),
+    /**
+     * When the participant's own desktop confirmed, after the meeting, that it
+     * captured no audio (ADR 030, "Participants with no recorded audio"). It
+     * counts only while the participant has no recording session.
+     */
+    noAudioConfirmedAt: timestamp('no_audio_confirmed_at', {
+      withTimezone: true,
+    }),
   },
   (table) => [
     foreignKey({

@@ -15,10 +15,10 @@ interface Access {
 }
 
 /**
- * Whether the Review entry shows, and how many suggestions wait (FR-015).
+ * Whether the account reviews, and how many suggestions wait (FR-015).
  * The Leader and Co-Leaders always review. A Member's review grant is known
  * only to the server, so the desktop reads the queue: a refusal hides the
- * entry. The server still decides every request.
+ * reviewer sections of Insights. The server still decides every request.
  */
 export function useReviewAccess(
   controller: AuthController,
@@ -46,7 +46,7 @@ export function useReviewAccess(
             }
           : {
               projectId,
-              // Only a refusal hides the entry from a Leader or Co-Leader;
+              // Only a refusal hides the queue from a Leader or Co-Leader;
               // a failed read keeps it, without a count.
               allowed: result.error.kind !== 'forbidden' && alwaysReviews(role),
               count: null,

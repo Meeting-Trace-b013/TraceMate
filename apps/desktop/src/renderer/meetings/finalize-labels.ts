@@ -101,6 +101,12 @@ export function readinessText(
         title: 'No recordings to process',
         text: 'Nobody agreed to be recorded in this meeting, so there is nothing to process.',
       };
+    case 'nobody-recorded':
+      return {
+        tone: 'info',
+        title: 'No audio was recorded',
+        text: 'Everyone who agreed to be recorded stayed muted, so there is nothing to process.',
+      };
     case 'no-complete':
       return {
         tone: 'warning',

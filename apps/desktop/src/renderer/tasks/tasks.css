@@ -94,7 +94,7 @@
 .task-board {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
-  align-items: start;
+  align-items: stretch;
   gap: var(--space-3);
   min-inline-size: 0;
 }
@@ -103,9 +103,21 @@
   display: grid;
   gap: var(--space-2);
   min-inline-size: 0;
+  align-content: start;
   padding: var(--space-3);
   border-radius: var(--radius-surface);
   background: var(--surface-panel);
+}
+
+/* While a card is dragged: where it may go, and where it would land. */
+.task-column[data-drop] {
+  outline: var(--focus-width) dashed var(--border-control);
+  outline-offset: calc(var(--focus-width) * -1);
+}
+
+.task-column[data-drop='over'] {
+  outline: var(--focus-width) solid var(--action-primary);
+  background: var(--surface-selected);
 }
 
 .task-cards > .task-card {
@@ -115,6 +127,15 @@
   border: var(--border-width) solid var(--border-subtle);
   border-radius: var(--radius-field);
   background: var(--surface-canvas);
+}
+
+.task-card[draggable='true'] {
+  cursor: grab;
+}
+
+.task-card[data-dragged],
+.task-card[aria-busy] {
+  opacity: 0.6;
 }
 
 .task-cards .task-status-button {

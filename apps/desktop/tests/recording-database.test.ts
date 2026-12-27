@@ -3,7 +3,9 @@ import { describe, expect, it } from 'vitest';
 import { migrateRecordingDatabase } from '../src/main/recorder/recording-database';
 
 /** Takes a fully migrated test database back to its schema v11 shape. */
-const dropV12 = `
+const dropV13 = `
+  DROP TABLE silent_attendances;`;
+const dropV12 = `${dropV13}
   DROP TABLE recording_original_starts;`;
 const dropV11 = `${dropV12}
   DROP TABLE held_chunks;`;
@@ -38,7 +40,7 @@ describe('recording database migrations', () => {
     using db = new DatabaseSync(':memory:');
     migrateRecordingDatabase(db);
     expect(db.prepare('PRAGMA user_version').get()).toEqual({
-      user_version: 12,
+      user_version: 13,
     });
     expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
     expect(db.prepare('PRAGMA foreign_keys').get()).toEqual({
@@ -55,7 +57,7 @@ describe('recording database migrations', () => {
 
     migrateRecordingDatabase(db);
     expect(db.prepare('PRAGMA user_version').get()).toEqual({
-      user_version: 12,
+      user_version: 13,
     });
   });
 
@@ -187,7 +189,7 @@ describe('recording database migrations', () => {
     migrateRecordingDatabase(db);
 
     expect(db.prepare('PRAGMA user_version').get()).toEqual({
-      user_version: 12,
+      user_version: 13,
     });
     // Schemas v5, v7 and v8 each add one nullable column. Every existing
     // value is unchanged.

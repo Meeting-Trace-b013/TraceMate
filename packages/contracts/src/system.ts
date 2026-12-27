@@ -510,6 +510,13 @@ export type ExpectedRecordingParticipant =
 export type MeetingRecordingCoverage = {
   meetingId: EntityId;
   meetingStatus: Meeting['status'];
+  /**
+   * Participants whose own desktop confirmed, after the meeting, that it
+   * captured nothing because its microphone stayed muted or paused. They are
+   * not expected, so they are neither missing nor left out. Someone who sent no
+   * audio and no confirmation is still `missing`. Absent from older servers.
+   */
+  noAudioParticipantIds?: EntityId[];
 } & (
   | {
       eligibleForFinalization: false;
@@ -527,6 +534,12 @@ export type MeetingRecordingCoverage = {
       | { eligibleForFinalization: true; meetingStatus: 'ended' }
     ))
 );
+
+/** The answer to a desktop's confirmation that it captured no audio. */
+export interface NoAudioConfirmation {
+  participantId: EntityId;
+  confirmedAt: UtcTimestamp;
+}
 
 export type ProcessingStage =
   | 'preparing'
@@ -910,6 +923,42 @@ export interface ReviewQueueItem {
 
 export interface ReviewQueuePage {
   items: ReviewQueueItem[];
+  nextCursor: string | null;
+}
+
+/** Who decided an item and when, read from its review history (FR-015). */
+export interface ItemDecision {
+  /** Read from the account at response time, so a removed member keeps a name. */
+  reviewerName: string;
+  recordedAt: UtcTimestamp;
+}
+
+/**
+ * An approved item as every project member may read it: no warnings, AI draft
+ * or review note.
+ */
+export interface ApprovedProjectItem {
+  item: ApprovedItem;
+  meetingTitle: string;
+  evidence: ReviewEvidenceLine[];
+  decision: ItemDecision | null;
+}
+
+export interface ApprovedProjectItemPage {
+  items: ApprovedProjectItem[];
+  nextCursor: string | null;
+}
+
+/** A rejected suggestion with the reviewer's optional reason, for reviewers. */
+export interface RejectedProjectItem {
+  item: ExtractedItem;
+  meetingTitle: string;
+  evidence: ReviewEvidenceLine[];
+  decision: (ItemDecision & { reason: string | null }) | null;
+}
+
+export interface RejectedProjectItemPage {
+  items: RejectedProjectItem[];
   nextCursor: string | null;
 }
 
