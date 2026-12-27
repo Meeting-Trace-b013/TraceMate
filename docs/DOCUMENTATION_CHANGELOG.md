@@ -1,5 +1,15 @@
 # Documentation change history
 
+## 2026-12-27 · BLIP, the companion (FR-051, FE-10)
+
+The project's author asked for an interactive companion on 2026-12-27 and approved its character sheet. BLIP lives on top of the workspace, reacts to people and to what TraceMate already reports, and can be turned off in the new **App settings** page. It presses no control and reads no audio. Recording, consent, Smart Mute, processing and the API are unchanged.
+
+- **[SRS](requirements/SRS.md#fr-051)** adds FR-051, and **[TRACEABILITY](requirements/TRACEABILITY.md)** links its evidence.
+- **[FE-10 companion record](design/FE-10-COMPANION.md)** (new) describes the parts, the reactions, how BLIP stays out of the way, and the checks.
+- **[DESIGN_SYSTEM](design/DESIGN_SYSTEM.md)** allows BLIP as the second decorative animation. **[TEST_STRATEGY](TEST_STRATEGY.md#fe-10-the-companion)** and the **[thesis](thesis/05-implementation.md)** follow.
+
+The requirements baseline is 0.36.0.
+
 ## 2026-12-27 · Insights page, silent participants and dragging tasks (FR-011, FR-015, FR-017, FR-030)
 
 The project's author asked for three improvements on 2026-12-27. **Insights** replaces the Review entry and adds the approved decisions, questions and problems and the rejected suggestions. A participant who was muted for a whole meeting no longer counts as a missing recording, once their own TraceMate confirms it. A task card can be dragged to another column. Implemented, not Verified on two laptops.

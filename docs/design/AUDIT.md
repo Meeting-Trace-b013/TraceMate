@@ -34,3 +34,5 @@ The capture run exercised real sign-in, project navigation and opening the conse
 [FE-07](FE-07-LIVE-RECORDING.md) delivers the participant recorder console, the Microphone and Smart Mute sections and the leader's live status table. It fixes the false No signal hint, the elapsed clock that stalled while paused and the focus lost after **Enable microphone**. Windows verification is blocked until a Windows desktop is available.
 
 [FE-09](FE-09-WORKSPACE.md) carries the FE-08 look into every signed-in page and restyles the sidebar. It changes no behavior of the slices above. It was checked in Chromium with synthetic data, and its Electron evidence is outstanding.
+
+[FE-10](FE-10-COMPANION.md) adds BLIP, an optional companion on top of the workspace, and the App settings page.
