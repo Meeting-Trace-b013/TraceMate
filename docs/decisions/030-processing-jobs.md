@@ -265,6 +265,23 @@ Chunks that arrive after Finalize are stored as usual and change no job. `includ
 
 0013 adds the three columns with empty defaults, so earlier jobs read as before. It lets `job_input_sessions.expected_chunk_count` be null, widens the rerun-mode check, adds the partial-inputs check, and replaces the 0008 identity trigger function with the same checks plus `partial_inputs`. Nothing is dropped.
 
+## Participants with no recorded audio (2026-12-27)
+
+**Status** Implemented, not Verified on two physical devices. Requested by the project's author on 2026-12-27. [Evidence](../TEST_STRATEGY.md#insights-silent-participants-and-moving-tasks-2026-12-27)
+
+**Problem.** The desktop opens an API session with its first chunk. Someone who was muted for the whole meeting has none, so coverage called them **missing**, Finalize waited for them, and leaving them out made the results partial. The server cannot tell this from a recording that failed or never arrived.
+
+**Decision.** Only the participant's own desktop knows, so it says so. `PUT /api/v1/participants/{participantId}/no-audio` has no body and the owner check of the upload routes. It stores `participants.no_audio_confirmed_at` (migration 0032), and a repeat returns the first time. It takes the locks of opening a session and of Finalize. It answers `409 meeting_not_ended` before the end, and `409 recording_exists` when a session is registered or the last recorder report counted a saved chunk.
+
+- Coverage lists a confirmed participant without a session in `noAudioParticipantIds`. They are not in `expectedParticipants`, so they do not block Finalize, get no job input and are no omission.
+- A session always wins. If one is registered later, the participant is expected again.
+- Everyone else without a session stays missing, also with an older desktop. Attendance and the live roster do not read the confirmation.
+- [ADR 027](027-upload-queue.md#nothing-was-recorded-2026-12-27) says when a desktop may confirm.
+
+**Alternatives.** Deriving it on the server from the last recorder report was rejected: presence is not proof ([ADR 005](005-upload-coverage.md)) and a dead laptop looks the same. Opening an empty session was rejected: it would add a speaker track without audio.
+
+**Limits.** A meeting where nobody recorded anything still cannot be processed. If the Host left the person out before the confirmation arrived, that job keeps its omission.
+
 ## Planned, not implemented
 
 - The summary stage's publishing, now implemented. Task 3.11 runs the speech, synchronizing and extracting stages through the worker API ([ADR 036](036-worker-job-loop.md)), and summary publishing followed ([ADR 033](033-results-persistence.md#summary-publishing-unassigned)).

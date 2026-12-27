@@ -168,6 +168,8 @@ The tables hold IDs, counts, codes and times. They never hold a token, header, r
 
 Schema v12 (REC-06, 2026-12-26) adds `recording_original_starts`: for a recording that a recovery corrected, the start, bound and source as first journaled, how far its clock samples were shifted, and when. It also renames two reasons of recordings that were refused before their API session opened, because older versions did not keep why: `not_permitted` becomes `refused`, and `outside_consent_window` becomes `consent_not_covered`. An older build cannot open a v12 journal.
 
+Schema v13 (2026-12-27) adds `silent_attendances`: per origin, account and participant, when the server took the confirmation that [nothing was recorded](#nothing-was-recorded-2026-12-27). An older build cannot open a v13 journal.
+
 ## Renderer
 
 The recording panel shows saved, uploaded and waiting counts and, when uploads are not moving, a short reason with the next step (`UploadStatusPanel`). The status is a single IPC read plus a push subscription. It uses logical CSS properties, `role="status"`, text and a left-edge bar so meaning does not depend on colour. Task 3.8 adds the richer panel ([ADR 029](029-leader-live-status.md)): the not-uploaded count at zero too, the last successful upload time, the next automatic try, a plain next step for every reason code, and **All uploaded** when every chunk saved for the meeting has a receipt. `UploadStatus` gained `lastUploadedAt`, read from the journal's `uploaded_at`. The renderer still receives counts, times and reason codes only.
@@ -269,3 +271,18 @@ A start that already satisfies the rules stays. Otherwise the new start is the m
 - Late audio starts and changes no processing job ([ADR 030](030-processing-jobs.md#late-audio-only-through-a-rerun)).
 
 **Limits.** Update the server before the desktops: against an older server the check ends without a change. Recordings of meetings that ended more than 24 hours ago stay on the computer. If only the first chunk of a recording was refused and later ones were taken, it is not recovered, because moving it would lay it over the next chunk. If the Host already processed the meeting without this person, the recovered audio is stored and not processed.
+
+## Nothing was recorded (2026-12-27)
+
+**Status** Implemented, not Verified on physical devices. [Evidence](../TEST_STRATEGY.md#insights-silent-participants-and-moving-tasks-2026-12-27)
+
+A recording without a first chunk has no API session to seal. After the server says the meeting has ended, the queue sends the confirmation of [ADR 030](030-processing-jobs.md#participants-with-no-recorded-audio-2026-12-27) for a participant only when the journal shows all of this:
+
+1. Every local session closed normally: the person or the Host's window ended it, the authorization or sign-in ended, or the app quit. A crash, a device failure or a storage failure never qualifies.
+2. No session captured a sample, holds a chunk or has an API session.
+3. Every pause was a detected mute or the person's own pause, and each session ended paused. Any other pause may have hidden speech.
+4. The microphone was never open for more than 5 s without a sample, because that means it failed.
+
+The request follows the queue's account, origin and backoff rules. A refusal is logged and not repeated until the app starts again, and the person stays missing. Recordings opened more than 7 days ago are not looked through.
+
+**Limits.** The app must run, signed in and online, after the meeting. Someone who lost their authorization while muted and spoke later is not noticed, as for any recording that ended that way.

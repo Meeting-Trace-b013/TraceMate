@@ -1,5 +1,14 @@
 # Documentation change history
 
+## 0.34.0 · 2026-12-27 · Insights page, silent participants and dragging tasks (FR-011, FR-015, FR-017, FR-030)
+
+The project's author asked for three improvements on 2026-12-27. **Insights** replaces the Review entry and adds the approved decisions, questions and problems and the rejected suggestions. A participant who was muted for a whole meeting no longer counts as a missing recording, once their own TraceMate confirms it. A task card can be dragged to another column. Implemented, not Verified on two laptops.
+
+- **[SRS](requirements/SRS.md)** extends FR-011, FR-015, FR-017 and FR-030, and **[TRACEABILITY](requirements/TRACEABILITY.md)** links the evidence.
+- **[ADR 030](decisions/030-processing-jobs.md#participants-with-no-recorded-audio-2026-12-27)** and **[ADR 027](decisions/027-upload-queue.md#nothing-was-recorded-2026-12-27)** record who may confirm that nothing was recorded, and when. **[ADR 038](decisions/038-realtime-events.md)** sends an approval's signal to every member.
+- **[CONTRACT_NOTES](api/CONTRACT_NOTES.md)** and the **[OpenAPI contract](api/openapi.yaml)** add three routes. **[DATABASE_DESIGN](architecture/DATABASE_DESIGN.md)** adds migration 0032 and journal schema v13.
+- **[DESIGN_SYSTEM](design/DESIGN_SYSTEM.md)**, **[TEST_STRATEGY](TEST_STRATEGY.md#insights-silent-participants-and-moving-tasks-2026-12-27)** and the **[thesis](thesis/05-implementation.md)** follow.
+
 ## 2026-12-26 · Refused recordings say why, and Retry now can recover them (REC-05 to REC-07)
 
 A recording whose start the server refused was shown as a missing project role and stayed blocked for good. The upload panel now names the real cause. **Retry now** checks the recording against the consent and recording times that the server holds, corrects its start only within what was measured, and sends it once. A recording without that proof stays blocked on the computer. The server's rules are unchanged, and no requirement changed.
