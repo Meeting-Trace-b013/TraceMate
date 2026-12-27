@@ -1,32 +1,17 @@
-import { useEffect, useId } from 'react';
-import {
-  summarizeLiveStatus,
-  type LiveStatusRow,
-  type LiveStatusSnapshot,
-} from '../../live-status';
+import { useEffect, useId, useState } from 'react';
+import type { LiveStatusRow, LiveStatusSnapshot } from '../../live-status';
 import type { AuthController } from '../auth/auth-controller';
-import { RecorderStatus } from '../components/RecorderStatus';
-import { useLiveStatus, useNow } from '../hooks/useLiveStatus';
-import { Badge } from '../ui';
-import { roleLabels } from './labels';
+import { useLiveStatus } from '../hooks/useLiveStatus';
+import { Badge, EmptyState, Icon, Input } from '../ui';
+import { formatClockTime } from './live-status-labels';
 import {
-  absenceText,
-  attendanceText,
-  conferenceAppLabel,
-  consentLabels,
-  formatClockTime,
-  leaveReasonNotes,
-  liveRowTone,
-  microphoneLabels,
-  microphoneNotes,
-  pausedReasonsText,
-  pauseReasonText,
-  recorderStatusNotes,
-  reportAgeLabel,
-  stayTimelineText,
-  waitingUploadsNote,
-} from './live-status-labels';
-import './live-status.css';
+  initialsOf,
+  matchesSearch,
+  participantGroup,
+  participantGroups,
+  participantNote,
+  type ParticipantGroupKey,
+} from './participant-groups';
 import './meeting-panel.css';
 
 /** What to say when the panel is not showing current rows. */
@@ -37,11 +22,11 @@ function stateMessage(
   if (failed)
     return {
       tone: 'stopped',
-      text: 'The member list could not start. Leave the meeting room and open it again.',
+      text: 'The participant list could not start. Leave the meeting room and open it again.',
     };
   switch (snapshot.state) {
     case 'loading':
-      return { tone: 'info', text: 'Loading members…' };
+      return { tone: 'info', text: 'Loading participants…' };
     case 'live':
       return null;
     case 'stale':
@@ -57,12 +42,12 @@ function stateMessage(
     case 'ended':
       return {
         tone: 'stopped',
-        text: 'This meeting has ended. The member list has stopped updating.',
+        text: 'This meeting has ended. The participant list has stopped updating.',
       };
     case 'forbidden':
       return {
         tone: 'stopped',
-        text: 'Only the current Meeting Host, the project Leader and its Co-Leaders can see the member list.',
+        text: 'Only the current Meeting Host, the project Leader and its Co-Leaders can see the participant list.',
       };
     case 'not_found':
       return {
@@ -76,12 +61,6 @@ function stateMessage(
       };
   }
 }
-
-export const appClosedNote =
-  'Their TraceMate is closed, signed out, or has not reached the server for over 45 seconds.';
-
-export const connectionLostNote =
-  'Their TraceMate stopped reaching the server a few seconds ago. If it was recording, it goes on for a short time and uploads later.';
 
 /** The current Host as the panel last read them (FEAT-08). */
 export interface PanelHost {
@@ -100,254 +79,178 @@ export function panelHost(snapshot: LiveStatusSnapshot): PanelHost | null {
   return host ? { displayName: host.displayName, online: host.online } : null;
 }
 
-function countsText(row: LiveStatusRow): string | null {
-  if (!row.counts) return null;
-  return `Saved ${row.counts.saved} · uploaded ${row.counts.uploaded} · waiting ${row.counts.waiting}`;
+const noGroups: ReadonlySet<ParticipantGroupKey> = new Set();
+
+function toggled(
+  groups: ReadonlySet<ParticipantGroupKey>,
+  key: ParticipantGroupKey,
+): ReadonlySet<ParticipantGroupKey> {
+  const next = new Set(groups);
+  if (!next.delete(key)) next.add(key);
+  return next;
 }
 
 /**
- * The member list, driven by a snapshot so it can be tested directly
- * (FR-039). Every current project member is one row: attendance, consent,
- * microphone and recorder state, each in words. Colour only repeats them.
+ * Who is in the meeting now, grouped by recording status (FR-039). Driven by
+ * a snapshot so it can be tested directly. Every status is a heading in
+ * words. Colour only repeats it.
  */
 export function MeetingPanelView({
   snapshot,
   failed = false,
-  nowMs,
+  recordingStartedAt,
 }: {
   snapshot: LiveStatusSnapshot;
   failed?: boolean;
-  nowMs: number;
+  /** When the Host started the current recording, or null while it is off. */
+  recordingStartedAt: string | null;
 }) {
-  const headingId = useId();
+  const id = useId();
+  const [query, setQuery] = useState('');
+  const [collapsed, setCollapsed] = useState(noGroups);
+  // A search opens every group, so no match is hidden. What was collapsed
+  // before comes back when the search is cleared.
+  const [collapsedInSearch, setCollapsedInSearch] = useState(noGroups);
+  const searching = query.trim() !== '';
+  const closed = searching ? collapsedInSearch : collapsed;
+
+  const joined =
+    snapshot.state === 'forbidden' || snapshot.state === 'not_found'
+      ? []
+      : snapshot.rows.flatMap((row) => {
+          const group = participantGroup(row, recordingStartedAt);
+          return group ? [{ row, group }] : [];
+        });
+  const shown = searching
+    ? joined.filter(({ row }) => matchesSearch(row.displayName, query))
+    : joined;
+  const nobodyJoined =
+    joined.length === 0 &&
+    snapshot.lastUpdatedAt !== null &&
+    (snapshot.state === 'live' || snapshot.state === 'stale');
   const message = stateMessage(snapshot, failed);
-  const summary = summarizeLiveStatus(snapshot.rows);
-  const reasons = pausedReasonsText(summary);
-  const showRows =
-    snapshot.rows.length > 0 &&
-    snapshot.state !== 'forbidden' &&
-    snapshot.state !== 'not_found';
-  const stale = snapshot.state === 'stale';
-  const counts = [
-    { key: 'recording', label: 'Recording', value: summary.recording },
-    { key: 'paused', label: 'Paused', value: summary.paused },
-    {
-      key: 'microphone',
-      label: 'Microphones ready',
-      value: summary.microphoneReady,
-    },
-    { key: 'no_signal', label: 'No signal', value: summary.noSignal },
-  ];
+  const noMatch = joined.length > 0 && shown.length === 0;
 
   return (
-    <aside
-      className="meeting-panel live-status"
-      aria-labelledby={headingId}
-      data-stale={stale || undefined}
-    >
+    <aside className="meeting-panel" aria-labelledby={`${id}-title`}>
       <div className="meeting-panel-head">
-        <h2 id={headingId}>
-          Members{showRows ? ` (${snapshot.rows.length})` : ''}
-        </h2>
-        {showRows && snapshot.lastUpdatedAt !== null && (
-          <p className="live-status-updated" data-stale={stale || undefined}>
-            {snapshot.state === 'live' ? 'Updated' : 'Last updated'}{' '}
-            <time dateTime={new Date(snapshot.lastUpdatedAt).toISOString()}>
-              {formatClockTime(snapshot.lastUpdatedAt)}
-            </time>
-            {stale && ' (stale)'}
-          </p>
+        <h2 id={`${id}-title`}>In this meeting</h2>
+        {(joined.length > 0 || nobodyJoined) && (
+          <p className="meeting-panel-total">{joined.length} joined</p>
         )}
       </div>
+      {joined.length > 0 && (
+        <Input
+          type="search"
+          className="meeting-panel-search"
+          aria-label="Search participants"
+          placeholder="Search participants"
+          autoComplete="off"
+          spellCheck={false}
+          value={query}
+          onChange={(event) => {
+            setQuery(event.target.value);
+            setCollapsedInSearch(noGroups);
+          }}
+        />
+      )}
       <div
-        className="live-status-state"
+        className="meeting-panel-state"
         data-tone={message?.tone}
         role="status"
         aria-live="polite"
         aria-atomic="true"
       >
         {message && <p>{message.text}</p>}
+        {noMatch && <p>No participant matches this search.</p>}
       </div>
-      {showRows && (
-        <>
-          <p className="live-status-attendance">
-            {attendanceText(snapshot.rows)}
-          </p>
-          <dl className="live-status-counts meeting-panel-counts">
-            {counts.map((item) => (
-              <div
-                key={item.key}
-                className="live-status-count"
-                data-recorder={item.key}
+      {nobodyJoined && (
+        <EmptyState
+          title="Nobody is in the meeting"
+          description="People appear here when they join."
+        />
+      )}
+      {shown.length > 0 && (
+        <div className="meeting-panel-groups">
+          {participantGroups.map(({ key, label }) => {
+            const rows = shown.filter(({ group }) => group === key);
+            if (rows.length === 0) return null;
+            const open = !closed.has(key);
+            return (
+              <section
+                key={key}
+                className="meeting-panel-group"
+                data-group={key}
+                aria-labelledby={`${id}-${key}`}
               >
-                <dt>{item.label}</dt>
-                <dd>{item.value}</dd>
-              </div>
-            ))}
-          </dl>
-          {reasons && (
-            <p className="live-status-reasons">
-              <strong>Paused:</strong> {reasons}.
-            </p>
-          )}
-          {summary.reportingLaptops > 0 && (
-            <p className="live-status-uploads">
-              Waiting uploads across reporting laptops:{' '}
-              <strong>{summary.waitingUploads}</strong>.{' '}
-              <span className="live-status-sub-inline">
-                {waitingUploadsNote}
-              </span>
-            </p>
-          )}
-          <ul className="meeting-panel-list" aria-labelledby={headingId}>
-            {snapshot.rows.map((row) => (
-              <MemberRow key={row.userId} row={row} nowMs={nowMs} />
-            ))}
-          </ul>
-          <details className="meeting-panel-key">
-            <summary>What these mean</summary>
-            <dl className="live-status-legend">
-              {summary.pausedByReason.map(({ reason }) => {
-                const text = pauseReasonText(reason);
-                return (
-                  <div key={reason}>
-                    <dt>Paused · {text.label}</dt>
-                    <dd>{text.hint}</dd>
-                  </div>
-                );
-              })}
-              <div>
-                <dt>Idle</dt>
-                <dd>{recorderStatusNotes.idle}</dd>
-              </div>
-              <div>
-                <dt>No signal</dt>
-                <dd>{recorderStatusNotes.no_signal}</dd>
-              </div>
-              <div>
-                <dt>Not reported yet</dt>
-                <dd>{recorderStatusNotes.not_reported}</dd>
-              </div>
-              <div>
-                <dt>No permission</dt>
-                <dd>{microphoneNotes.no_permission}</dd>
-              </div>
-              <div>
-                <dt>No microphone</dt>
-                <dd>{microphoneNotes.no_device}</dd>
-              </div>
-              <div>
-                <dt>Unknown microphone</dt>
-                <dd>{microphoneNotes.unknown}</dd>
-              </div>
-              <div>
-                <dt>Connection lost</dt>
-                <dd>{connectionLostNote}</dd>
-              </div>
-              <div>
-                <dt>TraceMate closed</dt>
-                <dd>{appClosedNote}</dd>
-              </div>
-              <div>
-                <dt>Left</dt>
-                <dd>{leaveReasonNotes.left}</dd>
-              </div>
-              <div>
-                <dt>Disconnected</dt>
-                <dd>{leaveReasonNotes.disconnected}</dd>
-              </div>
-              <div>
-                <dt>Not recorded</dt>
-                <dd>
-                  Their account does not agree to recording, or they withdrew
-                  it, so TraceMate does not record them.
-                </dd>
-              </div>
-            </dl>
-          </details>
-        </>
+                <h3>
+                  <button
+                    type="button"
+                    id={`${id}-${key}`}
+                    aria-expanded={open}
+                    aria-controls={open ? `${id}-${key}-list` : undefined}
+                    onClick={() =>
+                      (searching ? setCollapsedInSearch : setCollapsed)(
+                        (current) => toggled(current, key),
+                      )
+                    }
+                  >
+                    <Icon name="chevron-down" />
+                    <span className="meeting-panel-group-label">
+                      {label}
+                    </span>{' '}
+                    <span className="meeting-panel-group-count">
+                      {rows.length}
+                    </span>
+                  </button>
+                </h3>
+                {open && (
+                  <ul id={`${id}-${key}-list`}>
+                    {rows.map(({ row }) => (
+                      <ParticipantRow
+                        key={row.userId}
+                        row={row}
+                        group={key}
+                        recordingStartedAt={recordingStartedAt}
+                      />
+                    ))}
+                  </ul>
+                )}
+              </section>
+            );
+          })}
+        </div>
       )}
     </aside>
   );
 }
 
-function MemberRow({ row, nowMs }: { row: LiveStatusRow; nowMs: number }) {
-  const tone = liveRowTone(row);
-  const counts = countsText(row);
+function ParticipantRow({
+  row,
+  group,
+  recordingStartedAt,
+}: {
+  row: LiveStatusRow;
+  group: ParticipantGroupKey;
+  recordingStartedAt: string | null;
+}) {
+  const note = participantNote(row, group, recordingStartedAt);
   return (
-    <li
-      className="meeting-panel-member"
-      data-tone={tone}
-      data-recorder={row.joined ? row.recorder : undefined}
-    >
-      <p className="meeting-panel-name">
-        <bdi dir="auto">{row.displayName}</bdi>
-        {row.isHost && <Badge>Host</Badge>}
-      </p>
-      <p className="live-status-sub">
-        {roleLabels[row.projectRole]} ·{' '}
-        {row.joined
-          ? `${(!row.present && absenceText(row.intervals)) || 'Joined'} · ${conferenceAppLabel(row.conferenceApp)}`
-          : 'Not joined'}
-        {(!row.online || row.connectionLost) && (
-          <>
-            {' · '}
-            <span className="meeting-panel-offline">
-              {row.online ? 'Connection lost' : 'TraceMate closed'}
-            </span>
-          </>
+    <li className="meeting-panel-member" data-recorder={row.recorder}>
+      <span className="meeting-panel-avatar" aria-hidden="true">
+        {initialsOf(row.displayName)}
+      </span>
+      <div className="meeting-panel-person">
+        <p className="meeting-panel-name">
+          <bdi dir="auto">{row.displayName}</bdi>
+          {row.isHost && <Badge>Host</Badge>}
+        </p>
+        {note && (
+          <p className="meeting-panel-note" title={note.hint}>
+            {note.text}
+          </p>
         )}
-      </p>
-      <dl className="meeting-panel-facts">
-        <div>
-          <dt>Consent</dt>
-          <dd data-consent={row.consent}>
-            {consentLabels[row.consent]}
-            {row.joined && tone === 'unavailable' && ' · not recorded'}
-          </dd>
-        </div>
-        {row.joined && (
-          <>
-            <div>
-              <dt>Microphone</dt>
-              <dd
-                data-microphone={row.microphone}
-                title={microphoneNotes[row.microphone]}
-              >
-                {microphoneLabels[row.microphone]}
-              </dd>
-            </div>
-            <div>
-              <dt>Recording</dt>
-              <dd>
-                <RecorderStatus
-                  status={row.recorder}
-                  pauseReason={row.pauseReason}
-                />
-                {(counts || row.lastHeartbeatAt) && (
-                  <span className="live-status-sub">
-                    {[
-                      counts &&
-                        `${counts}${row.countsStale ? ' (last known)' : ''}`,
-                      row.lastHeartbeatAt &&
-                        `Reported ${reportAgeLabel(row.recorder, row.lastHeartbeatAt, nowMs).toLowerCase()}`,
-                    ]
-                      .filter(Boolean)
-                      .join(' · ')}
-                  </span>
-                )}
-              </dd>
-            </div>
-          </>
-        )}
-      </dl>
-      {(row.intervals.length > 1 ||
-        (row.joined && !row.present && row.intervals.length > 0)) && (
-        <details className="meeting-panel-stays">
-          <summary>Attendance</summary>
-          <p>{stayTimelineText(row.intervals)}</p>
-        </details>
-      )}
+      </div>
     </li>
   );
 }
@@ -360,11 +263,14 @@ function MemberRow({ row, nowMs }: { row: LiveStatusRow; nowMs: number }) {
 export function MeetingPanel({
   controller,
   meetingId,
+  recordingStartedAt,
   onAccessLost,
   onHost,
 }: {
   controller: AuthController;
   meetingId: string;
+  /** When the Host started the current recording, or null while it is off. */
+  recordingStartedAt: string | null;
   /** The server refused the list, so the caller's role is read again. */
   onAccessLost?: () => void;
   /** The current Host from a current read, or null when not known. */
@@ -384,7 +290,6 @@ export function MeetingPanel({
   }, [hostName, hostIsOnline, onHost]);
   // Unmounting leaves nothing known behind.
   useEffect(() => () => onHost?.(null), [onHost]);
-  const nowMs = useNow();
   const signedOut = snapshot.state === 'signed_out';
   const refused =
     snapshot.state === 'forbidden' || snapshot.state === 'not_found';
@@ -413,5 +318,11 @@ export function MeetingPanel({
       );
   }, [controller, signedOut]);
 
-  return <MeetingPanelView snapshot={snapshot} failed={failed} nowMs={nowMs} />;
+  return (
+    <MeetingPanelView
+      snapshot={snapshot}
+      failed={failed}
+      recordingStartedAt={recordingStartedAt}
+    />
+  );
 }

@@ -48,6 +48,8 @@
   --status-warning: #8a5300;
   --status-danger: #a33327;
   --status-recording: #b3261e;
+  /* A recorder that went silent: orange, apart from the amber warning. */
+  --status-no-signal: #c25100;
   /* Notices: a tint behind the words that name the state. */
   --tint-success: #edf6f0;
   --tint-warning: #fbf3e6;
