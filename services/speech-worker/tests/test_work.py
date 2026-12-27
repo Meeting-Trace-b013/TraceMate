@@ -120,7 +120,7 @@ def test_work_hands_the_project_settings_to_the_speech_stage(monkeypatch, tmp_pa
             return SimpleNamespace(segments=[])
 
     class Loop:
-        def __init__(self, api, transcribe, *rest):
+        def __init__(self, api, transcribe, *rest, **seams):
             transcribe(None, ProjectSpeech("en", "TraceMate"))
             transcribe(None, ProjectSpeech("auto", ""))
 

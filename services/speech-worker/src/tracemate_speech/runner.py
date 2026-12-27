@@ -10,7 +10,9 @@ transcribing   use the project's speech language and vocabulary from the manifes
                time between a withdrawal and a new grant, ADR 037), so no line spans one either.
                A session is transcribed once per process.
 synchronizing  merge the tracks into one numbered timeline with the guards (Tasks 3.13, 3.14),
-               publish the lines and complete the stage, which seals the transcript (ADR 033).
+               write English words that the engine put in Arabic letters in English letters
+               (``tm-extract respell``, ADR 044), publish the lines and complete the stage, which
+               seals the transcript (ADR 033).
 extracting     run ``tm-extract stage`` for the same claim (ADR 035).
 summarizing    run ``tm-extract summarize`` for the same claim. It publishes the summary and completes
                the stage, which seals it (ADR 033).
@@ -23,7 +25,9 @@ the earlier process. Nothing here logs transcript text, names, tokens or paths.
 
 from __future__ import annotations
 
+import json
 import logging
+import re
 import subprocess
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -74,7 +78,13 @@ RunExtraction = Callable[[Job], int]
 ``tm-extract summarize``: 0 done, 3 lease lost, 4 no model answered and the command already failed
 the job, anything else failed."""
 
+Respell = Callable[[list[dict], ProjectSpeech], dict[int, str]]
+"""Correct the English words of the timeline's lines. Answers the new text of each changed line by its
+number, and nothing when no correction is possible: a transcript is never held back for its spelling."""
+
 JOB_FAILED = 4
+RESPELL_TIMEOUT_S = 600.0
+_ARABIC = re.compile(r"[\u0621-\u064a]")
 
 
 class JobFailed(Exception):
@@ -129,6 +139,38 @@ def extraction_command(
     return run
 
 
+def respell_command(
+    command: Sequence[str] = ("tm-extract",), vocabulary: str | None = None, timeout_s: float = RESPELL_TIMEOUT_S
+) -> Respell:
+    """Runs ``tm-extract respell`` (ADR 044). The text goes through stdin, so it is never on the command
+    line or in a file. ``vocabulary`` replaces the project's word list."""
+
+    def run(lines: list[dict], speech: ProjectSpeech) -> dict[int, str]:
+        words = speech.vocabulary if vocabulary is None else vocabulary
+        request = {"lines": [{"line": x["line"], "text": x["text"]} for x in lines], "vocabulary": words or ""}
+        try:
+            done = subprocess.run(
+                [*command, "respell"],
+                input=json.dumps(request).encode(),
+                stdout=subprocess.PIPE,
+                timeout=timeout_s,
+                check=False,
+            )
+            if done.returncode != 0:
+                raise ValueError(f"exit code {done.returncode}")
+            answer = json.loads(done.stdout)
+            texts = {int(x["line"]): str(x["text"]) for x in answer["lines"]}
+            if answer.get("unreadLines"):
+                log.warning("No model checked the English words of %s lines.", int(answer["unreadLines"]))
+            return texts
+        except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as e:
+            # The type only: an error's text can hold transcript lines.
+            log.warning("English words keep the speech engine's spelling (%s).", type(e).__name__)
+            return {}
+
+    return run
+
+
 def api_lines(timeline: Timeline) -> list[dict]:
     """The timeline's lines in the shape the publishing route reads. Every end is after its start,
     as the API requires, so an instant line gets one millisecond."""
@@ -154,8 +196,8 @@ def api_lines(timeline: Timeline) -> list[dict]:
 
 
 class JobRunner:
-    """Runs claimed jobs. ``transcribe``, ``extract`` and ``summarize`` are seams for tests and for
-    the CLI."""
+    """Runs claimed jobs. ``transcribe``, ``extract``, ``summarize`` and ``respell`` are seams for tests
+    and for the CLI. Without ``respell`` the lines keep the speech engine's spelling."""
 
     def __init__(
         self,
@@ -165,6 +207,7 @@ class JobRunner:
         scratch_root: Path,
         summarize: RunExtraction,
         load_audio: Callable[[Path], np.ndarray] = load_audio_file,
+        respell: Respell | None = None,
     ) -> None:
         self.api = api
         self.transcribe = transcribe
@@ -172,6 +215,7 @@ class JobRunner:
         self.summarize = summarize
         self.scratch_root = Path(scratch_root)
         self.load_audio = load_audio
+        self.respell = respell
 
     def run(self, job: Job) -> Outcome:
         """Run every remaining stage of ``job``, then complete it. Never raises for the job's own
@@ -304,11 +348,23 @@ class JobRunner:
             timeline = build_timeline(parse_manifest(state.manifest), state.segments or {})
         except TimelineError as e:
             raise JobFailed("synchronizing", "timeline_invalid") from e
-        published = self.api.publish_lines(state.job, api_lines(timeline))
+        lines = self._respelled(state, api_lines(timeline))
+        published = self.api.publish_lines(state.job, lines)
         state.counts.update(
             lines=int(published.get("lineCount", 0)), withheldLines=int(published.get("withheldLineCount", 0))
         )
         self.api.complete_stage(state.job, "synchronizing", _counts(state, "lines", "withheldLines"))
+
+    def _respelled(self, state: _JobState, lines: list[dict]) -> list[dict]:
+        """The lines with their English words in English letters. Only the text of a line can change, and
+        this runs after the guards, so times, order, flags and duplicates stay as they are."""
+        if self.respell is None or not any(_ARABIC.search(x["text"]) for x in lines):
+            return lines
+        texts = self.respell(lines, ProjectSpeech.from_manifest(state.manifest))
+        self._check(state)  # the models can take minutes
+        out = [{**x, "text": texts.get(x["line"], "").strip() or x["text"]} for x in lines]
+        state.counts["respelledLines"] = sum(a["text"] != b["text"] for a, b in zip(lines, out, strict=True))
+        return out
 
     def _extracting(self, state: _JobState) -> None:
         # tm-extract starts, publishes and completes the stage itself with the same claim.

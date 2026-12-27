@@ -6,6 +6,7 @@ tm-extract run      <set>/manifest.json --runs <folder> [--chain groq:openai/gpt
 tm-extract score    <set>/manifest.json --predictions <folder> [--out results/] [--details]
 tm-extract stage    --api http://127.0.0.1:3001 --job <id> --worker-id <name> --fencing-token <n>
 tm-extract summarize --api http://127.0.0.1:3001 --job <id> --worker-id <name> --fencing-token <n> [--language auto]
+tm-extract respell  < lines.json > respelled.json
 
 Item files contain transcript-derived titles: keep real ones outside Git. Score results are numbers only.
 """
@@ -22,6 +23,7 @@ from pathlib import Path
 
 from .config import DEFAULT_ENV_FILE, build_chain, chain_spec, load_env_file
 from .dates import resolve_deadline
+from .english_words import MAX_TOKENS, respell
 from .evaluation.run import default_label, run_dataset
 from .evaluation.score import load_predictions, markdown_tables, match_items, score_dataset, write_results
 from .extract import CHUNK_CHARS, Extractor
@@ -223,6 +225,21 @@ def _cmd_summarize(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_respell(args: argparse.Namespace) -> int:
+    """JSON in and out, so the speech worker can correct lines that are not published yet. Bytes in and
+    ASCII out: the encoding of a Windows console or pipe never touches the Arabic text."""
+    try:
+        data = json.loads(sys.stdin.buffer.read())
+        lines = [(int(x["line"]), str(x["text"])) for x in data["lines"]]
+        vocabulary = str(data.get("vocabulary") or "")
+    except (ValueError, KeyError, TypeError, AttributeError) as e:
+        raise ValueError(f"respell reads {{'lines': [{{'line', 'text'}}]}} on stdin ({type(e).__name__})") from None
+    result = respell(lines, build_chain(args.chain, max_tokens=MAX_TOKENS), vocabulary)
+    changed = [{"line": number, "text": text} for number, text in result.texts.items()]
+    print(json.dumps({"lines": changed, "words": result.words, "unreadLines": result.unread, "models": result.models}))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="tm-extract", description=__doc__.split("\n\n")[0])
     parser.add_argument("--env-file", default=str(DEFAULT_ENV_FILE), help="KEY=VALUE file (default: worker .env)")
@@ -284,6 +301,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--chain", help="model specs, best first (default: TM_LLM_CHAIN or the standard chain)")
     p.set_defaults(func=_cmd_summarize)
+
+    p = sub.add_parser("respell", help="write English words that stand in Arabic letters in English letters (stdin)")
+    p.add_argument("--chain", help="model specs, best first (default: TM_LLM_CHAIN or the standard chain)")
+    p.set_defaults(func=_cmd_respell)
 
     p = sub.add_parser("date", help="show how deadline words resolve, e.g. tm-extract date بكرة --meeting-date ...")
     p.add_argument("words")
