@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { migrateRecordingDatabase } from '../src/main/recorder/recording-database';
 
 /** Takes a fully migrated test database back to its schema v11 shape. */
@@ -36,6 +36,23 @@ const dropV5 = `${dropV7}
   ALTER TABLE recording_sessions DROP COLUMN mute_mode;`;
 
 describe('recording database migrations', () => {
+  it('asks SQLite to wait for the disk on every commit', () => {
+    // The test setup turns the wait off, so read what the app asked for.
+    const exec = vi.spyOn(DatabaseSync.prototype, 'exec');
+    try {
+      using db = new DatabaseSync(':memory:');
+      migrateRecordingDatabase(db);
+      const asked = exec.mock.calls
+        .map(([sql]) => sql)
+        .filter((sql) => /synchronous/u.test(sql));
+      expect(asked).toEqual([
+        'PRAGMA foreign_keys = ON; PRAGMA synchronous = EXTRA;',
+      ]);
+    } finally {
+      exec.mockRestore();
+    }
+  });
+
   it('creates the versioned schema and enforces foreign keys on every open', () => {
     using db = new DatabaseSync(':memory:');
     migrateRecordingDatabase(db);

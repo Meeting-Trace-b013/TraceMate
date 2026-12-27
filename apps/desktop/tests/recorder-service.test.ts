@@ -85,7 +85,7 @@ describe('recorder service', () => {
   afterEach(async () => {
     vi.useRealTimers();
     for (const store of stores) await store.close();
-    await rm(root, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true, maxRetries: 5 });
   });
 
   function setup(
@@ -1767,7 +1767,7 @@ describe.skipIf(!hasFfmpeg)('recorder chunks decoded by FFmpeg', () => {
       }
     } finally {
       await store.close();
-      await rm(root, { recursive: true, force: true });
+      await rm(root, { recursive: true, force: true, maxRetries: 5 });
     }
   });
 });

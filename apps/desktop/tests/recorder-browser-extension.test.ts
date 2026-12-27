@@ -42,7 +42,7 @@ describe('recorder with the Google Meet browser check', () => {
   afterEach(async () => {
     vi.useRealTimers();
     for (const store of stores.splice(0)) await store.close();
-    await rm(root, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true, maxRetries: 5 });
   });
 
   function setup() {

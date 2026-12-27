@@ -568,7 +568,7 @@ export async function createHarness(): Promise<Harness> {
     async dispose() {
       for (const manager of managers.splice(0)) manager.dispose();
       await store.close();
-      await rm(root, { recursive: true, force: true });
+      await rm(root, { recursive: true, force: true, maxRetries: 5 });
     },
   };
   return harness;
