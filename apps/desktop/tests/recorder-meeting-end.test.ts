@@ -53,7 +53,7 @@ describe('recorder at the meeting end (FIX-03)', () => {
   });
   afterEach(async () => {
     for (const store of stores) await store.close();
-    await rm(root, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true, maxRetries: 5 });
   });
 
   async function setup(options: { clock?: RecorderClock | null } = {}) {

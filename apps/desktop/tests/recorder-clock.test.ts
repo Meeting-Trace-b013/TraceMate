@@ -74,7 +74,7 @@ describe('recorder start time from the server clock (Task 3.7)', () => {
 
   afterEach(async () => {
     for (const store of stores) await store.close();
-    await rm(root, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true, maxRetries: 5 });
   });
 
   function setup(

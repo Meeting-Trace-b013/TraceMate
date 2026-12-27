@@ -846,10 +846,19 @@ describe('upload manager', () => {
     });
 
     it('sends nothing after sign-out until someone signs in', async () => {
+      // Chunk 0 is stored and chunk 1 is on its way at the sign-out.
+      const gate = deferred<ApiResponse>();
+      h.api.scriptWhen(
+        isPut,
+        (request) => h.api.respond(request),
+        () => gate.promise,
+      );
       const manager = await start(3);
-      await settle(() => h.api.stored().length === 1);
+      await settle(() => h.api.puts().length === 2);
+      expect(h.api.stored()).toHaveLength(1);
       h.state.signedIn = false;
       manager.suspend();
+      gate.resolve({ kind: 'network' });
       manager.accountChanged();
       const before = h.api.requests.length;
       await drainAll(3);
