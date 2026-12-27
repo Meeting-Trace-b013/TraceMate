@@ -1,5 +1,15 @@
 # Documentation change history
 
+## 2026-12-27 · The meeting panel shows who is in the meeting, by status (FR-039)
+
+The maintainer approved the Grouped by Status design. The panel beside the meeting room is now **In this meeting**: only people who are in the meeting, grouped as Recording, Ready, Paused, No consent and No signal, with counts, collapsible groups and a search. It no longer lists members who have not joined, and no longer shows roles, meeting apps, upload counts or the legend. The API, consent and recording rules are unchanged.
+
+- **[SRS](requirements/SRS.md#fr-039)** rewrites FR-039 and its acceptance. **[TRACEABILITY](requirements/TRACEABILITY.md)** follows; the row stays Implemented.
+- **[ADR 040](decisions/040-meeting-host-authorization.md#in-this-meeting-2026-12-27)** records the groups and why the silence after a normal stop is not No signal.
+- **[DESIGN_SYSTEM](design/DESIGN_SYSTEM.md)** describes the panel and adds `--status-no-signal`. **[TEST_STRATEGY](TEST_STRATEGY.md#meeting-panel-feat-07)**, the **[demo story](DEMO_STORY.md)** and the **[thesis implementation chapter](thesis/05-implementation.md)** follow.
+
+The requirements baseline is 0.34.0.
+
 ## 2026-12-26 · Refused recordings say why, and Retry now can recover them (REC-05 to REC-07)
 
 A recording whose start the server refused was shown as a missing project role and stayed blocked for good. The upload panel now names the real cause. **Retry now** checks the recording against the consent and recording times that the server holds, corrects its start only within what was measured, and sends it once. A recording without that proof stays blocked on the computer. The server's rules are unchanged, and no requirement changed.
