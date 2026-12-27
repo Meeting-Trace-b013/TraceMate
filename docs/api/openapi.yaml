@@ -2287,7 +2287,7 @@ paths:
       summary: List the project's pending AI suggestions
       description: >-
         Pending items from every meeting of the project, newest processing job
-        first, for the desktop Review page (FR-015). Only items a reviewer may
+        first, for the desktop Insights page (FR-015). Only items a reviewer may
         decide: sealed by their job and from a job no rerun replaced. Each item
         carries its meeting title and its evidence lines.
       x-tracemate-status: implemented
@@ -2301,6 +2301,94 @@ paths:
             application/json:
               schema:
                 '$ref': '#/components/schemas/ReviewQueuePage'
+        '400':
+          '$ref': '#/components/responses/BadRequest'
+        '401':
+          '$ref': '#/components/responses/Unauthenticated'
+        '403':
+          '$ref': '#/components/responses/Forbidden'
+        '404':
+          '$ref': '#/components/responses/NotFound'
+        default:
+          '$ref': '#/components/responses/Unexpected'
+  '/projects/{projectId}/approved-items':
+    parameters:
+      - name: projectId
+        in: path
+        required: true
+        schema:
+          '$ref': '#/components/schemas/EntityId'
+    get:
+      operationId: listProjectApprovedItems
+      tags:
+        - Extraction
+      summary: List the project's approved items
+      description: >-
+        Approved items from every meeting of the project, newest processing job
+        first, for the desktop Insights page (FR-017), with who approved each
+        and when. Warnings, the AI original and review notes are left out. An
+        approved item stays listed after a rerun replaced its job.
+      x-tracemate-status: implemented
+      x-authorization: Active project member (summaries.read)
+      parameters:
+        - '$ref': '#/components/parameters/Cursor'
+        - name: types
+          in: query
+          required: false
+          description: >-
+            Item types to return, separated by commas, each at most once. Every
+            type when absent.
+          style: form
+          explode: false
+          schema:
+            type: array
+            uniqueItems: true
+            items:
+              '$ref': '#/components/schemas/ExtractionTypeKey'
+      responses:
+        '200':
+          description: Success.
+          content:
+            application/json:
+              schema:
+                '$ref': '#/components/schemas/ApprovedProjectItemPage'
+        '400':
+          '$ref': '#/components/responses/BadRequest'
+        '401':
+          '$ref': '#/components/responses/Unauthenticated'
+        '403':
+          '$ref': '#/components/responses/Forbidden'
+        '404':
+          '$ref': '#/components/responses/NotFound'
+        default:
+          '$ref': '#/components/responses/Unexpected'
+  '/projects/{projectId}/rejected-items':
+    parameters:
+      - name: projectId
+        in: path
+        required: true
+        schema:
+          '$ref': '#/components/schemas/EntityId'
+    get:
+      operationId: listProjectRejectedItems
+      tags:
+        - Extraction
+      summary: List the project's rejected suggestions
+      description: >-
+        Suggestions a reviewer rejected, newest processing job first, for the
+        desktop Insights page (FR-015), with who rejected each, when, and the
+        optional reason from the review history.
+      x-tracemate-status: implemented
+      x-authorization: Project Leader, Co-Leader or Member with an existing review grant (reviews.read)
+      parameters:
+        - '$ref': '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Success.
+          content:
+            application/json:
+              schema:
+                '$ref': '#/components/schemas/RejectedProjectItemPage'
         '400':
           '$ref': '#/components/responses/BadRequest'
         '401':
@@ -3552,6 +3640,17 @@ components:
               oneOf:
                 - '$ref': '#/components/schemas/UtcTimestamp'
                 - type: 'null'
+    NoAudioConfirmation:
+      type: object
+      additionalProperties: false
+      required:
+        - participantId
+        - confirmedAt
+      properties:
+        participantId:
+          '$ref': '#/components/schemas/EntityId'
+        confirmedAt:
+          '$ref': '#/components/schemas/UtcTimestamp'
     RecordingEvidence:
       type: object
       additionalProperties: false
@@ -3640,17 +3739,6 @@ components:
     MeetingParticipant:
       type: object
       additionalProperties: false
-    NoAudioConfirmation:
-      type: object
-      additionalProperties: false
-      required:
-        - participantId
-        - confirmedAt
-      properties:
-        participantId:
-          '$ref': '#/components/schemas/EntityId'
-        confirmedAt:
-          '$ref': '#/components/schemas/UtcTimestamp'
       required:
         - id
         - meetingId
@@ -4001,6 +4089,16 @@ components:
           type: array
           items:
             '$ref': '#/components/schemas/ExpectedRecordingParticipant'
+        noAudioParticipantIds:
+          description: >-
+            Participants whose own desktop confirmed after the meeting that it
+            captured nothing, for example because the microphone stayed muted.
+            They are not expected. Someone with no audio and no confirmation is
+            still in expectedParticipants as missing. Absent from older servers.
+          type: array
+          uniqueItems: true
+          items:
+            '$ref': '#/components/schemas/EntityId'
         uploadReady:
           type: boolean
           description: True when there is at least one expected participant and all expected recordings are complete.
@@ -4089,16 +4187,6 @@ components:
       additionalProperties: false
       properties:
         omitParticipantIds:
-        noAudioParticipantIds:
-          description: >-
-            Participants whose own desktop confirmed after the meeting that it
-            captured nothing, for example because the microphone stayed muted.
-            They are not expected. Someone with no audio and no confirmation is
-            still in expectedParticipants as missing. Absent from older servers.
-          type: array
-          uniqueItems: true
-          items:
-            '$ref': '#/components/schemas/EntityId'
           description: >-
             Participants to leave out of the job. An empty list is the same as no
             body. Proposed for team approval (Task 3.4).
@@ -5810,6 +5898,110 @@ components:
           type: array
           items:
             '$ref': '#/components/schemas/ReviewQueueItem'
+        nextCursor:
+          oneOf:
+            - '$ref': '#/components/schemas/Cursor'
+            - type: 'null'
+    ApprovedProjectItem:
+      type: object
+      additionalProperties: false
+      required:
+        - item
+        - meetingTitle
+        - evidence
+        - decision
+      properties:
+        item:
+          '$ref': '#/components/schemas/ApprovedItem'
+        meetingTitle:
+          type: string
+        evidence:
+          type: array
+          description: >-
+            The item's evidence lines in transcript order. Suppressed duplicates
+            and lines of quarantined recordings are left out.
+          items:
+            '$ref': '#/components/schemas/ReviewEvidenceLine'
+        decision:
+          description: Who decided and when. Null when no review was recorded.
+          type:
+            - object
+            - 'null'
+          additionalProperties: false
+          required:
+            - reviewerName
+            - recordedAt
+          properties:
+            reviewerName:
+              type: string
+            recordedAt:
+              '$ref': '#/components/schemas/UtcTimestamp'
+    ApprovedProjectItemPage:
+      type: object
+      additionalProperties: false
+      required:
+        - items
+        - nextCursor
+      properties:
+        items:
+          type: array
+          items:
+            '$ref': '#/components/schemas/ApprovedProjectItem'
+        nextCursor:
+          oneOf:
+            - '$ref': '#/components/schemas/Cursor'
+            - type: 'null'
+    RejectedProjectItem:
+      type: object
+      additionalProperties: false
+      required:
+        - item
+        - meetingTitle
+        - evidence
+        - decision
+      properties:
+        item:
+          '$ref': '#/components/schemas/ExtractedItem'
+        meetingTitle:
+          type: string
+        evidence:
+          type: array
+          description: >-
+            The item's evidence lines in transcript order. Suppressed duplicates
+            and lines of quarantined recordings are left out.
+          items:
+            '$ref': '#/components/schemas/ReviewEvidenceLine'
+        decision:
+          description: Who decided and when. Null when no review was recorded.
+          type:
+            - object
+            - 'null'
+          additionalProperties: false
+          required:
+            - reviewerName
+            - recordedAt
+            - reason
+          properties:
+            reviewerName:
+              type: string
+            recordedAt:
+              '$ref': '#/components/schemas/UtcTimestamp'
+            reason:
+              description: The reviewer's optional note.
+              type:
+                - string
+                - 'null'
+    RejectedProjectItemPage:
+      type: object
+      additionalProperties: false
+      required:
+        - items
+        - nextCursor
+      properties:
+        items:
+          type: array
+          items:
+            '$ref': '#/components/schemas/RejectedProjectItem'
         nextCursor:
           oneOf:
             - '$ref': '#/components/schemas/Cursor'

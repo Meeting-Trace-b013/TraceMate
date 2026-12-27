@@ -1,4 +1,5 @@
 import type {
+  ExtractionTypeKey,
   TaskCreate,
   TaskPriority,
   TaskStatus,
@@ -24,6 +25,31 @@ export const taskPriorities: readonly TaskPriority[] = [
   'medium',
   'high',
 ];
+
+const extractionTypes: readonly ExtractionTypeKey[] = [
+  'task',
+  'decision',
+  'agreement',
+  'problem',
+  'question',
+  'progress',
+];
+
+/**
+ * Reads `types=decision,question`. Null means every type (no parameter), and
+ * undefined an invalid list.
+ */
+export function readItemTypes(
+  value: unknown,
+): ExtractionTypeKey[] | null | undefined {
+  if (value === undefined) return null;
+  if (typeof value !== 'string') return undefined;
+  const types = value.split(',') as ExtractionTypeKey[];
+  return types.every((type) => extractionTypes.includes(type)) &&
+    new Set(types).size === types.length
+    ? types
+    : undefined;
+}
 
 function object(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);

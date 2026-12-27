@@ -53,6 +53,7 @@ import {
   signInChannel,
   signOutChannel,
   type CreateProjectInput,
+  type ListApprovedItemsInput,
   createTaskChannel,
   type CreateTaskInput,
   type DesktopResult,
@@ -61,6 +62,8 @@ import {
   type TaskListInput,
   updateTaskChannel,
   type UpdateTaskInput,
+  listApprovedItemsChannel,
+  listRejectedItemsChannel,
   listReviewQueueChannel,
   reviewItemChannel,
   type ReviewItemInput,
@@ -74,6 +77,7 @@ import {
   isProjectAiSettings,
   isProjectRole,
   summaryLanguageTags,
+  extractionTypes,
 } from './api-validation';
 
 type Fields = Record<string, unknown>;
@@ -501,6 +505,22 @@ function isEvidenceList(value: unknown): value is string[] {
   );
 }
 
+function readListApprovedItemsInput(
+  value: unknown,
+): ListApprovedItemsInput | undefined {
+  if (!isRecord(value) || !hasOnly(value, ['types', 'cursor'])) return;
+  const { types, cursor } = value;
+  return Array.isArray(types) &&
+    types.length > 0 &&
+    new Set(types).size === types.length &&
+    types.every((type) =>
+      (extractionTypes as readonly unknown[]).includes(type),
+    ) &&
+    isCursor(cursor)
+    ? { types: types as ListApprovedItemsInput['types'], cursor }
+    : undefined;
+}
+
 export function readReviewItemInput(
   value: unknown,
 ): ReviewItemInput | undefined {
@@ -766,6 +786,19 @@ export function createAccountHandlers(
       const input = readReviewItemInput(value);
       return args.length === 2 && isEntityId(itemId) && input
         ? service.reviewItem(itemId, input)
+        : invalidInput();
+    },
+    [listApprovedItemsChannel]: async (...args) => {
+      const [projectId, value] = args;
+      const input = readListApprovedItemsInput(value);
+      return args.length === 2 && isEntityId(projectId) && input
+        ? service.listApprovedItems(projectId, input)
+        : invalidInput();
+    },
+    [listRejectedItemsChannel]: async (...args) => {
+      const [projectId, cursor] = args;
+      return args.length === 2 && isEntityId(projectId) && isCursor(cursor)
+        ? service.listRejectedItems(projectId, cursor)
         : invalidInput();
     },
     [getRecordingConsentChannel]: () => service.getRecordingConsent(),

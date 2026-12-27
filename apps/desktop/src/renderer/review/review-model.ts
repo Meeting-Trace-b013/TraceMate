@@ -4,7 +4,6 @@ import type {
   ItemWarning,
   JsonValue,
   ProjectRoleKey,
-  ReviewQueueItem,
   TaskPriority,
 } from '@tracemate/contracts';
 import { deadlineFromDate, taskPriorities } from '../tasks/task-model';
@@ -112,7 +111,9 @@ export function approvalDeadline(item: ExtractedItem): { dueAt?: string } {
 }
 
 /** A problem's severity, when the model gave one. */
-export function severityOf(item: ExtractedItem): string | null {
+export function severityOf(
+  item: Pick<ExtractedItem, 'details'>,
+): string | null {
   return text(item.details.severity);
 }
 
@@ -128,17 +129,19 @@ export function formatDay(day: string) {
   );
 }
 
-export interface MeetingGroup {
+type MeetingEntry = { item: { meetingId: string }; meetingTitle: string };
+
+export interface MeetingGroup<T> {
   meetingId: string;
   meetingTitle: string;
-  entries: ReviewQueueItem[];
+  entries: T[];
 }
 
-/** Groups the queue by meeting, keeping the server's order (newest first). */
-export function groupByMeeting(
-  entries: readonly ReviewQueueItem[],
-): MeetingGroup[] {
-  const groups = new Map<string, MeetingGroup>();
+/** Groups items by meeting, keeping the server's order (newest first). */
+export function groupByMeeting<T extends MeetingEntry>(
+  entries: readonly T[],
+): MeetingGroup<T>[] {
+  const groups = new Map<string, MeetingGroup<T>>();
   for (const entry of entries) {
     const id = entry.item.meetingId.toLowerCase();
     let group = groups.get(id);

@@ -18,12 +18,14 @@ import {
   consentNotices,
   consentRecords,
   extractedItems,
+  itemEvidence,
   jobInputs,
   jobInputSessions,
   participants,
   processingJobs,
   projectMembers,
   recordingSessions,
+  transcriptSegments,
 } from '../src/db/schema.js';
 import type { EventOptions } from '../src/modules/events/http.js';
 import { buildServer } from '../src/server.js';
@@ -885,6 +887,51 @@ describe('realtime event stream (ADR 038, FIX-07)', () => {
     expect(
       (await quiet(heard.member)).filter(topic('reviews', projectId)),
     ).toEqual([]);
+    expect(await quiet(heard.outsider)).toEqual([]);
+
+    // An approved item is shared, so the whole project hears about it.
+    const segmentId = randomUUID();
+    const approvedId = randomUUID();
+    await database.insert(transcriptSegments).values({
+      id: segmentId,
+      jobId,
+      sessionId,
+      lineNumber: 1,
+      clockUncertaintyMs: 0,
+      startMs: 0,
+      endMs: 400,
+      speakerName: 'Owner',
+      text: 'Agreed.',
+      originalText: 'Agreed.',
+    });
+    await database.insert(extractedItems).values({
+      id: approvedId,
+      jobId,
+      typeKey: 'decision',
+      title: 'Agreed',
+      details: {},
+      original: {
+        title: 'Agreed',
+        details: {},
+        evidenceSegmentIds: [segmentId],
+      },
+      warnings: [],
+    });
+    await database
+      .insert(itemEvidence)
+      .values({ itemId: approvedId, jobId, segmentId });
+    expect(
+      (
+        await request(
+          'POST',
+          `/api/v1/extracted-items/${approvedId}/reviews`,
+          coLeader.token,
+          { action: 'approve', expectedRevision: 1 },
+          randomUUID(),
+        )
+      ).status,
+    ).toBe(201);
+    await heard.member.next(topic('reviews', projectId), 'member approval');
     expect(await quiet(heard.outsider)).toEqual([]);
   }, 30_000);
 

@@ -52,6 +52,8 @@ import {
   isSummaryLanguage,
   isTask,
   isTaskChangePageOf,
+  isApprovedItemPageOf,
+  isRejectedItemPage,
   isReviewQueuePage,
   isReviewResultFor,
   isTaskOf,
@@ -1305,6 +1307,28 @@ export function createAccountService({
           path: `${projectPath(projectId)}/review-queue${cursorQuery(cursor)}`,
         },
         isReviewQueuePage,
+      );
+    },
+
+    listApprovedItems(projectId, { types, cursor }) {
+      const query = new URLSearchParams({ types: types.join(',') });
+      if (cursor !== null) query.set('cursor', cursor);
+      return projectRequest(
+        {
+          method: 'GET',
+          path: `${projectPath(projectId)}/approved-items?${query.toString()}`,
+        },
+        isApprovedItemPageOf(types),
+      );
+    },
+
+    listRejectedItems(projectId, cursor) {
+      return projectRequest(
+        {
+          method: 'GET',
+          path: `${projectPath(projectId)}/rejected-items${cursorQuery(cursor)}`,
+        },
+        isRejectedItemPage,
       );
     },
 

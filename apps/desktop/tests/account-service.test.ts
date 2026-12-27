@@ -1440,6 +1440,71 @@ describe('review queue and reviews (FR-015)', () => {
     expect(!refused.ok && refused.error.kind).toBe('forbidden');
   });
 
+  it('reads approved items of the asked types and rejected items with their decision', async () => {
+    const decision = {
+      reviewerName: 'منى Adel',
+      recordedAt: '2026-12-20T10:00:00.000Z',
+    };
+    const approved = (overrides: Record<string, unknown> = {}) => ({
+      item: {
+        id: itemId,
+        meetingId,
+        processingJobId: jobId,
+        typeKey: 'decision',
+        title: 'Use the shared template',
+        details: {},
+        revision: 2,
+        reviewStatus: 'approved',
+        evidenceSegmentIds: [lineId],
+        ...overrides,
+      },
+      meetingTitle: 'Weekly sync',
+      evidence: [line],
+      decision,
+    });
+    const rejected = (overrides: Record<string, unknown> = {}) => ({
+      ...entry({ item: item({ reviewStatus: 'rejected', revision: 2 }) }),
+      decision: { ...decision, reason: null },
+      ...overrides,
+    });
+    const approvedPath = `GET /api/v1/projects/${projectId}/approved-items`;
+    const rejectedPath = `GET /api/v1/projects/${projectId}/rejected-items`;
+    const read = async (path: string, items: unknown[]) => {
+      const { accounts } = await signedIn({
+        [path]: ok({ items, nextCursor: null }),
+      });
+      return path.startsWith(rejectedPath)
+        ? accounts.listRejectedItems(projectId, 'a/b')
+        : accounts.listApprovedItems(projectId, {
+            types: ['decision', 'question'],
+            cursor: 'a/b',
+          });
+    };
+    const approvedQuery = `${approvedPath}?types=decision%2Cquestion&cursor=a%2Fb`;
+    const rejectedQuery = `${rejectedPath}?cursor=a%2Fb`;
+    expect(await read(approvedQuery, [approved()])).toEqual({
+      ok: true,
+      value: { items: [approved()], nextCursor: null },
+    });
+    expect(await read(rejectedQuery, [rejected()])).toEqual({
+      ok: true,
+      value: { items: [rejected()], nextCursor: null },
+    });
+    for (const [path, bad] of [
+      [approvedQuery, approved({ reviewStatus: 'pending' })],
+      [approvedQuery, approved({ evidenceSegmentIds: [] })],
+      // Not a type that was asked for.
+      [approvedQuery, approved({ typeKey: 'problem' })],
+      [approvedQuery, { ...approved(), decision: undefined }],
+      [rejectedQuery, rejected({ item: item() })],
+      [rejectedQuery, rejected({ decision })],
+      [rejectedQuery, rejected({ evidence: [line, line] })],
+    ] as const) {
+      const result = await read(path, [bad]);
+      expect(!result.ok && result.error.kind, path).toBe('invalid-response');
+    }
+  });
+
   it('sends a review with its key and checks the answer is for that item', async () => {
     const approvedItem = item({ reviewStatus: 'approved', revision: 2 });
     const review = {

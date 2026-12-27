@@ -19,7 +19,7 @@ import { MembersPage } from '../pages/MembersPage';
 import { ProjectSettingsPage } from '../pages/ProjectSettingsPage';
 import { MeetingsPage } from '../pages/MeetingsPage';
 import { TasksPage } from '../pages/TasksPage';
-import { ReviewPage } from '../pages/ReviewPage';
+import { InsightsPage } from '../pages/InsightsPage';
 import { PrivacyPage } from '../pages/PrivacyPage';
 import { ProjectsPage } from '../pages/ProjectsPage';
 import { ArchivedProjectsPage } from '../pages/ArchivedProjectsPage';
@@ -63,7 +63,7 @@ export type Screen =
       notice?: string;
     }
   | {
-      name: 'members' | 'project-settings' | 'tasks' | 'review';
+      name: 'members' | 'project-settings' | 'tasks' | 'insights';
       summary: ProjectSummary;
     }
   | {
@@ -88,7 +88,7 @@ const pageNames: Record<Screen['name'], string> = {
   privacy: 'Privacy',
   meetings: 'Meetings',
   tasks: 'Tasks',
-  review: 'Review',
+  insights: 'Insights',
   members: 'Members',
   'project-settings': 'Settings',
   ...meetingScreenLabels,
@@ -160,8 +160,8 @@ export function Workspace({
       ? 'Members'
       : screen.name === 'tasks'
         ? 'Tasks'
-        : screen.name === 'review'
-          ? 'Review'
+        : screen.name === 'insights'
+          ? 'Insights'
           : screen.name === 'project-settings'
             ? 'Settings'
             : null;
@@ -178,11 +178,6 @@ export function Workspace({
   const page = `${screen.name}:${projectId ?? ''}:${meetingId ?? ''}`;
   const [roleCheck, setRoleCheck] = useState(0);
   const review = useReviewAccess(controller, summary);
-  // A reviewer whose access ends leaves the Review page.
-  useEffect(() => {
-    if (screen.name === 'review' && !review.shown)
-      setScreen({ name: 'meetings', summary: screen.summary });
-  }, [review.shown, screen]);
   const recheckRole = useCallback(() => setRoleCheck((count) => count + 1), []);
   // Shown on the project list after a project that was open stops being yours.
   const [notice, setNotice] = useState<string | null>(null);
@@ -438,20 +433,20 @@ export function Workspace({
                       current={screen.name === 'tasks'}
                       onSelect={() => navigate({ name: 'tasks', summary })}
                     />
-                    {review.shown && (
-                      <NavItem
-                        copy={copy}
-                        icon="eye"
-                        name="Review"
-                        current={screen.name === 'review'}
-                        onSelect={() => navigate({ name: 'review', summary })}
-                        count={
-                          review.count !== null && review.count > 0
-                            ? `${review.count}${review.more ? '+' : ''}`
-                            : undefined
-                        }
-                      />
-                    )}
+                    <NavItem
+                      copy={copy}
+                      icon="eye"
+                      name="Insights"
+                      current={screen.name === 'insights'}
+                      onSelect={() => navigate({ name: 'insights', summary })}
+                      count={
+                        review.shown &&
+                        review.count !== null &&
+                        review.count > 0
+                          ? `${review.count}${review.more ? '+' : ''}`
+                          : undefined
+                      }
+                    />
                     <NavItem
                       copy={copy}
                       icon="members"
@@ -740,12 +735,12 @@ export function Workspace({
                 user={user}
               />
             )}
-            {screen.name === 'review' && (
-              <ReviewPage
+            {screen.name === 'insights' && (
+              <InsightsPage
                 key={screen.summary.project.id}
                 controller={controller}
                 summary={screen.summary}
-                onQueueChanged={review.refresh}
+                review={review}
                 onOpenTasks={() =>
                   navigate({ name: 'tasks', summary: screen.summary })
                 }

@@ -17,7 +17,10 @@ export function ProjectListFeedback({
     | 'meetings'
     | 'participants'
     | 'tasks'
-    | 'suggestions';
+    | 'suggestions'
+    | 'decisions and questions'
+    | 'issues'
+    | 'rejected items';
   loaded: boolean;
   pending: 'refresh' | 'more' | null;
   failure: { error: DesktopError; action: 'refresh' | 'more' } | null;

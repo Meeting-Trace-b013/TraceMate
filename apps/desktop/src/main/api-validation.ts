@@ -6,6 +6,9 @@ import type {
   AccountUser,
   AgreementStatus,
   APIError,
+  ApprovedItem,
+  ApprovedProjectItem,
+  ApprovedProjectItemPage,
   AuthSession,
   ConferenceApp,
   ExtractedItem,
@@ -36,6 +39,8 @@ import type {
   RecorderPresence,
   RecordingConsentState,
   RecordingConsentStatus,
+  RejectedProjectItem,
+  RejectedProjectItemPage,
   Review,
   ReviewEvidenceLine,
   ReviewQueueItem,
@@ -555,11 +560,6 @@ export function isMeetingRecordingCoverage(
     participants.map((entry) => String(entry.participantId).toLowerCase()),
   );
   if (ids.size !== participants.length) return false;
-  if (value.uploadReady)
-    return (
-      participants.length > 0 &&
-      participants.every((entry) => entry.uploadStatus === 'complete') &&
-      (!value.eligibleForFinalization || value.meetingStatus === 'ended')
   // Absent from a server older than the confirmation. Nobody is in both lists.
   const silent = value.noAudioParticipantIds;
   if (
@@ -567,6 +567,11 @@ export function isMeetingRecordingCoverage(
     (!isIdList(silent) || silent.some((id) => ids.has(id.toLowerCase())))
   )
     return false;
+  if (value.uploadReady)
+    return (
+      participants.length > 0 &&
+      participants.every((entry) => entry.uploadStatus === 'complete') &&
+      (!value.eligibleForFinalization || value.meetingStatus === 'ended')
     );
   return !value.eligibleForFinalization;
 }
@@ -974,28 +979,90 @@ function isEvidenceLine(value: unknown): value is ReviewEvidenceLine {
   );
 }
 
-/** A pending suggestion whose shown evidence lines are its own, each once. */
-function isReviewQueueItem(value: unknown): value is ReviewQueueItem {
+/** An item's meeting and its shown evidence lines, its own and each once. */
+function hasItemContext(
+  value: Fields,
+  item: Pick<ExtractedItem, 'evidenceSegmentIds'>,
+): boolean {
   if (
-    !isObject(value) ||
-    !isExtractedItem(value.item) ||
-    value.item.reviewStatus !== 'pending' ||
     !isString(value.meetingTitle) ||
     !Array.isArray(value.evidence) ||
     !value.evidence.every(isEvidenceLine)
   )
     return false;
-  const cited = new Set(
-    value.item.evidenceSegmentIds.map((id) => id.toLowerCase()),
-  );
+  const cited = new Set(item.evidenceSegmentIds.map((id) => id.toLowerCase()));
   const shown = value.evidence.map((line) => line.segmentId.toLowerCase());
   return (
     shown.every((id) => cited.has(id)) && new Set(shown).size === shown.length
   );
 }
 
+function isReviewQueueItem(value: unknown): value is ReviewQueueItem {
+  return (
+    isObject(value) &&
+    isExtractedItem(value.item) &&
+    value.item.reviewStatus === 'pending' &&
+    hasItemContext(value, value.item)
+  );
+}
+
 export function isReviewQueuePage(value: unknown): value is ReviewQueuePage {
   return isPage(value, isReviewQueueItem);
+}
+
+/** Who decided an item and when, or null when no review was recorded. */
+function isDecision(value: unknown, withReason: boolean): boolean {
+  return (
+    value === null ||
+    (isObject(value) &&
+      isString(value.reviewerName) &&
+      isTimestamp(value.recordedAt) &&
+      (!withReason || value.reason === null || isString(value.reason)))
+  );
+}
+
+function isApprovedItem(value: unknown): value is ApprovedItem {
+  return (
+    isObject(value) &&
+    isEntityId(value.id) &&
+    isEntityId(value.meetingId) &&
+    isEntityId(value.processingJobId) &&
+    isOneOf(extractionTypes, value.typeKey) &&
+    isText(value.title) &&
+    isDetails(value.details) &&
+    isRevision(value.revision) &&
+    value.reviewStatus === 'approved' &&
+    isIdList(value.evidenceSegmentIds) &&
+    value.evidenceSegmentIds.length > 0
+  );
+}
+
+/** A page of approved items of the asked types only (FR-017). */
+export function isApprovedItemPageOf(types: readonly ExtractionTypeKey[]) {
+  return (value: unknown): value is ApprovedProjectItemPage =>
+    isPage(
+      value,
+      (entry): entry is ApprovedProjectItem =>
+        isObject(entry) &&
+        isApprovedItem(entry.item) &&
+        types.includes(entry.item.typeKey) &&
+        hasItemContext(entry, entry.item) &&
+        isDecision(entry.decision, false),
+    );
+}
+
+export function isRejectedItemPage(
+  value: unknown,
+): value is RejectedProjectItemPage {
+  return isPage(
+    value,
+    (entry): entry is RejectedProjectItem =>
+      isObject(entry) &&
+      isExtractedItem(entry.item) &&
+      entry.item.reviewStatus === 'rejected' &&
+      hasItemContext(entry, entry.item) &&
+      isDecision(entry.decision, true),
+  );
 }
 
 /**

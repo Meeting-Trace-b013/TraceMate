@@ -1,6 +1,8 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import type {
+  ApprovedProjectItemPage,
   ExtractedItem,
+  RejectedProjectItemPage,
   ReviewQueuePage,
   Task,
   TaskChangePage,
@@ -854,6 +856,173 @@ describe(
       ).json<ReviewQueuePage>();
       expect(page.items.map((entry) => entry.item.id)).toEqual([kept]);
       expect(page.items[0]?.evidence).toEqual([]);
+    });
+
+    describe('approved and rejected items (Insights)', () => {
+      const decide = async (
+        itemId: string,
+        token: string,
+        body: { action: 'approve' | 'reject'; reason?: string },
+      ) =>
+        expect(
+          (
+            await call('POST', `/extracted-items/${itemId}/reviews`, token, {
+              expectedRevision: 1,
+              ...body,
+            })
+          ).statusCode,
+        ).toBe(201);
+      const approvedPath = (f: Fixture, query = '') =>
+        `/projects/${f.projectId}/approved-items${query}`;
+      const rejectedPath = (f: Fixture) =>
+        `/projects/${f.projectId}/rejected-items`;
+
+      it('shares approved items by type with every member, without reviewer-only fields', async () => {
+        const f = await fixture();
+        const meeting = await meetingWithJob(f, 'مراجعة Weekly');
+        const line = await meeting.line('We decided on the template.');
+        const decision = await meeting.item('decision', 'Use it', [line]);
+        const question = await meeting.item('question', 'Who prints?', [line]);
+        const problem = await meeting.item('problem', 'Printer broken', [line]);
+        const pending = await meeting.item('decision', 'Not decided', [line]);
+        for (const id of [decision, question, problem])
+          await decide(id, f.reviewer.token, {
+            action: 'approve',
+            reason: 'A private review note',
+          });
+        // A rerun replaces the job; what was approved in it stays (ADR 033).
+        await db()
+          .update(processingJobs)
+          .set({ supersededAt: new Date() })
+          .where(eq(processingJobs.id, meeting.jobId));
+
+        const read = await call(
+          'GET',
+          approvedPath(f, '?types=decision,agreement,question'),
+          f.other.token,
+        );
+        expect(read.statusCode, read.body).toBe(200);
+        const page = read.json<ApprovedProjectItemPage>();
+        expect(page.items.map((entry) => entry.item.id).sort()).toEqual(
+          [decision, question].sort(),
+        );
+        const shown = page.items.find((entry) => entry.item.id === decision)!;
+        expect(shown).toEqual({
+          item: {
+            id: decision,
+            meetingId: meeting.meetingId,
+            processingJobId: meeting.jobId,
+            typeKey: 'decision',
+            title: 'Use it',
+            details: {},
+            revision: 2,
+            reviewStatus: 'approved',
+            evidenceSegmentIds: [line],
+          },
+          meetingTitle: 'مراجعة Weekly',
+          evidence: [
+            {
+              segmentId: line,
+              speakerName: 'Mona',
+              startMs: 1000,
+              text: 'We decided on the template.',
+            },
+          ],
+          decision: {
+            reviewerName: 'Reviewer',
+            recordedAt: expect.any(String),
+          },
+        });
+        expect(read.body).not.toContain('private review note');
+        expect(read.body).not.toContain(pending);
+
+        const issues = (
+          await call('GET', approvedPath(f, '?types=problem'), f.member.token)
+        ).json<ApprovedProjectItemPage>();
+        expect(issues.items.map((entry) => entry.item.id)).toEqual([problem]);
+        const all = (
+          await call('GET', approvedPath(f), f.leader.token)
+        ).json<ApprovedProjectItemPage>();
+        expect(all.items).toHaveLength(3);
+      });
+
+      it('keeps rejected items, with who, when and why, for reviewers only', async () => {
+        const f = await fixture();
+        const meeting = await meetingWithJob(f);
+        const rejected = await meeting.item('question', 'Off topic');
+        await meeting.item('question', 'Still pending');
+        await decide(rejected, f.coLeader.token, {
+          action: 'reject',
+          reason: 'خارج الموضوع',
+        });
+        for (const who of [f.member, f.other])
+          expect(
+            (await call('GET', rejectedPath(f), who.token)).statusCode,
+          ).toBe(403);
+        for (const who of [f.leader, f.coLeader, f.reviewer]) {
+          const page = (
+            await call('GET', rejectedPath(f), who.token)
+          ).json<RejectedProjectItemPage>();
+          expect(page).toMatchObject({
+            items: [
+              {
+                item: { id: rejected, reviewStatus: 'rejected' },
+                meetingTitle: 'Weekly sync',
+                decision: { reviewerName: 'Co-Leader', reason: 'خارج الموضوع' },
+              },
+            ],
+            nextCursor: null,
+          });
+        }
+      });
+
+      it('pages, and refuses outsiders, unknown types and another project’s cursor', async () => {
+        const f = await fixture();
+        const foreign = await fixture();
+        const meeting = await meetingWithJob(f);
+        const ids: string[] = [];
+        for (let index = 0; index < 52; index += 1)
+          ids.push(await meeting.item('question', `Rejected ${index}`));
+        await db()
+          .update(extractedItems)
+          .set({ reviewStatus: 'rejected', revision: 2 })
+          .where(eq(extractedItems.jobId, meeting.jobId));
+        const first = (
+          await call('GET', rejectedPath(f), f.leader.token)
+        ).json<RejectedProjectItemPage>();
+        const cursor = `?cursor=${encodeURIComponent(first.nextCursor!)}`;
+        const second = (
+          await call('GET', rejectedPath(f) + cursor, f.leader.token)
+        ).json<RejectedProjectItemPage>();
+        expect(
+          [...first.items, ...second.items].map((entry) => entry.item.id),
+        ).toEqual(ids.sort());
+        // No review was recorded for these rows, so nobody is named.
+        expect(first.items[0]?.decision).toBeNull();
+
+        for (const path of [approvedPath(f), rejectedPath(f)])
+          expect((await call('GET', path, f.outsider.token)).statusCode).toBe(
+            404,
+          );
+        for (const query of [
+          '?types=decision,gossip',
+          '?types=',
+          '?types=task,task',
+        ])
+          expect(
+            (await call('GET', approvedPath(f, query), f.member.token))
+              .statusCode,
+          ).toBe(400);
+        expect(
+          (
+            await call(
+              'GET',
+              rejectedPath(foreign) + cursor,
+              foreign.leader.token,
+            )
+          ).statusCode,
+        ).toBe(400);
+      });
     });
 
     it('records an approved AI task in its history and refuses an unknown priority', async () => {

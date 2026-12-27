@@ -926,6 +926,42 @@ export interface ReviewQueuePage {
   nextCursor: string | null;
 }
 
+/** Who decided an item and when, read from its review history (FR-015). */
+export interface ItemDecision {
+  /** Read from the account at response time, so a removed member keeps a name. */
+  reviewerName: string;
+  recordedAt: UtcTimestamp;
+}
+
+/**
+ * An approved item as every project member may read it: no warnings, AI draft
+ * or review note.
+ */
+export interface ApprovedProjectItem {
+  item: ApprovedItem;
+  meetingTitle: string;
+  evidence: ReviewEvidenceLine[];
+  decision: ItemDecision | null;
+}
+
+export interface ApprovedProjectItemPage {
+  items: ApprovedProjectItem[];
+  nextCursor: string | null;
+}
+
+/** A rejected suggestion with the reviewer's optional reason, for reviewers. */
+export interface RejectedProjectItem {
+  item: ExtractedItem;
+  meetingTitle: string;
+  evidence: ReviewEvidenceLine[];
+  decision: (ItemDecision & { reason: string | null }) | null;
+}
+
+export interface RejectedProjectItemPage {
+  items: RejectedProjectItem[];
+  nextCursor: string | null;
+}
+
 export interface APIError {
   error: string;
   message: string;

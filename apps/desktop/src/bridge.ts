@@ -21,6 +21,9 @@ import type {
   ProcessingJob,
   ProjectRoleKey,
   RecordingConsentStatus,
+  ApprovedProjectItemPage,
+  ExtractionTypeKey,
+  RejectedProjectItemPage,
   ReviewQueuePage,
   ReviewResult,
   ReviewWrite,
@@ -345,14 +348,23 @@ export interface TasksBridge {
 
 export const listReviewQueueChannel = 'tracemate:list-review-queue';
 export const reviewItemChannel = 'tracemate:review-item';
+export const listApprovedItemsChannel = 'tracemate:list-approved-items';
+export const listRejectedItemsChannel = 'tracemate:list-rejected-items';
+
+/** Which approved items to read, at least one type, and where to go on. */
+export interface ListApprovedItemsInput {
+  types: ExtractionTypeKey[];
+  cursor: string | null;
+}
 
 /** An edit, approval or rejection of one suggestion, sent once per key (FR-015). */
 export type ReviewItemInput = ReviewWrite & { requestId: string };
 
 /**
- * The project's pending AI suggestions (FR-015). The Leader, Co-Leaders and
- * Members with a review grant read and decide them; the server checks every
- * request, so a Member without a grant is refused.
+ * The project's extracted items (FR-015, FR-017). Every member reads the
+ * approved ones. The Leader, Co-Leaders and Members with a review grant also
+ * read the pending and rejected ones and decide the pending; the server checks
+ * every request, so a Member without a grant is refused.
  */
 export interface ReviewsBridge {
   listReviewQueue(
@@ -363,6 +375,14 @@ export interface ReviewsBridge {
     itemId: string,
     input: ReviewItemInput,
   ): Promise<DesktopResult<ReviewResult>>;
+  listApprovedItems(
+    projectId: string,
+    input: ListApprovedItemsInput,
+  ): Promise<DesktopResult<ApprovedProjectItemPage>>;
+  listRejectedItems(
+    projectId: string,
+    cursor: string | null,
+  ): Promise<DesktopResult<RejectedProjectItemPage>>;
 }
 
 export const getBrowserExtensionChannel = 'tracemate:get-browser-extension';
