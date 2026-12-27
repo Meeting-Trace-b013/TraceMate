@@ -39,6 +39,8 @@ A job's titles now follow the meeting's main language, by the letter count that 
 
 Duplicate-task matching compares titles ([ADR 035](035-extraction-publishing-and-duplicates.md)), so the same task raised in an English and in an Arabic meeting is still unlikely to be matched.
 
+Since 2026-12-27 each title is also written in the other language and each reader chooses ([ADR 041](041-summary-language.md#titles-in-both-languages-2026-12-27)), which also lets duplicate matching compare the two. Prompt `tm-extract-5` asks for English words in English letters in an Arabic title, also when the transcript spells them in Arabic letters. It has not been scored yet.
+
 ## Retired Groq models (2026-12-24)
 
 The default chain of 2026-12-07 also had `llama-3.3-70b-versatile` and `qwen/qwen3-32b` after `openai/gpt-oss-20b`. Groq [shut them down](https://console.groq.com/docs/deprecations) on 2026-08-16 and 2026-07-17, so the chain no longer names them. A `TM_LLM_CHAIN` set by hand still needs the same edit.

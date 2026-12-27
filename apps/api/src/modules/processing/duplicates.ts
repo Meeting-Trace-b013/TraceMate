@@ -1,3 +1,4 @@
+import type { ItemTitles } from '@tracemate/contracts';
 import { and, eq, isNotNull, notInArray } from 'drizzle-orm';
 import { tasks } from '../../db/schema.js';
 import type { Transaction } from '../idempotency.js';
@@ -46,9 +47,34 @@ export function titleOverlap(a: string, b: string): number {
 /** The prototype threshold (ADR 035, E5). Task 4.23 measures it on real meetings. */
 export const sameTaskOverlap = 0.8;
 
-export interface OpenTask {
-  id: string;
+interface Titled {
   title: string;
+  titles?: ItemTitles | null;
+}
+
+/** 2 for an equal title, otherwise the overlap from 0 to 1. */
+function titleScore(a: string, b: string): number {
+  return normalizeTitle(a) === normalizeTitle(b) ? 2 : titleOverlap(a, b);
+}
+
+/**
+ * The best score of two titles, also compared language by language (ADR 041),
+ * so the same work from an Arabic and an English meeting is still found.
+ */
+function sameWorkScore(a: Titled, b: Titled): number {
+  const pairs: [string, string][] = [[a.title, b.title]];
+  for (const language of ['ar', 'en'] as const)
+    // A side with one title is compared as it is.
+    if (a.titles || b.titles)
+      pairs.push([
+        a.titles?.[language] ?? a.title,
+        b.titles?.[language] ?? b.title,
+      ]);
+  return Math.max(...pairs.map(([left, right]) => titleScore(left, right)));
+}
+
+export interface OpenTask extends Titled {
+  id: string;
   assigneeId: string;
   status: string;
 }
@@ -62,6 +88,7 @@ export function openTasks(
     .select({
       id: tasks.id,
       title: tasks.title,
+      titles: tasks.titles,
       assigneeId: tasks.assigneeId,
       status: tasks.status,
     })
@@ -84,18 +111,14 @@ export function openTasks(
  * stable.
  */
 export function findDuplicate(
-  item: { type: string; title: string; assigneeId: string | null },
+  item: Titled & { type: string; assigneeId: string | null },
   candidates: OpenTask[],
 ): string | null {
   if (item.type !== 'task' || !item.assigneeId) return null;
-  const title = normalizeTitle(item.title);
   let best: { id: string; score: number } | null = null;
   for (const task of candidates) {
     if (task.assigneeId !== item.assigneeId) continue;
-    const score =
-      normalizeTitle(task.title) === title
-        ? 2
-        : titleOverlap(item.title, task.title);
+    const score = sameWorkScore(item, task);
     if (score < sameTaskOverlap) continue;
     if (!best || score > best.score) best = { id: task.id, score };
   }
@@ -125,9 +148,8 @@ export const progressTaskOverlap = 0.5;
  * highest overlap; a tie goes to the lowest task ID.
  */
 export function findProgressTask(
-  item: {
+  item: Titled & {
     type: string;
-    title: string;
     assigneeId: string | null;
     progressStatus: SuggestedTaskStatus | null;
   },
@@ -135,15 +157,11 @@ export function findProgressTask(
 ): { taskId: string; status: SuggestedTaskStatus } | null {
   if (item.type !== 'progress' || !item.assigneeId || !item.progressStatus)
     return null;
-  const title = normalizeTitle(item.title);
   let best: { id: string; score: number } | null = null;
   for (const task of candidates) {
     if (task.assigneeId !== item.assigneeId) continue;
     if (task.status === item.progressStatus) continue;
-    const score =
-      normalizeTitle(task.title) === title
-        ? 2
-        : titleOverlap(item.title, task.title);
+    const score = sameWorkScore(item, task);
     if (score < progressTaskOverlap) continue;
     if (!best || score > best.score) best = { id: task.id, score };
   }

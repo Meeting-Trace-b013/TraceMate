@@ -31,6 +31,23 @@ describe('duplicate-task matching', () => {
     expect(normalizeTitle('الصفحة ٣')).toBe('الصفحه 3');
   });
 
+  it('finds the same work across an Arabic and an English meeting (ADR 041)', () => {
+    const titles = { ar: 'مراجعة الـ login page', en: 'Review the login page' };
+    const arabic = { ...task('a', titles.ar), titles };
+    const item = (title: string, both: typeof titles | null = null) => ({
+      type: 'task',
+      title,
+      titles: both,
+      assigneeId: owner,
+    });
+    expect(findDuplicate(item('Review the login page'), [arabic])).toBe('a');
+    expect(findDuplicate(item(titles.en, titles), [arabic])).toBe('a');
+    expect(findDuplicate(item(titles.ar, titles), [task('b', titles.en)])).toBe(
+      'b',
+    );
+    expect(findDuplicate(item('Fix the home screen'), [arabic])).toBeNull();
+  });
+
   it('measures shared tokens against the longer title', () => {
     expect(titleOverlap('send the report', 'Send the report')).toBe(1);
     expect(titleOverlap('send the weekly report', 'send the report')).toBe(

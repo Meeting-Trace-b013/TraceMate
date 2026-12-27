@@ -337,7 +337,7 @@ function SettingsForm({
         </FormField>
         <FormField
           label="Summary language"
-          description="Language used to write summaries."
+          description="Used for summaries and titles until a person chooses their own language."
         >
           {(field) => (
             <Select

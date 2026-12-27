@@ -42,6 +42,20 @@ Under L2 the model read the transcript once per language and chose the topics an
 - What is empty in the main summary stays empty in the translation.
 - A mistake in the main summary now appears in both languages. Code does not check that names, dates and numbers were translated correctly.
 
+## Titles in both languages (2026-12-27)
+
+**Status** Requested by the team on 2026-12-27 and implemented (migration 0033) with automated checks on synthetic data. The maintainer's approval is not recorded yet. No real model has run through it.
+
+Each item had one title, in the language that the [title rule](020-extraction-stage.md#title-language-2026-12-24) gave the meeting. A team reading a mostly Arabic meeting saw every task in Arabic.
+
+- **Both titles.** After the extraction, the worker asks a model for each title in the other language, at most 25 titles per call. The Arabic one keeps English words in English letters. The model sees and returns titles only, so it cannot change an owner, a deadline or evidence. A lost, repeated or empty title, or one in the wrong language, is asked for once more, then the next model answers. If none is usable, those items keep one title and the job goes on, as in L4.
+- **One choice.** The language each account saves for summaries (L6) also picks its titles. The desktop shows the saved language, else the project's setting, else `title` itself. It changes nothing for other members.
+- **`title` and `titles`.** `titles` holds `ar` and `en`, and `title` is always one of them. Items from before, manual tasks and failed translations have `titles` null. Approving an item copies both to its task, and a rerun carries both.
+- **Edits.** Saving either title as it is changes nothing. New words replace both languages for everyone, because the API has no model to translate them.
+- **Duplicates.** The matching of [ADR 035](035-extraction-publishing-and-duplicates.md) also compares the titles language by language, so the same task from an Arabic and an English meeting can be found.
+
+**Separate choice for tasks.** It would let a person read summaries in one language and tasks in the other, at the cost of a second setting to explain. One choice was kept.
+
 ## Alternatives
 
 - **Translate when a reader asks.** It saves work for meetings nobody switches, but the first reader waits for a model, the API would need model keys, and translated text has no evidence check of its own.

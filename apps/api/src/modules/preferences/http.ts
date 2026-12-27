@@ -1,4 +1,8 @@
-import type { SummaryLanguagePreference } from '@tracemate/contracts';
+import type {
+  SavedSummaryLanguage,
+  SummaryLanguagePreference,
+} from '@tracemate/contracts';
+import { eq } from 'drizzle-orm';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { ApiDatabase } from '../../db/connection.js';
 import { summaryLanguageTags, userPreferences } from '../../db/schema.js';
@@ -7,7 +11,7 @@ import { sendError } from '../projects/authorization.js';
 
 export const summaryLanguagePath = '/api/v1/users/me/summary-language';
 
-/** The one language a person reads summaries in, or undefined for any other body. */
+/** The one language a person reads summaries and item titles in, or undefined for any other body. */
 export function readSummaryLanguage(
   value: unknown,
 ): SummaryLanguagePreference | undefined {
@@ -17,9 +21,9 @@ export function readSummaryLanguage(
 }
 
 /**
- * The account's own summary language (ADR 041). It changes only what this
- * person reads: both languages are already stored with each meeting, and the
- * summary read route applies the choice. A repeat of the same choice is safe,
+ * The account's own reading language, for summaries and item titles (ADR 041).
+ * It changes only what this person reads: both languages are already stored.
+ * The summary read route applies the choice; the desktop picks each title. A repeat of the same choice is safe,
  * so the route needs no idempotency key.
  */
 export function registerPreferences(
@@ -28,6 +32,26 @@ export function registerPreferences(
 ): void {
   const invalidInput = (reply: FastifyReply) =>
     sendError(reply, 400, 'invalid_input', 'language must be ar or en.');
+
+  app.get(
+    summaryLanguagePath,
+    { preHandler: app.authenticate },
+    async (request, reply) => {
+      if (!database || !request.identity)
+        return sendError(
+          reply,
+          503,
+          'preferences_unavailable',
+          'Preferences are unavailable.',
+        );
+      const [saved] = await database
+        .select({ language: userPreferences.summaryLanguage })
+        .from(userPreferences)
+        .where(eq(userPreferences.userId, request.identity.user.id));
+      const body: SavedSummaryLanguage = { language: saved?.language ?? null };
+      return reply.send(body);
+    },
+  );
 
   app.put(
     summaryLanguagePath,

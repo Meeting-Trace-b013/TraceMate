@@ -914,6 +914,7 @@ describe(
             processingJobId: meeting.jobId,
             typeKey: 'decision',
             title: 'Use it',
+            titles: null,
             details: {},
             revision: 2,
             reviewStatus: 'approved',
@@ -1078,6 +1079,7 @@ describe(
           'sourceMeetingDeletedAt',
           'status',
           'title',
+          'titles',
         ].sort(),
       );
       const entries = (await history(task.id, f.member.token)).items;

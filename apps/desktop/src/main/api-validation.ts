@@ -46,6 +46,7 @@ import type {
   ReviewQueueItem,
   ReviewQueuePage,
   ReviewResult,
+  SavedSummaryLanguage,
   SummaryLanguagePreference,
   SummaryLanguageTag,
   SuggestedTaskStatus,
@@ -733,6 +734,28 @@ function isEvidence(value: unknown): value is [string, ...string[]] {
   );
 }
 
+/** The account's saved reading language, or null before it chose one. */
+export function isSavedSummaryLanguage(
+  value: unknown,
+): value is SavedSummaryLanguage {
+  return (
+    isObject(value) &&
+    (value.language === null || isOneOf(summaryLanguageTags, value.language))
+  );
+}
+
+/** Both languages of a title, one of them the title itself, or none (ADR 041). */
+function hasValidTitles(value: Fields): boolean {
+  const { titles } = value;
+  if (titles === undefined || titles === null) return true;
+  return (
+    isObject(titles) &&
+    isText(titles.ar) &&
+    isText(titles.en) &&
+    (value.title === titles.ar || value.title === titles.en)
+  );
+}
+
 /** The saved summary language, which must be the one just asked for. */
 export function isSummaryLanguage(
   language: SummaryLanguageTag,
@@ -821,6 +844,7 @@ export function isTaskOf(projectId: string) {
     Array.isArray(value.evidenceSegmentIds) &&
     value.evidenceSegmentIds.every(isEntityId) &&
     isText(value.title) &&
+    hasValidTitles(value) &&
     (value.description === null || isString(value.description)) &&
     isNullableEntityId(value.assigneeId) &&
     isNullableTimestamp(value.dueAt) &&
@@ -945,6 +969,7 @@ export function isExtractedItem(value: unknown): value is ExtractedItem {
     !isEntityId(value.processingJobId) ||
     !isOneOf(extractionTypes, value.typeKey) ||
     !isText(value.title) ||
+    !hasValidTitles(value) ||
     !isDetails(value.details) ||
     !isRevision(value.revision) ||
     !(
@@ -1029,6 +1054,7 @@ function isApprovedItem(value: unknown): value is ApprovedItem {
     isEntityId(value.processingJobId) &&
     isOneOf(extractionTypes, value.typeKey) &&
     isText(value.title) &&
+    hasValidTitles(value) &&
     isDetails(value.details) &&
     isRevision(value.revision) &&
     value.reviewStatus === 'approved' &&

@@ -27,6 +27,8 @@ import type {
   ReviewQueuePage,
   ReviewResult,
   ReviewWrite,
+  SavedSummaryLanguage,
+  SummaryLanguagePreference,
   SummaryLanguageTag,
   Task,
   TaskChangePage,
@@ -246,6 +248,8 @@ export interface FinalizeBridge {
 
 export const getMeetingResultsChannel = 'tracemate:get-meeting-results';
 export const setSummaryLanguageChannel = 'tracemate:set-summary-language';
+export const getReadingLanguageChannel = 'tracemate:get-reading-language';
+export const setReadingLanguageChannel = 'tracemate:set-reading-language';
 export const listTranscriptSegmentsChannel =
   'tracemate:list-transcript-segments';
 
@@ -297,6 +301,14 @@ export interface ResultsBridge {
   setSummaryLanguage(
     input: SummaryLanguageInput,
   ): Promise<DesktopResult<MeetingSummary>>;
+  /**
+   * The same saved choice, for item and task titles (ADR 041). Null until the
+   * account chooses one.
+   */
+  getReadingLanguage(): Promise<DesktopResult<SavedSummaryLanguage>>;
+  setReadingLanguage(
+    language: SummaryLanguageTag,
+  ): Promise<DesktopResult<SummaryLanguagePreference>>;
   listTranscriptSegments(
     input: TranscriptPageInput,
   ): Promise<DesktopResult<TranscriptSegmentPage>>;

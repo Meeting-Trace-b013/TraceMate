@@ -403,6 +403,11 @@ export function TaskFormDialog({
         <FormField
           label="Title"
           required
+          description={
+            task?.titles
+              ? 'New words replace the title in both languages, for everyone.'
+              : undefined
+          }
           error={errors.title && <span role="alert">{errors.title}</span>}
         >
           {(field) => (

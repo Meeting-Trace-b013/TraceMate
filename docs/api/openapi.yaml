@@ -360,14 +360,37 @@ paths:
         default:
           '$ref': '#/components/responses/Unexpected'
   '/users/me/summary-language':
+    get:
+      operationId: getSummaryLanguage
+      tags:
+        - Dashboard
+      summary: Get the account's summary and title language
+      description: >-
+        Return the language this account chose to read summaries and item and
+        task titles in (ADR 041), or null before it chose one.
+      x-tracemate-status: implemented
+      x-authorization: Authenticated user
+      responses:
+        '200':
+          description: The saved choice.
+          content:
+            application/json:
+              schema:
+                '$ref': '#/components/schemas/SavedSummaryLanguage'
+        '401':
+          '$ref': '#/components/responses/Unauthenticated'
+        '503':
+          '$ref': '#/components/responses/Unavailable'
+        default:
+          '$ref': '#/components/responses/Unexpected'
     put:
       operationId: setSummaryLanguage
       tags:
         - Dashboard
       summary: Set the account's summary language
       description: >-
-        Save the language this account reads meeting summaries in (ADR 041). It
-        applies to every meeting and device of the account and changes nothing
+        Save the language this account reads meeting summaries and item and task
+        titles in (ADR 041). It applies to every meeting and device of the account and changes nothing
         for other members. Repeating the same choice is safe. Send JSON up to
         1024 bytes.
       x-tracemate-status: implemented
@@ -4500,6 +4523,13 @@ components:
         title:
           type: string
           minLength: 1
+        titles:
+          description: >-
+            The title in both languages, or null when there is one title only.
+            Rewriting the title clears it.
+          oneOf:
+            - '$ref': '#/components/schemas/ItemTitles'
+            - type: 'null'
         details:
           type: object
           description: >-
@@ -4752,6 +4782,13 @@ components:
         title:
           type: string
           minLength: 1
+        titles:
+          description: >-
+            The title in both languages, or null when there is one title only.
+            Rewriting the title clears it.
+          oneOf:
+            - '$ref': '#/components/schemas/ItemTitles'
+            - type: 'null'
         description:
           oneOf:
             - type: string
@@ -4936,6 +4973,32 @@ components:
       properties:
         language:
           '$ref': '#/components/schemas/SummaryLanguageTag'
+    SavedSummaryLanguage:
+      type: object
+      additionalProperties: false
+      required:
+        - language
+      properties:
+        language:
+          oneOf:
+            - '$ref': '#/components/schemas/SummaryLanguageTag'
+            - type: 'null'
+    ItemTitles:
+      type: object
+      description: >-
+        An AI title in Arabic, with its English words in English letters, and in
+        English (ADR 041). The record's title is always one of the two.
+      additionalProperties: false
+      required:
+        - ar
+        - en
+      properties:
+        ar:
+          type: string
+          minLength: 1
+        en:
+          type: string
+          minLength: 1
     SummaryLanguageTag:
       type: string
       enum:
@@ -6255,6 +6318,13 @@ components:
         title:
           type: string
           minLength: 1
+        titles:
+          description: >-
+            The title in both languages, or null when there is one title only.
+            Rewriting the title clears it.
+          oneOf:
+            - '$ref': '#/components/schemas/ItemTitles'
+            - type: 'null'
         details:
           type: object
           description: >-

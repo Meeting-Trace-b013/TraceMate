@@ -683,9 +683,14 @@ export interface SummaryNextStep {
 
 export type SummaryLanguageTag = 'ar' | 'en';
 
-/** The language the signed-in account reads summaries in (ADR 041). */
+/** The language the signed-in account reads summaries and item titles in (ADR 041). */
 export interface SummaryLanguagePreference {
   language: SummaryLanguageTag;
+}
+
+/** The account's saved reading language, or null before it chose one (ADR 041). */
+export interface SavedSummaryLanguage {
+  language: SummaryLanguageTag | null;
 }
 
 export interface MeetingSummary {
@@ -712,12 +717,20 @@ type MissingEvidenceWarnings =
   | ['missing_evidence', 'unclear_owner']
   | ['unclear_owner', 'missing_evidence'];
 
+/**
+ * An AI title in Arabic, with its English words kept in English letters, and
+ * in English (ADR 041). `title` is always one of the two.
+ */
+export type ItemTitles = Record<SummaryLanguageTag, string>;
+
 interface ExtractedItemFields {
   id: EntityId;
   meetingId: EntityId;
   processingJobId: EntityId;
   typeKey: ExtractionTypeKey;
   title: string;
+  /** Null when there is one title only: an older item, or one a person rewrote. */
+  titles?: ItemTitles | null;
   details: { [key: string]: JsonValue };
   revision: number;
   /** An open task this item seems to repeat, suggested at extraction (ADR 035, E6). */
@@ -832,6 +845,8 @@ export interface Task {
   sourceMeetingDeletedAt?: UtcTimestamp | null;
   evidenceSegmentIds: EntityId[];
   title: string;
+  /** Both languages of an approved AI title, or null when there is only `title`. */
+  titles?: ItemTitles | null;
   description: string | null;
   assigneeId: EntityId | null;
   dueAt: UtcTimestamp | null;

@@ -232,6 +232,13 @@
       "when": 1798338011236,
       "tag": "0032_participant_no_audio",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1798378267132,
+      "tag": "0033_item_titles",
+      "breakpoints": true
     }
   ]
 }

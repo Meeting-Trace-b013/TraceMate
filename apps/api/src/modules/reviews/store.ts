@@ -45,7 +45,12 @@ import { isUuid, type ProjectAccess } from '../projects/authorization.js';
 import { hasCapability, isProjectRole } from '../projects/capabilities.js';
 import { encodeCursor, pageSize } from '../projects/inputs.js';
 import { taskPriorities } from '../tasks/inputs.js';
-import { creationRecord, recordTaskChange, toTask } from '../tasks/store.js';
+import {
+  creationRecord,
+  recordTaskChange,
+  titlesAfter,
+  toTask,
+} from '../tasks/store.js';
 import { nonemptyText } from './inputs.js';
 
 export const itemMissing = {
@@ -373,6 +378,7 @@ export function writeReview(
         );
 
       const title = input.action === 'edit' ? input.title : current.title;
+      const titles = titlesAfter(current, title);
       const approvedDueAt =
         input.action === 'approve' ? input.dueAt : undefined;
       if (approvedDueAt !== undefined && current.typeKey !== 'task')
@@ -502,7 +508,7 @@ export function writeReview(
       const revision = current.revision + 1;
       await tx
         .update(extractedItems)
-        .set({ title, details, warnings, reviewStatus, revision })
+        .set({ ...titles, details, warnings, reviewStatus, revision })
         .where(eq(extractedItems.id, itemId));
       // Approval and the warning computation above enforce the evidence variants.
       const item = {
@@ -510,7 +516,7 @@ export function writeReview(
         meetingId: scope.meetingId,
         processingJobId: current.jobId,
         typeKey: current.typeKey,
-        title,
+        ...titles,
         details,
         evidenceSegmentIds,
         reviewStatus,
@@ -598,7 +604,7 @@ export function writeReview(
           .insert(tasks)
           .values({
             ...taskDetails,
-            title,
+            ...titles,
             projectId: access.projectId,
             sourceItemId: itemId,
             sourceMeetingId: scope.meetingId,

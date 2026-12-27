@@ -15,6 +15,8 @@ import {
 import type { DesktopError, ProjectSummary } from '../../bridge';
 import type { AuthController } from '../auth/auth-controller';
 import { useCompanionAnchor, useCompanionMoments } from '../companion';
+import { inLanguage, useReadingLanguage } from '../language/reading-language';
+import { ReadingLanguageSwitch } from '../language/ReadingLanguageSwitch';
 import { ProjectListFeedback } from '../projects/ProjectListFeedback';
 import { readAll } from '../projects/read-all';
 import { runProjectRequest } from '../projects/project-requests';
@@ -88,6 +90,12 @@ export function TasksPage({
     text: ReactNode;
   } | null>(null);
 
+  const reading = useReadingLanguage(
+    controller,
+    summary.project.aiSettings.summaryLanguage,
+  );
+  const { language } = reading;
+
   const readTasks = useCallback(
     () =>
       readAll((cursor) =>
@@ -160,7 +168,7 @@ export function TasksPage({
         tone: 'success',
         text: (
           <>
-            Moved “<bdi dir="auto">{task.title}</bdi>” to{' '}
+            Moved “<bdi dir="auto">{inLanguage(task, language).title}</bdi>” to{' '}
             {statusLabels[task.status]}.
           </>
         ),
@@ -178,7 +186,8 @@ export function TasksPage({
         tone: 'warning',
         text: (
           <>
-            “<bdi dir="auto">{task.title}</bdi>” was not moved. {message}
+            “<bdi dir="auto">{inLanguage(task, language).title}</bdi>” was not
+            moved. {message}
           </>
         ),
       });
@@ -186,8 +195,11 @@ export function TasksPage({
   });
   const { current } = moves;
   const board = useMemo(
-    () => (tasks.page?.items ?? []).map(current),
-    [tasks.page, current],
+    () =>
+      (tasks.page?.items ?? []).map((task) =>
+        inLanguage(current(task), language),
+      ),
+    [tasks.page, current, language],
   );
   const groups = useMemo(() => groupByStatus(board), [board]);
   const allowedFor = (task: Task) =>
@@ -354,6 +366,7 @@ export function TasksPage({
             Show cancelled
           </Checkbox>
         </div>
+        <ReadingLanguageSwitch reading={reading} titled={board} />
       </div>
       <section className="project-section" aria-labelledby="tasks-title">
         {notice && (

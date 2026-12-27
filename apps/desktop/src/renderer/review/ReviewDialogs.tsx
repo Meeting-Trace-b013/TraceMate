@@ -716,6 +716,11 @@ export function EditSuggestionDialog({
         <FormField
           label="Title"
           required
+          description={
+            item.titles
+              ? 'New words replace the title in both languages, for everyone.'
+              : undefined
+          }
           error={errors.title && <span role="alert">{errors.title}</span>}
         >
           {(field) => (

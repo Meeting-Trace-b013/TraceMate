@@ -2,6 +2,7 @@ import type { ExtractionTypeKey } from '@tracemate/contracts';
 import { useId, useRef, useState, type KeyboardEvent } from 'react';
 import type { ProjectSummary } from '../../bridge';
 import type { AuthController } from '../auth/auth-controller';
+import { useReadingLanguage } from '../language/reading-language';
 import { ApprovedItems, RejectedItems } from '../review/DecidedItems';
 import { ReviewQueue } from '../review/ReviewQueue';
 import type { useReviewAccess } from '../review/useReviewAccess';
@@ -43,6 +44,10 @@ export function InsightsPage({
   onOpenTasks: () => void;
 }) {
   const projectId = summary.project.id;
+  const reading = useReadingLanguage(
+    controller,
+    summary.project.aiSettings.summaryLanguage,
+  );
   const [chosen, setChosen] = useState<Section>(
     review.shown ? 'review' : 'decisions',
   );
@@ -126,6 +131,7 @@ export function InsightsPage({
           <ReviewQueue
             controller={controller}
             projectId={projectId}
+            reading={reading}
             onQueueChanged={review.refresh}
             onDecided={() => panel.current?.focus()}
             onOpenTasks={onOpenTasks}
@@ -135,6 +141,7 @@ export function InsightsPage({
           <ApprovedItems
             controller={controller}
             projectId={projectId}
+            reading={reading}
             types={decisionTypes}
             label="decisions and questions"
             description="Approved decisions, agreements and open questions."
@@ -145,6 +152,7 @@ export function InsightsPage({
           <ApprovedItems
             controller={controller}
             projectId={projectId}
+            reading={reading}
             types={issueTypes}
             label="issues"
             description="Approved problems raised in meetings."
@@ -152,7 +160,11 @@ export function InsightsPage({
           />
         )}
         {active === 'rejected' && (
-          <RejectedItems controller={controller} projectId={projectId} />
+          <RejectedItems
+            controller={controller}
+            projectId={projectId}
+            reading={reading}
+          />
         )}
       </div>
     </>

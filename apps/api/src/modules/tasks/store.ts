@@ -3,6 +3,7 @@ import type {
   ApprovedProjectItemPage,
   ExtractedItem,
   ExtractionTypeKey,
+  ItemTitles,
   JsonValue,
   RejectedProjectItem,
   RejectedProjectItemPage,
@@ -107,6 +108,21 @@ async function readTasks(
   }));
 }
 
+/**
+ * What a saved title leaves of the two languages (ADR 041). A person who saves
+ * either title as it is changed nothing. New words replace both, because
+ * nothing here can translate them, so every reader sees what was written.
+ */
+export function titlesAfter(
+  current: { title: string; titles: ItemTitles | null },
+  title: string,
+): { title: string; titles: ItemTitles | null } {
+  const { titles } = current;
+  return title === current.title || title === titles?.ar || title === titles?.en
+    ? { title: current.title, titles }
+    : { title, titles: null };
+}
+
 export function toTask(row: TaskRow, evidenceSegmentIds: string[]): Task {
   return {
     id: row.id,
@@ -116,6 +132,7 @@ export function toTask(row: TaskRow, evidenceSegmentIds: string[]): Task {
     sourceMeetingDeletedAt: row.sourceMeetingDeletedAt?.toISOString() ?? null,
     evidenceSegmentIds,
     title: row.title,
+    titles: row.titles,
     description: row.description,
     assigneeId: row.assigneeId,
     dueAt: row.dueAt?.toISOString() ?? null,
@@ -363,7 +380,10 @@ export function updateTask(
       for (const field of editable) {
         if (!(field in input)) continue;
         const from = stored(current, field);
-        const to = (input[field] ?? null) as JsonValue;
+        const to =
+          field === 'title' && input.title !== undefined
+            ? titlesAfter(current, input.title).title
+            : ((input[field] ?? null) as JsonValue);
         if (from !== to) changes[field] = { from, to };
       }
       if (!Object.keys(changes).length)
@@ -389,7 +409,7 @@ export function updateTask(
         .update(tasks)
         .set({
           ...(changes.status && { status: input.status }),
-          ...(changes.title && { title: input.title }),
+          ...(changes.title && { title: input.title, titles: null }),
           ...(changes.description && {
             description: input.description ?? null,
           }),
@@ -657,6 +677,7 @@ function reviewerItem({
     processingJobId: item.jobId,
     typeKey: item.typeKey,
     title: item.title,
+    titles: item.titles,
     details: item.details,
     revision: item.revision,
     duplicateOfTaskId: item.duplicateOfTaskId,
@@ -734,6 +755,7 @@ export async function listApprovedItems(
             processingJobId: item.jobId,
             typeKey: item.typeKey,
             title: item.title,
+            titles: item.titles,
             details: item.details,
             revision: item.revision,
             reviewStatus: 'approved',

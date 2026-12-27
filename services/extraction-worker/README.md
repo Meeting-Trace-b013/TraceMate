@@ -152,7 +152,7 @@ A predicted item matches an expected item when both have the same type and share
 | Deadline acc. % | Matched tasks with the same deadline                                           |
 | Evidence P / R  | Shared lines / predicted lines and / expected lines, over matched items        |
 
-Counts are summed over meetings before dividing. A second table gives precision, recall and F1 per type. `--out` writes `summary.csv`, `types.csv`, `meetings.csv`, `summary.md` and `run.json`, which hold numbers only. `--details` prints missed, extra and partly wrong items on screen only, because they contain transcript text. Report the dataset, the prompt version (`tm-extract-4`) and the models from `run.json` with every score.
+Counts are summed over meetings before dividing. A second table gives precision, recall and F1 per type. `--out` writes `summary.csv`, `types.csv`, `meetings.csv`, `summary.md` and `run.json`, which hold numbers only. `--details` prints missed, extra and partly wrong items on screen only, because they contain transcript text. Report the dataset, the prompt version (`tm-extract-5`) and the models from `run.json` with every score.
 
 ## Synthetic example
 
@@ -180,7 +180,7 @@ tm-extract stage --api http://127.0.0.1:3001 --job <job id> --worker-id <claim n
 Set `WORKER_API_TOKEN` in the environment or the worker `.env`, never on the command line. The command:
 
 1. Reads the job's checkpoints. A completed stage needs nothing more.
-2. Starts the stage, reads the sealed transcript (`/transcript`) and runs the extractor. The speakers are the members, and the meeting date is the first session's UTC date unless `--meeting-date` is given. `--language` sets the language of the titles. The default `auto` gives a mainly English meeting English titles, by the rule that picks its main summary, and any other meeting Arabic titles that keep the English words (`mixed`).
+2. Starts the stage, reads the sealed transcript (`/transcript`) and runs the extractor. The speakers are the members, and the meeting date is the first session's UTC date unless `--meeting-date` is given. `--language` sets the language of the titles. The default `auto` gives a mainly English meeting English titles, by the rule that picks its main summary, and any other meeting Arabic titles that keep the English words (`mixed`). Each title is then written in the other language too (`titles`), so every reader sees the one they chose ([ADR 041](../../docs/decisions/041-summary-language.md#titles-in-both-languages-2026-12-27)). If no model answers, the items keep one title.
 3. Saves the checked items as the stage checkpoint, then publishes them (`PUT .../stages/extracting/items`) and completes the stage.
 
 A retry after a crash publishes the saved items without calling a model again. 429, 503 and connection errors are retried up to five times with `Retry-After` or backoff. A lost lease or a refused token stops at once (exit code 3). When no model answers, the job fails with `extraction_unavailable` (exit code 4). The raw model answer (`aiOriginal`) is never sent. The [pipeline tests](tests/test_pipeline.py) use a fake worker API and scripted models.

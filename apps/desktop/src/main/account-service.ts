@@ -49,6 +49,7 @@ import {
   isProjectMemberPage,
   isProjectPage,
   isRecordingConsentStatus,
+  isSavedSummaryLanguage,
   isSummaryLanguage,
   isTask,
   isTaskChangePageOf,
@@ -1229,6 +1230,24 @@ export function createAccountService({
           transcript: toResultPart(transcript),
         },
       };
+    },
+
+    getReadingLanguage() {
+      return projectRequest(
+        { method: 'GET', path: '/api/v1/users/me/summary-language' },
+        isSavedSummaryLanguage,
+      );
+    },
+
+    setReadingLanguage(language) {
+      return projectRequest(
+        {
+          method: 'PUT',
+          path: '/api/v1/users/me/summary-language',
+          body: { language },
+        },
+        isSummaryLanguage(language),
+      );
     },
 
     async setSummaryLanguage({ meetingId, jobId, language }) {

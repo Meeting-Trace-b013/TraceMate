@@ -1,6 +1,6 @@
 # Requirements traceability matrix
 
-**Requirements baseline 0.36.0.** [TraceMate — Features (November 30, 2026)](TraceMate-Features-2026-11-30.pdf) supplies product scope. Page links refer to the PDF's printed page numbers. Foundation entries retain their prior evidence. **Planned** means implementation or acceptance evidence is pending. **Implemented** means inspectable code exists. **Verified** means passing evidence covers the stated acceptance condition.
+**Requirements baseline 0.37.0.** [TraceMate — Features (November 30, 2026)](TraceMate-Features-2026-11-30.pdf) supplies product scope. Page links refer to the PDF's printed page numbers. Foundation entries retain their prior evidence. **Planned** means implementation or acceptance evidence is pending. **Implemented** means inspectable code exists. **Verified** means passing evidence covers the stated acceptance condition.
 
 Implementation work packages below are descriptions for planning. Replace them with issue and PR links as work lands. A passing OpenAPI schema test verifies draft shape consistency. It does not verify the proposed feature. The [test strategy](../TEST_STRATEGY.md) describes the future run conditions.
 
@@ -257,6 +257,10 @@ The worker publishes each job's summary through `PUT /jobs/{jobId}/stages/summar
 ## Summary language per reader (unassigned)
 
 The worker writes each summary in Arabic and in English, the second as a [translation](../decisions/041-summary-language.md#second-language-as-a-translation-2026-12-24) of the first with the same entries and evidence, and each user chooses the one they read ([FR-028](SRS.md#fr-028), [FR-018](SRS.md#fr-018); [ADR 041](../decisions/041-summary-language.md)). Migration 0022 stores both languages of a job and each account's choice. `GET /processing-jobs/{jobId}/summary` takes an optional `language` and falls back to the reader's choice, the project's setting and the meeting's main language, and `PUT /users/me/summary-language` saves the choice. The Results page has an Arabic and English switch when a meeting has both. Evidence: [summary language per reader](../TEST_STRATEGY.md#summary-language-per-reader-unassigned-2026-12-23). Implemented, not yet run with a real model or in Electron.
+
+## Item and task titles in both languages (unassigned)
+
+The same saved choice picks the language of AI titles on the Tasks and Insights pages ([FR-028](SRS.md#fr-028); [ADR 041](../decisions/041-summary-language.md#titles-in-both-languages-2026-12-27)). The worker writes each title in Arabic, with English words in English letters, and in English. Migration 0033 stores both, and `GET /users/me/summary-language` answers the choice. Evidence: [titles in both languages](../TEST_STRATEGY.md#titles-in-both-languages-fr-028-2026-12-27). Implemented, not yet run with a real model or in Electron.
 
 ## Task 3.5 · Review API
 
