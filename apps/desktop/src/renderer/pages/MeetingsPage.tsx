@@ -2,6 +2,7 @@ import type { Meeting } from '@tracemate/contracts';
 import { useCallback, useState } from 'react';
 import type { ProjectSummary } from '../../bridge';
 import type { AuthController } from '../auth/auth-controller';
+import { useCompanionAnchors } from '../companion';
 import { roleLabels } from '../meetings/labels';
 import { orderMeetings } from '../meetings/meeting-fields';
 import { isMeetingHost } from '../meetings/useMeetingHost';
@@ -62,6 +63,7 @@ export function MeetingsPage({
   const leader = role === 'leader' && !archived;
   const [openings, setOpenings] = useState(0);
   const meetings = page && orderMeetings(page.items);
+  const companionAnchor = useCompanionAnchors();
 
   function openStart() {
     setOpenings((count) => count + 1);
@@ -175,6 +177,7 @@ export function MeetingsPage({
                 return (
                   <li
                     key={meeting.id}
+                    ref={companionAnchor(`card:meeting:${meeting.id}`)}
                     className="meeting-row"
                     data-status={meeting.status}
                   >

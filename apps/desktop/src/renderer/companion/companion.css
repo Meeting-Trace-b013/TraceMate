@@ -1,0 +1,298 @@
+/* BLIP, the companion (FE-10). The layer covers the window and lets every
+   click through. Native dialogs open in the top layer, above all of this. */
+
+.companion {
+  position: fixed;
+  inset: 0;
+  z-index: 5;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+/* A point between BLIP's feet. The engine moves it. */
+.companion-body {
+  --blip-scale: 1;
+
+  position: absolute;
+  inset-block-start: 0;
+  left: 0;
+  inline-size: 0;
+  block-size: 0;
+  visibility: hidden;
+}
+
+/* The drawing area of sprite.ts, with the feet on the point above. */
+.companion-body > .blip-figure {
+  position: absolute;
+  left: calc(-56px * var(--blip-scale));
+  top: calc(-104px * var(--blip-scale));
+  inline-size: calc(112px * var(--blip-scale));
+  block-size: calc(112px * var(--blip-scale));
+  overflow: visible;
+}
+
+.blip-figure {
+  display: block;
+  max-inline-size: 100%;
+}
+
+.companion-body > .blip-figure {
+  max-inline-size: none;
+}
+
+/* The app's own hover and pressed fills would hide the figure. */
+.companion
+  :is(.companion-handle, .companion-spark):is(:hover, :active, :focus) {
+  background: transparent;
+}
+
+/* The body without the legs, which may hang over a card. */
+.companion-handle {
+  position: absolute;
+  left: calc(-30px * var(--blip-scale));
+  bottom: calc(9px * var(--blip-scale));
+  inline-size: calc(60px * var(--blip-scale));
+  block-size: calc(62px * var(--blip-scale));
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-surface);
+  background: transparent;
+  cursor: grab;
+  pointer-events: auto;
+  touch-action: none;
+  transform-origin: 50% calc(100% + 9px * var(--blip-scale));
+  user-select: none;
+}
+
+.companion-handle:focus-visible {
+  outline: var(--focus-width) solid var(--focus-ring);
+  outline-offset: 0.25rem;
+}
+
+.companion[data-mode='held'] .companion-handle {
+  cursor: grabbing;
+}
+
+.companion-body[data-passing] .companion-handle {
+  pointer-events: none;
+}
+
+/* The side towards the middle of the window. */
+.companion-menu,
+.companion-result {
+  position: absolute;
+  bottom: calc(30px * var(--blip-scale));
+  pointer-events: auto;
+  white-space: nowrap;
+}
+
+.companion-body[data-side='left'] :is(.companion-menu, .companion-result) {
+  right: calc(46px * var(--blip-scale));
+}
+
+.companion-body[data-side='right'] :is(.companion-menu, .companion-result) {
+  left: calc(46px * var(--blip-scale));
+}
+
+.companion-menu {
+  border-radius: var(--radius-button);
+  background: var(--surface-canvas);
+  box-shadow: var(--shadow-overlay);
+  animation: companion-in 160ms var(--motion-ease);
+}
+
+.companion-result {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border: var(--border-width) solid var(--border-subtle);
+  border-radius: var(--radius-field);
+  background: var(--surface-canvas);
+  box-shadow: var(--shadow-overlay);
+  color: var(--text-primary);
+  font: var(--weight-semibold) var(--type-control) var(--font-ui);
+  pointer-events: none;
+}
+
+.companion-result:empty {
+  display: none;
+}
+
+@keyframes companion-in {
+  from {
+    opacity: 0;
+    transform: translateY(0.25rem);
+  }
+}
+
+/* The mini-game ----------------------------------------------------------- */
+
+.companion-spark {
+  position: absolute;
+  left: -22px;
+  top: -22px;
+  inline-size: 44px;
+  block-size: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+/* A pixel star in the brand's cyan with a coral heart. The dark edge keeps
+   it visible on white. */
+.companion-spark::before,
+.companion-spark::after {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  content: '';
+}
+
+.companion-spark::before {
+  inline-size: 24px;
+  block-size: 24px;
+  background: #00d2ff;
+  clip-path: polygon(
+    40% 0,
+    60% 0,
+    60% 20%,
+    80% 20%,
+    80% 40%,
+    100% 40%,
+    100% 60%,
+    80% 60%,
+    80% 80%,
+    60% 80%,
+    60% 100%,
+    40% 100%,
+    40% 80%,
+    20% 80%,
+    20% 60%,
+    0 60%,
+    0 40%,
+    20% 40%,
+    20% 20%,
+    40% 20%
+  );
+}
+
+.companion-spark::after {
+  inline-size: 8px;
+  block-size: 8px;
+  background: #173352;
+}
+
+.companion-spark:focus-visible {
+  outline: var(--focus-width) solid var(--focus-ring);
+  outline-offset: -4px;
+}
+
+.companion-score {
+  position: absolute;
+  inset-block-end: var(--space-4);
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-1) var(--space-1) var(--space-1) var(--space-4);
+  border: var(--border-width) solid var(--border-subtle);
+  border-radius: var(--radius-overlay);
+  background: var(--surface-canvas);
+  box-shadow: var(--shadow-overlay);
+  color: var(--text-primary);
+  font: var(--weight-medium) var(--type-control) var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  pointer-events: auto;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+
+.companion-score-time {
+  min-inline-size: 2.25rem;
+  color: var(--text-muted);
+  text-align: end;
+}
+
+/* Settings ---------------------------------------------------------------- */
+
+.companion-settings {
+  display: grid;
+  gap: var(--space-4);
+  max-inline-size: 40rem;
+}
+
+.companion-settings h2 {
+  margin: 0;
+  font: var(--weight-semibold) var(--type-section) var(--font-ui);
+}
+
+.companion-settings p {
+  margin: 0;
+  color: var(--text-secondary);
+  font: var(--weight-normal) var(--type-body) var(--font-ui);
+}
+
+.companion-settings-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-5);
+}
+
+.companion-settings-head > div {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.companion-settings-head > .blip-figure {
+  flex: none;
+  inline-size: 112px;
+}
+
+.companion-settings-note {
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-field);
+  background: var(--surface-panel);
+}
+
+.companion-settings-rows {
+  display: grid;
+  gap: var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* The explanation lines up with the words beside the checkbox. */
+.companion-settings-rows p {
+  padding-inline-start: calc(1rem + var(--space-2));
+}
+
+.companion-settings-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+@media (max-width: 30rem) {
+  .companion-settings-head > .blip-figure {
+    inline-size: 84px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .companion-menu {
+    animation: none;
+  }
+}
+
+/* Forced colours keep the figure's own palette, like any picture. */
+@media (forced-colors: active) {
+  .blip-figure,
+  .companion-spark {
+    forced-color-adjust: none;
+  }
+}

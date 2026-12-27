@@ -10,8 +10,15 @@ import {
 import type { ProjectSummary, SessionSummary } from '../../bridge';
 import type { RecorderStatus } from '../../recorder';
 import type { AuthController } from '../auth/auth-controller';
+import {
+  reviewAnchor,
+  useCompanionAnchor,
+  useCompanionCondition,
+  useCompanionPage,
+} from '../companion';
 import { useBackendConnection } from '../hooks/useBackendConnection';
 import { roleLabels } from '../meetings/labels';
+import { AppSettingsPage } from '../pages/AppSettingsPage';
 import { FinalizePage } from '../pages/FinalizePage';
 import { JoinPage } from '../pages/JoinPage';
 import { ResultsPage } from '../pages/ResultsPage';
@@ -47,6 +54,8 @@ export type Screen =
   | { name: 'projects' }
   /** The archived projects the account leads (FR-050). */
   | { name: 'archived-projects' }
+  /** This computer's own settings, such as the companion. */
+  | { name: 'app-settings' }
   /**
    * The account's Privacy & recording settings (ADR 037, FEAT-03). Opened
    * from a meeting room, it offers the way back to that room.
@@ -85,6 +94,7 @@ const meetingScreenLabels: Record<'join' | 'finalize' | 'results', string> = {
 const pageNames: Record<Screen['name'], string> = {
   projects: 'Projects',
   'archived-projects': 'Archived',
+  'app-settings': 'App settings',
   privacy: 'Privacy',
   meetings: 'Meetings',
   tasks: 'Tasks',
@@ -100,11 +110,12 @@ function outsideProject(
   screen: Screen,
 ): screen is Extract<
   Screen,
-  { name: 'projects' | 'archived-projects' | 'privacy' }
+  { name: 'projects' | 'archived-projects' | 'app-settings' | 'privacy' }
 > {
   return (
     screen.name === 'projects' ||
     screen.name === 'archived-projects' ||
+    screen.name === 'app-settings' ||
     screen.name === 'privacy'
   );
 }
@@ -178,6 +189,21 @@ export function Workspace({
   const page = `${screen.name}:${projectId ?? ''}:${meetingId ?? ''}`;
   const [roleCheck, setRoleCheck] = useState(0);
   const review = useReviewAccess(controller, summary);
+  // BLIP follows what the workspace already knows. Nothing comes back.
+  useCompanionPage(page, screen.name);
+  useCompanionCondition(
+    'recording',
+    capturing && recorderPhase === 'recording',
+  );
+  useCompanionCondition(
+    'recording-paused',
+    capturing && recorderPhase === 'paused',
+  );
+  useCompanionCondition(
+    'review-pending',
+    review.shown && review.count !== null && review.count > 0,
+  );
+  const sidebarAnchor = useCompanionAnchor('wall:sidebar');
   const recheckRole = useCallback(() => setRoleCheck((count) => count + 1), []);
   // Shown on the project list after a project that was open stops being yours.
   const [notice, setNotice] = useState<string | null>(null);
@@ -336,6 +362,7 @@ export function Workspace({
       data-sidebar={sideOpen ? 'open' : 'closed'}
     >
       <div
+        ref={sidebarAnchor}
         className="workspace-sidebar"
         onKeyDown={(event) => {
           if (event.key !== 'Escape' || !navOpen) return;
@@ -437,6 +464,7 @@ export function Workspace({
                       copy={copy}
                       icon="eye"
                       name="Insights"
+                      anchor={reviewAnchor}
                       current={screen.name === 'insights'}
                       onSelect={() => navigate({ name: 'insights', summary })}
                       count={
@@ -523,6 +551,16 @@ export function Workspace({
               <p className="workspace-menu-hint">
                 To use another account, sign out and sign in again.
               </p>
+              <Button
+                variant="ghost"
+                icon="settings"
+                onClick={(event) => {
+                  event.currentTarget.closest('details')!.open = false;
+                  navigate({ name: 'app-settings' });
+                }}
+              >
+                App settings
+              </Button>
               <Button onClick={signOut}>Sign out</Button>
             </WorkspaceMenu>
           </div>
@@ -716,6 +754,7 @@ export function Workspace({
                 onReopened={openProject}
               />
             )}
+            {screen.name === 'app-settings' && <AppSettingsPage />}
             {screen.name === 'privacy' && (
               <PrivacyPage
                 controller={controller}
@@ -896,6 +935,7 @@ function NavItem({
   current,
   copy,
   count,
+  anchor = null,
   onSelect,
   children,
 }: {
@@ -905,9 +945,12 @@ function NavItem({
   copy: boolean;
   /** How many items wait there, such as suggestions to review (FR-015). */
   count?: string;
+  /** Lets BLIP point at this row. */
+  anchor?: string | null;
   onSelect: () => void;
   children?: ReactNode;
 }) {
+  const companionAnchor = useCompanionAnchor(copy ? null : anchor);
   const content = (
     <>
       <Icon name={icon} />
@@ -923,6 +966,7 @@ function NavItem({
   if (copy) return <span className="workspace-nav-item">{content}</span>;
   return (
     <button
+      ref={companionAnchor}
       type="button"
       className="workspace-nav-item"
       data-name={name}

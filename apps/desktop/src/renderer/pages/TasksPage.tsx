@@ -14,6 +14,7 @@ import {
 } from 'react';
 import type { DesktopError, ProjectSummary } from '../../bridge';
 import type { AuthController } from '../auth/auth-controller';
+import { useCompanionAnchor, useCompanionMoments } from '../companion';
 import { ProjectListFeedback } from '../projects/ProjectListFeedback';
 import { readAll } from '../projects/read-all';
 import { runProjectRequest } from '../projects/project-requests';
@@ -49,6 +50,8 @@ import {
   StatusIndicator,
 } from '../ui';
 import '../tasks/tasks.css';
+
+const taskAnchor = (id: string) => `card:task:${id}`;
 
 type Open =
   | { type: 'new' }
@@ -141,9 +144,18 @@ export function TasksPage({
       ),
     [meetings.page],
   );
+  // BLIP celebrates beside the card of a task that this person finished.
+  const announce = useCompanionMoments();
+  function celebrate(task: Task) {
+    // The list still holds the task as it was before this change.
+    const before = tasks.page?.items.find(({ id }) => id === task.id)?.status;
+    if (task.status === 'done' && before && before !== 'done')
+      announce({ type: 'task-completed', anchor: taskAnchor(task.id) });
+  }
   const moves = useTaskMoves(controller, {
     onSaved(task) {
       tasks.reload();
+      celebrate(task);
       setNotice({
         tone: 'success',
         text: (
@@ -212,6 +224,7 @@ export function TasksPage({
       tasks.upsert(task);
       tasks.reload();
       if (open?.type === 'status') follow.current = task.id;
+      celebrate(task);
       setNotice({
         tone: 'success',
         text:
@@ -501,8 +514,10 @@ function TaskCard({
   onOpen: () => void;
   onStatus: () => void;
 }) {
+  const companionAnchor = useCompanionAnchor(taskAnchor(task.id));
   return (
     <li
+      ref={companionAnchor}
       className="task-card"
       data-overdue={task.overdue || undefined}
       data-dragged={dragged || undefined}
