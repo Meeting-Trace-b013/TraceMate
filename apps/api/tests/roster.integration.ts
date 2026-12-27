@@ -285,6 +285,38 @@ describe(
       expect((read.body as MeetingRosterPage).nextCursor).toBeNull();
     });
 
+    it('keeps a joined participant who has recorded nothing, and their attendance after the end', async () => {
+      const t = await liveMeeting();
+      await t.join(t.host);
+      await t.join(t.member);
+      const row = async () => entries((await t.roster(t.host)).body);
+      const live = (await row()).get('member')!;
+      expect(live).toMatchObject({
+        present: true,
+        intervals: [{ leftAt: null }],
+      });
+      expect(
+        (await request('PATCH', t.path, t.host.token, { status: 'ended' }))
+          .status,
+      ).toBe(200);
+      expect(
+        (
+          await request(
+            'PUT',
+            `/api/v1/participants/${live.participantId}/no-audio`,
+            t.member.token,
+          )
+        ).status,
+      ).toBe(200);
+      expect((await row()).get('member')).toMatchObject({
+        participantId: live.participantId,
+        joinedAt: live.joinedAt,
+        intervals: [
+          { leftAt: expect.any(String), leaveReason: 'meeting_ended' },
+        ],
+      });
+    });
+
     it('lets the Leader and the Co-Leader read it without hosting or joining, and nobody else', async () => {
       const t = await liveMeeting();
       expect((await t.roster(t.leader)).status).toBe(200);

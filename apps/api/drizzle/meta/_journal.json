@@ -225,6 +225,13 @@
       "when": 1798227496539,
       "tag": "0031_project_archive",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1798338011236,
+      "tag": "0032_participant_no_audio",
+      "breakpoints": true
     }
   ]
 }

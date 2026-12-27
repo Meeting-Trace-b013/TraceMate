@@ -560,6 +560,13 @@ export function isMeetingRecordingCoverage(
       participants.length > 0 &&
       participants.every((entry) => entry.uploadStatus === 'complete') &&
       (!value.eligibleForFinalization || value.meetingStatus === 'ended')
+  // Absent from a server older than the confirmation. Nobody is in both lists.
+  const silent = value.noAudioParticipantIds;
+  if (
+    silent !== undefined &&
+    (!isIdList(silent) || silent.some((id) => ids.has(id.toLowerCase())))
+  )
+    return false;
     );
   return !value.eligibleForFinalization;
 }

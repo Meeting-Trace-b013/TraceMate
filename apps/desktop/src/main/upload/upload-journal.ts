@@ -16,6 +16,7 @@ import {
   moveSessionStart,
   recordingTransaction,
 } from '../recorder/recording-database';
+import type { RecorderStopReason, RecordingPauseReason } from '../../recorder';
 import type { UploadReason, UploadSealState } from '../../upload';
 import { buildManifest, type ManifestClockSample } from './manifest';
 import {
@@ -109,6 +110,27 @@ const time = (value: unknown) =>
 /** A managed relative path is hash/account/session/NNNNNN.flac, nothing else. */
 const relativePathShape =
   /^[0-9a-f]{64}\/[0-9a-f-]{36}\/[0-9a-f-]{36}\/\d{6,}\.flac$/u;
+
+/**
+ * How a recording that captured nothing may end and still only mean a muted
+ * microphone. A device, capture or storage failure is never one of these.
+ */
+const quietStops: ReadonlySet<string> = new Set<RecorderStopReason>([
+  'user',
+  'authorization-lost',
+  'signed-out',
+  'window-closed',
+  'app-quit',
+]);
+/** The person muted or paused. Any other pause may have hidden speech. */
+const mutedPauses: ReadonlySet<string> = new Set<RecordingPauseReason>([
+  'mute_detected',
+  'manual',
+]);
+/** An open microphone delivers audio well within this, unless it failed. */
+const openMicrophoneMs = 5_000;
+/** Older recordings are not looked through for a missed confirmation. */
+const noAudioLookbackMs = 7 * 24 * 60 * 60 * 1_000;
 
 export function createUploadJournal(
   db: DatabaseSync,
@@ -522,6 +544,9 @@ export function createUploadJournal(
         db.prepare(`DELETE FROM upload_grants WHERE ${where}`).run(...scope);
         db.prepare(`DELETE FROM upload_holds WHERE ${where}`).run(...scope);
         db.prepare(`DELETE FROM privacy_holds WHERE ${where}`).run(...scope);
+        db.prepare(`DELETE FROM silent_attendances WHERE ${where}`).run(
+          ...scope,
+        );
         if (ids.length && notify)
           db.prepare(
             `INSERT OR IGNORE INTO local_removals
@@ -986,6 +1011,112 @@ export function createUploadJournal(
       db.prepare(
         'UPDATE recording_chunks SET file_state = ? WHERE session_id = ? AND sequence = ?',
       ).run(state, chunk.sessionId, chunk.sequence);
+    },
+
+    // --- Nothing was recorded -------------------------------------------------
+
+    /** This account's recent participants with no audio and no confirmation. */
+    silentScopes(origin: string, accountId: string): UploadScope[] {
+      return db
+        .prepare(
+          `SELECT s.meeting_id, s.participant_id FROM recording_sessions s
+           LEFT JOIN silent_attendances a
+             ON a.api_origin = s.api_origin AND a.account_id = s.account_id
+             AND a.participant_id = s.participant_id
+           WHERE s.api_origin = ? AND s.account_id = ?
+             AND a.participant_id IS NULL
+           GROUP BY s.meeting_id, s.participant_id
+           HAVING count(s.started_at) = 0 AND max(s.opened_at) >= ?`,
+        )
+        .all(
+          origin,
+          accountId,
+          new Date(Date.parse(now()) - noAudioLookbackMs).toISOString(),
+        )
+        .map((row) => ({
+          apiOrigin: origin,
+          accountId,
+          meetingId: text(row.meeting_id),
+          participantId: text(row.participant_id),
+        }));
+    },
+
+    /**
+     * True when this journal shows that the participant recorded nothing only
+     * because their microphone was muted or paused: every session closed
+     * normally and paused, no sample was ever captured, and the microphone
+     * was never open for longer than it needs to deliver audio. Anything
+     * else, a crash included, stays a missing recording on the server.
+     */
+    readyToConfirmNoAudio(scope: UploadScope): boolean {
+      const owner = [
+        scope.apiOrigin,
+        scope.accountId,
+        scope.meetingId,
+        scope.participantId,
+      ] as const;
+      const confirmed = db
+        .prepare(
+          `SELECT 1 FROM silent_attendances
+           WHERE api_origin = ? AND account_id = ? AND meeting_id = ? AND participant_id = ?`,
+        )
+        .get(...owner);
+      if (confirmed || sessionRow(scope)) return false;
+      const sessions = db
+        .prepare(
+          `SELECT id, status, stop_reason, started_at,
+             EXISTS (SELECT 1 FROM recording_chunks c WHERE c.session_id = s.id)
+               OR EXISTS (SELECT 1 FROM held_chunks h WHERE h.session_id = s.id) AS audio
+           FROM recording_sessions s
+           WHERE api_origin = ? AND account_id = ? AND meeting_id = ? AND participant_id = ?`,
+        )
+        .all(...owner);
+      const events = db.prepare(
+        `SELECT event, reason, elapsed_ms, captured_samples FROM recording_events
+         WHERE session_id = ? ORDER BY sequence`,
+      );
+      return (
+        sessions.length > 0 &&
+        sessions.every((session) => {
+          if (
+            session.status !== 'closed' ||
+            !quietStops.has(text(session.stop_reason)) ||
+            session.started_at !== null ||
+            session.audio !== 0
+          )
+            return false;
+          let openSince: number | null = 0;
+          for (const event of events.all(text(session.id))) {
+            if (event.captured_samples !== 0) return false;
+            const at = Number(event.elapsed_ms);
+            if (event.event === 'resume') {
+              openSince = at;
+              continue;
+            }
+            if (
+              !mutedPauses.has(text(event.reason)) ||
+              (openSince !== null && at - openSince > openMicrophoneMs)
+            )
+              return false;
+            openSince = null;
+          }
+          return openSince === null;
+        })
+      );
+    },
+
+    markNoAudioConfirmed(scope: UploadScope) {
+      db.prepare(
+        `INSERT OR IGNORE INTO silent_attendances
+           (api_origin, account_id, meeting_id, participant_id, confirmed_at)
+         VALUES (?, ?, ?, ?, ?)`,
+      ).run(
+        scope.apiOrigin,
+        scope.accountId,
+        scope.meetingId,
+        scope.participantId,
+        now(),
+      );
     },
 
     // --- Sealed manifest ----------------------------------------------------

@@ -34,6 +34,7 @@ import {
   finalizeChoiceKey,
   groupPartialInputs,
   hasUsableAudio,
+  silentParticipants,
   isFinished,
   leftOutGroups,
   sessionDetail,
@@ -260,6 +261,10 @@ function CoverageView({
   const confirmButton = useRef<HTMLButtonElement>(null);
 
   const rows = useMemo(() => coverageRows(coverage, names), [coverage, names]);
+  const silent = useMemo(
+    () => silentParticipants(coverage, names),
+    [coverage, names],
+  );
   const readiness = assessFinalization(coverage, choices);
   const counts = {
     complete: rows.filter((row) => row.uploadStatus === 'complete').length,
@@ -373,6 +378,25 @@ function CoverageView({
           <p className="finalize-footnote">
             Only participants who agreed to be recorded are expected. Counts
             come from what the server has received and verified.
+          </p>
+        </section>
+      )}
+
+      {silent.length > 0 && (
+        <section className="finalize-group" aria-labelledby="finalize-silent">
+          <div className="finalize-group-heading">
+            <h2 id="finalize-silent">Joined without recorded audio</h2>
+          </div>
+          <ul className="finalize-omitted">
+            {silent.map(({ participantId, name }) => (
+              <li key={participantId}>
+                <bdi dir="auto">{name}</bdi>
+              </li>
+            ))}
+          </ul>
+          <p className="finalize-footnote">
+            Their microphone stayed muted or paused, so no recording is missing. They
+            still appear in the meeting’s attendance.
           </p>
         </section>
       )}

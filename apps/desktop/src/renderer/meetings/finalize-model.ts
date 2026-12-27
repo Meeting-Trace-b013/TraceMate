@@ -29,6 +29,8 @@ export type Readiness =
   | { kind: 'not-ended' }
   /** Nobody granted consent, so there is nothing to process. */
   | { kind: 'nobody-expected' }
+  /** Everyone who consented stayed muted, so there is nothing to process. */
+  | { kind: 'nobody-recorded' }
   /** No expected participant has usable audio, so even a partial job is refused. */
   | { kind: 'no-complete' }
   /** Some missing or incomplete participants have no choice yet: they wait. */
@@ -75,6 +77,22 @@ export function coverageRows(
         order[a.uploadStatus] - order[b.uploadStatus] ||
         a.name.localeCompare(b.name),
     );
+}
+
+/**
+ * Who joined but recorded nothing, by name. Their own desktop said that the
+ * microphone stayed muted, so nothing is missing and nobody waits for them.
+ */
+export function silentParticipants(
+  coverage: MeetingRecordingCoverage,
+  names: Readonly<Record<string, string>>,
+): { participantId: string; name: string }[] {
+  return (coverage.noAudioParticipantIds ?? [])
+    .map((participantId) => ({
+      participantId,
+      name: names[participantId.toLowerCase()] ?? unnamedParticipant,
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name));
 }
 
 /** The participants who are missing or incomplete, in coverage order. */
@@ -143,7 +161,12 @@ export function assessFinalization(
 ): Readiness {
   if (coverage.meetingStatus !== 'ended') return { kind: 'not-ended' };
   const expected = coverage.expectedParticipants;
-  if (expected.length === 0) return { kind: 'nobody-expected' };
+  if (expected.length === 0)
+    return {
+      kind: coverage.noAudioParticipantIds?.length
+        ? 'nobody-recorded'
+        : 'nobody-expected',
+    };
   const complete = expected.some((entry) => entry.uploadStatus === 'complete');
   if (!complete && !expected.some(hasUsableAudio))
     return { kind: 'no-complete' };

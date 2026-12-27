@@ -1543,6 +1543,49 @@ paths:
           '$ref': '#/components/responses/Unavailable'
         default:
           '$ref': '#/components/responses/Unexpected'
+  '/participants/{participantId}/no-audio':
+    parameters:
+      - name: participantId
+        in: path
+        required: true
+        schema:
+          '$ref': '#/components/schemas/EntityId'
+    put:
+      operationId: confirmNoAudio
+      tags:
+        - Recording
+      summary: Confirm that nothing was recorded
+      description: >-
+        The participant's own desktop says, after the meeting ended, that it
+        captured no audio because the microphone stayed muted or paused. Coverage
+        then lists them in noAudioParticipantIds instead of as missing. No body.
+        A repeat returns the first confirmation. 409 meeting_not_ended before the
+        end, and 409 recording_exists when a recording session was registered or
+        the recorder reported saved chunks. A session registered later overrides
+        the confirmation. A deleted meeting returns 410.
+      x-tracemate-status: implemented
+      x-authorization: Participant owner
+      responses:
+        '200':
+          description: The confirmation.
+          content:
+            application/json:
+              schema:
+                '$ref': '#/components/schemas/NoAudioConfirmation'
+        '400':
+          '$ref': '#/components/responses/BadRequest'
+        '401':
+          '$ref': '#/components/responses/Unauthenticated'
+        '403':
+          '$ref': '#/components/responses/Forbidden'
+        '404':
+          '$ref': '#/components/responses/NotFound'
+        '409':
+          '$ref': '#/components/responses/Conflict'
+        '503':
+          '$ref': '#/components/responses/Unavailable'
+        default:
+          '$ref': '#/components/responses/Unexpected'
   '/participants/{participantId}/recording-evidence':
     parameters:
       - name: participantId
@@ -3597,6 +3640,17 @@ components:
     MeetingParticipant:
       type: object
       additionalProperties: false
+    NoAudioConfirmation:
+      type: object
+      additionalProperties: false
+      required:
+        - participantId
+        - confirmedAt
+      properties:
+        participantId:
+          '$ref': '#/components/schemas/EntityId'
+        confirmedAt:
+          '$ref': '#/components/schemas/UtcTimestamp'
       required:
         - id
         - meetingId
@@ -4035,6 +4089,16 @@ components:
       additionalProperties: false
       properties:
         omitParticipantIds:
+        noAudioParticipantIds:
+          description: >-
+            Participants whose own desktop confirmed after the meeting that it
+            captured nothing, for example because the microphone stayed muted.
+            They are not expected. Someone with no audio and no confirmation is
+            still in expectedParticipants as missing. Absent from older servers.
+          type: array
+          uniqueItems: true
+          items:
+            '$ref': '#/components/schemas/EntityId'
           description: >-
             Participants to leave out of the job. An empty list is the same as no
             body. Proposed for team approval (Task 3.4).

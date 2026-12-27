@@ -510,6 +510,13 @@ export type ExpectedRecordingParticipant =
 export type MeetingRecordingCoverage = {
   meetingId: EntityId;
   meetingStatus: Meeting['status'];
+  /**
+   * Participants whose own desktop confirmed, after the meeting, that it
+   * captured nothing because its microphone stayed muted or paused. They are
+   * not expected, so they are neither missing nor left out. Someone who sent no
+   * audio and no confirmation is still `missing`. Absent from older servers.
+   */
+  noAudioParticipantIds?: EntityId[];
 } & (
   | {
       eligibleForFinalization: false;
@@ -527,6 +534,12 @@ export type MeetingRecordingCoverage = {
       | { eligibleForFinalization: true; meetingStatus: 'ended' }
     ))
 );
+
+/** The answer to a desktop's confirmation that it captured no audio. */
+export interface NoAudioConfirmation {
+  participantId: EntityId;
+  confirmedAt: UtcTimestamp;
+}
 
 export type ProcessingStage =
   | 'preparing'
