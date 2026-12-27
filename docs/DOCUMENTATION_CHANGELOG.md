@@ -1,5 +1,12 @@
 # Documentation change history
 
+## 2026-12-27 · Thesis and overview wording checked against the code (FR-013, FR-016, FR-017, FR-023, FR-031, FR-040)
+
+A review of the graduation deliverables found statements that went further than the code: chat described as built, recording described without its conditions, every task described as carrying evidence, and the second summary language described as certain. The same statements were checked in the repository's own documents and corrected where they appeared. No requirement, API or behaviour changed, and the baseline stays 0.37.0.
+
+- The **[thesis](thesis/README.md)** chapters 1, 3, 4, 5, 6 and 7 now state the recording conditions, Smart Mute's current checks, manual tasks and how they gain evidence, the owner and deadline flags, the summary language order and `summary_unavailable`, the provider switch, phase-2 chat, and the transcript-order and English-spelling changes of ADR 013, ADR 032 and ADR 044.
+- The **[README](../README.md)**, the **[architecture overview](architecture/overview.md)**, **[SYSTEM_ARCHITECTURE](architecture/SYSTEM_ARCHITECTURE.md#project-chat)** and the **[demo story](DEMO_STORY.md)** follow.
+
 ## 2026-12-27 · Clearer items and summaries after two test meetings (FR-013, FR-014, FR-028, FR-029)
 
 Two test meetings showed task titles that repeat the deadline, the same missing owner as both a task and a problem, a summary that kept an old date beside the new one, and English words left in Arabic letters. The prompts (`tm-extract-6`, `tm-summary-4`) and the matching of named English words changed. No requirement, API or database change.
