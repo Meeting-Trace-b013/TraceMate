@@ -41,6 +41,18 @@ On one read recording, called on the whole file outside the stage, Cohere had th
 
 Meetings that were already processed keep their old lines until they are processed again.
 
+## Gaps between words (FR-013, 2026-12-27)
+
+The rule above needs the detector to find the silence. Three rules now hold when it does not, or when a word time is slightly off:
+
+- **Gap between words.** A line is also split between two words more than 1 second apart on the track (`MAX_WORD_GAP_S`), even inside one speech region. A word counts for at most 2 seconds, because an engine may stretch it over a pause.
+- **First word.** A lone word timed just before a removed silence, but closer to the next word than that silence allows, joins the next word's sentence.
+- **Joining.** The meeting timeline joins neighbouring lines of one participant when nobody else spoke in between and the silence is at most 5 seconds, so a pause to think does not start a new line. A joined line is at most 30 seconds long and never crosses a break in the recording. Echoes and repeats do not count as someone speaking.
+
+**Why 1 second.** With a short reply placed in pauses of 0.8 to 5 seconds, 22 in all, a limit of 1 second kept 20 replies in order, 1.5 seconds 18, 2 seconds 15 and 3 seconds 10. A limit of 0.7 seconds kept all 22, but it is close to the error of the word times. Without a reply every pause stayed one line at each limit. The audio was synthetic.
+
+A single region with almost no speech in it is still not sent (`TEXT_ONLY_MIN_RMS`), so a detector that finds no silence can lose a quiet word.
+
 ## Alternatives
 
 - **One request per five-minute window.** Fewer requests and more context per request, but only one timestamp per window.

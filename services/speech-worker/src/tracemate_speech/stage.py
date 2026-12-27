@@ -50,6 +50,11 @@ TEXT_ONLY_MIN_RMS = 0.002  # about -54 dBFS
 # regions (FR-013). Lines are ordered by their start, so a line that ran on across a silence would
 # put its later words before what other participants said during it.
 MAX_LINE_SILENCE_S = 1.0
+# Background sound can hide a silence from the VAD, so a line is also split between two words that
+# are further apart than this on the track, even inside one speech region. A lower limit keeps more
+# short replies in order; timeline.join_lines undoes the split when nobody replied (ADR 032).
+MAX_WORD_GAP_S = 1.0
+MAX_WORD_S = 2.0  # an engine may stretch a word's end over the quiet time after it
 
 
 @dataclass(frozen=True)
@@ -214,19 +219,44 @@ def _cut_text(text: str, words: Sequence[Word], counts: Sequence[int]) -> list[s
     return [*parts, " ".join(tokens[start:])]
 
 
+def _word_end_s(word: Word) -> float:
+    return min(word.end_s, word.start_s + MAX_WORD_S)
+
+
+def _join_first_words(words: Sequence[Word], window: Window) -> list[Word]:
+    """Move a sentence's first word back to its sentence when the engine timed it before a long silence.
+    Two words on both sides of a silence begin at least the window's gap apart. A lone word closer than
+    that to the next word was spoken with it, so it gets the start of the next word's region."""
+    out = list(words)
+    for i in range(len(out) - 1):
+        word, following = out[i], out[i + 1]
+        before = window.pieces[window.piece_at((word.start_s + word.end_s) / 2)]
+        after = window.pieces[window.piece_at((following.start_s + following.end_s) / 2)]
+        if _silence_s(before, after) <= MAX_LINE_SILENCE_S:
+            continue
+        gap = after.start_s - before.end_s
+        alone = i == 0 or word.start_s - _word_end_s(out[i - 1]) >= gap
+        if alone and following.start_s - word.start_s < gap:
+            start = after.start_s
+            out[i] = Word(word.text, start, max(start, min(word.end_s, following.start_s)))
+    return out
+
+
 def split_at_silences(segment: EngineSegment, window: Window) -> list[EngineSegment]:
     """Split an engine's segment wherever its words lie on both sides of a silence longer than
     MAX_LINE_SILENCE_S, which the window audio shortened to gap_s. Each part keeps its own words'
     times, held inside the regions those words were spoken in. A segment without word times is
     returned as it is: nothing says where its text would be cut."""
     groups: list[tuple[int, int, list[Word]]] = []  # first piece, last piece, words
-    for word in segment.words:
+    for word in _join_first_words(segment.words, window):
         # The middle of a word is in its own region even when the engine stretches it into the gap.
         at = window.piece_at((word.start_s + word.end_s) / 2)
         if groups:
             first, last, spoken = groups[-1]
             at = max(at, last)
-            if at == last or _silence_s(window.pieces[last], window.pieces[at]) <= MAX_LINE_SILENCE_S:
+            silence = 0.0 if at == last else _silence_s(window.pieces[last], window.pieces[at])
+            word_gap = window.to_track_time(word.start_s) - window.to_track_time(_word_end_s(spoken[-1]))
+            if silence <= MAX_LINE_SILENCE_S and word_gap <= MAX_WORD_GAP_S:
                 groups[-1] = (first, at, [*spoken, word])
                 continue
         groups.append((at, at, [word]))
@@ -236,7 +266,7 @@ def split_at_silences(segment: EngineSegment, window: Window) -> list[EngineSegm
     parts = []
     for i, ((first, last, words), text) in enumerate(zip(groups, texts, strict=True)):
         start = segment.start_s if i == 0 else words[0].start_s
-        end = segment.end_s if i == len(groups) - 1 else words[-1].end_s
+        end = segment.end_s if i == len(groups) - 1 else _word_end_s(words[-1])
         low, high = window.pieces[first].start_s, window.pieces[last].end_s
         start = min(max(start, low), high)
         parts.append(replace(segment, start_s=start, end_s=max(min(end, high), start), text=text, words=tuple(words)))

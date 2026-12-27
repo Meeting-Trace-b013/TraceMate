@@ -26,7 +26,7 @@ Optional extras:
 | `local` | Silero VAD and local Faster-Whisper models (`pip install -e ".[dev,local]"`). A model is downloaded the first time it is used.     |
 | `fast`  | `rapidfuzz`, fast alignment of long recordings. Without it a pure-Python aligner gives the same edit distances. Included in `dev`. |
 
-Without `local`, the stage uses an energy-based speech detector and only the cloud engines (Cohere and Groq).
+Without `local`, only the cloud engines (Cohere and Groq) work, and the commands stop with an error until you choose the less accurate energy detector with `--vad energy` or `TM_VAD=energy` ([why](../../docs/decisions/013-speech-stage.md#speech-detector-vad-01-and-vad-03-2026-12-27)).
 
 ## Run the speech stage
 
@@ -60,7 +60,7 @@ The default chain is `cohere:cohere-transcribe-2.0,groq:whisper-large-v3-turbo,g
 tm-speech transcribe <recording.flac> --out <runs>/cohere --language ar --engines cohere:cohere-transcribe-2.0
 ```
 
-The stage joins neighbouring speech regions into requests of at most 30 s. The engine asks Transcribe 2 models for word times, and the stage uses them to place each line and to split it at a silence longer than 1 s. The older models have no word times, so their requests never cross such a silence ([why](../../docs/decisions/032-cohere-speech-engine.md#lines-and-long-silences-fr-013-2026-12-24)). Tiny or very quiet chunks are not sent, and noise output (`@@` markers, `<hesitation>`-style tags, emoji, one letter repeated) is removed. With `--language ar` everything is sent as Arabic, and the model handles English terms inside it. With `--language mixed` or `auto` (needs the `local` extra for the language detector), English stretches are sent as `en`. It takes no prompt, so `--vocabulary` has no effect on it. A dropped connection or a Cohere server error resends the same chunk after 5 and 15 seconds before the chain moves on. A trial key allows 20 requests a minute and 1,000 a month. Only use recordings of team members who know about it, or synthetic content, until the consent notice names Cohere ([ADR 030, D7](../../docs/decisions/030-processing-jobs.md#provider-consent-d7)).
+The stage joins neighbouring speech regions into requests of at most 30 s. The engine asks Transcribe 2 models for word times, and the stage uses them to place each line and to split it at a silence or a gap between words longer than 1 s. The older models have no word times, so their requests never cross such a silence ([why](../../docs/decisions/032-cohere-speech-engine.md#lines-and-long-silences-fr-013-2026-12-24)). Tiny or very quiet chunks are not sent, and noise output (`@@` markers, `<hesitation>`-style tags, emoji, one letter repeated) is removed. With `--language ar` everything is sent as Arabic, and the model handles English terms inside it. With `--language mixed` or `auto` (needs the `local` extra for the language detector), English stretches are sent as `en`. It takes no prompt, so `--vocabulary` has no effect on it. A dropped connection or a Cohere server error resends the same chunk after 5 and 15 seconds before the chain moves on. A trial key allows 20 requests a minute and 1,000 a month. Only use recordings of team members who know about it, or synthetic content, until the consent notice names Cohere ([ADR 030, D7](../../docs/decisions/030-processing-jobs.md#provider-consent-d7)).
 
 ## Merge a meeting's tracks (Tasks 3.13 and 3.14)
 
@@ -74,6 +74,8 @@ tm-speech timeline <job>/manifest.json --tracks <job>/tracks --out <job>/timelin
 - `tracks/` holds one `<sessionId>.json` per session, written by `tm-speech transcribe` for that session's chunks joined in sequence order. A session without a file stops the command, unless `--allow-missing` is given (no speech, or a withdrawn participant).
 
 **Timing ([ADR 010](../../docs/decisions/010-clock-alignment.md)).** A line's track time goes through the chunk map back to the media offset, so a pause keeps its length. The offset becomes server time by interpolating between the session's clock samples, with the larger bound of the two. Outside the samples the nearest one is used and the bound grows by 100 ppm of the distance. Without samples the session start is used. Every line keeps its session and participant, which names the microphone, not the voice ([ADR 009](../../docs/decisions/009-speaker-overlap.md)).
+
+**Joining.** Neighbouring lines of one participant become one line when nobody else spoke in between and the silence is at most 5 s, up to 30 s per line and never across a break in the recording ([ADR 032](../../docs/decisions/032-cohere-speech-engine.md#gaps-between-words-fr-013-2026-12-27)).
 
 **Guards.** Nothing is deleted. A line left out of extraction keeps its flag and `duplicateOf` in the timeline for review.
 

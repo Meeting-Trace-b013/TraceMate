@@ -1,5 +1,12 @@
 # Documentation change history
 
+## 2026-12-27 · Transcript lines keep their order with noisy microphones (FR-013, FR-027)
+
+In a real meeting, background sound hid the silence between two answers, so they became one line in the wrong place. Silero is now the detector of every worker and is never replaced silently. Lines are also split at gaps between words, and one participant's lines are joined again when nobody else spoke. Recording, upload, clocks and the API are unchanged, and no requirement changed.
+
+- **[ADR 013](decisions/013-speech-stage.md#speech-detector-vad-01-and-vad-03-2026-12-27)** records the detector rules and the threshold measurement. **[ADR 032](decisions/032-cohere-speech-engine.md#gaps-between-words-fr-013-2026-12-27)** records the split and join rules.
+- The **[speech worker README](../services/speech-worker/README.md)**, **[DEPLOYMENT](development/DEPLOYMENT.md)**, **[TRACEABILITY](requirements/TRACEABILITY.md)** and **[TEST_STRATEGY](TEST_STRATEGY.md#transcript-line-order-with-noisy-microphones-fr-013-fr-027-2026-12-27)** follow.
+
 ## 2026-12-27 · BLIP, the companion (FR-051, FE-10)
 
 The project's author asked for an interactive companion on 2026-12-27 and approved its character sheet. BLIP lives on top of the workspace, reacts to people and to what TraceMate already reports, and can be turned off in the new **App settings** page. It presses no control and reads no audio. Recording, consent, Smart Mute, processing and the API are unchanged.

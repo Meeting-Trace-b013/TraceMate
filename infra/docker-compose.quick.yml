@@ -13,7 +13,8 @@ services:
         aliases: [quick-api]
   # Development worker (Task 3.11). It claims processing jobs through the API's private worker
   # listener, so a finalized meeting is processed without a manual command. Dev only: it installs
-  # the two worker packages from the checkout at every start, which takes about a minute.
+  # the two worker packages from the checkout at every start, which takes a minute or more. The local
+  # extra brings the Silero speech detector (ADR 013). Without it the worker stops with an error.
   # Provider keys come from the ignored services/speech-worker/.env. Third-party engines also need
   # TM_ALLOW_PROVIDERS=1 in that file (ADR 030, D7). It publishes no port.
   worker:
@@ -36,7 +37,7 @@ services:
     command:
       - sh
       - -c
-      - rm -rf /tmp/s && cp -r /repo/services /tmp/s && pip install -q /tmp/s/speech-worker /tmp/s/extraction-worker && exec tm-speech --env-file /none work --vad energy
+      - rm -rf /tmp/s && cp -r /repo/services /tmp/s && pip install -q '/tmp/s/speech-worker[local]' /tmp/s/extraction-worker && exec tm-speech --env-file /none work --no-detector
   tunnel-quick:
     image: cloudflare/cloudflared:2026.5.0
     profiles: [quick]

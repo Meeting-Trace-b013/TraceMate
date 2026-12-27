@@ -109,7 +109,7 @@ def window_of(*regions):
 
 def test_a_short_silence_does_not_split_a_segment():
     window = window_of((0, 2), (3, 5))  # exactly the limit
-    segment = spoken("one two", ("one", 0.5, 1.0), ("two", 3.0, 3.5))
+    segment = spoken("one two", ("one", 1.5, 2.0), ("two", 2.6, 3.1))
     assert [p.text for p in split_at_silences(segment, window)] == ["one two"]
 
 
@@ -295,3 +295,43 @@ def test_end_to_end_with_energy_vad_and_placeholder_engine():
 def test_stage_requires_an_engine():
     with pytest.raises(ValueError):
         SpeechStage([], EnergyVad())
+
+
+def test_a_line_is_split_at_a_long_gap_between_words_inside_one_region():
+    """Background sound made the VAD see one region from 41 s to 65 s. The speaker was quiet for 16 s of it."""
+    segment = spoken(
+        "Same order? Good. Tests", ("Same", 0.5, 0.9), ("order", 1, 3.9), ("Good", 20, 20.4), ("Tests", 21, 22)
+    )
+    engine = ScriptedTranscriber("groq:x", lambda *_: EngineResult((segment,), "en"))
+    out = SpeechStage([engine], FixedVad([seconds(41, 65)])).run(
+        np.zeros(70 * S, dtype=np.float32), SpeechSettings("en")
+    )
+    assert [(s.start_s, s.end_s, s.text) for s in out.segments] == [
+        (41.5, 44.0, "Same order?"),
+        (61.0, 63.0, "Good. Tests"),
+    ]
+
+
+def test_a_short_pause_between_words_does_not_split_a_line():
+    segment = spoken("one two", ("one", 0.5, 1.0), ("two", 1.9, 2.3))
+    assert [p.text for p in split_at_silences(segment, window_of((0, 5)))] == ["one two"]
+
+
+def test_a_first_word_timed_before_the_silence_stays_with_its_sentence():
+    """A short sound at 25 s is its own region. The engine put the first word of the sentence at 54 s there."""
+    window = window_of((10, 17), (25, 25.8), (54, 60))  # at 0-7, 7.6-8.4 and 9-15 s of the window
+    segment = spoken(
+        "done وأنا هقفل الزرار", ("done", 6, 6.5), ("وأنا", 8.2, 8.5), ("هقفل", 8.75, 9.3), ("الزرار", 9.4, 10)
+    )
+    first, second = split_at_silences(segment, window)
+    assert (first.text, second.text) == ("done", "وأنا هقفل الزرار")
+    assert window.to_track_time(second.start_s) == pytest.approx(54.0)
+    assert all(window.to_track_time(w.start_s) >= 54.0 for w in second.words)
+
+
+def test_a_real_one_word_answer_before_a_silence_keeps_its_own_line():
+    window = window_of((10, 10.8), (54, 60))  # the second region starts at 1.4 s of the window
+    segment = spoken("Yes. I will", ("Yes", 0.25, 0.55), ("I", 1.65, 1.8), ("will", 1.9, 2.1))
+    first, second = split_at_silences(segment, window)
+    assert (first.text, second.text) == ("Yes.", "I will")
+    assert window.to_track_time(first.start_s) == pytest.approx(10.25)

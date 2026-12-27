@@ -246,6 +246,64 @@ def test_contained_counts_words_in_order():
     assert contained([], ["a"]) == 0.0
 
 
+# ---------------------------------------------------------------- joining one person's lines
+
+
+def test_a_pause_to_think_does_not_start_a_new_line():
+    timeline = two_laptops([seg(1, 3, "I will finish"), seg(5, 7, "the cart screen", language="en")], [])
+    [line] = timeline.lines
+    assert line.text == "I will finish the cart screen"
+    assert (line.start_ms - timeline.origin_ms, line.end_ms - timeline.origin_ms) == (1_000, 7_000)
+    assert (line.media_start_ms, line.media_end_ms) == (1_000, 7_000)
+    assert line.language is None  # ar and en in one line
+
+
+def test_lines_stay_apart_when_someone_else_spoke_in_between():
+    timeline = two_laptops([seg(41, 44, "Same order?"), seg(46, 48, "Good.")], [seg(44.5, 45.5, "بالظبط")])
+    assert [x.text for x in timeline.lines] == ["Same order?", "بالظبط", "Good."]
+
+
+def test_lines_stay_apart_when_someone_else_was_still_talking_in_the_pause():
+    timeline = two_laptops(
+        [seg(2, 3, "أيوه"), seg(6, 7, "تمام كده")], [seg(1, 8, "نبدأ بالـ backend وبعدين الـ design")]
+    )
+    assert len(timeline.lines) == 3
+
+
+def test_long_pauses_and_long_lines_stay_apart():
+    assert len(two_laptops([seg(0, 2, "one"), seg(7, 9, "two")], []).lines) == 1  # exactly 5 s
+    assert len(two_laptops([seg(0, 2, "one"), seg(7.1, 9, "two")], []).lines) == 2
+    talk = [seg(i * 10, i * 10 + 9, f"part {i}") for i in range(6)]
+    assert [x.text for x in two_laptops(talk, []).lines] == ["part 0 part 1 part 2", "part 3 part 4 part 5"]
+
+
+def test_lines_are_not_joined_over_a_break_in_the_recording():
+    """The API refuses a line that crosses missing audio, which would fail the whole meeting."""
+    a = session(
+        "s-a",
+        "p-a",
+        chunks=[
+            {"sessionId": "s-a", "sequence": 0, "startOffsetMs": 0, "durationMs": 10_000},
+            {"sessionId": "s-a", "sequence": 2, "startOffsetMs": 12_000, "durationMs": 10_000},  # 1 is missing
+        ],
+    )
+    timeline = build_timeline(parse_manifest(manifest(a)), {"s-a": [seg(8, 9.5, "before"), seg(10.5, 12, "after")]})
+    assert [x.text for x in timeline.lines] == ["before", "after"]
+
+
+def test_an_echo_does_not_keep_lines_apart_and_still_points_at_its_line():
+    timeline = two_laptops(
+        [seg(0, 1, "طيب"), seg(10, 13, "وبعدين", rms=0.2), seg(14, 17, SENTENCE, rms=0.2), seg(18, 20, "تمام كده")],
+        [seg(14.1, 17, SENTENCE, rms=0.03)],
+    )
+    assert [(x.line, x.participant_id, x.duplicate_of) for x in timeline.lines] == [
+        (1, "p-a", None),
+        (2, "p-a", None),
+        (3, "p-b", 2),
+    ]
+    assert timeline.lines[1].text == f"وبعدين {SENTENCE} تمام كده"
+
+
 # ---------------------------------------------------------------- command
 
 

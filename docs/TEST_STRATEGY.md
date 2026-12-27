@@ -4718,6 +4718,10 @@ The desktop side of [FR-015](requirements/SRS.md#fr-015), over the review queue 
 
 **Manual check on two laptops.** Process a meeting with a task suggestion. As the Leader, open **Review**, select **Edit**, choose an owner and a cited line and save, then **Approve**. The task appears on **Tasks** on both laptops and the Review count drops on a Co-Leader's laptop without Refresh. As a Member without a grant, check that **Review** is not in the sidebar.
 
+## Transcript line order with noisy microphones (FR-013, FR-027, 2026-12-27)
+
+The [detector tests](../services/speech-worker/tests/test_audio_vad.py) cover background after a mute, little speech, quiet words, changing noise and a missing Silero. The [stage](../services/speech-worker/tests/test_stage.py) and [timeline](../services/speech-worker/tests/test_timeline.py) tests cover gaps between words, an early first word and joining. The [meeting order tests](../services/speech-worker/tests/test_meeting_order.py) replay three noisy microphones through the energy detector, the stage and the timeline with a scripted engine, and fail on the earlier code. All sound is synthetic, and no test calls a model or the network. A real meeting is still to be run.
+
 ## Project speech settings in the worker (FR-018, 2026-12-23)
 
 The speech worker transcribes each job with its project's speech language and vocabulary ([FR-018](requirements/SRS.md#fr-018), [ADR 036](decisions/036-worker-job-loop.md)). The same change corrects the worker's line after no model answered: it names the public failure code instead of a lost claim. Status: **Implemented** with automated checks on synthetic data.
