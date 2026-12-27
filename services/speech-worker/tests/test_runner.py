@@ -4,13 +4,15 @@ No network, no model and no real recording."""
 from __future__ import annotations
 
 import hashlib
+import json
+import subprocess
 from pathlib import Path
 
 import numpy as np
 import pytest
 
 from tracemate_speech.audio import SAMPLE_RATE, encode_flac
-from tracemate_speech.runner import JobRunner, ProjectSpeech, api_lines, extraction_command
+from tracemate_speech.runner import JobRunner, ProjectSpeech, api_lines, extraction_command, respell_command
 from tracemate_speech.stage import AllEnginesUnavailable
 from tracemate_speech.timeline import build_timeline, parse_manifest
 from tracemate_speech.worker_api import ApiError, Job, LeaseLost, Unauthorized
@@ -501,3 +503,92 @@ def test_chunks_of_one_stretch_of_capture_stay_one_track(tmp_path, offsets):
     transcriber = Transcriber()
     assert runner(FakeApi(manifest, audio), tmp_path, transcriber).run(job()).status == "succeeded"
     assert transcriber.lengths == pytest.approx([3.0, 1.0], abs=0.01)
+
+
+ARABIC_LINE = "خلصت المينيو سكرين"
+FIXED_LINE = "خلصت الـ menu screen"
+
+
+def says(text: str):
+    return lambda audio, speech: [{"start_s": 0.2, "end_s": 1.5, "text": text, "language": "ar", "engine": "fake"}]
+
+
+def with_respell(api, tmp_path, respell, text=ARABIC_LINE):
+    job_runner = runner(api, tmp_path, transcribe=says(text))
+    job_runner.respell = respell
+    return job_runner
+
+
+def test_english_words_are_corrected_before_the_lines_are_published(tmp_path):
+    manifest, audio = make_manifest()
+    manifest["speech"] = {"language": "auto", "vocabulary": ["menu screen"]}
+    plain = FakeApi(manifest, audio)
+    runner(plain, tmp_path, transcribe=says(ARABIC_LINE)).run(job())
+    asked: list = []
+
+    def respell(lines, speech):
+        asked.append((lines, speech.vocabulary))
+        return {1: FIXED_LINE, 99: "a line that does not exist"}
+
+    api = FakeApi(manifest, audio)
+    outcome = with_respell(api, tmp_path, respell).run(job())
+    assert outcome.status == "succeeded" and outcome.counts["respelledLines"] == 1
+    assert asked[0][1] == "menu screen"
+    assert [x["text"] for x in api.published] == [FIXED_LINE, ARABIC_LINE]
+    # Only the text differs: times, order, flags and duplicates are those of the uncorrected run.
+    assert [{**x, "text": ""} for x in api.published] == [{**x, "text": ""} for x in plain.published]
+
+
+def test_a_transcript_is_published_as_heard_when_nothing_can_be_corrected(tmp_path):
+    manifest, audio = make_manifest()
+    for answer in ({}, {1: "  "}):
+        api = FakeApi(manifest, audio)
+        assert with_respell(api, tmp_path, lambda lines, speech, a=answer: a).run(job()).status == "succeeded"
+        assert {x["text"] for x in api.published} == {ARABIC_LINE}
+
+
+def test_an_english_transcript_is_not_sent_for_correction(tmp_path):
+    def respell(lines, speech):
+        raise AssertionError("no line has Arabic letters")
+
+    api = FakeApi(*make_manifest())
+    assert with_respell(api, tmp_path, respell, "The menu screen is done").run(job()).status == "succeeded"
+
+
+def test_the_respell_command_sends_the_text_on_stdin(monkeypatch, caplog):
+    seen: list = []
+
+    def run(args, **options):
+        seen.append((args, json.loads(options["input"])))
+        answer = {"lines": [{"line": 3, "text": FIXED_LINE}], "words": 1, "unreadLines": 2, "models": ["m"]}
+        return subprocess.CompletedProcess(args, 0, json.dumps(answer).encode())
+
+    monkeypatch.setattr("tracemate_speech.runner.subprocess.run", run)
+    lines = [{"line": 3, "text": ARABIC_LINE, "sessionId": S_A}]
+    assert respell_command()(lines, ProjectSpeech("ar", "menu")) == {3: FIXED_LINE}
+    assert seen == [(["tm-extract", "respell"], {"lines": [{"line": 3, "text": ARABIC_LINE}], "vocabulary": "menu"})]
+    assert "2 lines" in caplog.text
+    respell_command(vocabulary="cart")(lines, ProjectSpeech("ar", "menu"))
+    assert seen[1][1]["vocabulary"] == "cart"
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        FileNotFoundError("tm-extract"),
+        subprocess.TimeoutExpired("tm-extract", 1),
+        subprocess.CompletedProcess([], 2, b""),
+        subprocess.CompletedProcess([], 0, b"not json"),
+        subprocess.CompletedProcess([], 0, b"[]"),
+    ],
+)
+def test_a_failed_respell_command_changes_nothing_and_logs_no_text(monkeypatch, caplog, result):
+    def run(args, **options):
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    monkeypatch.setattr("tracemate_speech.runner.subprocess.run", run)
+    assert respell_command()([{"line": 1, "text": ARABIC_LINE}], ProjectSpeech()) == {}
+    assert "keep the speech engine's spelling" in caplog.text
+    assert ARABIC_LINE not in caplog.text

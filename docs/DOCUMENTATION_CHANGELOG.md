@@ -1,5 +1,12 @@
 # Documentation change history
 
+## 2026-12-27 · English words in English letters (FR-013, FR-018, FR-027)
+
+In a real meeting the speech engine wrote English words in Arabic letters (`المينيو سكرين`). The worker now puts them in English letters before it publishes the transcript. No requirement changed, and it is not yet run with a real model.
+
+- **[ADR 044](decisions/044-english-words.md)** (new) records the step, its checks and the alternatives. The [decision register](decisions/README.md) lists it.
+- The **[speech worker README](../services/speech-worker/README.md)**, **[extraction worker README](../services/extraction-worker/README.md)**, **[TRACEABILITY](requirements/TRACEABILITY.md)** and **[TEST_STRATEGY](TEST_STRATEGY.md#english-words-in-english-letters-fr-013-fr-018-2026-12-27)** follow.
+
 ## 2026-12-27 · Transcript lines keep their order with noisy microphones (FR-013, FR-027)
 
 In a real meeting, background sound hid the silence between two answers, so they became one line in the wrong place. Silero is now the detector of every worker and is never replaced silently. Lines are also split at gaps between words, and one participant's lines are joined again when nobody else spoke. Recording, upload, clocks and the API are unchanged, and no requirement changed.

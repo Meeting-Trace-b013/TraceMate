@@ -166,18 +166,20 @@ tm-speech work --once --engines placeholder --vad energy   # one job, no model
 tm-speech work --allow-providers                           # keep claiming, Groq chain
 ```
 
-| Stage           | What happens                                                                                                                   |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `preparing`     | Every chunk is downloaded through the checked audio route into the private scratch directory and checked against the manifest. |
-| `transcribing`  | Each session's chunks are joined in order and transcribed with the engine chain.                                               |
-| `synchronizing` | The tracks become one timeline with the guards. Its lines are published, and completing the stage seals them.                  |
-| `extracting`    | `tm-extract stage` runs with the same claim, so the [extraction worker](../extraction-worker/README.md) must be installed.     |
-| `summarizing`   | `tm-extract summarize` runs with the same claim and publishes the summary.                                                     |
-| `validating`    | Completes.                                                                                                                     |
+| Stage           | What happens                                                                                                                                                       |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `preparing`     | Every chunk is downloaded through the checked audio route into the private scratch directory and checked against the manifest.                                     |
+| `transcribing`  | Each session's chunks are joined in order and transcribed with the engine chain.                                                                                   |
+| `synchronizing` | The tracks become one timeline with the guards. `tm-extract respell` corrects its English words, then the lines are published and completing the stage seals them. |
+| `extracting`    | `tm-extract stage` runs with the same claim, so the [extraction worker](../extraction-worker/README.md) must be installed.                                         |
+| `summarizing`   | `tm-extract summarize` runs with the same claim and publishes the summary.                                                                                         |
+| `validating`    | Completes.                                                                                                                                                         |
 
 Settings come from the environment or this folder's `.env` (see `.env.example`). `WORKER_API_TOKEN` is required and is the API's token. `WORKER_API_URL` defaults to `http://127.0.0.1:3001`. `TM_WORKER_SCRATCH` and `TM_EXTRACT_COMMAND` are optional, and every one has a flag. The chain is `TM_SPEECH_ENGINES` or the default Groq chain.
 
-**Speech language and vocabulary.** Each job uses its project's settings from the app (**Settings** in the project, [FR-018](../../docs/requirements/SRS.md#fr-018)), as they are when the job is claimed. `--language` and `--vocabulary` replace them for every job of this worker, for tests. `TM_SPEECH_LANGUAGE` (default `ar`) and `TM_SPEECH_VOCABULARY` apply only when the API sends no settings. Cohere takes no vocabulary, so the words reach only the Whisper engines.
+**Speech language and vocabulary.** Each job uses its project's settings from the app (**Settings** in the project, [FR-018](../../docs/requirements/SRS.md#fr-018)), as they are when the job is claimed. `--language` and `--vocabulary` replace them for every job of this worker, for tests. `TM_SPEECH_LANGUAGE` (default `ar`) and `TM_SPEECH_VOCABULARY` apply only when the API sends no settings. Cohere takes no vocabulary, so in transcription the words reach only the Whisper engines.
+
+**English words.** Cohere writes many English words of Arabic speech in Arabic letters (`المينيو سكرين`). Before the lines are published, `tm-extract respell` puts them in English letters (`الـ menu screen`), with the project's vocabulary as a guide ([ADR 044](../../docs/decisions/044-english-words.md)). Only the text of a line can change. When no model answers or the command fails, the transcript is published as the engine wrote it, with a warning.
 
 **Provider consent.** Until the consent notice names third-party providers ([ADR 030, D7](../../docs/decisions/030-processing-jobs.md#provider-consent-d7)), a chain with Groq or Cohere needs `--allow-providers` (or `TM_ALLOW_PROVIDERS=1`). Use it only for recordings of team members who know about it, or synthetic content.
 

@@ -4718,6 +4718,10 @@ The desktop side of [FR-015](requirements/SRS.md#fr-015), over the review queue 
 
 **Manual check on two laptops.** Process a meeting with a task suggestion. As the Leader, open **Review**, select **Edit**, choose an owner and a cited line and save, then **Approve**. The task appears on **Tasks** on both laptops and the Review count drops on a Co-Leader's laptop without Refresh. As a Member without a grant, check that **Review** is not in the sidebar.
 
+## English words in English letters (FR-013, FR-018, 2026-12-27)
+
+The [English word tests](../services/extraction-worker/tests/test_english_words.py) correct invented lines with scripted model replies. They cover attached articles, refused translations, months and names, unusable replies, long transcripts and a model that does not answer. The [runner tests](../services/speech-worker/tests/test_runner.py) check that only the text of a line changes before publishing, and that a failed correction publishes the transcript as it was and logs no text. No test calls a model, so the share of words corrected in a real meeting is not measured ([ADR 044](decisions/044-english-words.md)).
+
 ## Transcript line order with noisy microphones (FR-013, FR-027, 2026-12-27)
 
 The [detector tests](../services/speech-worker/tests/test_audio_vad.py) cover background after a mute, little speech, quiet words, changing noise and a missing Silero. The [stage](../services/speech-worker/tests/test_stage.py) and [timeline](../services/speech-worker/tests/test_timeline.py) tests cover gaps between words, an early first word and joining. The [meeting order tests](../services/speech-worker/tests/test_meeting_order.py) replay three noisy microphones through the energy detector, the stage and the timeline with a scripted engine, and fail on the earlier code. All sound is synthetic, and no test calls a model or the network. A real meeting is still to be run.

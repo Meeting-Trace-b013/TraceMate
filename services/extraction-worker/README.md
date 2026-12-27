@@ -104,6 +104,16 @@ The model copies the deadline words. `dates.py` computes the date from the meeti
 
 `summary.summarize(meeting, chain, language="auto")` returns a `MeetingSummary` with an overview, topics and next steps. `language` is `ar`, `en` or `auto`. `auto` counts Arabic and English letters in the transcript, and Arabic wins a tie. Transcripts longer than `chunk_chars` (default 12,000) are sent in parts, with one model call per part. When more than one part has content, a final call combines the part summaries, so topics and next steps do not repeat. It may cite only lines that the parts cited, and every topic and next step of the parts must keep at least one of its lines, in the topics or the next steps where it was. A reply that breaks this is asked for once more, then the next model answers. If none is usable, the part summaries stay one after the other. A topic or next step without a cited line that exists in the meeting is dropped. Each reply must be written in the requested language: at least half of the words for English, and a quarter for Arabic, which keeps names and technical terms in English. The overview, the topics and the next steps are checked apart, and a topic summary or next step of four words or more needs at least one word in the language. A reply in the wrong language is asked for once more, then the next model answers. The prompt version is `tm-summary-3`. `tm-extract summarize` runs it as a pipeline stage ([below](#run-the-summary-as-a-pipeline-stage)). `summary.translate(summary, chain, language)` writes a finished summary in the other language with one call. It keeps the same topics and next steps, in the same order, with the same evidence lines, and a reply that adds or loses one is refused. The tests use scripted replies.
 
+## English words in Arabic letters
+
+`tm-extract respell` finds English words that the speech engine wrote in Arabic letters and writes them in English letters ([ADR 044](../../docs/decisions/044-english-words.md)). The speech worker runs it on every new transcript before it is published. It reads `{"lines": [{"line": 1, "text": "..."}], "vocabulary": "..."}` on stdin and prints the changed lines as JSON. To try it on a file (macOS, Linux or Windows `cmd`):
+
+```bash
+tm-extract respell < lines.json
+```
+
+A chat model only names the words. The code makes each change, and only when the words stand in that line and the English sounds like them, so a translation is refused. Lines that no model checked are counted in `unreadLines` and stay as they are. The input and output hold transcript text: keep them outside Git.
+
 ## Evaluate extraction
 
 Real labelled meetings stay **outside the repository** (NFR-003). Write labels by following [LABELLING.md](LABELLING.md).

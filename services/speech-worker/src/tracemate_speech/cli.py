@@ -25,7 +25,7 @@ from . import __version__
 from .audio import load_audio_file
 from .config import DEFAULT_ENV_FILE, build_detector, build_engines, load_env_file
 from .language import MODES, needs_detection, normalize_mode
-from .runner import JobRunner, extraction_command
+from .runner import JobRunner, extraction_command, respell_command
 from .stage import AllEnginesUnavailable, SpeechSettings, SpeechStage
 from .timeline import TimelineError, build_timeline, parse_manifest
 from .vad import make_vad
@@ -157,7 +157,8 @@ def _work(args: argparse.Namespace) -> int:
     tm_extract = extract_command(args.extract_command or env.get("TM_EXTRACT_COMMAND"))
     extract = extraction_command(api_url, tm_extract)
     summarize = extraction_command(api_url, tm_extract, "summarize")
-    runner = JobRunner(api, transcribe, extract, scratch, summarize)
+    respell = respell_command(tm_extract, args.vocabulary)
+    runner = JobRunner(api, transcribe, extract, scratch, summarize, respell=respell)
     print(
         f"Worker {api.worker_id} | API {api_url} | engines: {', '.join(e.name for e in engines)} | "
         f"VAD: {stage.vad.name} | language: {args.language or 'from each project'}"
