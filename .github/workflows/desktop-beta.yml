@@ -1,0 +1,68 @@
+name: Desktop beta installers
+
+# Builds the internal beta installers (ADR 045, docs/development/INTERNAL_BETA.md)
+# on the system each one is for. Windows needs this job: its native helpers use
+# the compiler that ships with Windows. The installers hold no secret, but anyone
+# who can read this repository's runs can download them.
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [dev]
+    paths:
+      - .github/workflows/desktop-beta.yml
+      - apps/desktop/forge.config.mjs
+      - apps/desktop/native/**
+      - apps/desktop/package.json
+      - apps/desktop/scripts/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-beta-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  installers:
+    name: Beta installers (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    env:
+      # A repository variable, not a secret: the address is in every installer.
+      MAIN_VITE_BETA_API_ORIGIN: ${{ vars.TRACEMATE_BETA_API_ORIGIN }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Install locked dependencies
+        run: npm ci
+      - name: Build the installers
+        run: npm run beta:make
+      - name: Check the packaged apps
+        run: npm run beta:check -w @tracemate/desktop
+      - name: Install on Windows and start the installed app
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $setup = Get-Item apps/desktop/beta-build/release/make/squirrel.windows/x64/*-setup.exe
+          Start-Process $setup.FullName -ArgumentList '--silent' -Wait
+          $root = Join-Path $env:LOCALAPPDATA 'TraceMateBeta'
+          if (-not (Test-Path "$root\Update.exe")) { throw 'The app was not installed.' }
+          Start-Process "$root\Update.exe" -ArgumentList '--processStart', 'TraceMateBeta.exe'
+          $journal = Join-Path $env:APPDATA 'TraceMate Beta\recordings\v1\journal.sqlite'
+          foreach ($i in 1..60) { if (Test-Path $journal) { break }; Start-Sleep -Seconds 1 }
+          if (-not (Test-Path $journal)) { throw 'The installed app did not open its journal.' }
+      - uses: actions/upload-artifact@v6
+        with:
+          name: tracemate-beta-${{ runner.os }}
+          path: apps/desktop/beta-build/release/make/
+          if-no-files-found: error
+          retention-days: 14

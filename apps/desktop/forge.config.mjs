@@ -18,11 +18,14 @@ const manifest = JSON.parse(
 );
 
 /**
- * A certificate name from the keychain. Without one the app gets an ad-hoc
- * signature: it runs, but macOS warns at first start, asks for permissions
- * again after each update and cannot update it automatically.
+ * The name of a signing certificate in the keychain. Without one the app gets
+ * an ad-hoc signature: every new build is then a stranger to macOS, which asks
+ * for the permissions again and refuses automatic updates. A self-signed
+ * certificate solves both. Only an Apple Developer ID also removes the warning
+ * at the first start and the keychain question after each update.
  */
 const identity = process.env.TRACEMATE_MAC_SIGN_IDENTITY;
+const developerId = identity?.startsWith('Developer ID Application') ?? false;
 const notaryProfile = process.env.TRACEMATE_MAC_NOTARY_PROFILE;
 const updates = process.env.MAIN_VITE_BETA_API_ORIGIN
   ? `${process.env.MAIN_VITE_BETA_API_ORIGIN}/desktop-updates`
@@ -89,22 +92,23 @@ export default {
       Microphone:
         'TraceMate records your own microphone during meetings you join, after you agreed to recording.',
     },
-    osxSign: identity
-      ? {
-          identity,
-          optionsForFile: () => ({
-            hardenedRuntime: true,
-            entitlements: fileURLToPath(
-              new URL('./native/macos-entitlements.plist', import.meta.url),
-            ),
-          }),
-        }
-      : {
-          identity: '-',
-          identityValidation: false,
-          optionsForFile: () => ({ hardenedRuntime: false, timestamp: 'none' }),
-        },
-    ...(identity && notaryProfile
+    osxSign: {
+      identity: identity ?? '-',
+      // Only Apple's certificates pass the validity check.
+      identityValidation: developerId,
+      optionsForFile: () =>
+        developerId
+          ? {
+              hardenedRuntime: true,
+              entitlements: fileURLToPath(
+                new URL('./native/macos-entitlements.plist', import.meta.url),
+              ),
+            }
+          : // The hardened runtime loads Electron's framework only when a
+            // certificate from Apple signed both.
+            { hardenedRuntime: false, timestamp: 'none' },
+    },
+    ...(developerId && notaryProfile
       ? { osxNotarize: { keychainProfile: notaryProfile } }
       : {}),
   },

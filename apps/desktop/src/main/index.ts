@@ -39,6 +39,7 @@ import { betaMenu } from './beta-menu';
 import { startBetaUpdates, updateFeed } from './beta-updates';
 import { buildProfile } from './build-profile';
 import { createMicrophoneAccess } from './microphone-access';
+import { createOrderlyQuit } from './orderly-quit';
 import {
   browserDetectorsFor,
   createBrowserExtensionDetector,
@@ -1094,33 +1095,25 @@ async function launch(): Promise<void> {
   );
 
   // An orderly quit waits for the open chunk to be sealed.
-  let quitting = false;
-  let sealedForQuit = false;
-  app.on('before-quit', (event) => {
-    if (sealedForQuit) return;
-    event.preventDefault();
-    if (quitting) return;
-    quitting = true;
-    liveStatus.unwatch();
-    realtime.stop();
-    presence.dispose();
-    clockSync.dispose();
-    authorization.clear();
-    // Quitting is leaving: the report goes while the session still stands.
-    const leaving = appPresence.leave();
-    void recorder
-      .stop('app-quit')
-      .then(() => leaving)
-      .then(() => {
+  app.on(
+    'before-quit',
+    createOrderlyQuit({
+      async seal() {
+        liveStatus.unwatch();
+        realtime.stop();
+        presence.dispose();
+        clockSync.dispose();
+        authorization.clear();
+        // Quitting is leaving: the report goes while the session still stands.
+        const leaving = appPresence.leave();
+        await recorder.stop('app-quit');
+        await leaving;
         uploads.dispose();
-        return store.close();
-      })
-      .catch(() => undefined)
-      .finally(() => {
-        sealedForQuit = true;
-        app.quit();
-      });
-  });
+        await store.close();
+      },
+      quit: () => app.quit(),
+    }),
+  );
 
   realtime.start();
   appPresence.start();

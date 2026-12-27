@@ -35,20 +35,21 @@ const secrets =
 
 function checkContents(resources, entry) {
   const archive = join(resources, 'app.asar');
-  const files = listPackage(archive).map((path) => path.replaceAll('\\', '/'));
-  for (const path of files)
-    assert.match(path, /^\/(?:package\.json|out(?:\/.*)?)$/u);
+  // The archive names its files with this system's own separator.
+  const files = listPackage(archive).map((path) => path.slice(1));
   for (const path of files) {
+    assert.match(path, /^(?:package\.json|out(?:[\\/].*)?)$/u);
     if (!/\.(?:js|json|html|css)$/u.test(path)) continue;
-    const content = extractFile(archive, path.slice(1)).toString('utf8');
+    const content = extractFile(archive, path).toString('utf8');
     assert.doesNotMatch(content, secrets, `${path} must hold no secret.`);
     assert.doesNotMatch(content, /sourceMappingURL/u);
   }
-  const main = extractFile(archive, 'out/main/index.js').toString('utf8');
-  const servers = main.match(/https:\/\/[a-z0-9.-]+\.ts\.net:\d+/gu) ?? [];
+  const main = extractFile(archive, join('out', 'main', 'index.js'));
+  const servers =
+    main.toString('utf8').match(/https:\/\/[a-z0-9.-]+\.ts\.net:\d+/gu) ?? [];
   assert.equal(new Set(servers).size, 1, 'One team server must be built in.');
   for (const helper of helpers)
-    assert.equal(statFile(archive, `out/main/${helper}`).unpacked, true);
+    assert.equal(statFile(archive, join('out', 'main', helper)).unpacked, true);
   console.log(`${entry}: ${files.length} entries, no secrets, one server.`);
 }
 
