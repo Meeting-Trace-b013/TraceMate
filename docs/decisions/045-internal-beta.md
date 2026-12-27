@@ -1,6 +1,6 @@
 # ADR 045 · Internal beta installers
 
-**Status** Requested by the maintainer on 2026-12-27 and implemented in the same task. Built and checked on macOS only. [FR-036](../requirements/SRS.md#fr-036) and [FR-023](../requirements/SRS.md#fr-023) apply. It narrows one rule of [ADR 002](002-mute-observations.md) and [ADR 042](042-default-mute-only.md): the Zoom Desktop checks are no longer development only, they also run in the internal beta.
+**Status** Requested by the maintainer on 2026-12-27 and implemented in the same task. Checked on macOS. On Windows a hosted runner builds, installs and starts the app, and nothing else has been tried. [FR-036](../requirements/SRS.md#fr-036) and [FR-023](../requirements/SRS.md#fr-023) apply. It narrows one rule of [ADR 002](002-mute-observations.md) and [ADR 042](042-default-mute-only.md): the Zoom Desktop checks are no longer development only, they also run in the internal beta.
 
 ## Context
 

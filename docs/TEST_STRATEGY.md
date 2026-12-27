@@ -4791,7 +4791,7 @@ The speech worker transcribes each job with its project's speech language and vo
 
 ## Internal beta installers (FR-036, 2026-12-27)
 
-[ADR 045](decisions/045-internal-beta.md) and the [guide](development/INTERNAL_BETA.md). Status: macOS installers **Implemented**. Windows has not run.
+[ADR 045](decisions/045-internal-beta.md) and the [guide](development/INTERNAL_BETA.md). Status: **Implemented**, not Verified. The workflow builds, installs and starts the Windows app on a hosted runner, which has no microphone, Zoom or Tailscale.
 
 | Check                                                                                                                                                  | What it covers                                                                                                                                                                                                                                 |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
