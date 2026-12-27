@@ -6,6 +6,7 @@ import type {
 import { useEffect, useRef, useState } from 'react';
 import type { MeetingTransitionTarget } from '../../bridge';
 import type { AuthController } from '../auth/auth-controller';
+import { useCompanionChange, useCompanionCondition } from '../companion';
 import { InterruptedRecordings } from '../components/InterruptedRecordings';
 import { ParticipantRecorder } from '../components/RecordingPanel';
 import { UploadStatusPanel } from '../components/UploadStatusPanel';
@@ -108,6 +109,13 @@ export function JoinPage({
   }, [hostGone]);
   const auth = controller.getState();
   const ownUserId = auth.status === 'signed-in' ? auth.session.user.id : null;
+
+  useCompanionCondition('in-meeting', ready && live && present);
+  useCompanionChange(ready ? meeting.status : null, (before, after) =>
+    before === 'in_progress' && after === 'ended'
+      ? { type: 'meeting-ended' }
+      : null,
+  );
 
   useEffect(() => {
     onPanelChange?.(showPanel);

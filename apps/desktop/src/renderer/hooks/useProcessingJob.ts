@@ -2,6 +2,7 @@ import type { ProcessingJob } from '@tracemate/contracts';
 import { useEffect, useRef, useState } from 'react';
 import type { DesktopError } from '../../bridge';
 import type { AuthController } from '../auth/auth-controller';
+import { useCompanionChange, useCompanionCondition } from '../companion';
 import { isFinished } from '../meetings/finalize-model';
 import { runProjectRequest } from '../projects/project-requests';
 import { useRealtime } from '../realtime/useRealtime';
@@ -50,6 +51,12 @@ export function useProcessingJob(
   const polling =
     state.job !== null && !isFinished(state.job.status) && !state.stopped;
   const jobId = state.job?.id;
+  useCompanionCondition('processing', polling);
+  useCompanionChange(state.job?.status, (before, after) => {
+    if (!before || isFinished(before)) return null;
+    if (after === 'succeeded') return { type: 'results-ready' };
+    return after === 'failed' ? { type: 'processing-failed' } : null;
+  });
   /** Asks the running read loop to read now. Null while nothing is polling. */
   const readNow = useRef<(() => void) | null>(null);
   useRealtime(['processing'], { meetingId }, () => readNow.current?.());

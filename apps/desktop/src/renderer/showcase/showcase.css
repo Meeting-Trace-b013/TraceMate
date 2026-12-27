@@ -219,3 +219,26 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* BLIP's model sheet (FE-10). */
+.tm-showcase-blip {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr));
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tm-showcase-blip li {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-1);
+  padding: var(--space-3);
+  border: var(--border-width) solid var(--border-subtle);
+  border-radius: var(--radius-surface);
+}
+
+.tm-showcase-blip svg {
+  inline-size: 100%;
+}

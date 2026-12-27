@@ -1,6 +1,7 @@
 import '../auth/auth.css';
 import { AgreementGate } from '../auth/AgreementGate';
 import { AuthLine } from '../auth/AuthLine';
+import { CompanionProvider } from '../companion';
 import { useAuth } from '../hooks/useAuth';
 import { TraceMateBrand } from '../shell/TraceMateBrand';
 import { Workspace } from '../shell/Workspace';
@@ -15,7 +16,9 @@ export function App() {
       // The Terms, Privacy Policy and recording consent come before the
       // workspace, once, for an account that has not answered (ADR 037).
       <AgreementGate key={state.generation} controller={controller}>
-        <Workspace user={state.session.user} controller={controller} />
+        <CompanionProvider>
+          <Workspace user={state.session.user} controller={controller} />
+        </CompanionProvider>
       </AgreementGate>
     );
   }

@@ -16,6 +16,7 @@ import {
   StatusIndicator,
   Tooltip,
 } from '../ui';
+import { BlipSheet } from './BlipSheet';
 import './showcase.css';
 
 const meetingApps = [
@@ -275,6 +276,8 @@ export function DesignSystemShowcase() {
               )}
             </div>
           </section>
+
+          <BlipSheet />
         </div>
       </main>
 

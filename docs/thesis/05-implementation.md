@@ -114,6 +114,8 @@ The Review page closed the loop from meeting to task. It appears only to people 
 
 Review later became one section of an Insights page, because an approved decision or problem that is not a task had nowhere to be read across meetings. Every member reads the approved items; the queue and the rejected suggestions with their reasons stay with the reviewers. Cards on the task board can also be dragged. The card moves before the server answers and carries the revision its change will get, so another person's newer change always wins, and a refusal puts it back. The status dialog remains for anyone who does not drag.
 
+An optional companion, BLIP, shows the same states as a small animated character. The link to it runs one way: views report what they already know, and the companion has no path back to them, to the preload bridge or to audio. This keeps a playful feature out of the parts that carry consent and recording. It is a design choice, and its effect on users has not been measured.
+
 A participant who stayed muted for a whole meeting exposed a gap in the coverage rule. They had sent no audio, which the server could not distinguish from a failed upload, so the Host was asked to wait for a recording that did not exist. The participant's own desktop holds the evidence: its journal shows whether every pause was a mute and whether the microphone ever delivered a sample. It now confirms this after the meeting, and any doubt leaves the recording missing, so a real failure stays visible.
 
 ## Project speech settings in the worker
