@@ -395,8 +395,8 @@ function CoverageView({
             ))}
           </ul>
           <p className="finalize-footnote">
-            Their microphone stayed muted or paused, so no recording is missing. They
-            still appear in the meeting’s attendance.
+            Their microphone stayed muted or paused, so no recording is missing.
+            They still appear in the meeting’s attendance.
           </p>
         </section>
       )}
