@@ -4,7 +4,15 @@ import reactHooks from 'eslint-plugin-react-hooks';
 import tseslint from 'typescript-eslint';
 
 export default tseslint.config(
-  { ignores: ['**/dist/', '**/out/', '**/coverage/', '**/.venv/'] },
+  {
+    ignores: [
+      '**/dist/',
+      '**/out/',
+      '**/beta-build/',
+      '**/coverage/',
+      '**/.venv/',
+    ],
+  },
   eslint.configs.recommended,
   tseslint.configs.recommended,
   {

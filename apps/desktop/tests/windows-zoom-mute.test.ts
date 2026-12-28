@@ -12,7 +12,7 @@ import {
 } from '../src/main/mute/policy-controller';
 import {
   createWindowsZoomMuteDetector,
-  developmentWindowsZoomDetectors,
+  windowsZoomDetectors,
 } from '../src/main/mute/windows-zoom-mute';
 import { FakeMuteHelper } from './fakes/mute-helper';
 import { describeMuteDetectorConformance } from './mute/detector-conformance';
@@ -695,9 +695,10 @@ describe('Windows Zoom helper', () => {
   });
 });
 
-describe('Windows Zoom development gate', () => {
+describe('Windows Zoom gate', () => {
   const eligible = {
     platform: 'win32',
+    beta: false,
     developmentRenderer: true,
     optIn: '1',
     conferenceApp: 'zoom',
@@ -707,12 +708,27 @@ describe('Windows Zoom development gate', () => {
 
   // The gate never reads a mute mode: Default is the only one (ADR 042).
   it('adds one desktop meeting check for an explicit Windows Zoom development session', () => {
-    expect(developmentWindowsZoomDetectors(eligible)).toEqual([
+    expect(windowsZoomDetectors(eligible)).toEqual([
       expect.objectContaining({
         id: 'windows-zoom-mute',
         kind: 'desktop-meeting-app',
       }),
     ]);
+  });
+
+  it('adds the check in a beta build with no development setting (ADR 045)', () => {
+    const beta = {
+      ...eligible,
+      beta: true,
+      developmentRenderer: false,
+      optIn: undefined,
+    };
+    expect(windowsZoomDetectors(beta)).toHaveLength(1);
+    expect(windowsZoomDetectors({ ...beta, conferenceApp: 'teams' })).toEqual(
+      [],
+    );
+    expect(windowsZoomDetectors({ ...beta, conferenceApp: null })).toEqual([]);
+    expect(windowsZoomDetectors({ ...beta, platform: 'darwin' })).toEqual([]);
   });
 
   it.each([
@@ -726,9 +742,7 @@ describe('Windows Zoom development gate', () => {
     { conferenceApp: 'other' as const },
     { conferenceApp: null },
   ])('does not register the detector with %j', (change) => {
-    expect(developmentWindowsZoomDetectors({ ...eligible, ...change })).toEqual(
-      [],
-    );
+    expect(windowsZoomDetectors({ ...eligible, ...change })).toEqual([]);
   });
 });
 

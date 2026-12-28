@@ -1,8 +1,10 @@
 import {
   app,
+  autoUpdater,
   BrowserWindow,
   clipboard,
   ipcMain,
+  Menu,
   net,
   powerMonitor,
   safeStorage,
@@ -33,7 +35,11 @@ import { createAccountService } from './account-service';
 import { createApiTransport } from './api-client';
 import { createClockSync, type ClockLogEvent } from './clock/clock-sync';
 import { checkBackendHealth, resolveApiOrigin } from './backend-health';
+import { betaMenu } from './beta-menu';
+import { startBetaUpdates, updateFeed } from './beta-updates';
+import { buildProfile } from './build-profile';
 import { createMicrophoneAccess } from './microphone-access';
+import { createOrderlyQuit } from './orderly-quit';
 import {
   browserDetectorsFor,
   createBrowserExtensionDetector,
@@ -50,14 +56,15 @@ import {
 } from './mute/extension-link';
 import { defaultExtensionLinkPort } from './mute/extension-protocol';
 import { loadOrCreateExtensionToken } from './mute/extension-token';
-import { developmentZoomDetectors } from './mute/macos-zoom-mute';
-import { createSystemMuteDetectors } from './mute/system-mute';
-import { developmentWindowsZoomDetectors } from './mute/windows-zoom-mute';
+import { macOSZoomDetectors } from './mute/macos-zoom-mute';
+import { createSystemMuteDetectors, helperDirectory } from './mute/system-mute';
+import { windowsZoomDetectors } from './mute/windows-zoom-mute';
 import {
   createPolicyBroadcaster,
   createRecordingPolicyHandlers,
 } from './mute/policy-ipc';
 import { createRecordingPolicyController } from './mute/policy-controller';
+import { createZoomAccessRequest } from './mute/zoom-access';
 import {
   createPermissionCheckHandler,
   createPermissionRequestHandler,
@@ -108,6 +115,7 @@ import {
   type LiveStatusLogEvent,
 } from './live-status/live-status-poller';
 import { createUploadManager } from './upload/upload-manager';
+import { handleSquirrelStart } from './squirrel-startup';
 import { createAppPresence } from './app-presence';
 import {
   createConsentOutbox,
@@ -169,6 +177,7 @@ async function openWindow(
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      devTools: !buildProfile.beta,
     },
   });
 
@@ -292,6 +301,8 @@ function reportLaunchError(error: unknown): void {
 async function launch(): Promise<void> {
   await app.whenReady();
   loadLocalEnvironment();
+  if (buildProfile.beta)
+    Menu.setApplicationMenu(Menu.buildFromTemplate(betaMenu(process.platform)));
   const microphoneAccess = createMicrophoneAccess({
     platform: process.platform,
     preferences: systemPreferences,
@@ -489,6 +500,17 @@ async function launch(): Promise<void> {
     log: (report) =>
       logRecordingEnd({ event: 'held_audio_recovery', ...report }),
   });
+  const zoomHelperDirectory = helperDirectory({
+    appPath: app.getAppPath(),
+    resourcesPath: process.resourcesPath,
+    mainDirectory: __dirname,
+  });
+  const requestZoomAccess = createZoomAccessRequest({
+    platform: process.platform,
+    beta: buildProfile.beta,
+    isTrustedAccessibilityClient: (prompt) =>
+      systemPreferences.isTrustedAccessibilityClient(prompt),
+  });
   const recorder = createRecorderService({
     store,
     restoreHeld: (participantId) => heldRecovery.recover(participantId),
@@ -513,23 +535,25 @@ async function launch(): Promise<void> {
               ...browserDetectorsFor(conferenceApp, () =>
                 createBrowserExtensionDetector({ tracker: browserMeeting }),
               ),
-              ...developmentZoomDetectors({
+              ...macOSZoomDetectors({
                 platform: process.platform,
+                beta: buildProfile.beta,
                 developmentRenderer:
                   import.meta.env.DEV && rendererDevUrl !== undefined,
                 optIn: process.env.TRACEMATE_DEV_ZOOM_AX,
                 conferenceApp,
-                mainDirectory: __dirname,
+                mainDirectory: zoomHelperDirectory,
                 microphoneAllowed: () =>
                   microphoneAccess.read().status === 'granted',
               }),
-              ...developmentWindowsZoomDetectors({
+              ...windowsZoomDetectors({
                 platform: process.platform,
+                beta: buildProfile.beta,
                 developmentRenderer:
                   import.meta.env.DEV && rendererDevUrl !== undefined,
                 optIn: process.env.TRACEMATE_DEV_ZOOM_MSAA,
                 conferenceApp,
-                mainDirectory: __dirname,
+                mainDirectory: zoomHelperDirectory,
                 microphoneAllowed: () =>
                   microphoneAccess.read().status === 'granted',
               }),
@@ -773,6 +797,9 @@ async function launch(): Promise<void> {
             if (identity) {
               presence.start(identity);
               clockSync.activate();
+              requestZoomAccess(
+                authorization.conferenceApp(input.participantId),
+              );
             }
             return result;
           },
@@ -1068,36 +1095,36 @@ async function launch(): Promise<void> {
   );
 
   // An orderly quit waits for the open chunk to be sealed.
-  let quitting = false;
-  let sealedForQuit = false;
-  app.on('before-quit', (event) => {
-    if (sealedForQuit) return;
-    event.preventDefault();
-    if (quitting) return;
-    quitting = true;
-    liveStatus.unwatch();
-    realtime.stop();
-    presence.dispose();
-    clockSync.dispose();
-    authorization.clear();
-    // Quitting is leaving: the report goes while the session still stands.
-    const leaving = appPresence.leave();
-    void recorder
-      .stop('app-quit')
-      .then(() => leaving)
-      .then(() => {
+  app.on(
+    'before-quit',
+    createOrderlyQuit({
+      async seal() {
+        liveStatus.unwatch();
+        realtime.stop();
+        presence.dispose();
+        clockSync.dispose();
+        authorization.clear();
+        // Quitting is leaving: the report goes while the session still stands.
+        const leaving = appPresence.leave();
+        await recorder.stop('app-quit');
+        await leaving;
         uploads.dispose();
-        return store.close();
-      })
-      .catch(() => undefined)
-      .finally(() => {
-        sealedForQuit = true;
-        app.quit();
-      });
-  });
+        await store.close();
+      },
+      quit: () => app.quit(),
+    }),
+  );
 
   realtime.start();
   appPresence.start();
+  const feed = updateFeed(buildProfile, process.platform, process.arch);
+  if (feed)
+    app.once(
+      'will-quit',
+      startBetaUpdates(autoUpdater, feed, (event) =>
+        console.info('[updates]', JSON.stringify(event)),
+      ),
+    );
   // A closed, crashed or navigated window also ends the live status view.
   await openWindow(recorder, () => {
     liveStatus.unwatch();
@@ -1115,8 +1142,16 @@ async function launch(): Promise<void> {
   });
 }
 
+const installerStart = handleSquirrelStart({
+  platform: process.platform,
+  argv: process.argv,
+  execPath: process.execPath,
+  quit: () => app.quit(),
+});
 // Reconciliation and recording writes must have one owner per profile.
-if (app.requestSingleInstanceLock()) {
+if (installerStart) {
+  // The Windows installer only manages its shortcuts in this start.
+} else if (app.requestSingleInstanceLock()) {
   void launch().catch(reportLaunchError);
 } else {
   app.quit();

@@ -22,7 +22,7 @@ Granting all media from the app origin is simpler, but it would also allow camer
 
 ## Risks and open details
 
-- Packaged macOS builds need `NSMicrophoneUsageDescription` in the app's Info.plist. Release packaging ([FR-036](../requirements/SRS.md#fr-036)) is still planned. Development runs use Electron's bundle.
+- Packaged macOS builds need `NSMicrophoneUsageDescription` in the app's Info.plist. The [internal beta](045-internal-beta.md) sets it. Release packaging ([FR-036](../requirements/SRS.md#fr-036)) is still planned. Development runs use Electron's bundle.
 - Windows reports the global microphone privacy setting. Other blocks, such as a device disabled by a driver, appear as a failed open with a generic explanation.
 - [ADR 022](022-recorder-core.md) records the Task 2.9 capture constraints. The metering constraints above are not a capture decision.
 - Accessibility access for FR-038 belongs to the Smart Mute adapters and remains planned.

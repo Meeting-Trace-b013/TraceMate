@@ -1,5 +1,13 @@
 # Documentation change history
 
+## 2026-12-27 · Internal beta installers (FR-036, FR-023)
+
+The maintainer asked for an app that teammates can install. Electron Forge now makes macOS and Windows installers of an internal beta that connects to the team server and has the Zoom check on. The requirement is unchanged and stays open: public releases, use on real Windows computers and signing are missing.
+
+- **[ADR 045](decisions/045-internal-beta.md)** (new) records the build profile, the update channel and the signing options. It narrows **[ADR 002](decisions/002-mute-observations.md)** and **[ADR 042](decisions/042-default-mute-only.md)**: the Zoom checks are no longer development only.
+- **[INTERNAL_BETA](development/INTERNAL_BETA.md)** (new) is the guide to install, build and publish.
+- **[TEST_STRATEGY](TEST_STRATEGY.md#internal-beta-installers-fr-036-2026-12-27)**, **[TRACEABILITY](requirements/TRACEABILITY.md)** and the **[cross-platform tracker](development/CROSS_PLATFORM_VERIFICATION.md)** list the checks and what is still to run.
+
 ## 2026-12-27 · Thesis and overview wording checked against the code (FR-013, FR-016, FR-017, FR-023, FR-031, FR-040)
 
 A review of the graduation deliverables found statements that went further than the code: chat described as built, recording described without its conditions, every task described as carrying evidence, and the second summary language described as certain. The same statements were checked in the repository's own documents and corrected where they appeared. No requirement, API or behaviour changed, and the baseline stays 0.37.0.

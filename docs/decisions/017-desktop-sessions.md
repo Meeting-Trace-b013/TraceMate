@@ -28,7 +28,7 @@ The account API issues a 24-hour bearer JWT ([ADR 012](012-account-sessions.md))
 ## Risks and open details
 
 - Anyone who can run code as the signed-in OS user can ask the OS key store to decrypt the file. This matches other desktop apps and is limited by the 24-hour lifetime and server-side revocation.
-- On macOS, Keychain may ask the user to allow access the first time. Packaged signing (FR-036) affects that prompt and is still planned.
+- On macOS, Keychain may ask the user to allow access the first time. Packaged signing (FR-036) affects that prompt: the [internal beta](045-internal-beta.md#signing) asks again after each update.
 - Sign-out while offline leaves the server session valid until expiry. Server-side cleanup of expired sessions is follow-up work in ADR 012.
 - A per-account local spool (ADR 004) and shared-computer account switching are not covered here.
 - Real-OS verification of `safeStorage` on Windows, macOS and Linux is pending. Unit tests use fakes.

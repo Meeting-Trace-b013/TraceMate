@@ -15,7 +15,18 @@ interface Options extends Omit<
   mainDirectory: string;
 }
 
-/** Select the native adapter and resolve the executable outside Electron's ASAR. */
+/** Executables cannot run from inside Electron's ASAR, so they are unpacked. */
+export function helperDirectory({
+  appPath,
+  resourcesPath,
+  mainDirectory,
+}: Pick<Options, 'appPath' | 'resourcesPath' | 'mainDirectory'>): string {
+  return basename(appPath) === 'app.asar'
+    ? join(resourcesPath, 'app.asar.unpacked', 'out', 'main')
+    : mainDirectory;
+}
+
+/** Select the native adapter for the operating system's own microphone mute. */
 export function createSystemMuteDetectors({
   platform,
   appPath,
@@ -23,10 +34,7 @@ export function createSystemMuteDetectors({
   mainDirectory,
   ...options
 }: Options): MuteDetector[] {
-  const directory =
-    basename(appPath) === 'app.asar'
-      ? join(resourcesPath, 'app.asar.unpacked', 'out', 'main')
-      : mainDirectory;
+  const directory = helperDirectory({ appPath, resourcesPath, mainDirectory });
 
   switch (platform) {
     case 'darwin':

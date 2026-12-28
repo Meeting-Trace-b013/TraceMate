@@ -8,7 +8,7 @@ import {
   type RecorderStopReason,
   type RecordingPauseReason,
 } from '../../recorder';
-import { resolveApiOrigin } from '../backend-health';
+import { parseApiOrigin } from '../api-origin';
 import {
   checkChunkFile,
   chunkFileName,
@@ -425,7 +425,7 @@ export function createRecordingStore({
           input.meetingId,
           input.participantId,
         ].every((id) => recordingFolderId.test(id)) ||
-        input.apiOrigin !== resolveApiOrigin(input.apiOrigin)?.origin
+        input.apiOrigin !== parseApiOrigin(input.apiOrigin)?.origin
       )
         throw new Error('Invalid recording identity.');
 

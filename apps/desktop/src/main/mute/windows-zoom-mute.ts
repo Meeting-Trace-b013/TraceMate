@@ -125,11 +125,13 @@ export function createWindowsZoomMuteDetector(
   });
 }
 
-interface DevelopmentZoomOptions extends Omit<
+interface ZoomOptions extends Omit<
   HelperDetectorOptions,
   'binding' | 'helperPath'
 > {
   platform: NodeJS.Platform;
+  /** An internal beta build, which always has the helper (ADR 045). */
+  beta: boolean;
   developmentRenderer: boolean;
   optIn: string | undefined;
   conferenceApp: ConferenceApp | null;
@@ -137,24 +139,25 @@ interface DevelopmentZoomOptions extends Omit<
 }
 
 /**
- * The Windows Zoom check runs only in an explicit development session: the dev
- * renderer, TRACEMATE_DEV_ZOOM_MSAA=1 and Zoom as the meeting app. A Zoom mute
- * pauses recording; an unknown reading keeps it running and is disclosed
- * (ADR 042). Production builds never contain the helper. ADR 002, ADR 003.
+ * The Windows Zoom check runs when Zoom is the meeting app, in an internal beta
+ * build (ADR 045) or in a development session with the dev renderer and
+ * TRACEMATE_DEV_ZOOM_MSAA=1. A Zoom mute pauses recording; an unknown reading
+ * keeps it running and is disclosed (ADR 042). No other build contains the
+ * helper. ADR 002, ADR 003.
  */
-export function developmentWindowsZoomDetectors({
+export function windowsZoomDetectors({
   platform,
+  beta,
   developmentRenderer,
   optIn,
   conferenceApp,
   mainDirectory,
   ...options
-}: DevelopmentZoomOptions): MuteDetector[] {
+}: ZoomOptions): MuteDetector[] {
   if (
     platform !== 'win32' ||
-    !developmentRenderer ||
-    optIn !== '1' ||
-    conferenceApp !== 'zoom'
+    conferenceApp !== 'zoom' ||
+    (!beta && (!developmentRenderer || optIn !== '1'))
   )
     return [];
 

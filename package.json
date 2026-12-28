@@ -21,6 +21,8 @@
     "dev:desktop": "npm run dev -w @tracemate/desktop",
     "start:api": "npm run start -w @tracemate/api",
     "start:desktop": "npm run start -w @tracemate/desktop",
+    "prebeta:make": "npm run build:packages",
+    "beta:make": "npm run beta:make -w @tracemate/desktop",
     "infra:up": "docker compose -f infra/docker-compose.yml up -d --wait",
     "infra:down": "docker compose -f infra/docker-compose.yml down",
     "infra:status": "docker compose -f infra/docker-compose.yml ps",
